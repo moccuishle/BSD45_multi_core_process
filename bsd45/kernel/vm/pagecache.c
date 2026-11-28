@@ -77,7 +77,7 @@ static unsigned pc_hits, pc_misses, pc_fills, pc_evicts;
  * pc_lock -> page_lock (pagecache_init -> vfs_page_alloc).
  */
 /* 中文：P2 页缓存表锁：保护哈希桶、LRU、refs 与命中计数；填充路径在 ops->readraw() 前后放锁，避免持锁做 ATAPI 同步 PIO。 */
-static struct spinlock pc_lock;
+static struct qspinlock pc_lock;
 
 /* A read-only backend with a stable identity may use its v_key. */
 /* EN: Returns 0 for a null vnode, else the vnode's stable v_key when set (immutable extents) or its v_id for tmpfs, the key used by the hash and LRU. */
@@ -299,7 +299,7 @@ pagecache_get(struct vnode *vp, unsigned pindex, unsigned char **vap)
 	key = pagecache_key(vp);
 	if (key == 0)
 		return (0);
-	spin_lock(&pc_lock);
+	qspin_lock(&pc_lock);
 	i = pc_find(key, pindex);
 	if (i >= 0) {
 		e = &pcs[i];
@@ -307,12 +307,12 @@ pagecache_get(struct vnode *vp, unsigned pindex, unsigned char **vap)
 		pc_lru_del(i);
 		e->refs++;
 		*vap = e->va;
-		spin_unlock(&pc_lock);
+		qspin_unlock(&pc_lock);
 		return (e->pa);
 	}
 	i = pc_take();
 	if (i < 0) {
-		spin_unlock(&pc_lock);
+		qspin_unlock(&pc_lock);
 		/* S21: ask the softirq thread to reclaim in its own context */
 		softint_schedule(SOFT_RECLAIM);
 		return (0);
@@ -329,7 +329,7 @@ pagecache_get(struct vnode *vp, unsigned pindex, unsigned char **vap)
 	e->key = key;
 	e->pindex = pindex;
 	e->refs = 1;
-	spin_unlock(&pc_lock);
+	qspin_unlock(&pc_lock);
 
 	bzero(e->va, PAGE_SIZE);
 	if (vp->ops->getattr)
@@ -342,20 +342,20 @@ pagecache_get(struct vnode *vp, unsigned pindex, unsigned char **vap)
 	if (n > 0 && vp->ops->readraw != 0)
 		rv = vp->ops->readraw(vp, start, e->va, n);
 
-	spin_lock(&pc_lock);
+	qspin_lock(&pc_lock);
 	if (rv < 0) {
 		e->used = 0;
 		e->refs = 0;
 		e->key = e->pindex = 0;
 		pc_lru_add(i);
-		spin_unlock(&pc_lock);
+		qspin_unlock(&pc_lock);
 		return (0);
 	}
 	pc_hash_insert(i);
 	pc_misses++;
 	pc_fills++;
 	*vap = e->va;
-	spin_unlock(&pc_lock);
+	qspin_unlock(&pc_lock);
 	return (e->pa);
 }
 
@@ -411,10 +411,10 @@ pagecache_unref_key(unsigned key, unsigned pindex)
 
 	if (!pc_inited || key == 0)
 		return (0);
-	spin_lock(&pc_lock);
+	qspin_lock(&pc_lock);
 	i = pc_find(key, pindex);
 	if (i < 0) {
-		spin_unlock(&pc_lock);
+		qspin_unlock(&pc_lock);
 		return (0);
 	}
 	if (pcs[i].refs > 0) {
@@ -422,7 +422,7 @@ pagecache_unref_key(unsigned key, unsigned pindex)
 		if (pcs[i].refs == 0)
 			pc_lru_add(i);
 	}
-	spin_unlock(&pc_lock);
+	qspin_unlock(&pc_lock);
 	return (1);
 }
 
@@ -455,11 +455,11 @@ pagecache_purge_vp(struct vnode *vp)
 	key = vp->v_id;
 	if (key == 0)
 		return;
-	spin_lock(&pc_lock);
+	qspin_lock(&pc_lock);
 	for (i = 0; i < NPCACHE; i++)
 		if (pcs[i].used && pcs[i].key == key && pcs[i].refs == 0)
 			pc_release(i);
-	spin_unlock(&pc_lock);
+	qspin_unlock(&pc_lock);
 }
 
 /* EN: Counts used entries and reports NPCACHE as total plus the accumulated hit, miss, fill and evict counters through the six output pointers. */
@@ -470,7 +470,7 @@ pagecache_stats(unsigned *total, unsigned *used, unsigned *hits,
 {
 	int i, nused = 0;
 
-	spin_lock(&pc_lock);
+	qspin_lock(&pc_lock);
 	for (i = 0; i < NPCACHE; i++)
 		nused += pcs[i].used;
 	*total = NPCACHE;
@@ -479,7 +479,7 @@ pagecache_stats(unsigned *total, unsigned *used, unsigned *hits,
 	*misses = pc_misses;
 	*fills = pc_fills;
 	*evicts = pc_evicts;
-	spin_unlock(&pc_lock);
+	qspin_unlock(&pc_lock);
 }
 
 /*
@@ -495,14 +495,14 @@ pagecache_reclaim(unsigned n)
 
 	if (!pc_inited)
 		return (0);
-	spin_lock(&pc_lock);
+	qspin_lock(&pc_lock);
 	while (count < (int)n) {
 		i = pc_take();
 		if (i < 0)
 			break;
 		count++;
 	}
-	spin_unlock(&pc_lock);
+	qspin_unlock(&pc_lock);
 	if (count > 0)
 		pc_evicts += 0;		/* pc_take already counted */
 	return (count);

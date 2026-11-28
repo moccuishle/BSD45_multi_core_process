@@ -196,7 +196,7 @@ static int	ps_snap_len;
 
 /* 中文：P2 /dev 伪文件读缓冲锁：ps_snap_buf / mbuf / vbuf 都是文件作用域静态量，两个进程同时读 /dev/ps、/dev/mounts 或 /dev/vmstat 会互相踩。只保护这些缓冲和渲染/拷贝，不跨后端、不等 BKL。 */
 /* EN: P2 /dev pseudo-file buffer lock: ps_snap_buf / mbuf / vbuf are file-scope statics, so two processes reading /dev/ps, /dev/mounts or /dev/vmstat at once would stomp each other. Guards only these buffers + render/copy, never a backend, never the BKL. */
-static struct spinlock devbuf_lock;
+static struct qspinlock devbuf_lock;
 
 
 /*
@@ -358,7 +358,7 @@ static struct spinlock devbuf_lock;
 #define	PROC_TABLE_VA	0xFB000000
 static struct process	*procs;
 /* S413: serialises slot allocation in the shared process table. */
-static struct spinlock	proc_table_lock;
+static struct qspinlock	proc_table_lock;
 
 /*
  * S413: the scheduler used to keep "who is running" in four globals.  That
@@ -1080,7 +1080,7 @@ static int console_fg_pgrp;
  * the first piece of the BKL split (#10): a subsystem lock that is correct on
  * its own, so the BKL can be dropped path by path instead of all at once.
  */
-static struct spinlock	page_lock;
+static struct qspinlock	page_lock;
 static unsigned page_free_list;
 static unsigned page_nalloc, page_nfree, page_ninuse;
 
@@ -1473,7 +1473,7 @@ page_alloc(void)
 	 * zcomp_reclaim() frees pages through page_free(), and taking the lock
 	 * there would self-deadlock on a non-recursive spinlock.
 	 */
-	spin_lock(&page_lock);
+	qspin_lock(&page_lock);
 	if (page_free_list != 0) {
 		unsigned *p = map_page(SCRATCH_PAGE, page_free_list);
 
@@ -1482,10 +1482,10 @@ page_alloc(void)
 		page_nalloc++;
 		page_ninuse++;
 		page_ref_set(pa, 1);
-		spin_unlock(&page_lock);
+		qspin_unlock(&page_lock);
 		return (pa);
 	}
-	spin_unlock(&page_lock);
+	qspin_unlock(&page_lock);
 
 	/*
 	 * Memory-pressure hook: before bumping into more RAM, try to compress
@@ -1500,7 +1500,7 @@ page_alloc(void)
 	    !in_zcomp && !in_fault && cur != 0)
 		(void)zcomp_reclaim(8);
 
-	spin_lock(&page_lock);
+	qspin_lock(&page_lock);
 	if (page_free_list != 0) {
 		unsigned *p = map_page(SCRATCH_PAGE, page_free_list);
 
@@ -1509,7 +1509,7 @@ page_alloc(void)
 		page_nalloc++;
 		page_ninuse++;
 		page_ref_set(pa, 1);
-		spin_unlock(&page_lock);
+		qspin_unlock(&page_lock);
 		return (pa);
 	}
 	pa = next_pa;
@@ -1528,7 +1528,7 @@ page_alloc(void)
 	page_nalloc++;
 	page_ninuse++;
 	page_ref_set(pa, 1);
-	spin_unlock(&page_lock);
+	qspin_unlock(&page_lock);
 	return (pa);
 }
 
@@ -1541,7 +1541,7 @@ page_free(unsigned pa)
 
 	if (pa == 0 || (pa & (PAGE_SIZE - 1)) != 0)
 		return;
-	spin_lock(&page_lock);
+	qspin_lock(&page_lock);
 	p = map_page(SCRATCH_PAGE, pa);
 	*p = page_free_list;
 	page_free_list = pa;
@@ -1549,7 +1549,7 @@ page_free(unsigned pa)
 	page_nfree++;
 	if (page_ninuse > 0)
 		page_ninuse--;
-	spin_unlock(&page_lock);
+	qspin_unlock(&page_lock);
 }
 
 /*
@@ -2180,7 +2180,7 @@ static int		aio_probe;
  * aio_lock -> vfs_lock (vn_put).  No path takes either of those first.
  * 锁序：aio_lock -> sc_rqlock、aio_lock -> vfs_lock，反向路径不存在。
  */
-static struct spinlock	aio_lock;
+static struct qspinlock	aio_lock;
 
 static void aio_soft(void *arg);
 
@@ -2193,7 +2193,7 @@ aio_user_init(void)
 	unsigned pa;
 
 	bzero(aios, sizeof(aios));
-	spin_init(&aio_lock);
+	qspin_init(&aio_lock);
 	aio_next_token = 1;
 	for (i = 0; i < NAIO; i++) {
 		pa = vfs_page_alloc();
@@ -2276,9 +2276,9 @@ aio_soft(void *arg)
 	 * "a_done 仍为 0"与"P_BLOCKED 置位"之间时会找不到等待者，token 再也
 	 * 没人认领。
 	 */
-	spin_lock(&aio_lock);
+	qspin_lock(&aio_lock);
 	if (s->a_woken || s->a_ring != 0) {
-		spin_unlock(&aio_lock);
+		qspin_unlock(&aio_lock);
 		return;			/* already claimed / ring woke the caller */
 	}
 	for (i = 0; i < NPROC; i++)
@@ -2309,7 +2309,7 @@ aio_soft(void *arg)
 			printf("aio: token %d done but pid %d state %d, not woken\n",
 			    s->a_token, s->a_pid, p->uk_state);
 	}
-	spin_unlock(&aio_lock);
+	qspin_unlock(&aio_lock);
 }
 
 /* 中文：提交一次异步读写：校验 fd、长度与用户缓冲，占用一个 aio 槽，写时拷入用户数据并发起异步 VFS 读写，成功返回 token */
@@ -2341,14 +2341,14 @@ aio_submit_sys(int fd, int op, unsigned ubuf, unsigned len, unsigned off)
 	 * 空槽，互相覆盖，还可能拿到同一个 token。槽位字段在 aio_lock 内初始化
 	 * 完毕；拷入与发起 I/O 放在锁外，因为它们可能缺页、可能阻塞。
 	 */
-	spin_lock(&aio_lock);
+	qspin_lock(&aio_lock);
 	for (i = 0; i < NAIO; i++)
 		if (!aios[i].a_used) {
 			s = &aios[i];
 			break;
 		}
 	if (s == 0) {
-		spin_unlock(&aio_lock);
+		qspin_unlock(&aio_lock);
 		return (-EAGAIN);
 	}
 	{
@@ -2368,7 +2368,7 @@ aio_submit_sys(int fd, int op, unsigned ubuf, unsigned len, unsigned off)
 	s->a_ubuf = ubuf;
 	s->a_len = len;
 	s->a_off = off;
-	spin_unlock(&aio_lock);
+	qspin_unlock(&aio_lock);
 	if (op == KI_WRITE) {
 		if (ucopyin((void *)ubuf, s->a_kbuf, len) < 0) {
 			s->a_used = 0;
@@ -2404,14 +2404,14 @@ aio_wait_sys(int token, struct sysregs *r)
 	struct aio_slot *s = 0;
 	int i, res;
 
-	spin_lock(&aio_lock);
+	qspin_lock(&aio_lock);
 	for (i = 0; i < NAIO; i++)
 		if (aios[i].a_used && aios[i].a_token == token) {
 			s = &aios[i];
 			break;
 		}
 	if (s == 0) {
-		spin_unlock(&aio_lock);
+		qspin_unlock(&aio_lock);
 		return (-EINVAL);
 	}
 	/*
@@ -2434,7 +2434,7 @@ aio_wait_sys(int token, struct sysregs *r)
 		res = s->a_result;
 		vn_put(s->a_ki.ki_vp);
 		s->a_used = 0;
-		spin_unlock(&aio_lock);
+		qspin_unlock(&aio_lock);
 		return (res);
 	}
 	/*
@@ -2445,7 +2445,7 @@ aio_wait_sys(int token, struct sysregs *r)
 	cur->uk_aio_wait_token = token;
 	cur->uk_regs = *r;
 	kthread_block_tcb(0);
-	spin_unlock(&aio_lock);
+	qspin_unlock(&aio_lock);
 	proc_sched();
 	return (0);
 }
@@ -2465,25 +2465,25 @@ aio_poll_sys(int token)
 	 * S432：与 aio_soft() 用同一把锁——轮询与完成软中断都会释放槽位
 	 * （vn_put + a_used=0），不加锁会把同一个 vnode 引用放两次。
 	 */
-	spin_lock(&aio_lock);
+	qspin_lock(&aio_lock);
 	for (i = 0; i < NAIO; i++)
 		if (aios[i].a_used && aios[i].a_token == token) {
 			s = &aios[i];
 			break;
 		}
 	if (s == 0) {
-		spin_unlock(&aio_lock);
+		qspin_unlock(&aio_lock);
 		return (-EINVAL);
 	}
 	if (!s->a_done) {
-		spin_unlock(&aio_lock);
+		qspin_unlock(&aio_lock);
 		return (-EAGAIN);
 	}
 	res = s->a_result;
 	vn_put(s->a_ki.ki_vp);
 	s->a_used = 0;
 	s->a_woken = 1;			/* a later softirq must not re-post it */
-	spin_unlock(&aio_lock);
+	qspin_unlock(&aio_lock);
 	return (res);
 }
 
@@ -3359,7 +3359,7 @@ static struct pipe pipes[NPIPE];
  * drop the lock, then schedule.  Lock order: pipe_lock -> sc_rqlock (via
  * proc_wake/sched_runnable).  No path takes sc_rqlock and then pipe_lock.
  */
-static struct spinlock pipe_lock;
+static struct qspinlock pipe_lock;
 
 /* 中文：分配一个空闲管道槽位并清零，返回管道指针，无空闲则返回 0 */
 /* EN: Allocate and clear a free pipe slot, returning its pointer or 0 if none */
@@ -3369,7 +3369,7 @@ pipe_alloc(void)
 	struct pipe *pp = 0;
 	int i;
 
-	spin_lock(&pipe_lock);
+	qspin_lock(&pipe_lock);
 	for (i = 0; i < NPIPE; i++) {
 		if (!pipes[i].used) {
 			bzero(&pipes[i], sizeof(pipes[i]));
@@ -3378,7 +3378,7 @@ pipe_alloc(void)
 			break;
 		}
 	}
-	spin_unlock(&pipe_lock);
+	qspin_unlock(&pipe_lock);
 	return (pp);
 }
 
@@ -3390,12 +3390,12 @@ pipe_addref(struct pipe *pp, int rw)
 
 	if (pp == 0)
 		return;
-	spin_lock(&pipe_lock);
+	qspin_lock(&pipe_lock);
 	if (rw == 1)
 		pp->readers++;
 	else if (rw == 2)
 		pp->writers++;
-	spin_unlock(&pipe_lock);
+	qspin_unlock(&pipe_lock);
 }
 
 /* 中文：在指定进程页目录下在内核缓冲与用户地址 va 之间拷贝 n 字节，临时切换 CR3 后恢复 */
@@ -3603,7 +3603,7 @@ fd_close_common(int fd, int bklfree)
 		smp_bkl_drop();
 	if (pidx >= 0) {
 		pp = &pipes[pidx];
-		spin_lock(&pipe_lock);
+		qspin_lock(&pipe_lock);
 		if (prw == 1)
 			pp->readers--;
 		else if (prw == 2)
@@ -3615,7 +3615,7 @@ fd_close_common(int fd, int bklfree)
 		if (pp->readers <= 0 && pp->writers <= 0 &&
 		    pp->wpid == 0 && pp->rpid == 0)
 			pp->used = 0;
-		spin_unlock(&pipe_lock);
+		qspin_unlock(&pipe_lock);
 	}
 	if (vp != 0)
 		vn_put(vp);
@@ -3999,11 +3999,11 @@ proc_table_init(void)
 {
 
 	user_layout_init();
-	spin_init(&proc_table_lock);
-	spin_init(&page_lock);
-	spin_init(&pipe_lock);
+	qspin_init(&proc_table_lock);
+	qspin_init(&page_lock);
+	qspin_init(&pipe_lock);
 	qspin_init(&fd_lock);
-	spin_init(&devbuf_lock);
+	qspin_init(&devbuf_lock);
 	procs = (struct process *)kern_table_alloc((unsigned)PROC_TABLE_VA,
 	    (unsigned)NPROC * (unsigned)sizeof(struct process));
 	printf("usermode: %d proc slots at %x (%d KB)\n", NPROC,
@@ -4022,7 +4022,7 @@ proc_alloc(void)
 	 * bzero + claim one step.  It is held only for the initialisation,
 	 * never across a page allocation inside the caller.
 	 */
-	spin_lock(&proc_table_lock);
+	qspin_lock(&proc_table_lock);
 	for (i = 0; i < NPROC; i++)
 		if (procs[i].uk_state == P_FREE) {
 			int fd;
@@ -4042,10 +4042,10 @@ proc_alloc(void)
 			 * allocator must not see this slot as free, so mark
 			 * it with a private state here. */
 			procs[i].uk_state = P_ALLOC;
-			spin_unlock(&proc_table_lock);
+			qspin_unlock(&proc_table_lock);
 			return (&procs[i]);
 		}
-	spin_unlock(&proc_table_lock);
+	qspin_unlock(&proc_table_lock);
 	return (0);
 }
 
@@ -6651,9 +6651,9 @@ bsd45_syscall(struct sysregs *r)
 			qspin_unlock(&fd_lock);
 
 			smp_bkl_drop();
-			spin_lock(&pipe_lock);
+			qspin_lock(&pipe_lock);
 			if (pp->readers <= 0) {
-				spin_unlock(&pipe_lock);
+				qspin_unlock(&pipe_lock);
 				smp_bkl_enter();
 				r->eax = (unsigned)-EPIPE;
 				break;
@@ -6667,7 +6667,7 @@ bsd45_syscall(struct sysregs *r)
 				cur->uk_pipelen = len;
 				pp->wpid = cur->uk_pid;
 				kthread_block_tcb(0);
-				spin_unlock(&pipe_lock);
+				qspin_unlock(&pipe_lock);
 				proc_sched();
 				break;		/* resumed by the reader */
 			}
@@ -6683,7 +6683,7 @@ bsd45_syscall(struct sysregs *r)
 			pp->wpos = (pp->wpos + n) % PIPESZ;
 			pp->count += n;
 			pipe_wake_reader_locked(pp, 0);
-			spin_unlock(&pipe_lock);
+			qspin_unlock(&pipe_lock);
 			smp_bkl_enter();
 			r->eax = n;
 			break;
@@ -6765,7 +6765,7 @@ bsd45_syscall(struct sysregs *r)
 			 * devbuf_lock), which is the S422 deadlock pattern.
 			 * 中文：ps_snap_buf 是文件级静态量，用 devbuf_lock 串行化。此处刻意不摘 BKL——若持锁跨越 smp_bkl_enter()，会反转 BKL -> devbuf_lock 次序（已持 BKL 的兄弟核可能正等 devbuf_lock），正是 S422 的死锁形态。
 			 */
-			spin_lock(&devbuf_lock);
+			qspin_lock(&devbuf_lock);
 			if (off == 0)
 				ps_snap_len = proc_list_text(ps_snap_buf,
 				    sizeof(ps_snap_buf));
@@ -6778,7 +6778,7 @@ bsd45_syscall(struct sysregs *r)
 				bcopy(ps_snap_buf + off, (char *)buf, n2);
 				cur->uk_fds[fd].off = off + n2;
 			}
-			spin_unlock(&devbuf_lock);
+			qspin_unlock(&devbuf_lock);
 			r->eax = n2;
 			break;
 		}
@@ -6799,7 +6799,7 @@ bsd45_syscall(struct sysregs *r)
 			 * BKL stays held for the same lock-order reason as /dev/ps.
 			 * 中文：mbuf/mlen 为静态量，用 devbuf_lock 串行化；与 /dev/ps 同因，BKL 不摘。
 			 */
-			spin_lock(&devbuf_lock);
+			qspin_lock(&devbuf_lock);
 			if (off == 0)
 				mlen = vfs_mount_list(mbuf, sizeof(mbuf));
 			if (off >= (unsigned)mlen)
@@ -6811,7 +6811,7 @@ bsd45_syscall(struct sysregs *r)
 				bcopy(mbuf + off, (char *)buf, n2);
 				cur->uk_fds[fd].off = off + n2;
 			}
-			spin_unlock(&devbuf_lock);
+			qspin_unlock(&devbuf_lock);
 			r->eax = n2;
 			break;
 		}
@@ -6829,7 +6829,7 @@ bsd45_syscall(struct sysregs *r)
 			 * BKL stays held (same lock-order reason as /dev/ps).
 			 * 中文：vbuf 为静态量，用 devbuf_lock 串行化；BKL 不摘（同 /dev/ps 的锁序原因）。
 			 */
-			spin_lock(&devbuf_lock);
+			qspin_lock(&devbuf_lock);
 			vlen = vfs_cache_report(vbuf, sizeof(vbuf));
 			if (off >= (unsigned)vlen)
 				n2 = 0;
@@ -6840,7 +6840,7 @@ bsd45_syscall(struct sysregs *r)
 				bcopy(vbuf + off, (char *)buf, n2);
 				cur->uk_fds[fd].off = off + n2;
 			}
-			spin_unlock(&devbuf_lock);
+			qspin_unlock(&devbuf_lock);
 			r->eax = n2;
 			break;
 		}
@@ -6954,10 +6954,10 @@ bsd45_syscall(struct sysregs *r)
 			qspin_unlock(&fd_lock);
 
 			smp_bkl_drop();
-			spin_lock(&pipe_lock);
+			qspin_lock(&pipe_lock);
 			if (pp->count == 0) {
 				if (pp->writers <= 0) {		/* EOF */
-					spin_unlock(&pipe_lock);
+					qspin_unlock(&pipe_lock);
 					smp_bkl_enter();
 					r->eax = 0;
 					break;
@@ -6969,7 +6969,7 @@ bsd45_syscall(struct sysregs *r)
 				cur->uk_pipelen = len;
 				pp->rpid = cur->uk_pid;
 				kthread_block_tcb(0);
-				spin_unlock(&pipe_lock);
+				qspin_unlock(&pipe_lock);
 				proc_sched();
 				break;		/* resumed by the writer */
 			}
@@ -6985,7 +6985,7 @@ bsd45_syscall(struct sysregs *r)
 			pp->rpos = (pp->rpos + n) % PIPESZ;
 			pp->count -= n;
 			pipe_wake_writer_locked(pp, 0);
-			spin_unlock(&pipe_lock);
+			qspin_unlock(&pipe_lock);
 			smp_bkl_enter();
 			r->eax = n;
 			break;
@@ -7772,10 +7772,10 @@ bsd45_syscall(struct sysregs *r)
 			r->eax = (unsigned)-EMFILE;
 			break;
 		}
-		spin_lock(&pipe_lock);
+		qspin_lock(&pipe_lock);
 		pp->readers = 1;
 		pp->writers = 1;
-		spin_unlock(&pipe_lock);
+		qspin_unlock(&pipe_lock);
 		/* §7.2.1 item 7: claim under fd_lock (see fd_alloc()). */
 		/* 中文：§7.2.1 第 7 条：在 fd_lock 内认领（见 fd_alloc()）。 */
 		qspin_lock(&fd_lock);
@@ -7797,9 +7797,9 @@ bsd45_syscall(struct sysregs *r)
 		}
 		qspin_unlock(&fd_lock);
 		if (nfd < 2) {
-			spin_lock(&pipe_lock);
+			qspin_lock(&pipe_lock);
 			pp->used = 0;
-			spin_unlock(&pipe_lock);
+			qspin_unlock(&pipe_lock);
 			r->eax = (unsigned)-EMFILE;
 			break;
 		}

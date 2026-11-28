@@ -121,7 +121,7 @@ unsigned	kthread_switches;
  * only CPU allowed to resume the thread, which also guarantees its per-thread
  * kernel stack is never touched by two CPUs at once.
  */
-static struct spinlock kthread_alloc_lock;
+static struct qspinlock kthread_alloc_lock;
 
 int
 kthread_claim_cpu(struct kthread *t, int id)
@@ -455,7 +455,7 @@ kthread_init(void)
 	}
 	kthread_switches = 0;
 	rq_head = rq_tail = 0;
-	spin_init(&kthread_alloc_lock);
+	qspin_init(&kthread_alloc_lock);
 	for (i = 0; i < nkthread; i++) {
 		kthreads[i].t_state = KT_FREE;
 		kthreads[i].t_proc = 0;
@@ -483,14 +483,14 @@ tcb_reserve(int *idxp)
 {
 	int i;
 
-	spin_lock(&kthread_alloc_lock);
+	qspin_lock(&kthread_alloc_lock);
 	for (i = 0; i < nkthread; i++) {
 		if (!kthreads[i].t_used) {
 			*idxp = i;
 			return (&kthreads[i]);
 		}
 	}
-	spin_unlock(&kthread_alloc_lock);
+	qspin_unlock(&kthread_alloc_lock);
 	return (0);
 }
 
@@ -535,7 +535,7 @@ kthread_spawn(const char *name, void (*entry)(void *), void *arg)
 	t->t_lastcpu = 0;		/* no affinity yet */
 	sched_prio_init(t, PRI_NORMAL);
 	rq_enqueue(t);			/* runnable TCB enters the run queue */
-	spin_unlock(&kthread_alloc_lock);
+	qspin_unlock(&kthread_alloc_lock);
 	printf("kthread: spawn %s tid %d\n", name, t->t_tid);
 	return (t);
 }
@@ -598,7 +598,7 @@ kthread_user_spawn(struct process *p, int tid)
 	t->t_stack_va = (void *)(KSTACK_VA + i * KSTACK_SIZE);
 	t->t_stack_top = (unsigned)t->t_stack_va + KSTACK_SIZE;
 	t->t_stack_top &= ~15u;
-	spin_unlock(&kthread_alloc_lock);	/* S413: slot is complete now */
+	qspin_unlock(&kthread_alloc_lock);	/* S413: slot is complete now */
 	return (t);
 }
 

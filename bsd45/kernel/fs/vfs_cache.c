@@ -61,7 +61,7 @@ static unsigned nc_hits, nc_misses;
  * there are hints, and lookup revalidates them.
  */
 /* 中文：P2 名字缓存表锁：保护表项、哈希桶、LRU 与计数，不跨越后端调用。锁序 vfs_lock -> nc_lock：vn_free() 在池锁内清理本缓存，而 lookup/enter_unique 需在表项仍有效时递增引用，故先取池锁再调 vn_ref_locked()；purge 只需 nc_lock，其中的 v_id 读取只作提示，lookup 会重新校验。 */
-static struct spinlock nc_lock;
+static struct qspinlock nc_lock;
 
 /* EN: Hashes a directory v_id and entry name into a name-cache bucket: starts at dv_id*31, folds each name byte as h*33+c, and returns the sum modulo NCHASH. */
 /* 中文：把目录 v_id 与名字散列到名字缓存桶：初值为 dv_id*31，逐字节做 h*33+字符 折叠，最后对 NCHASH 取模返回。 */
@@ -231,11 +231,11 @@ namecache_lookup(struct vnode *dv, const char *name)
 	 */
 	/* 中文：先取池锁（固定锁序）：它同时保证 v_id 校验与 vn_ref_locked() 之间槽不会被回收或释放，这正是"表项不持引用"仍安全的原因。 */
 	vfs_pool_lock();
-	spin_lock(&nc_lock);
+	qspin_lock(&nc_lock);
 	i = nc_find(dv->v_id, name);
 	if (i < 0) {
 		nc_misses++;
-		spin_unlock(&nc_lock);
+		qspin_unlock(&nc_lock);
 		vfs_pool_unlock();
 		return (0);
 	}
@@ -244,7 +244,7 @@ namecache_lookup(struct vnode *dv, const char *name)
 		/* the cached vnode was recycled: this is a miss */
 		nc_drop(i);
 		nc_misses++;
-		spin_unlock(&nc_lock);
+		qspin_unlock(&nc_lock);
 		vfs_pool_unlock();
 		return (0);
 	}
@@ -252,7 +252,7 @@ namecache_lookup(struct vnode *dv, const char *name)
 	nc_lru_remove(i);
 	nc_lru_append(i);
 	vn_ref_locked(vp);
-	spin_unlock(&nc_lock);
+	qspin_unlock(&nc_lock);
 	vfs_pool_unlock();
 	return (vp);
 }
@@ -307,7 +307,7 @@ namecache_enter_unique(struct vnode *dv, const char *name, struct vnode *vp)
 	 * 释放或回收，因为下面的 nc_drop() 可能就是该 v_id 的最后一个使用者。
 	 */
 	vfs_pool_lock();
-	spin_lock(&nc_lock);
+	qspin_lock(&nc_lock);
 	if ((i = nc_find(dv->v_id, name)) >= 0) {
 		have = nc[i].vp;
 		if (have != 0 && have->v_id != 0 &&
@@ -315,7 +315,7 @@ namecache_enter_unique(struct vnode *dv, const char *name, struct vnode *vp)
 			nc_lru_remove(i);
 			nc_lru_append(i);
 			vn_ref_locked(have);
-			spin_unlock(&nc_lock);
+			qspin_unlock(&nc_lock);
 			vfs_pool_unlock();
 			return (have);
 		}
@@ -328,7 +328,7 @@ namecache_enter_unique(struct vnode *dv, const char *name, struct vnode *vp)
 	if (i == NCACHE) {
 		i = nc_lru_head;
 		if (i < 0) {
-			spin_unlock(&nc_lock);
+			qspin_unlock(&nc_lock);
 			vfs_pool_unlock();
 			return (vp);
 		}
@@ -343,7 +343,7 @@ namecache_enter_unique(struct vnode *dv, const char *name, struct vnode *vp)
 	nc[n].name[len] = 0;
 	nc_hash_insert(n);
 	nc_lru_append(n);
-	spin_unlock(&nc_lock);
+	qspin_unlock(&nc_lock);
 	vfs_pool_unlock();
 	return (vp);
 }
@@ -357,11 +357,11 @@ namecache_purge(struct vnode *dv, const char *name)
 
 	if (!nc_inited || dv == 0 || name == 0)
 		return;
-	spin_lock(&nc_lock);
+	qspin_lock(&nc_lock);
 	i = nc_find(dv->v_id, name);
 	if (i >= 0)
 		nc_drop(i);
-	spin_unlock(&nc_lock);
+	qspin_unlock(&nc_lock);
 }
 
 /* EN: Scans all NCACHE slots and drops every entry that points at vp by pointer or matches its v_id, so a recycled vnode leaves no stale name hints. */
@@ -373,12 +373,12 @@ namecache_purge_vp(struct vnode *vp)
 
 	if (!nc_inited || vp == 0)
 		return;
-	spin_lock(&nc_lock);
+	qspin_lock(&nc_lock);
 	for (i = 0; i < NCACHE; i++)
 		if (nc[i].used && (nc[i].vp == vp ||
 		    (vp->v_id != 0 && nc[i].v_id == vp->v_id)))
 			nc_drop(i);
-	spin_unlock(&nc_lock);
+	qspin_unlock(&nc_lock);
 }
 
 /* EN: Reports NCACHE as total, counts slots with used set, and returns the accumulated nc_hits and nc_misses counters under nc_lock. */
@@ -389,12 +389,12 @@ namecache_stats(unsigned *total, unsigned *used, unsigned *hits,
 {
 	int i, nused = 0;
 
-	spin_lock(&nc_lock);
+	qspin_lock(&nc_lock);
 	for (i = 0; i < NCACHE; i++)
 		nused += nc[i].used;
 	*total = NCACHE;
 	*used = nused;
 	*hits = nc_hits;
 	*misses = nc_misses;
-	spin_unlock(&nc_lock);
+	qspin_unlock(&nc_lock);
 }

@@ -75,7 +75,7 @@ static struct vnode tmpfs_rootv;
  * 字段（含惰性分配的数据页），且 write 里"分配页 + 改 size"必须同一临界区。锁序：
  * tmpfs_lock -> page_lock；purge 放到解锁之后，避免 tmpfs_lock -> pc_lock。
  */
-static struct spinlock tmpfs_lock;
+static struct qspinlock tmpfs_lock;
 
 /*
  * tmpfs data pages are allocated lazily on the first write and handed back
@@ -132,7 +132,7 @@ tmpfs_init(void)
 	tmpfs_rootv.type = VDIR;
 	tmpfs_rootv.ops = &tmpfs_vnodeops;
 	tmpfs_rootv.node = -1;
-	spin_init(&tmpfs_lock);
+	qspin_init(&tmpfs_lock);
 }
 
 /* EN: Returns the address of the single static tmpfs root vnode, tmpfs_rootv; no lock is taken and the caller gets no extra reference. */
@@ -215,15 +215,15 @@ tmpfs_lookup_op(struct vnode *dv, const char *name, struct vnode **vpp)
 	 * two orders when a plain index copy is all we need.
 	 */
 	/* 中文：表扫描在 tmpfs_lock 内，vnode 分配放在锁外：vn_alloc() 会取 vfs_lock，没必要把两种锁序嵌套起来。 */
-	spin_lock(&tmpfs_lock);
+	qspin_lock(&tmpfs_lock);
 	n = tmpfs_find_locked(name);
 	if (n == 0) {
-		spin_unlock(&tmpfs_lock);
+		qspin_unlock(&tmpfs_lock);
 		return (-ENOENT);
 	}
 	idx = n - tmpfs_nodes;
 	isdir = n->isdir;
-	spin_unlock(&tmpfs_lock);
+	qspin_unlock(&tmpfs_lock);
 	vp = vn_alloc();
 	if (vp == 0)
 		return (-ENOMEM);
@@ -237,13 +237,13 @@ tmpfs_lookup_op(struct vnode *dv, const char *name, struct vnode **vpp)
 	 * 再被 create 复用同一个槽。重新按名字查找并要求落在同一个槽，否则这个 vnode
 	 * 描述的就是调用者没要的文件。
 	 */
-	spin_lock(&tmpfs_lock);
+	qspin_lock(&tmpfs_lock);
 	if (tmpfs_find_locked(name) != &tmpfs_nodes[idx]) {
-		spin_unlock(&tmpfs_lock);
+		qspin_unlock(&tmpfs_lock);
 		vn_put(vp);
 		return (-ENOENT);
 	}
-	spin_unlock(&tmpfs_lock);
+	qspin_unlock(&tmpfs_lock);
 	vp->type = isdir ? VDIR : VREG;
 	vp->ops = &tmpfs_vnodeops;
 	vp->node = idx;
@@ -269,10 +269,10 @@ tmpfs_getattr_op(struct vnode *vp, unsigned *mode, unsigned *size)
 	 * so the snapshot has to be taken under the node lock.
 	 * 中文：size 正是并发 write() 会增长的量，必须在节点锁内取值。
 	 */
-	spin_lock(&tmpfs_lock);
+	qspin_lock(&tmpfs_lock);
 	*mode = n->isdir ? 0040755 : 0100644;
 	*size = n->isdir ? 0 : n->size;
-	spin_unlock(&tmpfs_lock);
+	qspin_unlock(&tmpfs_lock);
 	return (0);
 }
 
@@ -301,19 +301,19 @@ tmpfs_readraw_op(struct vnode *vp, unsigned off, void *buf, unsigned len)
 	 * 所以这里是最内层，取 tmpfs_lock 不会反转 vfs_lock -> pc_lock 的既有锁序；
 	 * 否则 truncate()/remove() 可能在 bcopy 中途把页还给页池。
 	 */
-	spin_lock(&tmpfs_lock);
+	qspin_lock(&tmpfs_lock);
 	if (!n->used || n->isdir) {
-		spin_unlock(&tmpfs_lock);
+		qspin_unlock(&tmpfs_lock);
 		return (n->isdir ? -EISDIR : 0);
 	}
 	if (n->data == 0 || off >= n->size) {
-		spin_unlock(&tmpfs_lock);
+		qspin_unlock(&tmpfs_lock);
 		return (0);
 	}
 	if (len > n->size - off)
 		len = n->size - off;
 	bcopy(n->data + off, buf, len);
-	spin_unlock(&tmpfs_lock);
+	qspin_unlock(&tmpfs_lock);
 	return ((int)len);
 }
 
@@ -328,9 +328,9 @@ tmpfs_read_op(struct vnode *vp, unsigned off, void *buf, unsigned len)
 	if (vp->node < 0)
 		return (-EISDIR);
 	n = &tmpfs_nodes[vp->node];
-	spin_lock(&tmpfs_lock);
+	qspin_lock(&tmpfs_lock);
 	isdir = (n->isdir || !n->used);
-	spin_unlock(&tmpfs_lock);
+	qspin_unlock(&tmpfs_lock);
 	if (isdir)
 		return (-EISDIR);
 	return (pagecache_read(vp, off, buf, len));
@@ -355,27 +355,27 @@ tmpfs_write_op(struct vnode *vp, unsigned off, const void *buf, unsigned len)
 	 * 因此整段都在节点锁内；pagecache_purge_vp() 放到解锁之后调用，
 	 * 否则会引入 tmpfs_lock -> pc_lock 的锁序。
 	 */
-	spin_lock(&tmpfs_lock);
+	qspin_lock(&tmpfs_lock);
 	if (!n->used || n->isdir) {
 		int err = n->used ? -EISDIR : -ENOENT;
 
-		spin_unlock(&tmpfs_lock);
+		qspin_unlock(&tmpfs_lock);
 		return (err);
 	}
 	if (off >= TMPFS_DATASZ) {
-		spin_unlock(&tmpfs_lock);
+		qspin_unlock(&tmpfs_lock);
 		return (-ENOSPC);
 	}
 	if (len > TMPFS_DATASZ - off)
 		len = TMPFS_DATASZ - off;
 	if (tmpfs_getdata_locked(n, 1) == 0) {
-		spin_unlock(&tmpfs_lock);
+		qspin_unlock(&tmpfs_lock);
 		return (-ENOSPC);
 	}
 	bcopy(buf, n->data + off, len);
 	if (off + len > n->size)
 		n->size = off + len;
-	spin_unlock(&tmpfs_lock);
+	qspin_unlock(&tmpfs_lock);
 	pagecache_purge_vp(vp);
 	return ((int)len);
 }
@@ -388,7 +388,7 @@ tmpfs_readdir_op(struct vnode *vp, unsigned *cookie, char *name, int *isdir)
 	unsigned i;
 
 	(void)vp;
-	spin_lock(&tmpfs_lock);
+	qspin_lock(&tmpfs_lock);
 	for (i = *cookie; i < TMPFS_MAXNODES; i++) {
 		if (!tmpfs_nodes[i].used)
 			continue;
@@ -396,11 +396,11 @@ tmpfs_readdir_op(struct vnode *vp, unsigned *cookie, char *name, int *isdir)
 		bcopy(tmpfs_nodes[i].name, name,
 		    strlen(tmpfs_nodes[i].name) + 1);
 		*isdir = tmpfs_nodes[i].isdir;
-		spin_unlock(&tmpfs_lock);
+		qspin_unlock(&tmpfs_lock);
 		return (0);
 	}
 	*cookie = TMPFS_MAXNODES;
-	spin_unlock(&tmpfs_lock);
+	qspin_unlock(&tmpfs_lock);
 	return (1);
 }
 
@@ -415,10 +415,10 @@ tmpfs_create_op(struct vnode *dv, const char *name, struct vnode **vpp)
 
 	if (dv != &tmpfs_rootv)
 		return (-ENOENT);
-	spin_lock(&tmpfs_lock);
+	qspin_lock(&tmpfs_lock);
 	n = tmpfs_create_node_locked(name, 0);
 	idx = (n != 0) ? (n - tmpfs_nodes) : -1;
-	spin_unlock(&tmpfs_lock);
+	qspin_unlock(&tmpfs_lock);
 	if (n == 0)
 		return (-ENOSPC);
 	vp = vn_alloc();
@@ -440,15 +440,15 @@ tmpfs_remove_op(struct vnode *dv, const char *name)
 
 	if (dv != &tmpfs_rootv)
 		return (-ENOENT);
-	spin_lock(&tmpfs_lock);
+	qspin_lock(&tmpfs_lock);
 	n = tmpfs_find_locked(name);
 	if (n == 0 || n->isdir) {
-		spin_unlock(&tmpfs_lock);
+		qspin_unlock(&tmpfs_lock);
 		return (-ENOENT);
 	}
 	tmpfs_putdata_locked(n);
 	n->used = 0;
-	spin_unlock(&tmpfs_lock);
+	qspin_unlock(&tmpfs_lock);
 	return (0);
 }
 
@@ -461,12 +461,12 @@ tmpfs_mkdir_op(struct vnode *dv, const char *name)
 
 	if (dv != &tmpfs_rootv)
 		return (-ENOENT);
-	spin_lock(&tmpfs_lock);
+	qspin_lock(&tmpfs_lock);
 	if (tmpfs_find_locked(name) != 0)
 		rv = -EEXIST;
 	else
 		rv = tmpfs_create_node_locked(name, 1) ? 0 : -ENOSPC;
-	spin_unlock(&tmpfs_lock);
+	qspin_unlock(&tmpfs_lock);
 	return (rv);
 }
 
@@ -477,15 +477,15 @@ tmpfs_truncate_op(struct vnode *vp)
 {
 	struct tmpfs_node *n = &tmpfs_nodes[vp->node];
 
-	spin_lock(&tmpfs_lock);
+	qspin_lock(&tmpfs_lock);
 	if (!n->used || n->isdir) {
 		int err = n->used ? -EISDIR : -ENOENT;
 
-		spin_unlock(&tmpfs_lock);
+		qspin_unlock(&tmpfs_lock);
 		return (err);
 	}
 	tmpfs_putdata_locked(n);
-	spin_unlock(&tmpfs_lock);
+	qspin_unlock(&tmpfs_lock);
 	pagecache_purge_vp(vp);
 	return (0);
 }
@@ -499,15 +499,15 @@ tmpfs_rmdir_op(struct vnode *dv, const char *name)
 
 	if (dv != &tmpfs_rootv)
 		return (-ENOENT);
-	spin_lock(&tmpfs_lock);
+	qspin_lock(&tmpfs_lock);
 	n = tmpfs_find_locked(name);
 	if (n == 0 || !n->isdir) {
-		spin_unlock(&tmpfs_lock);
+		qspin_unlock(&tmpfs_lock);
 		return (-ENOENT);
 	}
 	tmpfs_putdata_locked(n);
 	n->used = 0;
-	spin_unlock(&tmpfs_lock);
+	qspin_unlock(&tmpfs_lock);
 	return (0);
 }
 
@@ -522,7 +522,7 @@ tmpfs_rename_op(struct vnode *dv, const char *old, const char *new)
 	if (dv != &tmpfs_rootv)
 		return (-EROFS);
 	rv = 0;
-	spin_lock(&tmpfs_lock);
+	qspin_lock(&tmpfs_lock);
 	n = tmpfs_find_locked(old);
 	if (n == 0)
 		rv = -ENOENT;
@@ -537,7 +537,7 @@ tmpfs_rename_op(struct vnode *dv, const char *old, const char *new)
 			bcopy(new, n->name, len + 1);
 		}
 	}
-	spin_unlock(&tmpfs_lock);
+	qspin_unlock(&tmpfs_lock);
 	return (rv);
 }
 

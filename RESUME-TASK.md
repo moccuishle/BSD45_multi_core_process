@@ -1725,12 +1725,14 @@ BKL。下面按"风险从低到高、每次只动一条路径"排好序，
 - 给槽位发布加 `kthread_alloc_lock`（S422 首版）：会与 BKL 锁序反转，
   正确做法是无锁发布 + 最后 `atomic_xchg(&t_used, 0)`。
 
-### 7.7 S433 — queued spinlock（MCS）：三把热锁已换，收益暂不可测
+### 7.7 S433 — queued spinlock（MCS）：全树 15 把表锁已换，收益暂不可测
 
-> **状态（2026-11-29）**：`fd_lock`、`vfs_lock`、`pmap_lock` 已换成排队锁，
-> 200 轮 soak 与 26 套验收与基线一致；**但锁的收益在这台机器上测不出来**，
-> 原因不是锁，而是"用户线程根本不并行"（下文有直接证据）。上库时只带
-> 正确性，不带性能主张。
+> **状态（2026-11-29）**：`fd_lock`（A 类）+ B 类 11 把 + C 类 3 把
+> （`pmap_lock`/`page_lock`/`zc_lock`）= **15 把**已换成排队锁；
+> `soak_p1.sh 200 8 3072 0` 与 26 套验收与基线一致；**但锁的收益在这台机器
+> 上测不出来**，原因不是锁，而是"用户线程根本不并行"（下文有直接证据）。
+> 上库只带正确性，不带性能主张。清单与逐锁理由见 `os_queuespinlock.md`
+> （§8 是执行后的实际状态）。
 
 **做了什么**
 
@@ -1828,3 +1830,37 @@ qspin: acquire 225117 contended 0 handoff 0 waitsucc 0 spins 0 nofree 0 migrated
 `/bin/fdbench [t] <并行度> <周期数>`（`t` = 线程模式）。线程模式受"每进程
 约 4–5 个线程"的上限约束（第 5 个 `pthread_create` 失败），进程模式不会铺开，
 两者都还测不出多核争抢——这正是上面第 1 条要修的东西。
+
+#### 7.7.1 按清单执行完 B/C 类（同日）
+
+`os_queuespinlock.md` 的 24 把锁盘点按类执行完毕，实际结果：
+
+| 类 | 锁 | 处理 |
+|---|---|---|
+| A | `fd_lock` | 已换（前一轮） |
+| B（11） | `vfs_lock` `nc_lock` `pc_lock` `bio_lock` `tmpfs_lock` `devbuf_lock` `proc_table_lock` `aio_lock` `aio_q_lock` `pipe_lock` `kthread_alloc_lock` | 全部已换，锁序原样保留 |
+| C（3） | `pmap_lock` | 已换；递归由**原有** `pmap_lock_enter/exit` 的属主/深度包装吸收，内层到不了 `qspin_lock`，所以不需要第二个节点——比"在递归分支推进 ql_depth"更省 |
+| C（3） | `page_lock` `zc_lock` | 已换。两者自身不递归（`page_alloc` 的 reclaim 钩子在锁外），只是嵌套在 `pmap_lock` 下，最深链 `pmap_lock → zc_lock → page_lock` = 3 层 |
+| C | `smp_bkl_lock` | 按清单**不动**（BKL 是要被拆掉的对象） |
+| D（4） | `sc_rqlock` `rq_lock` `defer_lock` `console_lock` | 不动（中断/调度路径） |
+| E（4） | `p_lock` `wq_lock` `m_lock` `s_lock` | 不动（对象内嵌锁，收益低） |
+
+**`ql_depth` 递归语义已补齐**：新增 `qspin_init_rec()` 显式声明可重入锁——
+属主重入只 `ql_depth++`、不取节点，内层 unlock 只减深度。默认仍不可重入，
+因为悄悄放行递归会掩盖"结构只更新一半"的错误；`qspintest` 增加了递归用例
+（取两次不占第二个节点、内层 unlock 不放锁、外层 unlock 后尾指针归零）。
+节点池同时从每核 4 个提到 **8** 个，覆盖转换后最深的
+`fd_lock → vfs_lock → pc_lock/nc_lock`（4 层）。
+
+**最终验证（一次跑完）**
+
+| 项目 | 结果 |
+|---|---|
+| `qspintest`（含递归用例） | PASS |
+| 26 套验收 | 24 PASS + 2 已知失效（`test_subsys`/`test_ipl`），与基线一致 |
+| `soak_p1.sh 200 8 3072 0` | 200/200 轮，0 TRAP / 0 user fault / 0 转储，140 s |
+| 冒烟（cowtest/mmaptest/badptr/rdstress/fdbench/pthread/aiotest/pthpre/`cat /dev/ps`） | 全 PASS |
+
+**计数器的结论没变**：`qspin: acquire 764343 contended 0`——15 把锁、76 万次
+取锁，一次都不需要排队。锁不是瓶颈，§7.7 第 1 条（入队时定向唤醒空闲核）
+才是；那一步做完再回来重测这个 A/B。

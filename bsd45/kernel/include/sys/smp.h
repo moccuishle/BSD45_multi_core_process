@@ -122,10 +122,15 @@ void	spin_unlock(struct spinlock *lk);
  *     the lock may not be taken by an interrupt that can preempt a holder
  *     on the same CPU (a plain spinlock deadlocks there too, but here it
  *     would also clobber the holder's node);
- *   - no reentrancy (a plain spinlock deadlocks too).  `ql_depth` exists
- *     so a lock with a real recursion requirement - page_lock, reached as
- *     pmap_lock -> page_alloc -> page_lock - keeps its owner/depth test
- *     when it is converted;
+ *   - no reentrancy by default (a plain spinlock deadlocks too).  A lock
+ *     with a real recursion requirement asks for it explicitly with
+ *     qspin_init_rec(): the owner then re-enters by bumping ql_depth and
+ *     never takes a second node.  pmap_lock does not even need that - its
+ *     pmap_lock_enter/exit wrapper already absorbs the re-entry at the
+ *     owner check, so the recursive path never reaches qspin_lock at all.
+ *     默认不可重入（朴素锁同样死锁）。确实需要递归的锁用 qspin_init_rec()
+ *     显式申请：属主重入只加 ql_depth，不取第二个节点。pmap_lock 连这个都
+ *     不需要——它的 owner/depth 包装在到达 qspin_lock 之前就吸收了重入。
  *   - the critical section must not sleep, for the same node-ownership
  *     reason.  fd_lock satisfies all three: it is taken only on syscall
  *     paths, never recursively, and only scans/copies the fd array.
@@ -153,11 +158,15 @@ struct qspinlock {
 	volatile int	ql_tail;	/* 0 = free, else node index + 1 */
 	volatile int	ql_owner;	/* CPU holding it, -1 = free */
 	int		ql_node;	/* holder's node index, -1 = free */
-	int		ql_depth;	/* reentrancy depth; 0/1 today */
-	int		ql_pad[QSPIN_LINE / sizeof(int) - 4];
+	int		ql_depth;	/* reentrancy depth; 0/1 unless recursive */
+	int		ql_flags;	/* QSPIN_RECURSIVE opt-in */
+	int		ql_pad[QSPIN_LINE / sizeof(int) - 5];
 } __attribute__((aligned(QSPIN_LINE)));
 
+#define	QSPIN_RECURSIVE	0x0001		/* owner may re-enter (opt-in) */
+
 void	qspin_init(struct qspinlock *lk);
+void	qspin_init_rec(struct qspinlock *lk);	/* reentrant variant */
 void	qspin_lock(struct qspinlock *lk);
 void	qspin_unlock(struct qspinlock *lk);
 void	qspin_print(void);		/* contention statistics */

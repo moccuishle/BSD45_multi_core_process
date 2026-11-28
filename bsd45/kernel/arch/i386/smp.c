@@ -566,7 +566,27 @@ qspin_init(struct qspinlock *lk)
 		lk->ql_owner = -1;
 		lk->ql_node = -1;
 		lk->ql_depth = 0;
+		lk->ql_flags = 0;
 	}
+}
+
+/*
+ * EN: Reentrant variant.  Opt-in because recursion is usually a bug: a lock
+ * that silently lets its owner re-enter can hide a half-updated structure.
+ * A lock that genuinely needs it (a helper that may be reached from inside
+ * its own critical section) says so here, and the re-entry then costs one
+ * depth bump instead of a node and a self-deadlock.
+ * 中文：可重入变体。递归通常是 bug，所以做成显式申请：悄悄放行的锁会掩盖
+ * "结构只更新了一半"这类错误。确实需要递归的锁在这里声明，重入只加一层
+ * 深度，既不占节点也不会自锁。
+ */
+void
+qspin_init_rec(struct qspinlock *lk)
+{
+
+	qspin_init(lk);
+	if (lk != 0)
+		lk->ql_flags = QSPIN_RECURSIVE;
 }
 
 void
@@ -580,6 +600,19 @@ qspin_lock(struct qspinlock *lk)
 	if (lk == 0)
 		return;
 	me = cpu_id();
+	/*
+	 * Reentrant lock already owned by this CPU: bump the depth and return.
+	 * No node, no preempt_disable() - the matching unlock returns here
+	 * too, so the preemption count stays balanced.
+	 * 可重入锁且属主就是本核：只加深度返回。不取节点，也不动抢占计数——
+	 * 配对的 unlock 同样在此返回，计数保持平衡。
+	 */
+	if (lk->ql_flags & QSPIN_RECURSIVE) {
+		if (lk->ql_owner == me && lk->ql_depth > 0) {
+			lk->ql_depth++;
+			return;
+		}
+	}
 	/*
 	 * Preemption goes off before the node is published.  The node belongs
 	 * to this CPU until unlock, so a thread that could be preempted while
@@ -674,6 +707,14 @@ qspin_unlock(struct qspinlock *lk)
 
 	if (lk == 0)
 		return;
+	/*
+	 * Inner unlock of a reentrant lock: drop one level, keep holding.
+	 * 可重入锁的内层 unlock：只减一层深度，锁还在手里。
+	 */
+	if (lk->ql_depth > 1) {
+		lk->ql_depth--;
+		return;
+	}
 	idx = lk->ql_node;
 	if (idx < 0 || idx >= QSPIN_MAXNODE) {
 		printf("qspin: unlock of %p with bad node %d\n", lk, idx);
@@ -762,6 +803,25 @@ qspin_probe(void)
 	qspin_unlock(&b);
 	qspin_unlock(&a);
 	if (a.ql_tail != 0 || b.ql_tail != 0)
+		bad++;
+	/*
+	 * Reentrant variant: the owner may take it twice, and the second
+	 * acquisition must not consume a second node nor release on the inner
+	 * unlock.
+	 * 可重入变体：属主可以取两次，第二次不能占第二个节点，内层 unlock
+	 * 也不能真的放锁。
+	 */
+	qspin_init_rec(&b);
+	qspin_lock(&b);
+	qspin_lock(&b);
+	if (b.ql_depth != 2 || b.ql_node < 0)
+		bad++;
+	qspin_unlock(&b);
+	/* still held: the tail is ours and the depth is back to 1 */
+	if (b.ql_tail == 0 || b.ql_depth != 1)
+		bad++;
+	qspin_unlock(&b);
+	if (b.ql_tail != 0 || b.ql_node != -1 || b.ql_depth != 0)
 		bad++;
 	return (bad == 0);
 }
