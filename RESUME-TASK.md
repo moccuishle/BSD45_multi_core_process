@@ -1163,6 +1163,8 @@ CPU 时间不涨），改用 `-serial file:` 手工起 QEMU 只证明了 8 核�
 
 > 把 §6.1 / §6.2.2 / §6.3 / §6.4 里"未完成"的事项收敛成任务卡：每张卡都给出
 > **代码起点 → 前置依赖 → 动手步骤 → 验收命令 → 已知坑**。
+> **新机器/新会话请直接读 §7.8**：那里是按卡点排好序的"内核态整体并行"路线，
+> 含每步的代码位置、做法、验收与已知坑，不需要先读完全文。
 > 当前 HEAD `83f46b7`（汇编归位），工作区**不干净**：aio 修复未提交（§7.0.1，
 > 已导出 `docs/patches/S432-aio-wakeup.patch`），另有本轮生成物
 > `bsd45/hdd/BSD45.JLFS` 需 `git checkout --` 还原。
@@ -1864,3 +1866,130 @@ qspin: acquire 225117 contended 0 handoff 0 waitsucc 0 spins 0 nofree 0 migrated
 **计数器的结论没变**：`qspin: acquire 764343 contended 0`——15 把锁、76 万次
 取锁，一次都不需要排队。锁不是瓶颈，§7.7 第 1 条（入队时定向唤醒空闲核）
 才是；那一步做完再回来重测这个 A/B。
+
+---
+
+## 7.8 通往"内核态整体并行"的卡点（按顺序执行，新机器从这里开始）
+
+**目标**：N 个核**同时**在内核态跑不同进程/线程的系统调用，不再靠 BKL 收口。
+**完成的判据**（三条同时成立，缺一条都只是"没挂"）：
+
+1. `soak_p1.sh 200 8 3072 0` 与 400 轮各跑 2 次全绿，0 TRAP / 0 user fault；
+2. 并发 fork/exec/exit + mmap + 文件读混跑 200 轮绿；
+3. `qspininfo` 的 `contended` 与核数同阶（真有并行争抢），且 `fdbench 8 N`
+   吞吐 ≥ 4× 单核。**今天是 `acquire 764343 contended 0`**——15 把锁一次都
+   没排队，说明活根本没铺开（§7.7），所以第 0 步不是可选项。
+
+### 7.8.0 前置：空闲核唤醒 / 工作窃取（**必须先做，否则后面全都测不出效果**）
+
+- **卡点**：`fork()` 的子进程落在父进程所在核的运行队列；空闲 AP 停在
+  `hal_cpu_halt()` 等 IPI，没人叫它就永远不偷活。`fdbench` 实测：16 个子进程
+  吞吐 8000 周期/s，与 1 个同阶（§7.7）。
+- **代码**：`sched_rq_put()`（`usermode.c`）在"TCB 已在队列里"时**提前 return，
+  连叫醒都跳过**；`smp_resched_cpu()`；`sched_cpu[].sc_parked`；
+  `sched_rq_sweep()` / `fair_pick_next` 跳过 `kthread_owned_by_other`。
+- **做法**：入队成功后按 `sc_parked` 定向发 `IPI_RESCHEDULE`，并在停机侧做
+  对称握手（置 parked 之后复查队列）。**不要无条件发 IPI**：上一轮试过，
+  25 轮 99,717 次 `ipi_resched`，`pthpre` 单条命令拖到 90 s。
+- **验收**：`fdbench 8 20000` ≥ 4× 单核；`qspininfo` 的 `contended` > 0；
+  200 轮 soak 仍全绿、IPI 计数不爆炸。
+- **坑**：这条与"队列里但有主"的派生路径耦合，单点补 IPI 只是把问题挪位；
+  必须连 `fair_pick_next` 一起看。
+
+### 7.8.1 P3：缺页路径的分配器互斥（**推荐先做"不经过 malloc"**）
+
+- **卡点**：`page_alloc()` → `map_page()` → `pmap_enter()` → `malloc()`。
+  `malloc()`（`kernel/sys/kern_malloc.c`）把 `splimp()` 当锁用，SMP 上那只是
+  本核关中断，两个核照样同时改 `bucket[]` / `kmemstats`——一直是 BKL 在替它
+  做互斥。P3 让 8 个核同时从缺页路径分配，就绕开了这层隐式互斥。
+- **推荐做法（改动最小）**：给 `pmap_enter()` 一条**不建 pv 项**的通道。
+  `map_page()` 的 SCRATCH 窗口是每 CPU 固定的，本来就不需要 pv 记账：按
+  "scratch 窗口"短路掉 pv 插入（`arch/i386/i386/pmap.c:403` 那段 pv 数组的
+  `kmem_malloc` 随之消失），`page_alloc()` 就完全不进 `malloc()`。
+  同时要保证：① scratch 窗口**永不** `pmap_remove`/`pmap_protect`；② 万一
+  走到 remove，无 pv 项时安全跳过而不是解引用空链表。
+- **备选**：给 malloc/free 加真正的 SMP 互斥（需要"可睡眠锁"，`M_WAITOK`
+  等待路径必须先放锁——§5 turnstile 的前置条件，成本高得多）。
+- **然后才重开 P3**：判据顺序 ① `hal_address_space_current()==cur->uk_pd`
+  ② `zcomp_refault()` → `demand_zero_addr()` ③ `cow_fault()`；**错了就放弃、
+  回 BKL 路径重试**，不是断言。详细证据链见 §7.3。
+- **验收**：定向 9/9（cowtest/mmaptest/badptr/pthread/pthpre/aiotest ×2）+
+  200/400 轮 soak ×2；`pf: N without BKL, 0 with BKL`。
+- **坑（已经踩过）**：不要把"PTE 已 present"判成"已处理"——本端口
+  `ipi_tlb` 恒为 0，没有 TLB shootdown，带过期只读表项重试会**无限缺页**。
+  这类"看起来更正确"的语义改动必须单独一次提交，不能和快路径一起上。
+
+### 7.8.2 fork / exec / exit 的事务原子性
+
+- **卡点**：这几条路径中途会**切 CR3**（`hal_address_space_activate()`，
+  `usermode.c` 的 1819 / 1832 / 2090 / 2224（保存/恢复）/ 2564 / 2668 / 2726 /
+  3409（`pipe_copy`））并需要刷 TLB；CR3 是**每核状态**，一个核在别人的地址
+  空间里改 PTE，另一个核的 TLB 还缓存着旧映射。所以现在必须整段用 BKL 收口。
+- **做法（推荐 b）**：
+  - **b. 不切 CR3**：路径上"只为访问目标地址空间的数据"而切 CR3 的地方，改成
+    经 SCRATCH 窗口按物理地址访问（`map_page()` 已有这套机制）。切 CR3 只留给
+    真正要跑用户代码的上下文。这去掉的是根因，而不是把根因包起来。
+  - a. 备选：地址空间"代际 + 延迟 shootdown 队列"，在下次切 CR3 时合并冲刷
+    （依赖 §7.8.4 的每核 timer/IPI）。
+  - c. 短期过渡：把三条路径标成 BKL-only（`smp_bkl_assert()`），用
+    `qspininfo` 的 `contended` 证明没有第二个核在里面，再逐条拆。
+- **验收**：并发 fork/exec/exit + mmap + 文件读混跑 200 轮；`smp_tlb_flushes`
+  不随核数线性增长。
+
+### 7.8.3 console 写的 panic 无锁旁路
+
+- **卡点**：`console_lock`（`sys/glue.c:184`）包住串口写；panic / trap 里的
+  `printf` 也要取它。若另一核正持锁输出（或已死在临界区里），panic 核会死等，
+  现场一个字都打不出来。
+- **做法**：加 `console_emergency()`：轮询 UART LSR 的 THRE 位直写，每字节一个
+  deadline，**不取任何锁**；`panic()` 与 trap 打印改走它。`console_lock` 的
+  持有者检测到 `oops_in_progress` 时放弃等待（超时后直写）。
+- **验收**：一核狂打 `printf`、另一核 panic，串口能拿到完整 panic 文本；
+  正常路径输出不乱序、不丢字符。
+- **注意**：`console_lock` 永远不换 MCS（中断/panic 上下文）。
+
+### 7.8.4 锁 per-对象化 + 内核线程按核队列 + 每核 LAPIC timer
+
+这一步是"形状"问题，前面几步做完才轮到它；每个子项独立提交、独立 soak。
+
+| 子项 | 现状 | 目标 | 备注 |
+|---|---|---|---|
+| fd 表 | `fd_lock` 全局一把 | per-process（fd 表本来就在 `struct process` 内） | 最容易，无跨进程共享；`fork` 拷表时父子两把锁的顺序要写明 |
+| vnode 池 | `vfs_lock` 全局一把 | 按 hash bucket 分锁 + `ref` 用 per-vnode 原子 | `vfs_lock → pc_lock/nc_lock` 的次序不能变 |
+| pmap | `pmap_lock` 全局一把 | per-address-space（锁放进 pd） | `fork` 复制的父子两个 pd 需要两把锁的顺序约定；`pd_shared_with_other()` 的 vfork 情形要一起想 |
+| 内核线程队列 | `rq_lock`（`kthread.c:254`）全局 | 每核队列 + 定向唤醒 | 与 §7.8.0 是同一件事的两半，最好一起做 |
+| 时间基准 | 只有全局 PIT tick；`lapic_timer_init()` 存在但 LVT 被 mask（`smp.c:1195` 写 `0x10000`） | 每核 LAPIC timer | 抢占、负载均衡、延迟 shootdown 都要它 |
+
+**验收（每一步都要）**：`qspintest` PASS + 26 套验收（24 PASS + 2 已知失效）
++ 200 轮 soak；有争议时用 `fdbench <并行度> <周期数>` 看吞吐是否随并行度上升。
+
+### 7.8.5 新机器 bootstrap（照抄即可）
+
+构建（Windows）：
+
+```
+build_all.ps1        # 用户态 + sh + 内核 + ISO 一次到位
+build_kernel.ps1     # 只改内核时
+build_iso.ps1        # 重新打包 out/BSD45-ELF-x86.iso
+```
+
+测试：
+
+```sh
+bash tools/all_tests.sh            # 26 套验收，约 4 分钟；会先杀掉残留 QEMU
+bash tools/soak_p1.sh 200 8 3072 0 # 8 核 3GB 混合负载，约 2.5 分钟
+```
+
+监视器命令（`smpon` 之后）：`qspintest`（单核自检，含递归用例）、
+`qspininfo`（争抢计数）、`smpinfo`（每核 switch/运行线程）。
+用户态基准：`/bin/fdbench 8 20000`（进程模式）、`/bin/fdbench t 4 2000`（线程模式）。
+
+- 串口驱动：`tools/qdrive.py`（`--sync` 按提示符、`--abort-after` 判挂死、
+  `--cmdfile` 绕开 32 KB 命令行上限）。**必须** `export MSYS_NO_PATHCONV=1`，
+  否则 `/bin/...` 会被 MSYS 改写成 Windows 路径。
+- A/B 对比的正规做法：`git worktree add /c/tmp/base <sha>` 建基线树，把同一份
+  诊断补丁打上去，各自 build+soak；不要在同一个工作区里来回 checkout。
+- 每核汇总现在会在**用户负载退出时**自动打印（`smp_print()`）：`smpinfo` 是
+  监视器命令，`shell` 一起来监视器就没了，否则 soak 结束读不到计数。
+- 抓 triple fault：`--qemu-extra=-d --qemu-extra=cpu_reset --qemu-extra=-D
+  --qemu-extra=diag_cpu.log`（`-` 开头的值必须写成等号形式）。
