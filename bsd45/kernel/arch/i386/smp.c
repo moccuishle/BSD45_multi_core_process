@@ -492,6 +492,280 @@ spin_unlock(struct spinlock *lk)
 	}
 }
 
+/* ---------------------------------------------------------- S433: MCS lock */
+
+/*
+ * EN: Queued (MCS) spinlock - see sys/smp.h for the rationale and for the
+ * three rules a lock must satisfy before it can be converted.
+ * 中文：排队锁（MCS）。设计理由与"能换成 MCS 的三条前提"见 sys/smp.h。
+ */
+#define	QSPIN_MAXNODE	(MAXCPU * QSPIN_NODE_PER_CPU)
+
+/*
+ * One node per (CPU, nesting level).  The array is cache-line aligned and
+ * every element is exactly one line, so the 8 cores spin on 8 different
+ * lines instead of trading one line back and forth.
+ * 每个 (核, 嵌套层) 一个节点；数组按缓存行对齐、每个元素正好一行，
+ * 于是 8 个核各自在自己的行上自旋，而不是互相抢同一行。
+ */
+static struct qspin_node qspin_nodes[QSPIN_MAXNODE];
+static volatile int qspin_used[MAXCPU];	/* per-CPU bitmask of busy nodes */
+
+static unsigned qs_acquire;	/* qspin_lock() calls            */
+static unsigned qs_contended;	/* calls that had to queue       */
+static unsigned qs_handoff;	/* unlocks that handed off       */
+static unsigned qs_waitsucc;	/* unlock waited for a linker    */
+static unsigned qs_spins;	/* total pause iterations        */
+static unsigned qs_nofree;	/* node pool exhausted (bug)     */
+static unsigned qs_migrated;	/* unlocked on another CPU       */
+
+/* EN: Allocate a node for this CPU; -1 when all nesting slots are busy. */
+static int
+qspin_node_get(int cpu)
+{
+	int old, new, i;
+
+	for (;;) {
+		old = qspin_used[cpu];
+		for (i = 0; i < QSPIN_NODE_PER_CPU; i++)
+			if ((old & (1 << i)) == 0)
+				break;
+		if (i == QSPIN_NODE_PER_CPU)
+			return (-1);
+		new = old | (1 << i);
+		if (atomic_cmpxchg(&qspin_used[cpu], old, new) == old) {
+			qspin_nodes[cpu * QSPIN_NODE_PER_CPU + i].qn_cpu = cpu;
+			return (cpu * QSPIN_NODE_PER_CPU + i);
+		}
+	}
+}
+
+/* EN: Give the node back to its CPU's pool. */
+static void
+qspin_node_put(int idx)
+{
+	int cpu = idx / QSPIN_NODE_PER_CPU;
+	int bit = 1 << (idx % QSPIN_NODE_PER_CPU);
+	int old;
+
+	for (;;) {
+		old = qspin_used[cpu];
+		if ((old & bit) == 0)
+			return;		/* already free: double unlock */
+		if (atomic_cmpxchg(&qspin_used[cpu], old, old & ~bit) == old)
+			return;
+	}
+}
+
+void
+qspin_init(struct qspinlock *lk)
+{
+
+	if (lk != 0) {
+		lk->ql_tail = 0;
+		lk->ql_owner = -1;
+		lk->ql_node = -1;
+		lk->ql_depth = 0;
+	}
+}
+
+void
+qspin_lock(struct qspinlock *lk)
+{
+	struct qspin_node *n;
+	unsigned spins = 0;
+	int me, idx, prev;
+	static volatile int qs_stuck;	/* probe: report a wedged lock once */
+
+	if (lk == 0)
+		return;
+	me = cpu_id();
+	/*
+	 * Preemption goes off before the node is published.  The node belongs
+	 * to this CPU until unlock, so a thread that could be preempted while
+	 * queued would hand its own node to the next thread on the same CPU.
+	 * Disabling here (and re-enabling only in unlock) also closes the
+	 * window between "successor granted" and "successor runs".
+	 * 节点一旦发布就属于本核，所以先关抢占：否则被抢占的等待者会把
+	 * 自己的节点让给同核的下一个线程。这里关、unlock 里才开，同时也
+	 * 合上了"后继拿到锁"到"后继真正执行"之间的窗口。
+	 */
+	preempt_disable();
+	idx = qspin_node_get(me);
+	if (idx < 0) {
+		/*
+		 * Every slot on this CPU is in use: either the nesting is
+		 * deeper than QSPIN_NODE_PER_CPU, or the same lock is taken
+		 * recursively (which cannot succeed anyway - the plain
+		 * spinlock deadlocks on that too).  Say so instead of
+		 * silently corrupting the holder's node.
+		 * 本核节点全被占用：嵌套超过 QSPIN_NODE_PER_CPU，或同一把锁被
+		 * 递归取（朴素锁同样死锁）。说出来，而不是悄悄踩掉持有者的节点。
+		 */
+		qs_nofree++;
+		if (!qs_stuck) {
+			qs_stuck = 1;
+			printf("qspin: cpu %d has no free node for lock %p "
+			    "(recursive or too deep)\n", me, lk);
+		}
+		for (;;)
+			__asm __volatile("pause");
+	}
+	n = &qspin_nodes[idx];
+	/*
+	 * Own flag first, then publish: the xchg below is a full barrier, so
+	 * a successor that sees this node in the tail already sees
+	 * qn_locked == 1 and cannot lose the handoff store.
+	 * 先置自己的标志再发布：xchg 自带全屏障，后继看见尾指针时必然也看见
+	 * qn_locked == 1，交接的那次写不会被覆盖掉。
+	 */
+	n->qn_next = -1;
+	n->qn_locked = 1;
+	prev = atomic_xchg(&lk->ql_tail, idx + 1);
+	if (prev == 0) {			/* fast path: uncontended */
+		lk->ql_node = idx;
+		lk->ql_owner = me;
+		lk->ql_depth = 1;
+		qs_acquire++;
+		return;
+	}
+	qs_acquire++;
+	qs_contended++;
+	/*
+	 * Link behind the predecessor and spin on our own line.  The
+	 * predecessor either sees qn_next and hands off directly, or it is
+	 * already inside its "no successor" test and will come back for this
+	 * store (see qspin_unlock), so the link can never be lost.
+	 * 挂到前驱身后，然后只在自己的缓存行上自旋。前驱要么看到 qn_next
+	 * 直接交接，要么已经进了"没有后继"的判定、随后回来等这条链（见
+	 * qspin_unlock），所以链接不会丢。这里不需要额外屏障：x86 的存储
+	 * 缓冲一定会排空，前驱等的是"这条写可见"，不是"我们已经自旋"。
+	 */
+	qspin_nodes[prev - 1].qn_next = idx;
+	while (n->qn_locked) {
+		/*
+		 * PROBE (temporary): same reason as in spin_lock() - a lock
+		 * that is never released turns into 7 silent CPUs.  A normal
+		 * contended lock never gets near 20M pauses.
+		 * 探针：与 spin_lock() 同理，永不释放的锁会变成 7 个静默的核。
+		 */
+		if (++spins == 20000000) {
+			if (!qs_stuck) {
+				qs_stuck = 1;
+				printf("qspin: lock %p stuck, owner cpu %d, "
+				    "cpu %d queued\n", lk, lk->ql_owner,
+				    me);
+			}
+			spins = 0;
+		}
+		__asm __volatile("pause");
+	}
+	qs_spins += spins;
+	lk->ql_node = idx;
+	lk->ql_owner = me;
+	lk->ql_depth = 1;
+}
+
+void
+qspin_unlock(struct qspinlock *lk)
+{
+	struct qspin_node *n;
+	int idx, next;
+
+	if (lk == 0)
+		return;
+	idx = lk->ql_node;
+	if (idx < 0 || idx >= QSPIN_MAXNODE) {
+		printf("qspin: unlock of %p with bad node %d\n", lk, idx);
+		return;
+	}
+	if (lk->ql_owner != cpu_id())
+		qs_migrated++;		/* node stays with its own CPU's pool */
+	n = &qspin_nodes[idx];
+	next = n->qn_next;
+	if (next < 0) {
+		/*
+		 * No successor linked yet.  Try to leave the tail empty; if
+		 * the cmpxchg fails, somebody has already swapped itself into
+		 * the tail with xchg and is about to store qn_next, so wait
+		 * for that one store instead of dropping the lock.
+		 * 还没有后继挂上。尝试把队尾清空；如果 cmpxchg 失败，说明已经
+		 * 有人用 xchg 把自己换进了队尾、马上就会写 qn_next，于是等那
+		 * 一次写，而不是把锁丢掉。
+		 */
+		if (atomic_cmpxchg(&lk->ql_tail, idx + 1, 0) == idx + 1) {
+			lk->ql_owner = -1;
+			lk->ql_node = -1;
+			lk->ql_depth = 0;
+			qspin_node_put(idx);
+			preempt_enable();
+			return;
+		}
+		qs_waitsucc++;
+		while ((next = n->qn_next) < 0)
+			__asm __volatile("pause");
+	}
+	/*
+	 * Direct handoff: clear the successor's flag.  It is the only core
+	 * that acts on this store, and it acts on its own cache line.
+	 * 定向交接：只清后继的标志。只有那一个核会因这次写而行动，而且
+	 * 它动的是自己的缓存行。
+	 */
+	qs_handoff++;
+	lk->ql_owner = -1;
+	lk->ql_node = -1;
+	lk->ql_depth = 0;
+	sync_wmb();			/* fields cleared before the grant */
+	qspin_nodes[next].qn_locked = 0;
+	qspin_node_put(idx);
+	preempt_enable();
+}
+
+void
+qspin_print(void)
+{
+
+	printf("qspin: acquire %u contended %u handoff %u waitsucc %u "
+	    "spins %u nofree %u migrated %u\n", qs_acquire, qs_contended,
+	    qs_handoff, qs_waitsucc, qs_spins, qs_nofree, qs_migrated);
+}
+
+/*
+ * EN: Single-CPU sanity check of the queued lock: fast path, nesting,
+ * FIFO bookkeeping (tail must be empty again), and that a released lock can
+ * be reacquired.  Cross-CPU handoff is what soak_p1.sh exercises; this only
+ * catches the programming errors that a soak would show up as a hang.
+ * 中文：单核自检——快路径、嵌套、尾指针归零、重新获取。真正的跨核交接
+ * 由 soak 验证；这里只抓那些在 soak 里会表现为挂死的实现错误。
+ */
+int
+qspin_probe(void)
+{
+	static struct qspinlock a, b;
+	int i, bad = 0;
+
+	qspin_init(&a);
+	qspin_init(&b);
+	for (i = 0; i < 1000; i++) {
+		qspin_lock(&a);
+		if (a.ql_depth != 1 || a.ql_owner != cpu_id())
+			bad++;
+		qspin_unlock(&a);
+		if (a.ql_tail != 0 || a.ql_node != -1)
+			bad++;
+	}
+	/* nesting takes a second node from the same CPU's pool */
+	qspin_lock(&a);
+	qspin_lock(&b);
+	if (a.ql_node == b.ql_node)
+		bad++;
+	qspin_unlock(&b);
+	qspin_unlock(&a);
+	if (a.ql_tail != 0 || b.ql_tail != 0)
+		bad++;
+	return (bad == 0);
+}
+
 /* EN: Return the local APIC ID of this CPU. */
 unsigned
 lapic_id(void)
@@ -1039,6 +1313,14 @@ smp_print(void)
 			    i, sched_cpu_switches(i),
 			    ct != 0 ? ct->t_tid : -1);
 		}
+	/*
+	 * S433: the queued-lock counters belong to the same picture - switch
+	 * counts say whether the work really spread out, these say whether
+	 * the hot locks were contended while it did.
+	 * S433：排队锁的计数和上面是同一张图——switch 计数说明活有没有真
+	 * 铺开，这里说明铺开时热锁有没有争抢。
+	 */
+	qspin_print();
 }
 
 /*

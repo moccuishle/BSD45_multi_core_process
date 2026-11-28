@@ -151,7 +151,7 @@ foreach ($pair in @(
     @("spin", "SPIN"), @("cowtest", "COWTEST"), @("crash", "CRASH"),
     @("badptr", "BADPTR"), @("ipctest", "IPCTEST"),
     @("proctest", "PROCTEST"),
-    @("rdstress", "RDSTRESS"))) {
+    @("rdstress", "RDSTRESS"), @("fdbench", "FDBENCH"))) {
     $srcf = Join-Path $ws ("out\userland\{0}.elf" -f $pair[0])
     if (Test-Path $srcf) { Copy-Item $srcf ("$isodir\bin\{0}.ELF" -f $pair[1]) -Force }
 }

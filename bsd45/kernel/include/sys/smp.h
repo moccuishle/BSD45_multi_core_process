@@ -107,6 +107,63 @@ void	spin_lock(struct spinlock *lk);
 void	spin_unlock(struct spinlock *lk);
 
 /*
+ * S433: queued spinlock (MCS).
+ *
+ * A test-and-set lock has one word that every waiter writes, so the line
+ * bounces between all cores and each unlock restarts the whole race.  An
+ * MCS lock gives each waiter a private node on its own cache line: the
+ * waiter spins on its own `qn_locked`, and unlock hands the lock straight
+ * to the successor (one store) instead of opening the door for everyone
+ * to charge again.  That is FIFO, so no starvation and no "just-released
+ * lock gets stolen by the newest arrival" jitter.
+ *
+ * Cost / constraints - read before converting another lock:
+ *   - a node lives from acquisition to release and belongs to one CPU, so
+ *     the lock may not be taken by an interrupt that can preempt a holder
+ *     on the same CPU (a plain spinlock deadlocks there too, but here it
+ *     would also clobber the holder's node);
+ *   - no reentrancy (a plain spinlock deadlocks too).  `ql_depth` exists
+ *     so a lock with a real recursion requirement - page_lock, reached as
+ *     pmap_lock -> page_alloc -> page_lock - keeps its owner/depth test
+ *     when it is converted;
+ *   - the critical section must not sleep, for the same node-ownership
+ *     reason.  fd_lock satisfies all three: it is taken only on syscall
+ *     paths, never recursively, and only scans/copies the fd array.
+ *
+ * S433：排队锁（MCS）。朴素自旋锁全核写同一个字，缓存行在所有核之间
+ * 反复失效，且每次放锁都重开一轮争抢。MCS 让每个等待者在自己的节点上
+ * 自旋，放锁时直接把锁交给后继（一次写），因而有 FIFO 公平性。
+ * 代价与约束：节点从取锁活到放锁、且属于某一个核，所以不能用在中断会
+ * 打断持有者的地方（朴素锁在那里也会死锁，但这里还会踩掉持有者的节点）；
+ * 不支持重入；临界区不能睡眠。fd_lock 三条都满足：只在系统调用路径上取、
+ * 不递归、只扫描/拷贝 fd 数组。
+ */
+#define	QSPIN_NODE_PER_CPU	8	/* nesting depth per CPU */
+#define	QSPIN_LINE		64	/* cache line / false-sharing unit */
+
+struct qspin_node {
+	volatile int	qn_locked;	/* 1 = queued, 0 = granted to me */
+	volatile int	qn_next;	/* successor node index, -1 = none */
+	int		qn_cpu;		/* owning CPU (diagnostics) */
+	int		qn_pad0;
+	int		qn_pad[QSPIN_LINE / sizeof(int) - 4];
+} __attribute__((aligned(QSPIN_LINE)));
+
+struct qspinlock {
+	volatile int	ql_tail;	/* 0 = free, else node index + 1 */
+	volatile int	ql_owner;	/* CPU holding it, -1 = free */
+	int		ql_node;	/* holder's node index, -1 = free */
+	int		ql_depth;	/* reentrancy depth; 0/1 today */
+	int		ql_pad[QSPIN_LINE / sizeof(int) - 4];
+} __attribute__((aligned(QSPIN_LINE)));
+
+void	qspin_init(struct qspinlock *lk);
+void	qspin_lock(struct qspinlock *lk);
+void	qspin_unlock(struct qspinlock *lk);
+void	qspin_print(void);		/* contention statistics */
+int	qspin_probe(void);		/* self-test, 0 = pass */
+
+/*
  * S413: atomic primitives.
  *
  * The GCC __sync_* builtins expand to libatomic calls on this -march=i386

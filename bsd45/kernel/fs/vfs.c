@@ -42,7 +42,7 @@ static int vfs_root_src = VFS_ROOT_ISO;
  * held.  Lock order: vfs_lock -> pc_lock (vn_free -> pagecache_purge_vp) and
  * vfs_lock -> nc_lock (vn_free -> namecache_purge_vp).
  */
-static struct spinlock vfs_lock;
+static struct qspinlock vfs_lock;
 
 /* 中文：设置作为根文件系统来源的后端（ISO/tmpfs/FFS），由 glue.c 在 vfs_init() 前调用 */
 /* EN: Set which filesystem backend backs the root (ISO/tmpfs/FFS), called by glue.c before vfs_init() */
@@ -124,9 +124,9 @@ vn_newid(void)
 {
 	unsigned id;
 
-	spin_lock(&vfs_lock);
+	qspin_lock(&vfs_lock);
 	id = vn_next_id++;
-	spin_unlock(&vfs_lock);
+	qspin_unlock(&vfs_lock);
 	return (id);
 }
 
@@ -138,9 +138,9 @@ vn_ref(struct vnode *vp)
 
 	if (vp == 0)
 		return;
-	spin_lock(&vfs_lock);
+	qspin_lock(&vfs_lock);
 	vn_ref_locked(vp);
-	spin_unlock(&vfs_lock);
+	qspin_unlock(&vfs_lock);
 }
 
 /* EN: vn_ref() with the pool lock already held (see the lock-order note in vfs.h). */
@@ -159,7 +159,7 @@ void
 vfs_pool_lock(void)
 {
 
-	spin_lock(&vfs_lock);
+	qspin_lock(&vfs_lock);
 }
 
 /* EN: Release the pool lock taken by vfs_pool_lock(). */
@@ -168,7 +168,7 @@ void
 vfs_pool_unlock(void)
 {
 
-	spin_unlock(&vfs_lock);
+	qspin_unlock(&vfs_lock);
 }
 
 /* EN: Boot reset: rebuilds the vnode_free[] LIFO with indices VNODES-1..0, clears vnode_used[]/vnode_dcached[], zeroes dir_cache[] and resets dir_cache_next. */
@@ -265,7 +265,7 @@ vn_alloc(void)
 	struct vnode *vp = 0;
 	int i;
 
-	spin_lock(&vfs_lock);
+	qspin_lock(&vfs_lock);
 	for (i = 0; i < VNODES; i++) {
 		if (vnode_used[i])
 			continue;
@@ -278,7 +278,7 @@ vn_alloc(void)
 		vp = &vnode_pool[i];
 		break;
 	}
-	spin_unlock(&vfs_lock);
+	qspin_unlock(&vfs_lock);
 	return (vp);
 }
 
@@ -290,7 +290,7 @@ vn_put(struct vnode *vp)
 
 	if (vp == 0 || vp == &iso_rootv || tmpfs_is_root(vp) || ffs_is_root(vp) || jlfs_is_root(vp))
 		return;
-	spin_lock(&vfs_lock);
+	qspin_lock(&vfs_lock);
 	if (--vp->ref <= 0) {
 		vp->ref = 0;
 		/*
@@ -306,7 +306,7 @@ vn_put(struct vnode *vp)
 		else
 			vn_free_locked(vp);
 	}
-	spin_unlock(&vfs_lock);
+	qspin_unlock(&vfs_lock);
 }
 
 /* EN: Counts used slots by summing vnode_used[], reports VNODES as *vtotal, that sum as *vused and the remainder as *vfree, then lets vfs_page_stats() fill *pnalloc/*pnfree/*pninuse. */
@@ -318,10 +318,10 @@ vfs_stats(unsigned *vtotal, unsigned *vused, unsigned *vfree,
 
 	int i, used = 0;
 
-	spin_lock(&vfs_lock);
+	qspin_lock(&vfs_lock);
 	for (i = 0; i < VNODES; i++)
 		used += vnode_used[i];
-	spin_unlock(&vfs_lock);
+	qspin_unlock(&vfs_lock);
 	*vtotal = VNODES;
 	*vused = used;
 	*vfree = VNODES - used;
@@ -552,7 +552,7 @@ vfs_init(void)
 	if (vfs_inited)
 		return;
 	vfs_inited = 1;
-	spin_init(&vfs_lock);
+	qspin_init(&vfs_lock);
 	vn_init();
 	/*
 	 * §7.2.1 item 7: only ISO9660 and tmpfs can be walked concurrently

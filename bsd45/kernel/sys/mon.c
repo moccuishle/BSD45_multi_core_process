@@ -378,6 +378,7 @@ monitor(void)
 			    "usermode  shell  test  cd  reboot  halt\n"
 			    			    "      kthread  softirq  kthreadtest  softirqtest\n"
 			    "      schedtest  synctest  smpinfo  cpuinfo  smpping  ipitest\n"
+			    "      qspintest  qspininfo  (S433 queued spinlock)\n"
 			    "      smpon  smpuser  memplan\n"
 			    "      ipctest  ipcinfo\n"
 			    "      clock  lat  cow\n"
@@ -408,6 +409,10 @@ monitor(void)
 		}
 		else if (!strcmp(line, "smpinfo"))
 			smp_print();
+		else if (!strcmp(line, "qspininfo"))
+			qspin_print();
+		else if (!strcmp(line, "qspintest"))
+			printf("qspintest: %s\n", qspin_probe() ? "PASS" : "FAIL");
 		else if (!strcmp(line, "smpuser")) {
 			/*
 			 * S413: toggle AP user-thread dispatch.  `smpon` alone
