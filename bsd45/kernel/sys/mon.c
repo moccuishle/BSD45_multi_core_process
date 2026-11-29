@@ -379,7 +379,7 @@ monitor(void)
 			    			    "      kthread  softirq  kthreadtest  softirqtest\n"
 			    "      schedtest  synctest  smpinfo  cpuinfo  smpping  ipitest\n"
 			    "      qspintest  qspininfo  (S433 queued spinlock)\n"
-			    "      smpon  smpuser  memplan\n"
+			    "      smpon  smpuser  smpbal  memplan\n"
 			    "      ipctest  ipcinfo\n"
 			    "      clock  lat  cow\n"
 			    "      zcomp  zcomptest\n"
@@ -422,6 +422,22 @@ monitor(void)
 			smp_user_dispatch = !smp_user_dispatch;
 			printf("smpuser: AP user dispatch %s\n",
 			    smp_user_dispatch ? "on" : "off (BSP only)");
+		}
+		else if (!strcmp(line, "smpbal")) {
+			/*
+			 * S434: toggle cross-CPU load balancing: mark the
+			 * BSP online in the scheduler's view and place each
+			 * freshly published thread (fork/vfork/clone) on a
+			 * rotating AP instead of the creating CPU.  Off by
+			 * default: see §7.8.0 - the TCB lifetime rules still
+			 * need work before this can be the default path.
+			 */
+			extern int smp_bal;
+
+			smp_bal = !smp_bal;
+			printf("smpbal: load balancing %s\n",
+			    smp_bal ? "on (round robin)" :
+			    "off (creating CPU)");
 		}
 		else if (!strcmp(line, "cpuinfo"))
 			cpuinfo_print();

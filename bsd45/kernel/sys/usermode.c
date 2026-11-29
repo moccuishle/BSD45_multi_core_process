@@ -463,34 +463,115 @@ sched_release_prev(void)
 	if (prev == cur_thread)
 		return;			/* we are back on that very stack */
 	sched_cpu[id].sc_prev = 0;
-	kthread_release_cpu(prev);
 	/*
-	 * S424: if the thread we just released is still runnable, an idle
-	 * CPU can take it - but an idle CPU sits in hlt and only looks again
-	 * on its next tick, by which time this CPU has usually re-claimed
-	 * the thread.  Nudge one idle CPU so the work actually spreads
-	 * instead of ping-ponging on a single core.
+	 * S434: only drop the claim if it is still ours.  Between the switch
+	 * away and this point the TCB sits on a run queue unowned, so another
+	 * CPU may have claimed and started it - an unconditional store here
+	 * would then erase *that* CPU's claim and let a third CPU resume the
+	 * same thread on the same kernel stack (observed as "tid 1 RUN oncpu 2
+	 * rq 2" plus CPUs 'running' freed TCBs, then a wedged shell).
+	 * S434：只清自己的属主。切走之后该 TCB 无主地停在队列上，别的核完全可能
+	 * 已经领走并开始跑它；这里无条件写 -1 会抹掉那个核的属主，第三个核就能
+	 * 再次 resume 同一个线程、同一个内核栈——现象正是 "tid 1 RUN oncpu 2
+	 * rq 2" 和我们看到的"核在跑已释放的 TCB"。
 	 */
-	if (prev->t_state == KT_RUN)
-		sched_wake_idle();
+	(void)atomic_cmpxchg(&prev->t_oncpu, id, -1);
+	/*
+	 * S434: no IPI here.  This path runs at every scheduler entry, and
+	 * waking a parked CPU from it creates a self-sustaining ping-pong: the
+	 * woken CPU enters the scheduler, releases its own previous thread and
+	 * wakes the next parked CPU, forever (44M IPIs in a 10-minute soak, all
+	 * CPUs stuck in the scheduler loop, pthread wedged).  A release does not
+	 * *publish* work - the thread is already on a queue - so an idle CPU
+	 * picks it up on its next tick, and a real publication is covered by
+	 * sched_rq_put().
+	 */
 }
 
 /*
- * S424: wake one CPU that is parked in the idle loop, so it can claim a
- * runnable thread instead of waiting up to a full tick.  Called only on
- * transitions where a thread became available, never per tick.
+ * S424/S434: wake one CPU that is parked in the idle loop, so it can claim a
+ * runnable thread instead of waiting up to a full tick.  Only a CPU sitting
+ * in hlt actually needs the interrupt: a busy one re-runs its scheduler at
+ * every safe point anyway.
  */
 static void
 sched_wake_idle(void)
 {
 	int i, id = cpu_id();
 
+	if (!smp_enabled || ncpu <= 1)
+		return;
 	for (i = 0; i < MAXCPU; i++) {
 		if (i == id || !sched_cpu[i].sc_online || !sched_cpu[i].sc_parked)
 			continue;
 		smp_resched_cpu(i);
 		return;
 	}
+}
+
+/*
+ * S434: pick the CPU a *freshly published* thread should start on.
+ *
+ * §7.8.0 "N CPUs online" never became "N CPUs working" because every new
+ * thread (fork/vfork/clone) was enqueued on the CPU that created it: the BSP
+ * put the child on its own queue and re-claimed it at the next scheduler
+ * entry, so the seven APs stayed in hlt for the whole run (baseline soak:
+ * cpu0 switches 400392, cpu1..7 switches 0).
+ *
+ * Waking an AP cannot fix that by itself: sched_rq_pick() skips a TCB whose
+ * owner is another CPU, and waking one AP for *every* enqueue turned into a
+ * 40M-IPI ping-pong in which every CPU lived inside the scheduler loop.
+ * Placing the new thread on a rotating CPU's queue is deterministic instead -
+ * that CPU owns its own queue, so it picks the thread up on its next tick, or
+ * immediately if it is parked and we kick it.  No hand-off race involved.
+ *
+ * OFF by default: with placement on, a 10-round soak still wedges (the shell
+ * of a fork lands on an AP, that AP's CPU ends up parked with the TCB on its
+ * own queue, and one CPU burns 20k switches on a process that never returns
+ * to user mode).  The remaining work is in the TCB lifetime / ownership rules
+ * - see §7.8.0 in RESUME-TASK.md - not in the placement decision itself, so
+ * the switch stays available (monitor `smpbal`) without putting the
+ * validated single-dispatch path at risk.
+ *
+ * The same switch also marks the BSP online in the scheduler's view.  Doing
+ * that alone (without placement) is enough to wedge a 20-round soak: the APs
+ * then steal every TCB the BSP releases on its way out of a tick, which is
+ * the same lifetime hazard with a different trigger.  So both halves of
+ * "spread user threads over the APs" live behind the one flag.
+ */
+int	smp_bal = 0;		/* S434: 0 = baseline single-dispatch path */
+
+static int	sched_place_next;
+
+/* Defined with the scheduler runtime switches further down. */
+extern int	smp_user_dispatch;
+
+static int
+sched_place_cpu(void)
+{
+	int i, c, me = cpu_id();
+
+	if (!smp_bal || !smp_enabled || ncpu <= 1 || !smp_user_dispatch)
+		return (me);
+	for (i = 0; i < ncpu && i < MAXCPU; i++) {
+		c = (sched_place_next + i) % ncpu;
+		if (!sched_cpu[c].sc_online)
+			continue;
+		sched_place_next = (c + 1) % ncpu;
+		return (c);
+	}
+	return (me);
+}
+
+/* S434: interrupt `c` only if it is parked in hlt with nothing to run. */
+static void
+sched_wake_cpu(int c)
+{
+	if (c < 0 || c >= MAXCPU || c == cpu_id())
+		return;
+	if (!smp_enabled || !sched_cpu[c].sc_online || !sched_cpu[c].sc_parked)
+		return;
+	smp_resched_cpu(c);
 }
 
 /* ------------------------------------------------------------ S428 queues */
@@ -562,6 +643,27 @@ sched_rq_put(struct kthread *t, int cpu)
 	sc->sc_rqtail = t;
 	sc->sc_nrun++;
 	spin_unlock(&sc->sc_rqlock);
+	/*
+	 * S434: publish the work first, then wake a parked CPU - but only if
+	 * the TCB is actually *stealable*.  Until now the only wakeups came
+	 * from sched_release_prev(), so a fork that made a thread runnable
+	 * never left the BSP and 7 APs sat in hlt for the whole run (baseline
+	 * soak: cpu0 switches 400392, cpu1..7 switches 0).
+	 *
+	 * The `t_oncpu < 0` test is what keeps this from becoming an IPI
+	 * storm: a TCB that still names a running owner (the preempted `me` in
+	 * sched_tick(), a re-queued caller in proc_sched()) can only be resumed
+	 * by that owner, so waking an AP for it would just make the AP scan,
+	 * find nothing it may take, and park again - once per enqueue.
+	 * sched_wake_idle() itself only interrupts CPUs that are parked.
+	 *
+	 * Gated on smp_bal as well: with balancing off no AP may take a TCB off
+	 * the BSP's queue (sched_rq_steal() skips an offline CPU), so the nudge
+	 * would be an IPI that cannot lead anywhere.  Default-path behaviour
+	 * stays identical to S433.
+	 */
+	if (smp_bal && t->t_oncpu < 0)
+		sched_wake_idle();
 }
 
 /*
@@ -683,6 +785,8 @@ sched_dump_queues(void)
 	int c, n;
 	struct kthread *p;
 
+	extern int smp_bkl_owner_dbg(void);
+
 	for (c = 0; c < MAXCPU; c++) {
 		struct sched_cpu *sc = &sched_cpu[c];
 
@@ -695,8 +799,24 @@ sched_dump_queues(void)
 			printf(" %d", p->t_tid);
 		if (p != 0)
 			printf(" ...");
-		printf("\n");
+		/*
+		 * S434 probe: parked/cur/need_resched next to the queue.  A CPU
+		 * that holds a claimed TCB but never dispatches it is either
+		 * parked (lost wakeup) or spinning inside the kernel (BKL); the
+		 * three numbers tell the two apart without another rebuild.
+		 */
+		printf(" | parked %d cur %d currun %d need %d\n",
+		    sc->sc_parked,
+		    sc->sc_curthread != 0 ? sc->sc_curthread->t_tid : -1,
+		    sc->sc_curthread != 0 ? sc->sc_curthread->t_state : -1,
+		    sc->sc_need_resched);
 	}
+	printf("  bkl owner %d\n", smp_bkl_owner_dbg());
+	n = 0;
+	for (c = 0; c < MAXCPU; c++)
+		if (sched_cpu[c].sc_online)
+			n++;
+	printf("  online %d smp_user_dispatch %d\n", n, smp_user_dispatch);
 	for (c = 0; c < nkthread; c++) {
 		p = &kthreads[c];
 		if (p->t_used && p->t_state == KT_RUN && p->t_runq_cpu >= 0)
@@ -769,6 +889,58 @@ sched_rq_steal(int cid)
 			return (t);
 	}
 	return (0);
+}
+
+/*
+ * S434: symmetric half of the "publish then wake" handshake, restricted to
+ * *this* CPU's own queue.
+ *
+ * sched_rq_put() wakes a parked CPU after linking the TCB, but the idle CPU
+ * has a window between its "nothing to run" decision and setting sc_parked:
+ * an enqueue that lands inside it sees sc_parked == 0, sends no IPI, and the
+ * CPU then halts with the TCB sitting on its own queue (observed exactly
+ * that: "cpu7 nrun 1 head 3 ... | parked 1...").  Re-checking after
+ * publishing sc_parked closes the window.
+ *
+ * Only the local queue is checked on purpose.  A remote queue can be
+ * non-empty with nothing this CPU may take (every entry owned by its own
+ * CPU), and treating that as "work pending" made all parked APs spin in the
+ * scheduler loop instead of halting, which under TCG stretched pthread to
+ * 90 s.  The local queue is different: everything on it is either unowned or
+ * owned by this very CPU, i.e. takeable.
+ */
+static int
+sched_local_work(int cid)
+{
+	struct sched_cpu *sc = &sched_cpu[cid];
+	struct kthread *p;
+	int n, found = 0;
+
+	if (sc->sc_nrun <= 0)
+		return (0);
+	spin_lock(&sc->sc_rqlock);
+	for (p = sc->sc_rqhead, n = 0; p != 0 && n < RQ_SCAN;
+	     p = p->t_runq, n++) {
+		if (!tcb_runnable(p)) {
+			if (smp_bal)
+			    printf("s434: cpu%d queued tid %d not runnable "
+				    "(state %d used %d oncpu %d pstate %d)\n",
+				    cid, p->t_tid, p->t_state, p->t_used,
+				    p->t_oncpu, p->t_proc != 0 ?
+				    p->t_proc->uk_state : -1);
+			continue;
+		}
+		if (kthread_owned_by_other(p, cid)) {
+			if (smp_bal)
+			    printf("s434: cpu%d queued tid %d owned by "
+				    "cpu%d\n", cid, p->t_tid, p->t_oncpu);
+			continue;
+		}
+		found = 1;
+		break;
+	}
+	spin_unlock(&sc->sc_rqlock);
+	return (found);
 }
 
 /*
@@ -4201,6 +4373,31 @@ proc_sched(void)
 		printf("smp: impossible cpu id %d\n", cid);
 		return;
 	}
+	/*
+	 * S434: the BSP has to be online in the scheduler's own view too.
+	 *
+	 * sched_percpu_init() refuses id 0 (it would have to invent an idle
+	 * carrier and a kernel stack for the CPU that is already running), so
+	 * sched_cpu[0].sc_online stayed 0 for the whole life of the machine.
+	 * Every "is this CPU usable" test therefore excluded cpu0: work
+	 * stealing never looked at the BSP's queue, sched_rq_sweep() refused
+	 * to move a TCB owned by cpu0 back home, and - worse - sched_rq_put()
+	 * treats an offline target by re-queueing locally, so a TCB owned by
+	 * cpu0 landed on the *other* CPU's queue, where nobody may pick it
+	 * (owned_by_other) and cpu0 never looks.  The baseline never noticed
+	 * because everything ran on cpu0 and the redirect happened to be a
+	 * no-op; with threads placed on APs it turned into "cpu1 queued tid 1
+	 * owned by cpu0" in every run.
+	 * S434：BSP 自己也要在调度器眼里"在线"。sched_percpu_init() 拒绝 id 0
+	 * （它没法给正在运行的 BSP 编一个 idle 载体和内核栈），于是
+	 * sched_cpu[0].sc_online 终身是 0：窃取从不看 BSP 的队列、sweep 不肯把
+	 * 属主为 cpu0 的 TCB 搬回家，而 sched_rq_put() 见到"目标核离线"就改排
+	 * 本地——属主是 cpu0 的 TCB 于是排到别的核的队列上，别人按属主规则跳过
+	 * 它，cpu0 自己又不会去看。基线全在 cpu0 上跑，这个改排恰好是空操作，
+	 * 所以一直没暴露。
+	 */
+	if (smp_bal)
+		sched_cpu[cid].sc_online = 1;
 	mt = cur_thread;
 	ps_mt[cid] = mt;
 	/*
@@ -4420,6 +4617,19 @@ proc_sched(void)
 			 */
 			sched_cpu[cid].sc_parked = 1;	/* S424 */
 			/*
+			 * S434: symmetric half of the enqueue-side wake.  The
+			 * enqueuer links the TCB and then reads sc_parked; an
+			 * enqueue landing between our "nothing to run" decision
+			 * and the store above sees 0, sends no IPI, and we halt
+			 * with takeable work on our own queue.  Re-check after
+			 * publishing: if something is there, stay awake and let
+			 * the top of the loop pick it up.
+			 */
+			if (sched_local_work(cid)) {
+				sched_cpu[cid].sc_parked = 0;
+				continue;
+			}
+			/*
 			 * S413: one summary per busy->idle transition so the
 			 * multi-core work is visible: the per-CPU switch
 			 * counts only differ if user threads really ran on
@@ -4554,33 +4764,19 @@ sched_cpu_switches(int id)
 }
 
 /*
- * S413: wake one other CPU's scheduler.
+ * S413/S434: the old sched_kick_other() lived here.
  *
- * A freshly published thread (fork/clone) is unowned, so any CPU may take
- * it - but an idle AP sits in `hlt` and would only notice at the next clock
- * tick.  Kicking one AP in round-robin order makes a fork land on a second
- * CPU immediately, which is what turns "N CPUs online" into "N CPUs doing
- * work".  The IPI is advisory: if that CPU is busy it just sets its
- * reschedule flag.
- * S413：唤醒另一个核的调度器。新发布的线程无人占用，任何核都能领；但空闲 AP
- * 停在 hlt 里，要等下一个时钟才醒。按轮转踢一个 AP，fork 就能立刻落到第二个
- * 核上——这才把"在线 N 核"变成"N 核都在干活"。IPI 只是提示，对方忙就只置标志。
+ * It kicked one AP in round-robin order unconditionally (whether or not that
+ * AP was asleep, whether or not it could take the thread) because a fresh
+ * fork still ended up on the BSP's own queue - where every other CPU skips it
+ * via kthread_owned_by_other().  §7.8.0 replaced it with placement:
+ * sched_place_cpu() puts the new thread on a rotating CPU's queue and
+ * sched_wake_cpu() interrupts that CPU only when it is parked.
+ * S413/S434：这里原来的 sched_kick_other() 是无条件按轮转踢一个 AP——不管它
+ * 在不在睡、也不管它能不能领。因为新 fork 的线程仍然排在 BSP 自己的队列上，
+ * 别的核会按属主规则跳过它。§7.8.0 改成"投放"：sched_place_cpu() 把新线程
+ * 排到轮转核的队列，sched_wake_cpu() 只在该核 parked 时才打断它。
  */
-static int kick_next = 1;
-
-static void
-sched_kick_other(void)
-{
-	int id;
-
-	if (!smp_enabled || ncpu <= 1)
-		return;
-	if (kick_next < 1 || kick_next >= ncpu)
-		kick_next = 1;
-	id = kick_next;
-	kick_next = (kick_next + 1 >= ncpu) ? 1 : kick_next + 1;
-	smp_resched_cpu(id);
-}
 
 /* ------------------------------------------------------------------ */
 /* S413: big kernel lock                                              */
@@ -4639,6 +4835,14 @@ smp_bkl_held(void)
 {
 
 	return (smp_bkl_owner == cpu_id());
+}
+
+/* S434 probe: who owns the BKL right now (-1 = nobody). */
+int
+smp_bkl_owner_dbg(void)
+{
+
+	return (smp_bkl_owner);
 }
 
 /* EN: Release the BKL before this CPU switches to another thread. */
@@ -5057,9 +5261,12 @@ do_fork(struct sysregs *r)
 	 * S413：最后才发布子进程。TCB 建出来是 KT_BLOCK，填 uk_pd / uk_regs 期间
 	 * 没有核能派发它；这里置 KT_RUN 是子进程对所有调度器可见的唯一时刻。
 	 */
-	if (p->uk_p_thread != 0)
-		sched_runnable(p->uk_p_thread, cpu_id());
-	sched_kick_other();		/* let an idle AP take the child now */
+	if (p->uk_p_thread != 0) {
+		int tc = sched_place_cpu();
+
+		sched_runnable(p->uk_p_thread, tc);
+		sched_wake_cpu(tc);	/* S434: the child starts on `tc` */
+	}
 
 	return (p->uk_pid);
 }
@@ -5101,9 +5308,12 @@ do_vfork(struct sysregs *r)
 	p->uk_regs.eax = 0;
 	p->uk_vfork_child = 1;
 	/* S413: same publish-last rule as do_fork(). */
-	if (p->uk_p_thread != 0)
-		sched_runnable(p->uk_p_thread, cpu_id());
-	sched_kick_other();
+	if (p->uk_p_thread != 0) {
+		int tc = sched_place_cpu();
+
+		sched_runnable(p->uk_p_thread, tc);	/* S434: placement */
+		sched_wake_cpu(tc);
+	}
 
 	/* the parent blocks until the child execs or exits */
 	cur->uk_regs = *r;
@@ -6286,7 +6496,12 @@ thread_create(struct sysregs *r)
 	t->t_sigmask = (cur_thread != 0) ? cur_thread->t_sigmask :
 	    cur->uk_p_sigmask;
 	/* S428: publish through the queue, see sched_runnable() */
-	sched_runnable(t, cpu_id());
+	{
+		int tc = sched_place_cpu();	/* S434: spread threads */
+
+		sched_runnable(t, tc);
+		sched_wake_cpu(tc);
+	}
 	/* kthread_user_spawn already linked t and bumped uk_p_nthreads */
 	return (tid);
 }

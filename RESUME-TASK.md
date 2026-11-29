@@ -1896,6 +1896,68 @@ qspin: acquire 225117 contended 0 handoff 0 waitsucc 0 spins 0 nofree 0 migrated
 - **坑**：这条与"队列里但有主"的派生路径耦合，单点补 IPI 只是把问题挪位；
   必须连 `fair_pick_next` 一起看。
 
+**S434 进展（2026-11-30，`smpbal` 开关默认关）**
+
+已经查实的事实（都在 8 核 TCG 上复现过）：
+
+1. **基线确实只有 BSP 干活**：`soak_p1.sh 20 8 3072 0` 全绿，但
+   `smp: sched cpu0 switches 400392 running tid 1` 而 `cpu1..7 switches 0`。
+2. **`sched_cpu[0].sc_online` 终身是 0**（`sched_percpu_init()` 里
+   `if (id <= 0) return;`）。于是窃取/sweep/唤醒一律跳过 BSP，而
+   `sched_rq_put()` 遇到"目标核离线"会改排到本地队列——属主是 cpu0 的 TCB
+   被排到别的核的队列上，别人按属主规则跳过、cpu0 自己又不会看，日志里就是
+   `s434: cpu1 queued tid 1 owned by cpu0`。基线因为全在 cpu0 上跑，这个改排
+   恰好是空操作，所以从未暴露。
+3. **"每次入队就发 IPI"不可行**：入队后无条件按 `sc_parked` 唤醒，10 分钟
+   soak 打出 **43,960,428 次 `ipi_resched`**，8 个核全部卡在调度器循环里
+   （唤醒 → 进调度器 → 释放 prev → 再唤醒别的核，自持乒乓），`pthread`
+   直接 90 s 无提示符。
+4. **`sched_release_prev()` 原来的 `kthread_release_cpu()` 是无条件写 -1**：
+   切走之后 TCB 无主地停在队列上，另一个核完全可能已经领走，这里一写就把
+   那个核的属主抹掉，第三个核于是能 resume 同一个内核栈。改成
+   `atomic_cmpxchg(&prev->t_oncpu, id, -1)`（只清自己的）后，这个双跑窗口
+   关闭。
+5. **停机侧握手必须只认本核队列**：入队方"挂链 → 读 `sc_parked`"与空闲方
+   "判定没活 → 置 parked"之间有窗口。置 parked 之后复查**本核**队列能补上，
+   但**不能**复查别的核的队列：远端队列可能全是"有主、本核不能领"的 TCB，
+   把它当"有活"会让所有空闲核在调度器里空转（第一版就是这么把
+   `pthread` 拖到 90 s 的）。
+6. **真正的拦路虎是 TCB 生命周期，不是投放置本身**：打开负载均衡（BSP 在线
+   + 新线程轮转投放）后，20 轮 soak 仍会卡，现场固定是
+   `cpu7 nrun 1 head 3 | parked 1 cur 3 currun 1`——一个核停在 hlt 里，而它
+   自己的队列上正躺着一个它已经 claim、可运行的 TCB；同时另一个核在一个
+   `RUN` 进程上空转两万次切换、永不回用户态。**只把 BSP 标成在线、不开投放**
+   也会卡（AP 立刻开始偷 BSP 每次 tick 释放的 TCB，同一种竞态换个触发点）。
+
+代码现状（本次上库的部分）：
+
+- `sched_release_prev()`：属主 cmpxchg（第 4 条），并**取消**其中的唤醒——
+  它在每次调度入口都跑，是 IPI 乒乓的来源。
+- 空闲路径：置 `sc_parked` 之后 `sched_local_work()` 复查本核队列（第 5 条）。
+- `sched_place_cpu()` / `sched_wake_cpu()`：新线程轮转投放 + 只踢 parked 核；
+  三个发布点（`do_fork` / `do_vfork` / `thread_create`）改用它。
+- `int smp_bal = 0`（monitor `smpbal` 可切）：一次打开第 2 条的 BSP 在线与
+  上面的投放。**默认关**，默认路径与 S433 完全一致。
+- 探针：`sched_dump_queues()` 现在每核多打 `parked / cur / currun / need`
+  和 `bkl owner`——下次卡死可以直接区分"丢失唤醒"和"卡在 BKL"。
+
+验证（默认路径）：`soak_p1.sh 20 8 3072 0` 20/20 PASS、1m02s、
+0 TRAP / 0 user fault / 0 no-prompt；`all_tests.sh` 24 PASS + 2 套既有失效
+（`test_subsys` / `test_ipl`），与 S433 基线一致。
+
+下一步（`smpbal=1` 之前必须先解决）：
+
+1. **TCB 释放 vs. claim/运行**：`kthread_user_free()` 只按 `t_oncpu` 延迟
+   发布，但 "claim 了却没开始跑"（`parked 1 cur 3`）这一态没有覆盖；要把
+   "本核正在这个栈上" 的判据从 `t_oncpu` 扩成"每核 `sc_curthread` + 栈顶"
+   两个条件。
+2. **每核 `cur` / `cur_thread` 的交接**：卡死现场里 CPU 的
+   `sc_curthread` 指向一个 `KT_RUN` 的 TCB，而该核已经走到 idle 路径，
+   说明 `cur` 与 `sc_curthread` 在某条路径上不同步。
+3. 两件都干净之后，再按本节验收判据跑 `fdbench 8 20000` 与 200 轮 soak，
+   确认 `qspininfo` 的 `contended` > 0。
+
+
 ### 7.8.1 P3：缺页路径的分配器互斥（**推荐先做"不经过 malloc"**）
 
 - **卡点**：`page_alloc()` → `map_page()` → `pmap_enter()` → `malloc()`。
