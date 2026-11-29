@@ -1,18 +1,22 @@
 # BSD45-ELF-x86 任务恢复文本（入口 + 缓存系统 S17）
 
-更新时间：2026-11-28（Asia/Shanghai）
-状态：**S0–S17 全部落地**；P2（BKL 拆分）已推进到 `open(2)`/namei
-（§6.2.17）；微内核路线已放弃并删除实现（§6.2.18）；`kernel/` 下的 x86 汇编
-（含内联）已全部收进 `kernel/arch/i386/`（§6.2.19）；
-**aio 应答丢失修复已收口（2026-11-29）：8 核 2 轮全绿 + 26 套验收，见 §7.0.1。
-关键发现：原 S432 补丁里的 `sched_rq_put()` 改动是回归源（8 核 pthread 2/2
-挂死），已剔除；只保留 `aio_lock` 握手修复。**
+更新时间：2026-11-30（Asia/Shanghai）
+状态：**S0–S17 全部落地**；P0（aio 应答丢失）已收口；P1（8 核 soak +
+`smp_user_dispatch` 默认 1）已收口；P2（BKL 拆分）已收口；
+S433（15 把表锁换排队锁）已上库；**S434（§7.8.0 空闲核唤醒/工作窃取）
+完成调查与三处修复，负载均衡部分在 `smpbal` 开关后（默认关）**。
+微内核路线已放弃并删除实现（§6.2.18）；`kernel/` 下的 x86 汇编（含内联）
+已全部收进 `kernel/arch/i386/`（§6.2.19）。
+
+**当前唯一主线**：§7.8.0 的下一步 1–3（TCB 生命周期 + `cur`/`sc_curthread`
+交接），做完才能把 `smpbal` 打成默认并让 `qspininfo` 的 `contended` 真正 > 0。
+其余任务卡状态见 [§7 开头的看板](#7-下次开工清单2026-11-25按优先级排好可直接动手)。
 仓库：https://github.com/moccuishle/BSD45_multi_core_process （5 仓同步，见 §0.4）
 
 > **新机器请直接跳到 [§0.4 新机器快速恢复](#04-新机器快速恢复2026-11-26)**：
 > 克隆 5 仓、装工具链、构建、跑全套验收、以及"上次停在哪、下一步做什么"。
-> **下次开工第一件事是 §7.0.1「aio 应答丢失修复收尾」**（唯一未验收的改动）；
-> 之后的具体动作见 [§7.2.1](#721-下一步可直接动手2026-11-26-交接)。
+> **本次上库落点**：`f1548f1`（S434）。工作区应为干净；构建会重写
+> `bsd45/hdd/BSD45.JLFS`，上库前 `git checkout --` 还原。
 
 > 本文件是恢复入口，并**合并了原 `恢复.md`**（4.5BSD VFS/VM 缓存层盘点与路线）。
 > 完整的 S0–S17 功能记录、43+ 条踩坑、构建脚本细节在
@@ -93,8 +97,9 @@ foreach ($t in $tests) {
 }
 ```
 
-**期望基线：25 PASS + 2 套已知失效**（`test_subsys` / `test_ipl` 依赖
-`36a84a1` 已删除的 subsys personality 与 16 级 IPL monitor 命令，不是回归）。
+**期望基线：26 套里 24 PASS + 2 套已知失效**（`test_subsys` / `test_ipl`
+依赖 `36a84a1` 已删除的 subsys personality 与 16 级 IPL monitor 命令，不是
+回归）。2026-11-30 复跑与 S433 基线逐套一致。
 
 ```bash
 # 8 核混合基线（PATH 里要有 qemu-system-i386）
@@ -400,8 +405,14 @@ ALL SUITES PASSED
 早有 `proc_table_lock`，用户线程运行队列有每核 `sc_rqlock`。加锁顺序
 `BKL → sc_rqlock`、`BKL → page_lock`，无人持队列锁/页锁再取 BKL。
 
-**尚未拆**：系统调用与缺页仍整体持 BKL。VFS、pipe、pmap、fd 表、zcomp、
-pagecache 都还没有自己的锁，所以不能逐个路径"摘掉 BKL"。
+**已拆**：VFS（`vfs_lock`）、name cache（`nc_lock`）、page cache（`pc_lock`）、
+buffer cache（`bio_lock`）、tmpfs（`tmpfs_lock`）、pipe（`pipe_lock`）、
+fd 表（`fd_lock`）、`/dev` 伪文件缓冲（`devbuf_lock`）、pmap（`pmap_lock`）、
+zcomp（`zc_lock`）、页分配器（`page_lock`）、aio（`aio_lock`）都有了自己的锁；
+`lseek`/`fstat`/`close`/`open`/namei/`write`/pipe read-write/`/dev` read 已按路径
+摘掉 BKL（§6.2.10–§6.2.17）。
+
+**尚未拆**：缺页处理（③，见下）与其余系统调用仍整体持 BKL。
 
 一次失败的尝试值得记录（S430 的开发过程）：曾把"单线程进程的堆/栈按需零页"
 做成不走 BKL 的快路径，依据是 `uk_p_nthreads == 1` 时该地址空间只有当前线程、
@@ -414,8 +425,10 @@ zcomp 状态，这些都还没有自己的锁。**因此缺页路径在 pmap/COW
 
 下一步（按依赖顺序）：①`pmap_lock`（页表页分配 + PTE 写入，含 CR3 归属判定）
 → ②COW 引用计数与 zcomp 加锁 → ③缺页才能离开 BKL → ④VFS/pipe/fd 表按子系统
-加锁后再放系统调用入口。**进度：①② 已由 S431 完成（见 §6.2.3）；③④ 仍未做，
-是当前 #10 的剩余工作。**
+加锁后再放系统调用入口。**进度：① ② 已由 S431 完成（见 §6.2.3）；③ 快路径
+写出过但门禁未过（§7.3，仍未做）；④ 已由 P2 完成——VFS/pipe/fd 表/name cache/
+page cache/buffer cache/tmpfs 全部有锁，`open`/`close`/`lseek`/`fstat`/`write`/
+pipe/`/dev` 读已摘 BKL（§6.2.10–§6.2.17），最后由 S433 统一换成排队锁（§7.7）。**
 
 
 ### 6.2.3 pmap 锁 + COW 引用计数 + zcomp 锁（S431，路线图第 ① ② 步）
@@ -532,8 +545,10 @@ triple fault，而不是锁本身。
 - **阻塞规则**：read/write 在 `pipe_lock` 内标记 `uk_regs`、`pp->rpid/wpid`
   并 `kthread_block_tcb()`（只入队，不切换），**先 `spin_unlock` 再
   `proc_sched()`**。锁序 `pipe_lock -> sc_rqlock`，没有反向路径。
-- **未做**：pagecache/buffer-cache 自己的锁、name-cache 表锁、fd 表锁、
-  VFS 路径级锁；BKL 入口未动。P2 剩余工作仍是这些。
+- **当时未做、现已完成**：pagecache/buffer-cache 锁（§6.2.7）、name-cache
+  表锁（§6.2.8）、fd 表锁与首条摘 BKL 路径（§6.2.9），VFS/pipe/`/dev`/tmpfs/
+  console 随后逐一摘 BKL（§6.2.10–§6.2.17）。**P2 已收口**，最后由 S433 把
+  这些锁统一换成排队锁（§7.7）。
 
 **验证（2026-11-26）**：全套 25 PASS（`test_subsys`/`test_ipl` 仍为已失效项）；
 `test_s3/s7/tools/cache/mmap/mount` 单独 PASS；8 核基线 pthread/pthmain/pthpre/
@@ -567,7 +582,8 @@ aiotest 全过，0 TRAP；阻塞管道 `cat /readme.txt | head -5` 通过；`pro
 - **锁序**：`vfs_lock -> pc_lock`（`vn_free -> pagecache_purge_vp`）、
   `pc_lock -> page_lock`、`bio_lock -> page_lock`（均在 init 内）。
   `pc_lock` 与 `bio_lock` **永不嵌套**：page cache 填充时 `pc_lock` 已释放。
-- **未做**：name-cache 表锁、fd 表锁；BKL 入口未动。
+- **当时未做、现已完成**：name-cache 表锁（§6.2.8）、fd 表锁（§6.2.9）；
+  各路径的 BKL 入口已在 §6.2.10–§6.2.17 逐个摘掉，P2 已收口。
 
 **验证（2026-11-26）**：全套 25 PASS（同上两套已失效项）；`test_cache`/
 `test_mmap`/`test_mount`/`test_tools`/`test_s7`/`test_s3` 单独 PASS；8 核基线
@@ -606,7 +622,8 @@ vnode"的 bug。按这两条同时成立，锁序只能是 `vfs_lock -> nc_lock`
   `vfs_lock -> nc_lock`、`vfs_lock -> pc_lock`、`pc_lock -> page_lock`、
   `bio_lock -> page_lock`；`pc_lock` 与 `bio_lock` 永不嵌套；任何子系统锁都
   不跨设备访问、不等 BKL。
-- **未做**：fd 表锁；BKL 入口仍未摘。
+- **当时未做、现已完成**：fd 表锁（§6.2.9）；BKL 入口在 §6.2.10–§6.2.17
+  逐路径摘除，P2 已收口。
 
 **验证（2026-11-26）**：全套 25 PASS（同上两套已失效项）；`test_wpath`/
 `test_tools`/`test_s3`/`test_mount`/`test_cache` 单独 PASS（namei 与路径
@@ -629,8 +646,11 @@ vnode"的 bug。按这两条同时成立，锁序只能是 `vfs_lock -> nc_lock`
 - **为什么这条路径能摘**：它触及的结构全都已经有自己的锁——页缓存
   `pc_lock`、vnode 池与名字缓存 `vfs_lock -> nc_lock`、buffer cache
   `bio_lock`；fd 本身由 `fd_lock` 保护；它不睡眠、不阻塞、不碰进程表。
-- **仍未摘**：`write`、`open`、`close`、`fork`、`exec`、信号、pipe、终端，
-  以及 `read` 的其它 fd 类型（pipe/console/devfs/tmpfile）都还在 BKL 内。
+- **当时未摘、现已完成**：`write`（§6.2.13）、pipe read/write（§6.2.14）、
+  console 读（§6.2.15）、`close`（§6.2.16）、`open`/namei（§6.2.17）、
+  `/dev` 伪文件读（§6.2.12）、tmpfs（§6.2.13）都已摘掉 BKL。
+  **仍在 BKL 内**：`fork`/`exec`/`exit`、信号投递、以及 §7.8.1–§7.8.4 列出的
+  内核态并行工作。
 - **新测试**：`libexec/rdstress.c`（ISO 内 `/bin/rdstress`，打包名
   `RDSTRESS.ELF`；四个构建清单都已同步）。4 个子进程 × 32 次
   open/read/close，每次与 1043 字节基准副本逐字节比对——这是这条路径在
@@ -670,9 +690,10 @@ vnode"的 bug。按这两条同时成立，锁序只能是 `vfs_lock -> nc_lock`
 `pthread`+`pthmain`+`pthpre`+`aiotest` 全过，**0 TRAP / triple fault /
 STACK OVERFLOW / address space busy**，`ps` 正常，`exit 0` 干净退出。
 
-**仍未摘**：`write`、`open`/`close`、`fork`/`exec`、信号、pipe、console 以及
-`read` 的非文件 fd 类型；下一步从 §7.2.1 第 3 条（`/dev` 伪文件，需先加
-`devbuf_lock`）起。
+**当时仍未摘、现已完成**：`write`（§6.2.13）、`pipe`（§6.2.14）、console 读
+（§6.2.15）、`close`（§6.2.16）、`open`/namei（§6.2.17）、`/dev` 伪文件读
+（§6.2.12）。**现在仍在 BKL 内**：`fork`/`exec`/`exit`、信号投递，以及 §7.8
+列出的内核态并行工作。
 
 ### 6.2.11 测试提速：并行驱动 + 修掉两个白等 60s 的超时（2026-11-28）
 
@@ -943,11 +964,11 @@ AIO-tr: scan p=1 state=2 wtok=1 want=1 ← 进程在、状态 P_BLOCKED、token 
 `tr2` 同一条序列通过，`tr2` 的追踪显示唤醒方 `cpu=0`、TCB `oncpu=0`（同核自唤醒，
 走 `proc_sched()` 的回落路径），失败那次多半是唤醒方与 TCB 属主不同核，
 被 `kthread_owned_by_other()` 留在另一条 runqueue 上而属主核已 park。
-**下一步（未做）**：给 aio 等待加一把 `aio_lock`，把"发布 token + 置 P_BLOCKED"
-与 `aio_soft()` 的"认领 + 唤醒"放进同一临界区（这样也不会再有
-`a_done` 检查与 `kthread_block_tcb()` 之间的丢唤醒窗口）；顺带审
-`sched_rq_pick()` 对 `kthread_owned_by_other()` 的处理——线程若被排进一条
-属主核不会再扫的 runqueue，就再也没人捡它。
+**后续（已完成，见 §7.0.1）**：给 aio 等待加了一把 `aio_lock`，把"发布 token +
+置 P_BLOCKED"与 `aio_soft()` 的"认领 + 唤醒"放进同一临界区（顺带消掉
+`a_done` 检查与 `kthread_block_tcb()` 之间的丢唤醒窗口）；`sched_rq_pick()`
+对 `kthread_owned_by_other()` 的处理也一并审过——本段推测的"sched_rq_put 把
+TCB 排到非属主队列"正是后来 S432 收口时**剔除**的那条改动（它是回归源）。
 `aiotest` 走的是 `aio_wait_sys()` 阻塞 + `softirq` 唤醒，与 namei 无关；
 后续开 `smp_user_dispatch` 默认值前应补一次长时间 soak 观察（见 §7.1）。
 
@@ -1103,7 +1124,11 @@ arch 外 0 个文件 / 0 处内联）；26 套验收 **24 PASS + 2 已知失效*
 **为什么不是"加个超时重试"**：重试只会把必然的丢失变成概率性变慢；两处都是
 "决定与动作分离"，把决定和动作放进同一临界区才是收敛的修法。
 
-**当前状态（2026-11-28 07:46 暂停时的真实进度）**：
+**当前状态（2026-11-28 07:46 暂停时的历史快照；最终结果见 §7.0.1）**：
+
+> **已收尾**：8 核 2 轮全绿后代码已进 main（§7.0.1）；上表里
+> `sched_rq_put()` 那一行在收口时被**剔除**（它正是 8 核 pthread 挂死的
+> 回归源，见 §7.0.1「关键更正」）。下表仅作过程记录。
 
 | 项 | 状态 |
 |---|---|
@@ -1134,20 +1159,37 @@ CPU 时间不涨），改用 `-serial file:` 手工起 QEMU 只证明了 8 核�
 
 ### 6.3 调度 / 作业控制功能缺口
 
-- **真 `fg`/`bg`**：sh 监视模式（`set -m`）+ `tcsetpgrp` + 后台读终端
-  `SIGTTIN`（工作量最大的一项，见顶部 0.0.5 / S10.2 限制）。
-- **per-process tty/session 信息**：补齐后 `ps -a`/`-x` 才有真实 BSD 语义；
-  当前 `ps` 列出全部进程。
-- **`/bin/kill` 的 `%job` 写法**：4.5BSD sh 无 `kill` 内建，需作业表配合。
-- **`sleep(1)` 真实现**：当前忙等假实现，`tv_usec` 恒 0；真 sleep 要等时钟
-  中断 / 超时队列（与 S10.2 / S16 限制同源）。
-- **turnstile 优先级传播**：当前 TCB 标量继承够用；只有引入可睡眠锁 + 锁嵌套
-  + 多 donor 争同一锁 + 实时性要求四前提后才值得上（见本文件 §5）。
+> **2026-11-30 按代码 + 实机核对后的状态**（原来这条被写成"整块未做"，
+> 实际前三项里有两项已经能用）：
 
-### 6.4 内存 / 文件系统 / 架构路线（长期，未开工）
+- **真 `fg`/`bg`**：✅ **已可用**。`libc/arch/bsd/bin/sh/jobs.c` 的
+  `fgcmd`/`bgcmd`/`jobscmd` 已编入 `builtins.def`，`options.c` 调
+  `setjobctl(mflag)`；内核侧 `tty.c` 有 `TIOCSPGRP`/`TIOCGPGRP`/
+  `SIGTTIN`/`SIGTTOU`/`SIGTSTP` 与 `t_pgrp`，`setpgid` 系统调用在
+  `syscall.h:82`。**实机验证（2 核）**：`set -m` → `/bin/sleep 3 &` →
+  `jobs` 输出 `[1] 2  /bin/sleep 3`，任务结束后 shell 主动打出
+  `[1] 2 Exit 0`。**未验证**：`Ctrl-Z`（qdrive 发不出该键）与 `fg`/`bg`
+  的终端抢占（`tty.c` 里 `SIGTTIN` 分支在，未做端到端）。
+- **per-process tty/session 信息**：🟡 **部分**。`p_pgrp`/`p_session`
+  （`kprocess.h:161/243`）与 `/dev/ps` 的 `PGRP` 列都在；缺的是"进程 → 控制
+  终端"的反向链接与 `ps -a`/`-x` 选项（`libexec/ps.c` 只打 5 列、无 getopt）。
+- **`/bin/kill` 的 `%job` 写法**：⬜ **仍缺**。`sh/funcs/kill` 是从 4.5BSD
+  带过来的文件，但**没有**写进 `builtins.def`，所以 shell 没有 kill 内建，
+  外部 `/bin/kill` 又拿不到作业表，`%1` 无法解析。
+- **`sleep(1)` 真实现**：⬜ **仍缺**。`libc/src/libc_sys.c` 的 `sleep()` 仍是
+  `for (i...) getpid();` 忙等（注释写明"no clock syscall yet"），要真 sleep
+  得先有时钟/超时队列（与 S10.2 / S16 同源）。
+- **turnstile 优先级传播**：⬜ **仍缺**，全树 `grep turnstile` 无代码；当前
+  TCB 标量继承够用，只有引入可睡眠锁 + 锁嵌套 + 多 donor 争同一锁 + 实时性
+  要求四前提后才值得上（见本文件 §5）。
 
-- **demand paging + COW**：`mmap` 目前只支持 offset 0、`MAP_PRIVATE` 是
-  map 时复制；升级到缺页复制需先有用户态 page fault 处理（当前 fault 停机）。
+### 6.4 内存 / 文件系统 / 架构路线（长期）
+
+- **demand paging + COW**：**基本已落地**——`user_page_fault()` 分发到
+  `cow_fault()`（写时复制，`test_cow` PASSED）与 `mmap_fault()`（按需填充：
+  匿名映射首触分配零页、`MAP_SHARED` 直接映射页缓存页、`MAP_PRIVATE` 首触拷贝
+  一份，`test_mmap` PASSED）。**剩余**：`mmap` 的 `off` 仍恒为 0（不支持非零
+  offset 的文件映射）。
 - **B4 UFS/FFS**：继续暂缓——缺 ATA 硬盘驱动，`kernel/fs/ufs/*` 无实现。
 - ~~**S100 微内核化路线**~~：**已于 2026-11-28 放弃**（§6.2.18）。`S100.2a`
   （tmpfs 从 `vfs.c` 拆出）留在主线——它是纯拆文件、对内核结构有益；
@@ -1165,10 +1207,23 @@ CPU 时间不涨），改用 `-serial file:` 手工起 QEMU 只证明了 8 核�
 > **代码起点 → 前置依赖 → 动手步骤 → 验收命令 → 已知坑**。
 > **新机器/新会话请直接读 §7.8**：那里是按卡点排好序的"内核态整体并行"路线，
 > 含每步的代码位置、做法、验收与已知坑，不需要先读完全文。
-> 当前 HEAD `83f46b7`（汇编归位），工作区**不干净**：aio 修复未提交（§7.0.1，
-> 已导出 `docs/patches/S432-aio-wakeup.patch`），另有本轮生成物
-> `bsd45/hdd/BSD45.JLFS` 需 `git checkout --` 还原。
+> 当前 HEAD `f1548f1`（S434），工作区应干净；构建会重写
+> `bsd45/hdd/BSD45.JLFS`，上库前 `git checkout --` 还原。
 > 开工前先读 §6.2.2（BKL 拆分状态）与 §6.2.4（构建/测试工具与三个坑）。
+
+### 任务看板（2026-11-30 按内核代码逐条核对）
+
+| 卡片 | 状态 | 代码证据 |
+|---|---|---|
+| §7.0.1 P0 aio 应答丢失 | ✅ **已收口**（2026-11-29 上库） | `aio_lock`（`usermode.c`）+ `aio_wait_sys/aio_soft/aio_submit` 同临界区；本轮 soak `aiotest` 20/20 PASS |
+| §7.1 P1 8 核 soak + AP 派发默认开 | ✅ **已收口** | `int smp_user_dispatch = 1;`；200 轮 soak + 26 套验收记录见 §7.1.1 |
+| §7.2 P2 BKL 拆分 | ✅ **已收口** | 16 处 `smp_bkl_drop()`；`lseek`/`fstat`/`close`/`open`+namei/`write`/pipe/console 读/`/dev` 读/tmpfs 均已摘 BKL（§6.2.10–§6.2.17） |
+| §7.3 P3 缺页离开 BKL | 🚧 **未过门禁** | 快路径写出过但 S430 两次 triple fault（§7.6 判为永久放弃该思路）；缺页仍在 BKL 内 |
+| §7.4 P4 作业控制 / 调度缺口 | 🟡 **两项已可实测，三项仍缺** | ✅ 真 `fg`/`bg`：`jobs`/`jobscmd` 已编入 `builtins.def`，实机 `set -m` + `&` + `jobs` + `Exit 0` 通知通过；✅ `p_pgrp`/`p_session` + `/dev/ps` 的 `PGRP` 列。⬜ `ps -a/-x`（`libexec/ps.c` 只有 5 列）、`kill %job`（`sh/funcs/kill` 未编入 `builtins.def`）、真 `sleep()`（仍是 `getpid()` 忙等）、`turnstile`（全树无代码） |
+| §7.5 P5 长期路线 | ⬜ **部分已落地 / 部分取消** | COW + 按需缺页已实现（§6.4）；UFS/FFS 仍无实现；微内核路线已删除；路线 A 未动 |
+| §7.7 S433 排队锁 | ✅ **已上库** | 15 把 `struct qspinlock`：`aio_q_lock`/`tmpfs_lock`/`vfs_lock`/`bio_lock`/`nc_lock`/`devbuf_lock`/`proc_table_lock`/`page_lock`/`pmap_lock`/`aio_lock`/`fd_lock`/`pipe_lock`/`kthread_alloc_lock`/`pc_lock`/`zc_lock` |
+| §7.8.0 S434 空闲核唤醒 / 工作窃取 | 🚧 **调查完成 + 三处修复已上库**；负载均衡在 `smpbal` 后（默认关） | `f1548f1`；默认路径 20 轮 soak PASS、26 套验收与基线一致；打开 `smpbal` 仍卡在 TCB 生命周期 |
+| §7.8.1–§7.8.4 | ⬜ **未开工** | — |
 
 ### 7.0 每次开工的固定动作
 
@@ -1340,11 +1395,12 @@ done
 - 26 套并行驱动脚本每轮删 50+ 日志会撞安全删除上限，用写入新目录的那版
   （`C:\tmp\tr_MMdd_HHmmss`，见 §6.2.11）。
 
-### 7.1 P1 — 长时间 soak，再把 `smp_user_dispatch` 默认改为 1（§6.1.1 / 6.1.2）
+### 7.1 P1 — 长时间 soak + `smp_user_dispatch` 默认 1（§6.1.1 / 6.1.2）（**✅ 已收口**）
 
-- **代码起点**：定义 `kernel/sys/usermode.c:4163`（`int smp_user_dispatch = 0;`）；
-  生效点 `kernel/sys/usermode.c:3982`（`cid == 0 || smp_user_dispatch` 才允许
-  AP 派发用户线程）；手动开关 `kernel/sys/mon.c:417`（`smpuser` 命令）。
+- **代码起点（已完成，下面是落点）**：定义 `kernel/sys/usermode.c`
+  （现在 `int smp_user_dispatch = 1;`）；生效点 `cid == 0 ||
+  smp_user_dispatch` 才允许 AP 派发用户线程；手动开关 `kernel/sys/mon.c`
+  （`smpuser` 命令）。
 - **前置认知**：TRAP 12 只是**收敛**、未从机制上根治——很可能是 S421 修正
   CR3 / `cur_pd` 失配的连带效果，而非独立根因。故障曾为极低频偶发。
 - **动手步骤**：
@@ -1489,7 +1545,7 @@ P1 收口后核对内存，发现"在用页"随轮数线性增长。用同一份
 只剩 init）时也会打一次，不要把这种转储当成挂死证据——要看里面的
 `state/pstate/nthr` 是否自相矛盾。
 
-### 7.2 P2 — #10 第 ④ 步：VFS / pipe / pagecache / fd 表分锁
+### 7.2 P2 — #10 第 ④ 步：VFS / pipe / pagecache / fd 表分锁（**✅ 已收口**）
 
 > 目标是把系统调用入口的 BKL 逐路径摘掉；**顺序必须是先给子系统加锁，再摘
 > BKL**，反过来必炸。第 ③ 步（7.3）排在它之后。
@@ -1547,7 +1603,7 @@ P1 收口后核对内存，发现"在用页"随轮数线性增长。用同一份
   exit 会在 BKL 内临时切走 CR3，缺页与系统调用必须整体看待；`in_fault`
   必须保持每 CPU（`in_fault_cpu[MAXCPU]`），否则 A 核的缺页保护会被 B 核清掉。
 
-#### 7.2.1 下一步（可直接动手，2026-11-26 交接）
+#### 7.2.1 摘 BKL 清单（2026-11-26 交接；**7 项已完成 6 项**，剩 console 写端）
 
 已经做完的：`vfs_lock`（vnode 池）、`pipe_lock`、`pc_lock`（页缓存）、
 `bio_lock`（缓冲缓存）、`nc_lock`（名字缓存）、`fd_lock`；系统调用里
@@ -1680,6 +1736,13 @@ BKL。下面按"风险从低到高、每次只动一条路径"排好序，
 
 ### 7.4 P4 — §6.3 调度 / 作业控制功能缺口
 
+> **状态（2026-11-30）**：第 1 步（sh 接通 `-m` + `setpgid`/`tcsetpgrp`）**已可用**
+> —— `fgcmd`/`bgcmd`/`jobscmd` 在 `builtins.def` 里，实机 `set -m` + `&` +
+> `jobs` 通过，后台任务结束会打印 `[1] N Exit 0`；内核 `tty.c` 的
+> `TIOCSPGRP`/`SIGTTIN`/`SIGTSTP` 通路齐全。**仍缺**的是第 3、4、5 步
+> （`kill %job`、`ps -a/-x`+TTY 列、真 `sleep`），以及 `Ctrl-Z`/`fg` 的端到端
+> 验证。逐项证据见 §6.3。
+
 - **代码起点**：sh 是 4.5BSD-Lite2，源码在 `libc/arch/bsd/bin/sh/`，
   **已有 `jobs.c`（作业表）**、`options.c`（`set -m`）、`exec.c`、`redir.c`。
   内核侧 `kernel/include/sys/tty.h:166/170` 已有 `isctty()` /
@@ -1701,10 +1764,12 @@ BKL。下面按"风险从低到高、每次只动一条路径"排好序，
 - **验收**：`sh -m` 下 `cmd &` → `fg` / `bg` → `Ctrl-Z` → `jobs` /
   `kill %1`；后台读终端被 `SIGTTIN` 停住；`ps -a/-x` 输出正确。
 
-### 7.5 P5 — §6.4 长期路线（仅登记入口，未开工）
+### 7.5 P5 — §6.4 长期路线（**部分已落地 / 部分取消 / 部分未开工**）
 
-- **demand paging + COW**：`mmap` 目前只支持 offset 0、`MAP_PRIVATE` 是
-  map 时复制；升级到缺页复制**依赖 7.3**（当前用户态 fault 停机）。
+- **demand paging + COW**：✅ **已落地**——`user_page_fault()` → `cow_fault()`
+  （写时复制）与 `mmap_fault()`（匿名首触零页、`MAP_SHARED` 共用页缓存页、
+  `MAP_PRIVATE` 首触拷贝），`test_fault`/`test_cow`/`test_mmap` 均 PASSED。
+  **剩余**：`mmap` 的 `off` 恒为 0，不支持非零 offset（见 §6.4）。
 - **B4 UFS/FFS**：缺 ATA 硬盘驱动，`kernel/fs/ufs/*` 无实现，继续暂缓。
 - ~~**S100 微内核化**~~：**2026-11-28 放弃**（§6.2.18）。`S100.2a`（tmpfs 从
   `vfs.c` 拆出）留在主线；`S100.3`/`S100.4` 取消，S400–S403 的用户态服务与
@@ -1727,7 +1792,7 @@ BKL。下面按"风险从低到高、每次只动一条路径"排好序，
 - 给槽位发布加 `kthread_alloc_lock`（S422 首版）：会与 BKL 锁序反转，
   正确做法是无锁发布 + 最后 `atomic_xchg(&t_used, 0)`。
 
-### 7.7 S433 — queued spinlock（MCS）：全树 15 把表锁已换，收益暂不可测
+### 7.7 S433 — queued spinlock（MCS）：全树 15 把表锁已换，收益暂不可测（**✅ 已上库**）
 
 > **状态（2026-11-29）**：`fd_lock`（A 类）+ B 类 11 把 + C 类 3 把
 > （`pmap_lock`/`page_lock`/`zc_lock`）= **15 把**已换成排队锁；
@@ -1828,6 +1893,10 @@ qspin: acquire 225117 contended 0 handoff 0 waitsucc 0 spins 0 nofree 0 migrated
    MCS 的收益才有意义。
 3. `page_lock`/`sc_rqlock`/`console_lock` 仍保持朴素锁，等 1、2 做完再评估。
 
+> **这三条的状态（2026-11-30）**：第 1 条已由 S434 做出（`sched_place_cpu()` +
+> `sched_wake_cpu()`，默认关，见 §7.8.0）；第 2 条的 `fdbench` 复测被 TCB
+> 生命周期卡住，等 §7.8.0「下一步」1–3 完成后再跑。
+
 **工具**：`qspininfo`（争抢统计）、`qspintest`（单核自检）、
 `/bin/fdbench [t] <并行度> <周期数>`（`t` = 线程模式）。线程模式受"每进程
 约 4–5 个线程"的上限约束（第 5 个 `pthread_create` 失败），进程模式不会铺开，
@@ -1880,7 +1949,13 @@ qspin: acquire 225117 contended 0 handoff 0 waitsucc 0 spins 0 nofree 0 migrated
    吞吐 ≥ 4× 单核。**今天是 `acquire 764343 contended 0`**——15 把锁一次都
    没排队，说明活根本没铺开（§7.7），所以第 0 步不是可选项。
 
-### 7.8.0 前置：空闲核唤醒 / 工作窃取（**必须先做，否则后面全都测不出效果**）
+### 7.8.0 空闲核唤醒 / 工作窃取（**S434：调查完成、三处修复已上库；均衡默认关**）
+
+> **状态（2026-11-30，`f1548f1`）**：卡点已定位到 TCB 生命周期而不是调度策略；
+> 三处调度修复（属主释放 cmpxchg、停机侧本核复查、去掉 `sched_release_prev`
+> 里的唤醒）已上库且默认路径与 S433 逐位一致；新线程投放 + BSP 在线放在
+> `smpbal`（默认关）后面。**剩下的活见本节末尾「下一步」**，做完才能把
+> `smpbal` 打成默认。
 
 - **卡点**：`fork()` 的子进程落在父进程所在核的运行队列；空闲 AP 停在
   `hal_cpu_halt()` 等 IPI，没人叫它就永远不偷活。`fdbench` 实测：16 个子进程
