@@ -595,6 +595,64 @@ static int smt_affinity_score(struct kthread *t, int cid);
  */
 #define	RQ_SCAN		32	/* candidates examined per pick (bounded cost) */
 
+/*
+ * S434: Floyd cycle detection for a per-CPU run queue.
+ *
+ * The queue is a singly linked list threaded through t_runq, and every
+ * traversal in this file is now bounded - but a bound only stops the
+ * symptom (the CPU gives up with a half-scanned list); the ring itself is a
+ * real corruption and keeps every later traversal incomplete.  This finds
+ * it and cuts it.
+ *
+ * Two pointers one at double speed: if they meet, a ring exists.  Moving one
+ * pointer back to the head and advancing both at the same speed lands both
+ * on the entry node; the node whose forward link points back to the entry is
+ * the ring's predecessor, and cutting *its* link restores a normal list.
+ * 环形检测与拆解：队列通过 t_runq 串成单链表，一处写坏就会让所有遍历转不出去。
+ * 有界只挡住症状（半截扫描），环本身要拆掉。
+ */
+static struct kthread *
+sched_rq_cycle(struct kthread *head)
+{
+	struct kthread *slow = head, *fast = head;
+
+	while (fast != 0 && fast->t_runq != 0) {
+		slow = slow->t_runq;		/* one step */
+		fast = fast->t_runq->t_runq;	/* two steps */
+		if (slow == fast) {		/* met: there is a ring */
+			struct kthread *p = head;
+
+			while (p != slow) {	/* same speed from head */
+				p = p->t_runq;
+				slow = slow->t_runq;
+			}
+			return (p);		/* entry node of the ring */
+		}
+	}
+	return (0);			/* fast reached the end: acyclic */
+}
+
+/* Cut the ring at its entry; returns 1 when one was found and broken. */
+static int
+sched_rq_break_cycle(struct sched_cpu *sc, int cpu)
+{
+	struct kthread *entry = sched_rq_cycle(sc->sc_rqhead), *p;
+	int n;
+
+	if (entry == 0)
+		return (0);
+	p = entry;
+	for (n = 0; p->t_runq != entry && n <= nkthread; n++)
+		p = p->t_runq;
+	if (p->t_runq != entry)		/* could not locate the predecessor */
+		return (0);
+	p->t_runq = 0;			/* break the ring */
+	sc->sc_rqtail = p;
+	printf("sched: cpu%d run queue had a cycle at tid %d, broken "
+	    "(nrun %d)\n", cpu, entry->t_tid, sc->sc_nrun);
+	return (1);
+}
+
 static void
 sched_rq_put(struct kthread *t, int cpu)
 {
@@ -693,7 +751,7 @@ sched_rq_del(struct kthread *t)
 {
 	struct sched_cpu *sc;
 	struct kthread *p, *prev;
-	int cpu, tries;
+	int cpu, tries, n;
 
 	if (t == 0)
 		return;
@@ -723,10 +781,23 @@ sched_rq_del(struct kthread *t)
 			spin_unlock(&sc->sc_rqlock);
 			continue;
 		}
-		for (p = sc->sc_rqhead, prev = 0; p != 0;
-		     prev = p, p = p->t_runq) {
+		/*
+		 * S434: bounded walk.  pick() and the dump already cap their
+		 * scans; this one did not, so a corrupted forward link (a
+		 * ring, or a link into a reclaimed TCB) spun here forever with
+		 * the queue lock held - every other CPU then parked silently.
+		 * A list longer than nkthread is corrupt by definition: break
+		 * the ring and retry.
+		 */
+		for (p = sc->sc_rqhead, prev = 0, n = 0;
+		     p != 0 && n <= nkthread;
+		     prev = p, p = p->t_runq, n++) {
 			if (p == t)
 				break;
+		}
+		if (p == 0 && n > nkthread) {
+			sc->sc_rqtail = prev;
+			(void)sched_rq_break_cycle(sc, cpu);
 		}
 		if (p == 0) {
 			/*
@@ -792,6 +863,8 @@ sched_dump_queues(void)
 
 		if (!sc->sc_online)
 			continue;
+		/* S434: report (and cut) a ring before printing the list. */
+		(void)sched_rq_break_cycle(sc, c);
 		printf("  cpu%d nrun %d head %d:", c, sc->sc_nrun,
 		    sc->sc_rqhead != 0 ? sc->sc_rqhead->t_tid : -1);
 		n = 0;
