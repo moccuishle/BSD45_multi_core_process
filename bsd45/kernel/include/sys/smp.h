@@ -60,7 +60,8 @@ struct cpu_info {
 	unsigned	ci_lapic;	/* local APIC MMIO base (VA) */
 	unsigned	ci_idle_tss;	/* per-CPU TSS selector */
 	void		*ci_curthread;	/* currently running TCB on this CPU */
-	unsigned	ci_ticks;
+	unsigned	ci_ticks;	/* IPIs taken (was misleadingly called ticks) */
+	unsigned	ci_clocks;	/* S434: clock interrupts taken on this CPU */
 };
 
 extern struct cpu_info cpus[MAXCPU];
@@ -93,6 +94,7 @@ extern unsigned ap_gdtr[], ap_pd[], ap_stack[], ap_cpuid[];
 /* local APIC */
 void	lapic_init(void);
 void	lapic_eoi(void);
+void	smp_clock_tick(int cid);	/* S434: per-CPU clock-interrupt counter */
 void	lapic_timer_init(void);
 unsigned lapic_id(void);
 void	lapic_send_ipi(int target, int vector);

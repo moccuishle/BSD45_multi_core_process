@@ -987,8 +987,22 @@ sched_rq_sweep(int cid)
 					smp_resched_cpu(own);
 				continue;
 			}
-			if (t->t_runq_cpu < 0 && tcb_runnable(t))
-				sched_rq_put(t, cid);
+			if (t->t_runq_cpu < 0 && tcb_runnable(t)) {
+				/*
+				 * S434: go *home*, never to the scanning CPU.  This
+				 * used to be sched_rq_put(t, cid), which put a TCB
+				 * owned by another CPU on the sweeper's queue - the
+				 * exact invisibility this pass exists to repair, and
+				 * the reason the shell kept showing up as
+				 * "cpu1 queued tid 1 owned by cpu0" (nobody could
+				 * take it: cpu1 skips an owned TCB, cpu0 never looks
+				 * at cpu1's queue).
+				 */
+				sched_rq_put_home(t, cid);
+				if (t->t_oncpu >= 0 && t->t_oncpu != cid &&
+				    sched_cpu[t->t_oncpu].sc_parked)
+					smp_resched_cpu(t->t_oncpu);
+			}
 		} else if (t->t_runq_cpu >= 0)
 			sched_rq_del(t);
 	}
@@ -5838,15 +5852,23 @@ sig_deliver(struct process *p, struct sysregs *r)
 }
 /* 中文：wait4 实现：回收指定（或任意）僵尸/停止子进程并写状态，无子进程返回 ECHILD，WNOHANG 立即返回，否则阻塞调度 */
 /* EN: wait4 implementation: reap a specific (or any) zombie/stopped child and write status; ECHILD if none, WNOHANG returns immediately, else block and schedule */
+/*
+ * S434: one reap attempt for do_wait4(); returns 1 when it produced a result
+ * in r->eax.  Split out of do_wait4() so the wait path can run the *same*
+ * scan twice: once before blocking (fast path) and once after publishing
+ * P_BLOCKED.  See the comment at the second call - that re-check is what
+ * closes the check-then-block race with proc_exit() on another CPU.
+ */
 static int
-do_wait4(int want, unsigned statusp, int options, struct sysregs *r)
+wait4_reap(struct process *self, int want, unsigned statusp, int options,
+    struct sysregs *r)
 {
 	struct process *p;
 	int i, pid;
 
 	for (i = 0; i < NPROC; i++) {
 		p = &procs[i];
-		if (p->uk_state == P_FREE || p->uk_ppid != cur->uk_pid)
+		if (p->uk_state == P_FREE || p->uk_ppid != self->uk_pid)
 			continue;
 		if (want > 0 && p->uk_pid != want)
 			continue;
@@ -5858,16 +5880,25 @@ do_wait4(int want, unsigned statusp, int options, struct sysregs *r)
 				    ((p->uk_exitcode & 0xff) << 8);
 			p->uk_state = P_FREE;
 			r->eax = pid;
-			return (0);
+			return (1);
 		}
 		if (p->uk_state == P_STOPPED && (options & WUNTRACED)) {
 			if (statusp != 0 && user_ok(statusp, 4))
 				*(int *)statusp =
 				    ((p->uk_p_stopsig & 0xff) << 8) | 0x7f;
 			r->eax = pid;
-			return (0);
+			return (1);
 		}
 	}
+	return (0);
+}
+
+static int
+do_wait4(int want, unsigned statusp, int options, struct sysregs *r)
+{
+
+	if (wait4_reap(cur, want, statusp, options, r))
+		return (0);
 	if (proc_children(cur->uk_pid) == 0) {
 		r->eax = (unsigned)-ECHILD;
 		return (0);
@@ -5881,6 +5912,28 @@ do_wait4(int want, unsigned statusp, int options, struct sysregs *r)
 	cur->uk_wait_status = statusp;
 	cur->uk_wait_options = options;
 	kthread_block_tcb(0);
+	/*
+	 * S434: re-check *after* publishing P_BLOCKED.
+	 *
+	 * The scan above and the block below are two steps, and a child running
+	 * on another CPU can exit in between: proc_exit() only wakes a parent
+	 * that is already P_BLOCKED, so it looked at us while we were still
+	 * P_RUN, found nobody to wake, and went away.  We would then sleep with
+	 * a zombie child and no waker - the shell of every soak loop hung at
+	 * the "wait for the last command" step, with all 8 CPUs idle.
+	 *
+	 * With P_BLOCKED published, an exit from here on *does* wake us
+	 * (proc_wake() restores the TCB to KT_RUN), so one re-scan closes the
+	 * window from both sides: anything that happened before it, we find
+	 * here; anything after it, finds us.
+	 *
+	 * Same BKL note as the first call: this is still inside the syscall,
+	 * no lock is held across a context switch.
+	 */
+	if (wait4_reap(cur, want, statusp, options, r)) {
+		proc_wake(cur);		/* undo the block we just took */
+		return (0);
+	}
 	proc_sched();
 	r->eax = 0;
 	return (0);

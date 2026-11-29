@@ -407,6 +407,21 @@ static unsigned lapic_va = 0;	/* 0 until lapic_init maps it */
 #define	LAPIC_TIMER_CUR	0x390
 #define	LAPIC_TIMER_DIV	0x3E0
 
+/*
+ * S434: LAPIC timer period (INIT count) for one scheduler tick, measured on
+ * the BSP against the PIT because the local APIC bus clock is not
+ * discoverable.  0 means "not calibrated yet" - the APs then keep their
+ * timer masked rather than ticking at an unknown rate.
+ */
+static unsigned lapic_timer_period;
+
+extern unsigned clock_get_ticks(void);
+
+/* PIT channel 0, used only as a calibration time base (see below). */
+#define	PIT_CAL_CH0	0x40
+#define	PIT_CAL_CMD	0x43
+#define	PIT_CAL_FREQ	1193182
+
 static inline unsigned
 lapic_read(unsigned off)
 {
@@ -1192,19 +1207,81 @@ lapic_init(void)
 	lapic_write(LAPIC_DFR, 0xffffffff);	/* flat model */
 	/* Flat logical destination: one bit per logical APIC ID in LDR[31:24]. */
 	lapic_write(LAPIC_LDR, 1u << (24 + (lapic_id() & 0x7)));
-	lapic_write(LAPIC_LVT_TIMER, 0x10000);	/* masked for now */
+	lapic_write(LAPIC_LVT_TIMER, 0x10000);	/* masked until calibrated */
 	lapic_write(LAPIC_SPIV, 0x100 | 0x3f);	/* enable + spurious vec 0x3f */
 }
 
-/* EN: Start the AP local timer (placeholder: one-shot, masked). */
+/*
+ * S434: calibrate the LAPIC timer against the PIT counter (BSP only).
+ *
+ * The local APIC timer counts at a bus-clock / divider rate that neither
+ * CPUID nor the MP tables report, so a 100 Hz tick can only be obtained by
+ * measuring.  The tempting reference - clock_get_ticks() - does NOT work
+ * here: the monitor prompt runs with interrupts disabled, so IRQ0 never
+ * fires and the counter stands still ("clock: ticks 0").  Instead this reads
+ * the PIT channel-0 *counter* directly (latch + two reads), which runs
+ * whether or not interrupts are enabled, and waits for one full PIT period.
+ */
+static unsigned
+pit_counter(void)
+{
+	unsigned lo, hi;
+
+	hal_outb(PIT_CAL_CMD, 0x00);		/* latch channel 0 */
+	lo = hal_inb(PIT_CAL_CH0);
+	hi = hal_inb(PIT_CAL_CH0);
+	return ((hi << 8) | lo);
+}
+
+unsigned
+lapic_timer_calibrate(void)
+{
+	unsigned div, prev, cur, acc, c0, c1;
+
+	if (lapic_va == 0)
+		return (0);
+	lapic_write(LAPIC_TIMER_DIV, 0x3);	/* divide by 16 */
+	lapic_write(LAPIC_LVT_TIMER, 0x10000);	/* masked: no interrupt */
+	lapic_write(LAPIC_TIMER_INIT, 0xffffffffu);
+
+	div = PIT_CAL_FREQ / 100;		/* one 100 Hz tick, in PIT counts */
+	/* Wait for a reload edge so the accumulation below starts clean. */
+	prev = pit_counter();
+	while ((cur = pit_counter()) == prev)
+		;
+	prev = cur;
+	c0 = lapic_read(LAPIC_TIMER_CUR);
+	for (acc = 0; acc < div;) {
+		cur = pit_counter();
+		acc += (prev - cur) & 0xffff;	/* mode 2 counts down and wraps */
+		prev = cur;
+	}
+	c1 = lapic_read(LAPIC_TIMER_CUR);
+
+	lapic_write(LAPIC_LVT_TIMER, 0x10000);
+	lapic_write(LAPIC_TIMER_INIT, 0);
+	lapic_timer_period = c0 - c1;
+	if (lapic_timer_period < 1000)		/* nonsense measurement */
+		lapic_timer_period = 0;
+	return (lapic_timer_period);
+}
+
+/* EN: Start the AP local timer (S434: periodic tick on vector 0x20). */
 void
 lapic_timer_init(void)
 {
 
-	if (lapic_va == 0)
+	if (lapic_va == 0 || lapic_timer_period == 0)
 		return;
 	lapic_write(LAPIC_TIMER_DIV, 0x3);	/* divide by 16 */
-	lapic_write(LAPIC_TIMER_INIT, 0);	/* no counts yet */
+	/*
+	 * S434: periodic mode, same vector as the 8259 PIT.  clock_irq() is
+	 * the single handler for both and picks the EOI per CPU.  `| 0x20000`
+	 * is the periodic bit (LVT[18:17] = 01); a one-shot would leave an AP
+	 * without a clock again after the first tick.
+	 */
+	lapic_write(LAPIC_LVT_TIMER, 0x20 | 0x20000);
+	lapic_write(LAPIC_TIMER_INIT, lapic_timer_period);
 }
 
 /* EN: Parallel idle/balance hook: migrate threads from busy to idle CPU. */
@@ -1285,6 +1362,19 @@ smp_resched_cpu(int id)
  * the interrupt number; IPI vectors are 0x40..0x4f.  A full CR3 reload is a
  * safe inclusive TLB flush for the shootdown case.
  */
+/*
+ * S434: count a clock interrupt on this CPU.  Kept separate from ci_ticks,
+ * which counts IPIs - before this the only per-CPU visibility into "is this
+ * AP actually taking timer interrupts" was that misleading counter.
+ */
+void
+smp_clock_tick(int cid)
+{
+
+	if (cid >= 0 && cid < MAXCPU)
+		cpus[cid].ci_clocks++;
+}
+
 void
 smp_handle_ipi(int vector)
 {
@@ -1336,6 +1426,18 @@ smp_enable(void)
 	detected = mp_detect();
 	printf("smp: enabling, %d CPU(s) detected, lapic %s\n",
 	    detected, lapic_va ? "mapped" : "absent");
+	/*
+	 * S434: measure the LAPIC timer *before* the APs start, so each of them
+	 * can program its own periodic tick on vector 0x20 the moment it comes
+	 * up.  Without a tick an AP that parks in hlt could only be woken by a
+	 * targeted IPI, which made every missed wakeup permanent.
+	 */
+	{
+		unsigned per = lapic_timer_calibrate();
+
+		printf("smp: lapic timer %s (period %u)\n",
+		    per ? "calibrated" : "unavailable", per);
+	}
 	if (detected > 1)
 		smp_start_aps(detected);
 	return (ncpu);
@@ -1358,8 +1460,9 @@ smp_print(void)
 	    ipi_tlb_shootdowns, ipi_reschedules, smp_tlb_flushes);
 	for (i = 0; i < MAXCPU; i++)
 		if (cpus[i].ci_active)
-			printf("smp: cpu%d apic %d active ticks %u\n", i,
-			    (int)cpus[i].ci_apicid, cpus[i].ci_ticks);
+			printf("smp: cpu%d apic %d ipis %u clocks %u\n", i,
+			    (int)cpus[i].ci_apicid, cpus[i].ci_ticks,
+			    cpus[i].ci_clocks);
 	/*
 	 * S413: per-CPU scheduling view - switch counts plus the thread each
 	 * CPU is running right now.  Different non-negative tids on different
