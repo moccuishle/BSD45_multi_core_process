@@ -55,10 +55,61 @@ extern int	nkthread;	/* runtime TCB slots, set by mem_plan_init() */
 #define	TID_STRIDE	16
 #define	TID_KERN_BASE	0x40000000
 
+/*
+ * TCB states.  S434 split the old single "KT_RUN" into the two facts it was
+ * conflating, because every remaining scheduling bug came from a TCB that
+ * claimed to be runnable while sitting on no run queue at all:
+ *
+ *   KT_RUNNABLE  may be scheduled, and is therefore *on exactly one run
+ *                queue* (t_onrq for kernel threads, t_runq_cpu >= 0 for user
+ *                threads).  Queue membership and this state are two halves
+ *                of one fact: a transition that sets it must enqueue, and a
+ *                transition that dequeues must leave it.
+ *   KT_RUNNING   is on a CPU right now: it holds the CPU claim (t_oncpu ==
+ *                that CPU) and is that CPU's cur_thread / curk.  It is on
+ *                no run queue.
+ *
+ * KT_CRITICAL_SECTION is *not* a state of its own: it is a bit OR-ed into
+ * t_state on top of KT_RUNNING.  A thread inside a spin-lock critical section
+ * is still running (it owns a CPU, it is on no queue) - it just may not be
+ * preempted, because the lock it holds is exactly what the next thread would
+ * need.  Keeping it as a bit means "running" and "preemptable" stay two
+ * independent facts, and a thread that is switched out with the bit set is a
+ * bug the state itself can catch.
+ *
+ * The invariant "KT_RUNNABLE <-> queued" makes a ghost self-describing: a
+ * KT_RUNNABLE TCB with t_runq_cpu == -1 (or a KT_BLOCK/ZOMBIE TCB still on a
+ * queue) is corrupt on its face, and sched_rq_sweep() can repair it without
+ * guessing.  KT_IS_RUN() is the replacement for the old "== KT_RUN" tests
+ * that meant "schedulable in either sense".
+ */
+/* 中文：把旧的 KT_RUN 拆成两个事实：KT_RUNNABLE = 可运行且必在某条运行队列上；
+ * KT_RUNNING = 正在某个 CPU 上跑（持有 t_oncpu，是该核 cur_thread/curk）。
+ * KT_CRITICAL_SECTION 不是独立状态，而是叠加在 KT_RUNNING 上的一个位：处于自旋锁
+ * 临界区的线程仍然是"正在运行"（占着 CPU、不在任何队列上），只是不可被抢占——
+ * 它持有的锁正是下一个线程要的东西。做成位之后，"在运行"和"可抢占"是两个独立
+ * 事实；带着这个位却被切走，状态本身就能暴露该错误。
+ * "可运行 ⟺ 在队列上" 这条不变式让幽灵 TCB 自证其形，sweep 无需猜测即可修。
+ */
 #define	KT_FREE		0
-#define	KT_RUN		1
+#define	KT_RUNNABLE	1
 #define	KT_BLOCK	2
 #define	KT_ZOMBIE	3
+#define	KT_RUNNING	4
+
+/* OR-ed into t_state on top of KT_RUNNING: in a spin-lock critical section. */
+#define	KT_CRITICAL_SECTION	0x10
+#define	KT_STATE_MASK		0x0f	/* the base state, without flags */
+
+/* Base state of a t_state value (strip KT_CRITICAL_SECTION and future bits). */
+#define	KT_BASE(s)	((s) & KT_STATE_MASK)
+
+/* Schedulable in either sense: waiting on a queue, or executing on a CPU. */
+#define	KT_IS_RUN(s)	(KT_BASE(s) == KT_RUNNABLE || KT_BASE(s) == KT_RUNNING)
+/* On a CPU (and therefore off every run queue). */
+#define	KT_IS_ONCPU(s)	(KT_BASE(s) == KT_RUNNING)
+/* Running inside a spin-lock critical section: not preemptable. */
+#define	KT_IN_CS(s)	(((s) & KT_CRITICAL_SECTION) != 0)
 
 /* priority scale: 0 = LOWEST, 19 = HIGHEST (20 levels) */
 #define	NPRIO		20
@@ -106,9 +157,10 @@ struct kthread {
 	struct kthread	*t_rqnext;	/* next TCB in the kernel-thread run queue */
 	int		t_onrq;		/* 1 if currently linked on that queue */
 	/* S428: per-CPU user run queue link.  A user TCB sits on exactly one
-	 * CPU's queue while it is KT_RUN; t_runq_cpu is that CPU, or -1.  It
-	 * is separate from t_rqnext above because kernel threads (t_proc==0)
-	 * queue globally, and a TCB is only ever one of the two. */
+	 * CPU's queue while it is KT_RUNNABLE; t_runq_cpu is that CPU, or -1.
+	 * It is separate from t_rqnext above because kernel threads (t_proc==0)
+	 * queue globally, and a TCB is only ever one of the two.  KT_RUNNING
+	 * implies t_runq_cpu == -1: a running TCB is on a CPU, not a queue. */
 	struct kthread	*t_runq;
 	int		t_runq_cpu;
 	/* Scheduling: the quantum is per-thread, fairness is per-process. */
@@ -254,6 +306,20 @@ struct kthread *cur_proc_kthread(void);
  * 其后的所有线程都取不到，而对应 CPU 会空转。
  */
 void	kthread_rq_detach(struct kthread *t);
+/*
+ * S434: put a *user* TCB back on a run queue (provided by usermode.c).  This
+ * is the only correct way for code outside usermode.c to revive a blocked
+ * user thread: it flips KT_BLOCK -> KT_RUNNABLE and links the TCB on a
+ * per-CPU queue in one step.  Setting t_state by hand leaves the thread
+ * runnable but invisible - the picker only walks queues - which used to be
+ * repaired by the O(nkthread) sweep on some later idle CPU, i.e. "works, but
+ * only after the machine goes idle".
+ * 中文：把用户 TCB 放回运行队列（usermode.c 提供）。usermode.c 之外的代码要复活
+ * 被阻塞的用户线程只能走这里：一步完成 KT_BLOCK -> KT_RUNNABLE 与挂链。手工改
+ * t_state 会留下"可运行但不在任何队列上"的幽灵——取线程只走队列——过去靠之后
+ * 某个空闲核做 O(nkthread) 的 sweep 兜底，等于"能用，但得等整机空闲"。
+ */
+void	sched_make_runnable(struct kthread *t);
 
 /* os.md mechanism 4: per-thread IPL policy + priority inheritance */
 void	thread_ipl_set(struct kthread *t, int base_ipl, int preemptable);

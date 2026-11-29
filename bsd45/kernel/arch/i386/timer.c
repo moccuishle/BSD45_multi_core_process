@@ -16,6 +16,7 @@
 
 #include "arch/i386/io.h"
 #include "sys/platform.h"
+#include "sys/smp.h"		/* S434: cpu_id() - APs tick on their own */
 
 extern void sched_tick(struct sysregs *r);
 /* S413: need_resched is per-CPU now; set it through the scheduler. */
@@ -23,6 +24,7 @@ extern void smp_need_resched(void);
 extern unsigned sched_switches;
 extern void irq0_entry(void);
 extern void setidt(int idx, char *func, int typ, int dpl);
+extern void lapic_eoi(void);
 
 #define	CLOCK_HZ	100
 #define	PIT_CH0		0x40
@@ -77,29 +79,56 @@ clock_quantum_get(void)
 void
 clock_irq(struct sysregs *r)
 {
+	int cid = cpu_id();
 
-	clock_ticks++;
-	{
-		unsigned now = hal_rdtsc();
+	/*
+	 * S434: the BSP is clocked by the 8259 PIT (IRQ0), the APs by their own
+	 * LAPIC timer programmed onto the *same* vector, so this one handler
+	 * serves both - but the bookkeeping differs:
+	 *
+	 *  - only the BSP owns the global tick count.  clock_get_ticks() is what
+	 *    timeouts and the idle probes read, and an AP incrementing it would
+	 *    both race the counter and make guest time advance 8x too fast;
+	 *  - the EOI has to go to whichever controller delivered the interrupt.
+	 *    A PIC EOI from an AP would acknowledge the BSP's pending timer on
+	 *    its behalf, and a LAPIC EOI on the BSP would leave the 8259 in
+	 *    service.
+	 *
+	 * An AP tick exists for two reasons: sched_tick() (quantum, aging,
+	 * preemption) and, more urgently, to get the CPU out of `sti; hlt`.
+	 * Without it an AP that parked had no way back except a targeted IPI,
+	 * so a single missed wakeup was permanent - which is exactly the wedge
+	 * "cpu7 parked with a claimed TCB on its own queue".
+	 */
+	smp_clock_tick(cid);
 
-		if (lat_last != 0) {
-			unsigned d = now - lat_last;
+	if (cid == 0) {
+		clock_ticks++;
+		{
+			unsigned now = hal_rdtsc();
 
-			if (d < lat_min)
-				lat_min = d;
-			if (d > lat_max)
-				lat_max = d;
-			lat_sum += d;
-			lat_n++;
+			if (lat_last != 0) {
+				unsigned d = now - lat_last;
+
+				if (d < lat_min)
+					lat_min = d;
+				if (d > lat_max)
+					lat_max = d;
+				lat_sum += d;
+				lat_n++;
+			}
+			lat_last = now;
 		}
-		lat_last = now;
-	}
 
-	if (clock_quantum == 0 || (clock_ticks % clock_quantum) == 0)
+		if (clock_quantum == 0 || (clock_ticks % clock_quantum) == 0)
+			smp_need_resched();
+
+		/* end of interrupt before we possibly switch address spaces */
+		hal_clock_eoi();
+	} else {
 		smp_need_resched();
-
-	/* end of interrupt before we possibly switch address spaces */
-	hal_clock_eoi();
+		lapic_eoi();
+	}
 
 	if (r != 0 && (r->cs & 3) == 3)
 		sched_tick(r);

@@ -83,7 +83,7 @@ static unsigned bio_dirty;
  * Lock order: bio_lock -> page_lock (bio_init -> vfs_page_alloc).
  */
 /* 中文：P2 缓冲缓存表锁：保护哈希链、LRU、b_refcnt 与统计计数，但不跨越设备访问——扇区读与回写都在放锁后执行；正在填充的缓冲区不在哈希与 LRU 上，其它 CPU 看不到。 */
-static struct spinlock bio_lock;
+static struct qspinlock bio_lock;
 
 /* EN: Returns the hash bucket for a device and block number, hashing blkno with the 2654435761 multiplier, adding dev and taking the result modulo NBIOHASH. */
 /* 中文：计算设备号与块号对应的哈希桶：先用乘子 2654435761 散列 blkno，加上 dev 后对 NBIOHASH 取模并返回。 */
@@ -281,7 +281,7 @@ bio_take(int *dirty)
 	int i;
 
 	*dirty = 0;
-	spin_lock(&bio_lock);
+	qspin_lock(&bio_lock);
 	i = bio_evict();
 	if (i >= 0 && (bufs[i].b_flags & B_DIRTY)) {
 		bufs[i].b_flags &= ~B_DIRTY;
@@ -289,7 +289,7 @@ bio_take(int *dirty)
 			bio_dirty--;
 		*dirty = 1;
 	}
-	spin_unlock(&bio_lock);
+	qspin_unlock(&bio_lock);
 	return (i);
 }
 
@@ -303,17 +303,17 @@ bread(unsigned dev, unsigned blkno)
 
 	if (!bio_inited)
 		bio_init();
-	spin_lock(&bio_lock);
+	qspin_lock(&bio_lock);
 	i = bio_find(dev, blkno);
 	if (i >= 0) {
 		bio_hits++;
 		bio_lru_remove(i);
 		bufs[i].b_refcnt++;
 		bp = &bufs[i];
-		spin_unlock(&bio_lock);
+		qspin_unlock(&bio_lock);
 		return (bp);
 	}
-	spin_unlock(&bio_lock);
+	qspin_unlock(&bio_lock);
 
 	i = bio_take(&dirty);
 	if (i < 0)
@@ -322,7 +322,7 @@ bread(unsigned dev, unsigned blkno)
 	if (dirty)
 		(void)bwrite(bp);	/* write-back: no lock held */
 
-	spin_lock(&bio_lock);
+	qspin_lock(&bio_lock);
 	j = bio_find(dev, blkno);
 	if (j >= 0) {			/* lost the race: reuse the published one */
 		bio_reset(i);
@@ -330,22 +330,22 @@ bread(unsigned dev, unsigned blkno)
 		bufs[j].b_refcnt++;
 		bio_hits++;
 		bp = &bufs[j];
-		spin_unlock(&bio_lock);
+		qspin_unlock(&bio_lock);
 		return (bp);
 	}
 	bp->b_dev = dev;
 	bp->b_blkno = blkno;
 	bp->b_refcnt = 1;
 	bp->b_flags = 0;
-	spin_unlock(&bio_lock);
+	qspin_unlock(&bio_lock);
 
 	rv = bio_read_block(dev, blkno, bp->b_data);
 
-	spin_lock(&bio_lock);
+	qspin_lock(&bio_lock);
 	if (rv < 0) {
 		bio_reset(i);
 		bio_lru_append(i);
-		spin_unlock(&bio_lock);
+		qspin_unlock(&bio_lock);
 		return (0);
 	}
 	j = bio_find(dev, blkno);
@@ -355,14 +355,14 @@ bread(unsigned dev, unsigned blkno)
 		bufs[j].b_refcnt++;
 		bio_hits++;
 		bp = &bufs[j];
-		spin_unlock(&bio_lock);
+		qspin_unlock(&bio_lock);
 		return (bp);
 	}
 	bp->b_flags = B_VALID;
 	bio_hash_insert(i);
 	bio_misses++;
 	bio_reads++;
-	spin_unlock(&bio_lock);
+	qspin_unlock(&bio_lock);
 	return (bp);
 }
 
@@ -384,12 +384,12 @@ breada(unsigned dev, unsigned blkno, unsigned n)
 		int i, dirty, rv;
 		struct buf *bp;
 
-		spin_lock(&bio_lock);
+		qspin_lock(&bio_lock);
 		if (bio_find(dev, blkno + k) >= 0) {
-			spin_unlock(&bio_lock);
+			qspin_unlock(&bio_lock);
 			continue;
 		}
-		spin_unlock(&bio_lock);
+		qspin_unlock(&bio_lock);
 
 		i = bio_take(&dirty);
 		if (i < 0)
@@ -398,27 +398,27 @@ breada(unsigned dev, unsigned blkno, unsigned n)
 		if (dirty)
 			(void)bwrite(bp);	/* write-back: no lock held */
 
-		spin_lock(&bio_lock);
+		qspin_lock(&bio_lock);
 		bp->b_dev = dev;
 		bp->b_blkno = blkno + k;
 		bp->b_refcnt = 0;
 		bp->b_flags = 0;
-		spin_unlock(&bio_lock);
+		qspin_unlock(&bio_lock);
 
 		rv = bio_read_block(dev, bp->b_blkno, bp->b_data);
 
-		spin_lock(&bio_lock);
+		qspin_lock(&bio_lock);
 		if (rv < 0) {
 			bio_reset(i);
 			bio_lru_append(i);
-			spin_unlock(&bio_lock);
+			qspin_unlock(&bio_lock);
 			break;
 		}
 		if (bio_find(dev, blkno + k) >= 0) {
 			/* already published by someone else: keep the cache unique */
 			bio_reset(i);
 			bio_lru_append(i);
-			spin_unlock(&bio_lock);
+			qspin_unlock(&bio_lock);
 			continue;
 		}
 		bp->b_flags = B_VALID;
@@ -426,7 +426,7 @@ breada(unsigned dev, unsigned blkno, unsigned n)
 		bio_lru_append(i);
 		bio_readahead++;
 		bio_reads++;
-		spin_unlock(&bio_lock);
+		qspin_unlock(&bio_lock);
 	}
 }
 
@@ -440,7 +440,7 @@ brelse(struct buf *bp)
 	if (bp == 0 || bp < bufs || bp >= bufs + NBUF)
 		return;
 	i = bp - bufs;
-	spin_lock(&bio_lock);
+	qspin_lock(&bio_lock);
 	if (bp->b_refcnt > 0)
 		bp->b_refcnt--;
 	if (bp->b_refcnt == 0) {
@@ -449,7 +449,7 @@ brelse(struct buf *bp)
 		    bio_lru_tail != i)
 			bio_lru_append(i);
 	}
-	spin_unlock(&bio_lock);
+	qspin_unlock(&bio_lock);
 }
 
 /* EN: Writes a buffer back, but there is no writable device yet: it returns -EINVAL for a NULL bp, -EROFS when bp belongs to the read-only CD device, and -ENXIO otherwise. */
@@ -465,9 +465,9 @@ bwrite(struct buf *bp)
 	if (bp->b_dev == BDEV_WD) {
 		if (ata_write(bp->b_blkno * 4, 4, bp->b_data) < 0)
 			return (-EIO);
-		spin_lock(&bio_lock);
+		qspin_lock(&bio_lock);
 		bp->b_flags &= ~B_DIRTY;
-		spin_unlock(&bio_lock);
+		qspin_unlock(&bio_lock);
 		return (0);
 	}
 	return (-ENXIO);
@@ -481,12 +481,12 @@ bdwrite(struct buf *bp)
 
 	if (bp == 0)
 		return;
-	spin_lock(&bio_lock);
+	qspin_lock(&bio_lock);
 	bp->b_flags |= B_DIRTY;
 	bio_dirty++;
 	if (bp->b_refcnt == 0 && bp->b_lprev < 0 && bp->b_lnext < 0)
 		bio_lru_append(bp - bufs);
-	spin_unlock(&bio_lock);
+	qspin_unlock(&bio_lock);
 }
 
 /* EN: Returns the buffer's b_data pointer to its mapped page, or NULL when bp is NULL. */
@@ -506,7 +506,7 @@ bio_stats(unsigned *total, unsigned *used, unsigned *hits, unsigned *misses,
 {
 	int i, nused = 0;
 
-	spin_lock(&bio_lock);
+	qspin_lock(&bio_lock);
 	for (i = 0; i < NBUF; i++)
 		if (bufs[i].b_flags & B_VALID)
 			nused++;
@@ -517,5 +517,5 @@ bio_stats(unsigned *total, unsigned *used, unsigned *hits, unsigned *misses,
 	*reads = bio_reads;
 	*readahead = bio_readahead;
 	*dirty = bio_dirty;
-	spin_unlock(&bio_lock);
+	qspin_unlock(&bio_lock);
 }

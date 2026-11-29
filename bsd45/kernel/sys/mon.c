@@ -378,7 +378,8 @@ monitor(void)
 			    "usermode  shell  test  cd  reboot  halt\n"
 			    			    "      kthread  softirq  kthreadtest  softirqtest\n"
 			    "      schedtest  synctest  smpinfo  cpuinfo  smpping  ipitest\n"
-			    "      smpon  smpuser  memplan\n"
+			    "      qspintest  qspininfo  (S433 queued spinlock)\n"
+			    "      smpon  smpuser  smpbal  memplan  schedtrace\n"
 			    "      ipctest  ipcinfo\n"
 			    "      clock  lat  cow\n"
 			    "      zcomp  zcomptest\n"
@@ -408,6 +409,10 @@ monitor(void)
 		}
 		else if (!strcmp(line, "smpinfo"))
 			smp_print();
+		else if (!strcmp(line, "qspininfo"))
+			qspin_print();
+		else if (!strcmp(line, "qspintest"))
+			printf("qspintest: %s\n", qspin_probe() ? "PASS" : "FAIL");
 		else if (!strcmp(line, "smpuser")) {
 			/*
 			 * S413: toggle AP user-thread dispatch.  `smpon` alone
@@ -417,6 +422,41 @@ monitor(void)
 			smp_user_dispatch = !smp_user_dispatch;
 			printf("smpuser: AP user dispatch %s\n",
 			    smp_user_dispatch ? "on" : "off (BSP only)");
+		}
+		else if (!strcmp(line, "smpbal")) {
+			/*
+			 * S434: toggle cross-CPU load balancing: mark the
+			 * BSP online in the scheduler's view and place each
+			 * freshly published thread (fork/vfork/clone) on a
+			 * rotating AP instead of the creating CPU.  Off by
+			 * default: see §7.8.0 - the TCB lifetime rules still
+			 * need work before this can be the default path.
+			 */
+			extern int smp_bal;
+
+			smp_bal = !smp_bal;
+			printf("smpbal: load balancing %s\n",
+			    smp_bal ? "on (round robin)" :
+			    "off (creating CPU)");
+		}
+		else if (!strcmp(line, "schedtrace")) {
+			/*
+			 * S435: toggle the TCB state-transition trace.  The
+			 * state model now has an invariant ("on a queue <=>
+			 * KT_RUNNABLE"), so a wedged thread is a bug in one
+			 * specific transition; this names it instead of leaving
+			 * "state 1, rq -1, oncpu -1" to be guessed at.  Off by
+			 * default because a soak produces thousands of lines.
+			 * S435：切换 TCB 状态迁移轨迹。状态现在有不变式（"在队列上 ⟺
+			 * KT_RUNNABLE"），卡住的线程一定是某次迁移写错；轨迹直接点名，
+			 * 而不是让人对着 "state 1, rq -1, oncpu -1" 猜。默认关，因为
+			 * soak 会打出上千行。
+			 */
+			extern int sched_trace_on;
+
+			sched_trace_on = !sched_trace_on;
+			printf("schedtrace: TCB state trace %s\n",
+			    sched_trace_on ? "on (tids < 100)" : "off");
 		}
 		else if (!strcmp(line, "cpuinfo"))
 			cpuinfo_print();

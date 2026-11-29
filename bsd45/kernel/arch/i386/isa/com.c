@@ -688,7 +688,23 @@ cominit(unit, rate)
 	outb(com+com_data, rate & 0xFF);
 	outb(com+com_ier, rate >> 8);
 	outb(com+com_cfcr, CFCR_8BITS);
-	outb(com+com_ier, IER_ERXRDY | IER_ETXRDY);
+	/*
+	 * S434: leave the receive interrupt off.
+	 *
+	 * Console input here is polled: console_read() -> cngetc() ->
+	 * comcngetc() reads the data register directly.  With IER_ERXRDY set,
+	 * comintr() on the BSP pulls each byte out of the UART first and feeds
+	 * it to the line discipline, whose putc()/getc() are stubs
+	 * (tty_subr.c: "Body deleted") - the byte is then gone, and the poller
+	 * waits forever for a newline that already arrived.  Measured on a
+	 * wedged guest: 2.5 billion polls of an empty data register while the
+	 * shell sat at a prompt it could never print.
+	 *
+	 * Keeping the byte in the FIFO keeps polling working on every CPU,
+	 * which is what the console path assumes.  Transmit interrupts stay
+	 * enabled: they drive output completion.
+	 */
+	outb(com+com_ier, IER_ETXRDY);
 	outb(com+com_fifo, FIFO_ENABLE|FIFO_RCV_RST|FIFO_XMT_RST|FIFO_TRIGGER_14);
 	stat = inb(com+com_iir);
 	splx(s);

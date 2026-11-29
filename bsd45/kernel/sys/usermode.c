@@ -196,7 +196,7 @@ static int	ps_snap_len;
 
 /* 中文：P2 /dev 伪文件读缓冲锁：ps_snap_buf / mbuf / vbuf 都是文件作用域静态量，两个进程同时读 /dev/ps、/dev/mounts 或 /dev/vmstat 会互相踩。只保护这些缓冲和渲染/拷贝，不跨后端、不等 BKL。 */
 /* EN: P2 /dev pseudo-file buffer lock: ps_snap_buf / mbuf / vbuf are file-scope statics, so two processes reading /dev/ps, /dev/mounts or /dev/vmstat at once would stomp each other. Guards only these buffers + render/copy, never a backend, never the BKL. */
-static struct spinlock devbuf_lock;
+static struct qspinlock devbuf_lock;
 
 
 /*
@@ -358,7 +358,7 @@ static struct spinlock devbuf_lock;
 #define	PROC_TABLE_VA	0xFB000000
 static struct process	*procs;
 /* S413: serialises slot allocation in the shared process table. */
-static struct spinlock	proc_table_lock;
+static struct qspinlock	proc_table_lock;
 
 /*
  * S413: the scheduler used to keep "who is running" in four globals.  That
@@ -463,28 +463,44 @@ sched_release_prev(void)
 	if (prev == cur_thread)
 		return;			/* we are back on that very stack */
 	sched_cpu[id].sc_prev = 0;
-	kthread_release_cpu(prev);
 	/*
-	 * S424: if the thread we just released is still runnable, an idle
-	 * CPU can take it - but an idle CPU sits in hlt and only looks again
-	 * on its next tick, by which time this CPU has usually re-claimed
-	 * the thread.  Nudge one idle CPU so the work actually spreads
-	 * instead of ping-ponging on a single core.
+	 * S434: only drop the claim if it is still ours.  Between the switch
+	 * away and this point the TCB sits on a run queue unowned, so another
+	 * CPU may have claimed and started it - an unconditional store here
+	 * would then erase *that* CPU's claim and let a third CPU resume the
+	 * same thread on the same kernel stack (observed as "tid 1 RUN oncpu 2
+	 * rq 2" plus CPUs 'running' freed TCBs, then a wedged shell).
+	 * S434：只清自己的属主。切走之后该 TCB 无主地停在队列上，别的核完全可能
+	 * 已经领走并开始跑它；这里无条件写 -1 会抹掉那个核的属主，第三个核就能
+	 * 再次 resume 同一个线程、同一个内核栈——现象正是 "tid 1 RUN oncpu 2
+	 * rq 2" 和我们看到的"核在跑已释放的 TCB"。
 	 */
-	if (prev->t_state == KT_RUN)
-		sched_wake_idle();
+	(void)atomic_cmpxchg(&prev->t_oncpu, id, -1);
+	/*
+	 * S434: no IPI here.  This path runs at every scheduler entry, and
+	 * waking a parked CPU from it creates a self-sustaining ping-pong: the
+	 * woken CPU enters the scheduler, releases its own previous thread and
+	 * wakes the next parked CPU, forever (44M IPIs in a 10-minute soak, all
+	 * CPUs stuck in the scheduler loop, pthread wedged).  A release does not
+	 * *publish* work - the thread is already on a queue - so an idle CPU
+	 * picks it up on its next tick, and a real publication is covered by
+	 * sched_rq_put().
+	 */
 }
 
 /*
- * S424: wake one CPU that is parked in the idle loop, so it can claim a
- * runnable thread instead of waiting up to a full tick.  Called only on
- * transitions where a thread became available, never per tick.
+ * S424/S434: wake one CPU that is parked in the idle loop, so it can claim a
+ * runnable thread instead of waiting up to a full tick.  Only a CPU sitting
+ * in hlt actually needs the interrupt: a busy one re-runs its scheduler at
+ * every safe point anyway.
  */
 static void
 sched_wake_idle(void)
 {
 	int i, id = cpu_id();
 
+	if (!smp_enabled || ncpu <= 1)
+		return;
 	for (i = 0; i < MAXCPU; i++) {
 		if (i == id || !sched_cpu[i].sc_online || !sched_cpu[i].sc_parked)
 			continue;
@@ -493,19 +509,84 @@ sched_wake_idle(void)
 	}
 }
 
+/*
+ * S434: pick the CPU a *freshly published* thread should start on.
+ *
+ * §7.8.0 "N CPUs online" never became "N CPUs working" because every new
+ * thread (fork/vfork/clone) was enqueued on the CPU that created it: the BSP
+ * put the child on its own queue and re-claimed it at the next scheduler
+ * entry, so the seven APs stayed in hlt for the whole run (baseline soak:
+ * cpu0 switches 400392, cpu1..7 switches 0).
+ *
+ * Waking an AP cannot fix that by itself: sched_rq_pick() skips a TCB whose
+ * owner is another CPU, and waking one AP for *every* enqueue turned into a
+ * 40M-IPI ping-pong in which every CPU lived inside the scheduler loop.
+ * Placing the new thread on a rotating CPU's queue is deterministic instead -
+ * that CPU owns its own queue, so it picks the thread up on its next tick, or
+ * immediately if it is parked and we kick it.  No hand-off race involved.
+ *
+ * OFF by default: with placement on, a 10-round soak still wedges (the shell
+ * of a fork lands on an AP, that AP's CPU ends up parked with the TCB on its
+ * own queue, and one CPU burns 20k switches on a process that never returns
+ * to user mode).  The remaining work is in the TCB lifetime / ownership rules
+ * - see §7.8.0 in RESUME-TASK.md - not in the placement decision itself, so
+ * the switch stays available (monitor `smpbal`) without putting the
+ * validated single-dispatch path at risk.
+ *
+ * The same switch also marks the BSP online in the scheduler's view.  Doing
+ * that alone (without placement) is enough to wedge a 20-round soak: the APs
+ * then steal every TCB the BSP releases on its way out of a tick, which is
+ * the same lifetime hazard with a different trigger.  So both halves of
+ * "spread user threads over the APs" live behind the one flag.
+ */
+int	smp_bal = 0;		/* S434: 0 = baseline single-dispatch path */
+
+static int	sched_place_next;
+
+/* Defined with the scheduler runtime switches further down. */
+extern int	smp_user_dispatch;
+
+static int
+sched_place_cpu(void)
+{
+	int i, c, me = cpu_id();
+
+	if (!smp_bal || !smp_enabled || ncpu <= 1 || !smp_user_dispatch)
+		return (me);
+	for (i = 0; i < ncpu && i < MAXCPU; i++) {
+		c = (sched_place_next + i) % ncpu;
+		if (!sched_cpu[c].sc_online)
+			continue;
+		sched_place_next = (c + 1) % ncpu;
+		return (c);
+	}
+	return (me);
+}
+
+/* S434: interrupt `c` only if it is parked in hlt with nothing to run. */
+static void
+sched_wake_cpu(int c)
+{
+	if (c < 0 || c >= MAXCPU || c == cpu_id())
+		return;
+	if (!smp_enabled || !sched_cpu[c].sc_online || !sched_cpu[c].sc_parked)
+		return;
+	smp_resched_cpu(c);
+}
+
 /* ------------------------------------------------------------ S428 queues */
 /* Defined further down with the scheduler; the queue code below needs them. */
 static int tcb_runnable(struct kthread *t);
 static int smt_affinity_score(struct kthread *t, int cid);
 
 /*
- * Per-CPU run queues.  Every user TCB that is KT_RUN (and whose process may
+ * Per-CPU run queues.  Every user TCB that is KT_RUNNABLE (and whose process
  * run) sits on exactly one CPU's queue; t_runq_cpu names it, -1 means "not
  * queued".  Kernel threads keep their own global queue (rq_head in
  * kthread.c) because they are runnable regardless of any process state.
  *
  * The invariants are enforced by three call sites rather than by every writer:
- * sched_rq_put() on a transition to KT_RUN, sched_rq_del() on a transition
+ * sched_rq_put() on a transition to KT_RUNNABLE, sched_rq_del() on a transition
  * away from it, and sched_rq_sweep() as the repair pass.  Queue mutation is
  * serialised by the BKL (all state transitions hold it); the spinlock only
  * keeps the scheduler's pick/steal from tearing a list another CPU is
@@ -513,6 +594,87 @@ static int smt_affinity_score(struct kthread *t, int cid);
  * BKL -> sc_rqlock is acyclic.
  */
 #define	RQ_SCAN		32	/* candidates examined per pick (bounded cost) */
+
+/*
+ * S434 trace: the TCB state now has an invariant ("on a queue <=> runnable"),
+ * so a ghost is a bug in one specific transition.  Printing each transition of
+ * a user TCB costs a handful of lines per boot and names the culprit instead
+ * of leaving "state 1, rq -1, oncpu -1" to be guessed at.  Only low tids (real
+ * processes, not TID_KERN_BASE threads) are traced.
+ * S434 轨迹：状态现在有不变式（"在队列上 ⟺ 可运行"），幽灵一定是某一次迁移写
+ * 错了。把用户 TCB 的每次迁移打出来，代价是每次启动几行，换来的是直接点名，
+ * 而不是对着 "state 1, rq -1, oncpu -1" 猜。只跟踪低 tid（真实进程）。
+ */
+int sched_trace_on = 0;		/* monitor `schedtrace` turns it on */
+
+static void
+sched_trace(const char *what, struct kthread *t, int cpu)
+{
+
+	if (!sched_trace_on || t == 0 || t->t_tid >= 100)
+		return;
+	printf("sched: %-9s tid %d cpu %d state %d cs %d rq %d oncpu %d\n",
+	    what, t->t_tid, cpu, KT_BASE(t->t_state), t->t_preempt_cnt,
+	    t->t_runq_cpu, t->t_oncpu);
+}
+
+/*
+ * S434: Floyd cycle detection for a per-CPU run queue.
+ *
+ * The queue is a singly linked list threaded through t_runq, and every
+ * traversal in this file is now bounded - but a bound only stops the
+ * symptom (the CPU gives up with a half-scanned list); the ring itself is a
+ * real corruption and keeps every later traversal incomplete.  This finds
+ * it and cuts it.
+ *
+ * Two pointers one at double speed: if they meet, a ring exists.  Moving one
+ * pointer back to the head and advancing both at the same speed lands both
+ * on the entry node; the node whose forward link points back to the entry is
+ * the ring's predecessor, and cutting *its* link restores a normal list.
+ * 环形检测与拆解：队列通过 t_runq 串成单链表，一处写坏就会让所有遍历转不出去。
+ * 有界只挡住症状（半截扫描），环本身要拆掉。
+ */
+static struct kthread *
+sched_rq_cycle(struct kthread *head)
+{
+	struct kthread *slow = head, *fast = head;
+
+	while (fast != 0 && fast->t_runq != 0) {
+		slow = slow->t_runq;		/* one step */
+		fast = fast->t_runq->t_runq;	/* two steps */
+		if (slow == fast) {		/* met: there is a ring */
+			struct kthread *p = head;
+
+			while (p != slow) {	/* same speed from head */
+				p = p->t_runq;
+				slow = slow->t_runq;
+			}
+			return (p);		/* entry node of the ring */
+		}
+	}
+	return (0);			/* fast reached the end: acyclic */
+}
+
+/* Cut the ring at its entry; returns 1 when one was found and broken. */
+static int
+sched_rq_break_cycle(struct sched_cpu *sc, int cpu)
+{
+	struct kthread *entry = sched_rq_cycle(sc->sc_rqhead), *p;
+	int n;
+
+	if (entry == 0)
+		return (0);
+	p = entry;
+	for (n = 0; p->t_runq != entry && n <= nkthread; n++)
+		p = p->t_runq;
+	if (p->t_runq != entry)		/* could not locate the predecessor */
+		return (0);
+	p->t_runq = 0;			/* break the ring */
+	sc->sc_rqtail = p;
+	printf("sched: cpu%d run queue had a cycle at tid %d, broken "
+	    "(nrun %d)\n", cpu, entry->t_tid, sc->sc_nrun);
+	return (1);
+}
 
 static void
 sched_rq_put(struct kthread *t, int cpu)
@@ -538,8 +700,11 @@ sched_rq_put(struct kthread *t, int cpu)
 	 * 个都进去，后一个覆盖 t->t_runq（前一条链表的前向指针），把那条队列拦腰
 	 * 截断。只有把 t_runq_cpu 从 -1 改成 cpu 的那个核才真正挂链。
 	 */
-	if (atomic_cmpxchg(&t->t_runq_cpu, -1, cpu) != -1)
+	if (atomic_cmpxchg(&t->t_runq_cpu, -1, cpu) != -1) {
+		sched_trace("put-dup", t, cpu);
 		return;			/* already queued somewhere */
+	}
+	sched_trace("put", t, cpu);
 	spin_lock(&sc->sc_rqlock);
 	/*
 	 * S432: a truncated list leaves sc_rqhead == 0 with a stale tail.  New
@@ -562,6 +727,27 @@ sched_rq_put(struct kthread *t, int cpu)
 	sc->sc_rqtail = t;
 	sc->sc_nrun++;
 	spin_unlock(&sc->sc_rqlock);
+	/*
+	 * S434: publish the work first, then wake a parked CPU - but only if
+	 * the TCB is actually *stealable*.  Until now the only wakeups came
+	 * from sched_release_prev(), so a fork that made a thread runnable
+	 * never left the BSP and 7 APs sat in hlt for the whole run (baseline
+	 * soak: cpu0 switches 400392, cpu1..7 switches 0).
+	 *
+	 * The `t_oncpu < 0` test is what keeps this from becoming an IPI
+	 * storm: a TCB that still names a running owner (the preempted `me` in
+	 * sched_tick(), a re-queued caller in proc_sched()) can only be resumed
+	 * by that owner, so waking an AP for it would just make the AP scan,
+	 * find nothing it may take, and park again - once per enqueue.
+	 * sched_wake_idle() itself only interrupts CPUs that are parked.
+	 *
+	 * Gated on smp_bal as well: with balancing off no AP may take a TCB off
+	 * the BSP's queue (sched_rq_steal() skips an offline CPU), so the nudge
+	 * would be an IPI that cannot lead anywhere.  Default-path behaviour
+	 * stays identical to S433.
+	 */
+	if (smp_bal && t->t_oncpu < 0)
+		sched_wake_idle();
 }
 
 /*
@@ -591,7 +777,7 @@ sched_rq_del(struct kthread *t)
 {
 	struct sched_cpu *sc;
 	struct kthread *p, *prev;
-	int cpu, tries;
+	int cpu, tries, n;
 
 	if (t == 0)
 		return;
@@ -621,10 +807,23 @@ sched_rq_del(struct kthread *t)
 			spin_unlock(&sc->sc_rqlock);
 			continue;
 		}
-		for (p = sc->sc_rqhead, prev = 0; p != 0;
-		     prev = p, p = p->t_runq) {
+		/*
+		 * S434: bounded walk.  pick() and the dump already cap their
+		 * scans; this one did not, so a corrupted forward link (a
+		 * ring, or a link into a reclaimed TCB) spun here forever with
+		 * the queue lock held - every other CPU then parked silently.
+		 * A list longer than nkthread is corrupt by definition: break
+		 * the ring and retry.
+		 */
+		for (p = sc->sc_rqhead, prev = 0, n = 0;
+		     p != 0 && n <= nkthread;
+		     prev = p, p = p->t_runq, n++) {
 			if (p == t)
 				break;
+		}
+		if (p == 0 && n > nkthread) {
+			sc->sc_rqtail = prev;
+			(void)sched_rq_break_cycle(sc, cpu);
 		}
 		if (p == 0) {
 			/*
@@ -655,6 +854,7 @@ sched_rq_del(struct kthread *t)
 		t->t_runq = 0;
 		t->t_runq_cpu = -1;
 		spin_unlock(&sc->sc_rqlock);
+		sched_trace("del", t, cpu);
 		return;
 	}
 }
@@ -683,11 +883,15 @@ sched_dump_queues(void)
 	int c, n;
 	struct kthread *p;
 
+	extern int smp_bkl_owner_dbg(void);
+
 	for (c = 0; c < MAXCPU; c++) {
 		struct sched_cpu *sc = &sched_cpu[c];
 
 		if (!sc->sc_online)
 			continue;
+		/* S434: report (and cut) a ring before printing the list. */
+		(void)sched_rq_break_cycle(sc, c);
 		printf("  cpu%d nrun %d head %d:", c, sc->sc_nrun,
 		    sc->sc_rqhead != 0 ? sc->sc_rqhead->t_tid : -1);
 		n = 0;
@@ -695,11 +899,27 @@ sched_dump_queues(void)
 			printf(" %d", p->t_tid);
 		if (p != 0)
 			printf(" ...");
-		printf("\n");
+		/*
+		 * S434 probe: parked/cur/need_resched next to the queue.  A CPU
+		 * that holds a claimed TCB but never dispatches it is either
+		 * parked (lost wakeup) or spinning inside the kernel (BKL); the
+		 * three numbers tell the two apart without another rebuild.
+		 */
+		printf(" | parked %d cur %d currun %d need %d\n",
+		    sc->sc_parked,
+		    sc->sc_curthread != 0 ? sc->sc_curthread->t_tid : -1,
+		    sc->sc_curthread != 0 ? sc->sc_curthread->t_state : -1,
+		    sc->sc_need_resched);
 	}
+	printf("  bkl owner %d\n", smp_bkl_owner_dbg());
+	n = 0;
+	for (c = 0; c < MAXCPU; c++)
+		if (sched_cpu[c].sc_online)
+			n++;
+	printf("  online %d smp_user_dispatch %d\n", n, smp_user_dispatch);
 	for (c = 0; c < nkthread; c++) {
 		p = &kthreads[c];
-		if (p->t_used && p->t_state == KT_RUN && p->t_runq_cpu >= 0)
+		if (p->t_used && KT_BASE(p->t_state) == KT_RUNNABLE && p->t_runq_cpu >= 0)
 			printf("  runs-on cpu%d claim: tid %d\n",
 			    p->t_runq_cpu, p->t_tid);
 	}
@@ -750,6 +970,7 @@ sched_rq_pick(int cpu)
 		best->t_runq_cpu = -1;
 	}
 	spin_unlock(&sc->sc_rqlock);
+	sched_trace("pick", best, cpu);
 	return (best);
 }
 
@@ -772,7 +993,59 @@ sched_rq_steal(int cid)
 }
 
 /*
- * Repair pass.  A transition that returned a thread to KT_RUN without
+ * S434: symmetric half of the "publish then wake" handshake, restricted to
+ * *this* CPU's own queue.
+ *
+ * sched_rq_put() wakes a parked CPU after linking the TCB, but the idle CPU
+ * has a window between its "nothing to run" decision and setting sc_parked:
+ * an enqueue that lands inside it sees sc_parked == 0, sends no IPI, and the
+ * CPU then halts with the TCB sitting on its own queue (observed exactly
+ * that: "cpu7 nrun 1 head 3 ... | parked 1...").  Re-checking after
+ * publishing sc_parked closes the window.
+ *
+ * Only the local queue is checked on purpose.  A remote queue can be
+ * non-empty with nothing this CPU may take (every entry owned by its own
+ * CPU), and treating that as "work pending" made all parked APs spin in the
+ * scheduler loop instead of halting, which under TCG stretched pthread to
+ * 90 s.  The local queue is different: everything on it is either unowned or
+ * owned by this very CPU, i.e. takeable.
+ */
+static int
+sched_local_work(int cid)
+{
+	struct sched_cpu *sc = &sched_cpu[cid];
+	struct kthread *p;
+	int n, found = 0;
+
+	if (sc->sc_nrun <= 0)
+		return (0);
+	spin_lock(&sc->sc_rqlock);
+	for (p = sc->sc_rqhead, n = 0; p != 0 && n < RQ_SCAN;
+	     p = p->t_runq, n++) {
+		if (!tcb_runnable(p)) {
+			if (smp_bal)
+			    printf("s434: cpu%d queued tid %d not runnable "
+				    "(state %d used %d oncpu %d pstate %d)\n",
+				    cid, p->t_tid, p->t_state, p->t_used,
+				    p->t_oncpu, p->t_proc != 0 ?
+				    p->t_proc->uk_state : -1);
+			continue;
+		}
+		if (kthread_owned_by_other(p, cid)) {
+			if (smp_bal)
+			    printf("s434: cpu%d queued tid %d owned by "
+				    "cpu%d\n", cid, p->t_tid, p->t_oncpu);
+			continue;
+		}
+		found = 1;
+		break;
+	}
+	spin_unlock(&sc->sc_rqlock);
+	return (found);
+}
+
+/*
+ * Repair pass.  A transition that returned a thread to KT_RUNNABLE without
  * enqueueing it (or one that left it queued after it stopped being runnable)
  * would otherwise make it invisible: the thread would never be picked again.
  * Only the idle path calls this, so the O(nkthread) walk costs nothing.
@@ -787,9 +1060,26 @@ sched_rq_sweep(int cid)
 
 		if (!t->t_used)
 			continue;
-		if (t->t_state == KT_RUN && t->t_proc != 0) {
+		/*
+		 * S434: the invariant is "on a run queue <=> KT_RUNNABLE".
+		 * Anything else still chained into a queue is stale and has to
+		 * come off, or a picker will take it and resume a context that
+		 * is blocked or dead.  This is the other half of the repair: a
+		 * transition that forgot to dequeue can no longer hide.
+		 * S434：不变式是"在运行队列上 ⟺ KT_RUNNABLE"。其它状态却仍挂在
+		 * 链上，就是过期的——不摘掉的话，取线程的人会把它领走并恢复一个已经
+		 * 阻塞或死掉的上下文。这是修复的另一半：忘记摘牌的迁移再也藏不住。
+		 */
+		if (KT_BASE(t->t_state) != KT_RUNNABLE) {
+			if (t->t_runq_cpu >= 0)
+				sched_rq_del(t);
+			continue;
+		}
+		if (t->t_proc == 0)	/* kernel thread: global queue, not ours */
+			continue;
+		{
 			/*
-			 * S432: a KT_RUN TCB must sit on the queue of the CPU
+			 * S432: a KT_RUNNABLE TCB must sit on the queue of the CPU
 			 * that owns it - sched_rq_pick() refuses a TCB owned by
 			 * another CPU.  A TCB left on the wrong queue is
 			 * therefore invisible to everyone: its owner's queue
@@ -797,7 +1087,7 @@ sched_rq_sweep(int cid)
 			 * That is exactly how the aio child wedged: picked from
 			 * cpu0's queue, claim lost to cpu4, requeued on cpu0.
 			 * Move it home and wake the owner.
-			 * S432：KT_RUN 的 TCB 必须待在属主核的队列上——
+			 * S432：KT_RUNNABLE 的 TCB 必须待在属主核的队列上——
 			 * sched_rq_pick() 会跳过属主为别核的 TCB。排错队列就等于
 			 * 对所有人隐身：属主队列里没有它，其他核又跳过它。aio 子
 			 * 进程正是这样卡死的：从 cpu0 队列取走、领给 cpu4 失败、
@@ -815,10 +1105,33 @@ sched_rq_sweep(int cid)
 					smp_resched_cpu(own);
 				continue;
 			}
-			if (t->t_runq_cpu < 0 && tcb_runnable(t))
-				sched_rq_put(t, cid);
-		} else if (t->t_runq_cpu >= 0)
-			sched_rq_del(t);
+			/*
+			 * S434: only an *unowned* TCB may be requeued here.  A
+			 * TCB that is off every queue but already claimed by a
+			 * CPU is exactly what a dispatch looks like between
+			 * kthread_claim_cpu() and resume_user(); putting it back
+			 * on a queue would offer a running thread to a second
+			 * CPU.  It is that CPU's business now.
+			 * S434：这里只补"无主"的 TCB。已经不在任何队列上、却已被某个
+			 * 核领走的 TCB，正是派发过程中 kthread_claim_cpu() 到
+			 * resume_user() 之间的形态；把它塞回队列就等于把一个正在运行的
+			 * 线程再递给第二个核。那是那个核自己的事。
+			 */
+			if (t->t_runq_cpu < 0 && t->t_oncpu < 0 &&
+			    tcb_runnable(t)) {
+				/*
+				 * S434: go *home*, never to the scanning CPU.  This
+				 * used to be sched_rq_put(t, cid), which put a TCB
+				 * owned by another CPU on the sweeper's queue - the
+				 * exact invisibility this pass exists to repair, and
+				 * the reason the shell kept showing up as
+				 * "cpu1 queued tid 1 owned by cpu0" (nobody could
+				 * take it: cpu1 skips an owned TCB, cpu0 never looks
+				 * at cpu1's queue).
+				 */
+				sched_rq_put_home(t, cid);
+			}
+		}
 	}
 }
 
@@ -829,7 +1142,8 @@ sched_runnable(struct kthread *t, int cpu)
 
 	if (t == 0)
 		return;
-	t->t_state = KT_RUN;
+	t->t_state = KT_RUNNABLE;
+	sched_trace("runnable", t, cpu);
 	sched_rq_put(t, cpu);
 }
 
@@ -841,6 +1155,78 @@ sched_unrunnable(struct kthread *t, int state)
 		return;
 	sched_rq_del(t);
 	t->t_state = state;
+	sched_trace("unrunnable", t, cpu_id());
+}
+
+/*
+ * S434: a TCB that is about to execute on this CPU.  Three facts always
+ * change together - the CPU claim, "off every run queue", and KT_RUNNING -
+ * which is what makes the state usable as an invariant instead of a label.
+ * 中文：一个即将在本核执行的 TCB。取属主、离开所有运行队列、置 KT_RUNNING，
+ * 三件事必须一起变；状态能当不变式用，靠的就是这一点。
+ */
+static void
+sched_running(struct kthread *t, int cpu)
+{
+
+	if (t == 0)
+		return;
+	sched_rq_del(t);
+	(void)kthread_claim_cpu(t, cpu);
+	t->t_state = KT_RUNNING;
+	sched_trace("running", t, cpu);
+}
+
+/*
+ * S434: this CPU is switching away from t.  If t is still fit to run it must
+ * go back on a run queue *before* the CPU leaves its stack - another CPU may
+ * pick it up immediately - and it must stop claiming to be KT_RUNNING.
+ *
+ * Only a KT_RUNNING TCB is eligible: block/zombie transitions already took it
+ * off the queue and set their own state, and the idle carrier (t_proc == 0)
+ * is never queued at all.
+ * 中文：本核正从 t 切走。若它仍可运行，必须在离开它的内核栈之前回到运行队列
+ * （别的核可能立刻取走），同时不再自称 KT_RUNNING。只处理 KT_RUNNING：阻塞/
+ * 僵尸迁移已经摘牌并设好了自己的状态，idle 载体（t_proc == 0）从不入队。
+ */
+static void
+sched_leave(struct kthread *t, int cpu)
+{
+
+	if (t == 0 || t->t_proc == 0)
+		return;
+	if (!KT_IS_ONCPU(t->t_state))
+		return;			/* blocked, zombie: not runnable */
+	/*
+	 * S434: a thread must never leave a CPU while holding a spin lock -
+	 * the next thread on this CPU would spin on a lock its holder is not
+	 * running to release.  The bit exists so this can be stated instead of
+	 * assumed; say it loudly if it ever happens.
+	 */
+	if (KT_IN_CS(t->t_state))
+		printf("sched: cpu%d tid %d switched out in a critical section "
+		    "(preempt_cnt %d)\n", cpu, t->t_tid, t->t_preempt_cnt);
+	t->t_state = KT_RUNNABLE;
+	sched_trace("leave", t, cpu);
+	sched_rq_put_home(t, cpu);
+}
+
+/*
+ * S434: non-static bridge used by the sync primitives (see kthread.h).  A
+ * woken kernel thread goes back on the global queue; a woken user thread on a
+ * per-CPU one.  Both must be linked, not merely marked.
+ */
+void
+sched_make_runnable(struct kthread *t)
+{
+
+	if (t == 0)
+		return;
+	if (t->t_proc == 0) {
+		kthread_wake(t);
+		return;
+	}
+	sched_runnable(t, t->t_oncpu >= 0 ? t->t_oncpu : cpu_id());
 }
 
 /*
@@ -886,14 +1272,14 @@ kthread_block_tcb(void *wchan)
 	if (cur != 0 && cur->uk_p_nthreads <= 1) {
 		cur->uk_state = P_BLOCKED;
 		/*
-		 * Also block the main TCB.  If t_state stays KT_RUN,
-		 * proc_sched()'s fall-back-to-self branch (mt->t_state==KT_RUN)
+		 * Also block the main TCB.  If t_state stays KT_RUNNING,
+		 * proc_sched()'s fall-back-to-self branch (mt->t_state==KT_RUNNING)
 		 * fires and immediately resumes the just-blocked process, so a
 		 * blocking syscall would "return" with a stale eax instead of
-		 * waiting for its waker.  proc_wake() restores KT_RUN.
-		 * 中文：同时阻塞主 TCB。若 t_state 仍为 KT_RUN，proc_sched()
+		 * waiting for its waker.  proc_wake() restores KT_RUNNABLE.
+		 * 中文：同时阻塞主 TCB。若 t_state 仍为 KT_RUNNING，proc_sched()
 		 * 末尾的"回落自己"分支会立即恢复刚阻塞的进程，使阻塞中的系统调用
-		 * 不等唤醒就带着旧 eax 返回。proc_wake() 会恢复 KT_RUN。
+		 * 不等唤醒就带着旧 eax 返回。proc_wake() 会恢复 KT_RUNNABLE。
 		 */
 		if (t != 0)
 			sched_unrunnable(t, KT_BLOCK);
@@ -925,7 +1311,7 @@ proc_wake(struct process *p)
 	p->uk_state = P_RUN;
 	for (i = 0; i < nkthread; i++) {
 		t = &kthreads[i];
-		if (t->t_used && t->t_proc == p && t->t_state == KT_BLOCK) {
+		if (t->t_used && t->t_proc == p && KT_BASE(t->t_state) == KT_BLOCK) {
 			t->t_sleep_ticks++;	/* account wake from sleep/I/O */
 			sched_on_wake(t);	/* boost interactivity, pick quantum */
 			/*
@@ -1080,7 +1466,7 @@ static int console_fg_pgrp;
  * the first piece of the BKL split (#10): a subsystem lock that is correct on
  * its own, so the BKL can be dropped path by path instead of all at once.
  */
-static struct spinlock	page_lock;
+static struct qspinlock	page_lock;
 static unsigned page_free_list;
 static unsigned page_nalloc, page_nfree, page_ninuse;
 
@@ -1116,7 +1502,7 @@ static unsigned page_nalloc, page_nfree, page_ninuse;
  * 我们即将覆盖的那个 PTE。递归让重入无害：同一个 CPU、同一段编辑、不取第二
  * 把锁。锁序：pmap_lock -> page_lock、pmap_lock -> zcomp 锁，反向没有路径。
  */
-static struct spinlock	pmap_lock;
+static struct qspinlock	pmap_lock;
 static volatile int	pmap_owner = -1;	/* cpu_id() of the holder */
 static int		pmap_depth;		/* recursion depth (owner only) */
 
@@ -1125,11 +1511,24 @@ pmap_lock_enter(void)
 {
 	int me = cpu_id();
 
+	/*
+	 * S433: the wrapper *is* the reentrancy gate.  A queued lock cannot be
+	 * reentered - the node is per-CPU and the holder is spinning on it -
+	 * so the owner check has to absorb the re-entry before qspin_lock()
+	 * is ever reached.  It does: the inner call returns here with one
+	 * more depth, never touching the lock.  That is why this lock could
+	 * be converted while page_lock (no owner wrapper) only can be after
+	 * its own recursion is restructured.
+	 * S433：这层包装就是重入闸门。排队锁不能重入（节点是每核的、持有者
+	 * 正在其上自旋），所以必须在到达 qspin_lock() 之前由属主判定吸收掉重
+	 * 入——内层调用在这里加一层深度就返回，完全不碰锁。正因如此 pmap_lock
+	 * 可以直接换，而 page_lock（没有属主包装）得先改造它自己的递归。
+	 */
 	if (pmap_owner == me) {
 		pmap_depth++;
 		return;
 	}
-	spin_lock(&pmap_lock);
+	qspin_lock(&pmap_lock);
 	pmap_owner = me;
 	pmap_depth = 1;
 }
@@ -1141,7 +1540,7 @@ pmap_lock_exit(void)
 	if (--pmap_depth > 0)
 		return;
 	pmap_owner = -1;
-	spin_unlock(&pmap_lock);
+	qspin_unlock(&pmap_lock);
 }
 
 /*
@@ -1460,7 +1859,7 @@ page_alloc(void)
 	 * zcomp_reclaim() frees pages through page_free(), and taking the lock
 	 * there would self-deadlock on a non-recursive spinlock.
 	 */
-	spin_lock(&page_lock);
+	qspin_lock(&page_lock);
 	if (page_free_list != 0) {
 		unsigned *p = map_page(SCRATCH_PAGE, page_free_list);
 
@@ -1469,10 +1868,10 @@ page_alloc(void)
 		page_nalloc++;
 		page_ninuse++;
 		page_ref_set(pa, 1);
-		spin_unlock(&page_lock);
+		qspin_unlock(&page_lock);
 		return (pa);
 	}
-	spin_unlock(&page_lock);
+	qspin_unlock(&page_lock);
 
 	/*
 	 * Memory-pressure hook: before bumping into more RAM, try to compress
@@ -1487,7 +1886,7 @@ page_alloc(void)
 	    !in_zcomp && !in_fault && cur != 0)
 		(void)zcomp_reclaim(8);
 
-	spin_lock(&page_lock);
+	qspin_lock(&page_lock);
 	if (page_free_list != 0) {
 		unsigned *p = map_page(SCRATCH_PAGE, page_free_list);
 
@@ -1496,7 +1895,7 @@ page_alloc(void)
 		page_nalloc++;
 		page_ninuse++;
 		page_ref_set(pa, 1);
-		spin_unlock(&page_lock);
+		qspin_unlock(&page_lock);
 		return (pa);
 	}
 	pa = next_pa;
@@ -1515,7 +1914,7 @@ page_alloc(void)
 	page_nalloc++;
 	page_ninuse++;
 	page_ref_set(pa, 1);
-	spin_unlock(&page_lock);
+	qspin_unlock(&page_lock);
 	return (pa);
 }
 
@@ -1528,7 +1927,7 @@ page_free(unsigned pa)
 
 	if (pa == 0 || (pa & (PAGE_SIZE - 1)) != 0)
 		return;
-	spin_lock(&page_lock);
+	qspin_lock(&page_lock);
 	p = map_page(SCRATCH_PAGE, pa);
 	*p = page_free_list;
 	page_free_list = pa;
@@ -1536,7 +1935,7 @@ page_free(unsigned pa)
 	page_nfree++;
 	if (page_ninuse > 0)
 		page_ninuse--;
-	spin_unlock(&page_lock);
+	qspin_unlock(&page_lock);
 }
 
 /*
@@ -2167,7 +2566,7 @@ static int		aio_probe;
  * aio_lock -> vfs_lock (vn_put).  No path takes either of those first.
  * 锁序：aio_lock -> sc_rqlock、aio_lock -> vfs_lock，反向路径不存在。
  */
-static struct spinlock	aio_lock;
+static struct qspinlock	aio_lock;
 
 static void aio_soft(void *arg);
 
@@ -2180,7 +2579,7 @@ aio_user_init(void)
 	unsigned pa;
 
 	bzero(aios, sizeof(aios));
-	spin_init(&aio_lock);
+	qspin_init(&aio_lock);
 	aio_next_token = 1;
 	for (i = 0; i < NAIO; i++) {
 		pa = vfs_page_alloc();
@@ -2263,9 +2662,9 @@ aio_soft(void *arg)
 	 * "a_done 仍为 0"与"P_BLOCKED 置位"之间时会找不到等待者，token 再也
 	 * 没人认领。
 	 */
-	spin_lock(&aio_lock);
+	qspin_lock(&aio_lock);
 	if (s->a_woken || s->a_ring != 0) {
-		spin_unlock(&aio_lock);
+		qspin_unlock(&aio_lock);
 		return;			/* already claimed / ring woke the caller */
 	}
 	for (i = 0; i < NPROC; i++)
@@ -2296,7 +2695,7 @@ aio_soft(void *arg)
 			printf("aio: token %d done but pid %d state %d, not woken\n",
 			    s->a_token, s->a_pid, p->uk_state);
 	}
-	spin_unlock(&aio_lock);
+	qspin_unlock(&aio_lock);
 }
 
 /* 中文：提交一次异步读写：校验 fd、长度与用户缓冲，占用一个 aio 槽，写时拷入用户数据并发起异步 VFS 读写，成功返回 token */
@@ -2328,14 +2727,14 @@ aio_submit_sys(int fd, int op, unsigned ubuf, unsigned len, unsigned off)
 	 * 空槽，互相覆盖，还可能拿到同一个 token。槽位字段在 aio_lock 内初始化
 	 * 完毕；拷入与发起 I/O 放在锁外，因为它们可能缺页、可能阻塞。
 	 */
-	spin_lock(&aio_lock);
+	qspin_lock(&aio_lock);
 	for (i = 0; i < NAIO; i++)
 		if (!aios[i].a_used) {
 			s = &aios[i];
 			break;
 		}
 	if (s == 0) {
-		spin_unlock(&aio_lock);
+		qspin_unlock(&aio_lock);
 		return (-EAGAIN);
 	}
 	{
@@ -2355,7 +2754,7 @@ aio_submit_sys(int fd, int op, unsigned ubuf, unsigned len, unsigned off)
 	s->a_ubuf = ubuf;
 	s->a_len = len;
 	s->a_off = off;
-	spin_unlock(&aio_lock);
+	qspin_unlock(&aio_lock);
 	if (op == KI_WRITE) {
 		if (ucopyin((void *)ubuf, s->a_kbuf, len) < 0) {
 			s->a_used = 0;
@@ -2391,14 +2790,14 @@ aio_wait_sys(int token, struct sysregs *r)
 	struct aio_slot *s = 0;
 	int i, res;
 
-	spin_lock(&aio_lock);
+	qspin_lock(&aio_lock);
 	for (i = 0; i < NAIO; i++)
 		if (aios[i].a_used && aios[i].a_token == token) {
 			s = &aios[i];
 			break;
 		}
 	if (s == 0) {
-		spin_unlock(&aio_lock);
+		qspin_unlock(&aio_lock);
 		return (-EINVAL);
 	}
 	/*
@@ -2421,7 +2820,7 @@ aio_wait_sys(int token, struct sysregs *r)
 		res = s->a_result;
 		vn_put(s->a_ki.ki_vp);
 		s->a_used = 0;
-		spin_unlock(&aio_lock);
+		qspin_unlock(&aio_lock);
 		return (res);
 	}
 	/*
@@ -2432,7 +2831,7 @@ aio_wait_sys(int token, struct sysregs *r)
 	cur->uk_aio_wait_token = token;
 	cur->uk_regs = *r;
 	kthread_block_tcb(0);
-	spin_unlock(&aio_lock);
+	qspin_unlock(&aio_lock);
 	proc_sched();
 	return (0);
 }
@@ -2452,25 +2851,25 @@ aio_poll_sys(int token)
 	 * S432：与 aio_soft() 用同一把锁——轮询与完成软中断都会释放槽位
 	 * （vn_put + a_used=0），不加锁会把同一个 vnode 引用放两次。
 	 */
-	spin_lock(&aio_lock);
+	qspin_lock(&aio_lock);
 	for (i = 0; i < NAIO; i++)
 		if (aios[i].a_used && aios[i].a_token == token) {
 			s = &aios[i];
 			break;
 		}
 	if (s == 0) {
-		spin_unlock(&aio_lock);
+		qspin_unlock(&aio_lock);
 		return (-EINVAL);
 	}
 	if (!s->a_done) {
-		spin_unlock(&aio_lock);
+		qspin_unlock(&aio_lock);
 		return (-EAGAIN);
 	}
 	res = s->a_result;
 	vn_put(s->a_ki.ki_vp);
 	s->a_used = 0;
 	s->a_woken = 1;			/* a later softirq must not re-post it */
-	spin_unlock(&aio_lock);
+	qspin_unlock(&aio_lock);
 	return (res);
 }
 
@@ -3043,7 +3442,7 @@ isofile_exists(const char *path)
  *     first BKL-dropped syscall path.
  */
 /* 中文：P2 fd 表锁：fd 表在 struct process 内、由同进程所有线程共享；BKL 一旦不再覆盖整条系统调用，pthread 就会在不同核上并发读写它。本移植用一把全局锁。规则：只做 fd 数组扫描/校验/偏移更新，绝不跨后端调用；锁内可递增 vnode 引用，锁序 fd_lock -> vfs_lock，反向不存在。§7.2.1 第 7 条起，所有槽位认领与"把一个描述符拷成另一个"时的引用递增都必须在本锁内：close(2) 交还槽位时已不持 BKL（§6.2.16），只靠 BKL 不再能串行化这张表。 */
-static struct spinlock fd_lock;
+static struct qspinlock fd_lock;
 
 /* 中文：为 ramfs 文件 f 在当前进程分配一个 FD_FILE 描述符并初始化其数据/长度/偏移，返回 fd 号或 -1 */
 /* EN: Allocate an FD_FILE descriptor for ramfs file f in the current process and init its data/len/offset, returning the fd or -1 */
@@ -3061,7 +3460,7 @@ fd_alloc(struct file *f)
 	 * 归还槽位（§6.2.16），只靠 BKL 已不能阻止扫描者拿到另一个线程正在释放
 	 * 的槽。
 	 */
-	spin_lock(&fd_lock);
+	qspin_lock(&fd_lock);
 	for (i = 3; i < NFD; i++) {
 		if (!cur->uk_fds[i].used) {
 			cur->uk_fds[i].used = 1;
@@ -3075,11 +3474,11 @@ fd_alloc(struct file *f)
 			cur->uk_fds[i].pipeidx = -1;
 			cur->uk_fds[i].rw = 0;
 			cur->uk_fds[i].node = -1;
-			spin_unlock(&fd_lock);
+			qspin_unlock(&fd_lock);
 			return (i);
 		}
 	}
-	spin_unlock(&fd_lock);
+	qspin_unlock(&fd_lock);
 	return (-1);
 }
 
@@ -3092,7 +3491,7 @@ fd_alloc_vnode(struct vnode *vp, int rw, unsigned off)
 
 	/* §7.2.1 item 7: claim under fd_lock (see fd_alloc()). */
 	/* 中文：§7.2.1 第 7 条：在 fd_lock 内认领（见 fd_alloc()）。 */
-	spin_lock(&fd_lock);
+	qspin_lock(&fd_lock);
 	for (i = 3; i < NFD; i++) {
 		if (!cur->uk_fds[i].used) {
 			bzero(&cur->uk_fds[i], sizeof(cur->uk_fds[i]));
@@ -3104,7 +3503,7 @@ fd_alloc_vnode(struct vnode *vp, int rw, unsigned off)
 			cur->uk_fds[i].off = off;
 			cur->uk_fds[i].pipeidx = -1;
 			cur->uk_fds[i].node = -1;
-			spin_unlock(&fd_lock);
+			qspin_unlock(&fd_lock);
 			return (i);
 		}
 	}
@@ -3120,7 +3519,7 @@ fd_alloc_dir(unsigned lba, unsigned size)
 
 	/* §7.2.1 item 7: claim under fd_lock (see fd_alloc()). */
 	/* 中文：§7.2.1 第 7 条：在 fd_lock 内认领（见 fd_alloc()）。 */
-	spin_lock(&fd_lock);
+	qspin_lock(&fd_lock);
 	for (i = 3; i < NFD; i++) {
 		if (!cur->uk_fds[i].used) {
 			cur->uk_fds[i].used = 1;
@@ -3134,11 +3533,11 @@ fd_alloc_dir(unsigned lba, unsigned size)
 			cur->uk_fds[i].pipeidx = -1;
 			cur->uk_fds[i].rw = 0;
 			cur->uk_fds[i].node = -1;
-			spin_unlock(&fd_lock);
+			qspin_unlock(&fd_lock);
 			return (i);
 		}
 	}
-	spin_unlock(&fd_lock);
+	qspin_unlock(&fd_lock);
 	return (-1);
 }
 
@@ -3274,7 +3673,7 @@ fd_alloc_tmpfile(struct tmpfs_node *n, int rw, unsigned off)
 
 	/* §7.2.1 item 7: claim under fd_lock (see fd_alloc()). */
 	/* 中文：§7.2.1 第 7 条：在 fd_lock 内认领（见 fd_alloc()）。 */
-	spin_lock(&fd_lock);
+	qspin_lock(&fd_lock);
 	for (i = 3; i < NFD; i++) {
 		if (!cur->uk_fds[i].used) {
 			bzero(&cur->uk_fds[i], sizeof(cur->uk_fds[i]));
@@ -3285,11 +3684,11 @@ fd_alloc_tmpfile(struct tmpfs_node *n, int rw, unsigned off)
 			cur->uk_fds[i].off = off;
 			cur->uk_fds[i].len = n->size;
 			cur->uk_fds[i].pipeidx = -1;
-			spin_unlock(&fd_lock);
+			qspin_unlock(&fd_lock);
 			return (i);
 		}
 	}
-	spin_unlock(&fd_lock);
+	qspin_unlock(&fd_lock);
 	return (-1);
 }
 
@@ -3302,7 +3701,7 @@ fd_alloc_tmpdir(void)
 
 	/* §7.2.1 item 7: claim under fd_lock (see fd_alloc()). */
 	/* 中文：§7.2.1 第 7 条：在 fd_lock 内认领（见 fd_alloc()）。 */
-	spin_lock(&fd_lock);
+	qspin_lock(&fd_lock);
 	for (i = 3; i < NFD; i++) {
 		if (!cur->uk_fds[i].used) {
 			bzero(&cur->uk_fds[i], sizeof(cur->uk_fds[i]));
@@ -3311,11 +3710,11 @@ fd_alloc_tmpdir(void)
 			cur->uk_fds[i].dpos = 0;
 			cur->uk_fds[i].node = -1;
 			cur->uk_fds[i].pipeidx = -1;
-			spin_unlock(&fd_lock);
+			qspin_unlock(&fd_lock);
 			return (i);
 		}
 	}
-	spin_unlock(&fd_lock);
+	qspin_unlock(&fd_lock);
 	return (-1);
 }
 
@@ -3346,7 +3745,7 @@ static struct pipe pipes[NPIPE];
  * drop the lock, then schedule.  Lock order: pipe_lock -> sc_rqlock (via
  * proc_wake/sched_runnable).  No path takes sc_rqlock and then pipe_lock.
  */
-static struct spinlock pipe_lock;
+static struct qspinlock pipe_lock;
 
 /* 中文：分配一个空闲管道槽位并清零，返回管道指针，无空闲则返回 0 */
 /* EN: Allocate and clear a free pipe slot, returning its pointer or 0 if none */
@@ -3356,7 +3755,7 @@ pipe_alloc(void)
 	struct pipe *pp = 0;
 	int i;
 
-	spin_lock(&pipe_lock);
+	qspin_lock(&pipe_lock);
 	for (i = 0; i < NPIPE; i++) {
 		if (!pipes[i].used) {
 			bzero(&pipes[i], sizeof(pipes[i]));
@@ -3365,7 +3764,7 @@ pipe_alloc(void)
 			break;
 		}
 	}
-	spin_unlock(&pipe_lock);
+	qspin_unlock(&pipe_lock);
 	return (pp);
 }
 
@@ -3377,12 +3776,12 @@ pipe_addref(struct pipe *pp, int rw)
 
 	if (pp == 0)
 		return;
-	spin_lock(&pipe_lock);
+	qspin_lock(&pipe_lock);
 	if (rw == 1)
 		pp->readers++;
 	else if (rw == 2)
 		pp->writers++;
-	spin_unlock(&pipe_lock);
+	qspin_unlock(&pipe_lock);
 }
 
 /* 中文：在指定进程页目录下在内核缓冲与用户地址 va 之间拷贝 n 字节，临时切换 CR3 后恢复 */
@@ -3557,10 +3956,10 @@ fd_close_common(int fd, int bklfree)
 
 	if (fd < 0 || fd >= NFD)
 		return;
-	spin_lock(&fd_lock);
+	qspin_lock(&fd_lock);
 	fp = &cur->uk_fds[fd];
 	if (!fp->used) {
-		spin_unlock(&fd_lock);
+		qspin_unlock(&fd_lock);
 		return;
 	}
 	pidx = (fp->type == FD_PIPE && fp->pipeidx >= 0 &&
@@ -3570,7 +3969,7 @@ fd_close_common(int fd, int bklfree)
 	fp->vp = 0;
 	fp->pipeidx = -1;
 	fp->used = 0;
-	spin_unlock(&fd_lock);
+	qspin_unlock(&fd_lock);
 
 	/*
 	 * §7.2.1 item 7: close(2)/dup2(2) tear the descriptor down with the
@@ -3590,7 +3989,7 @@ fd_close_common(int fd, int bklfree)
 		smp_bkl_drop();
 	if (pidx >= 0) {
 		pp = &pipes[pidx];
-		spin_lock(&pipe_lock);
+		qspin_lock(&pipe_lock);
 		if (prw == 1)
 			pp->readers--;
 		else if (prw == 2)
@@ -3602,7 +4001,7 @@ fd_close_common(int fd, int bklfree)
 		if (pp->readers <= 0 && pp->writers <= 0 &&
 		    pp->wpid == 0 && pp->rpid == 0)
 			pp->used = 0;
-		spin_unlock(&pipe_lock);
+		qspin_unlock(&pipe_lock);
 	}
 	if (vp != 0)
 		vn_put(vp);
@@ -3986,11 +4385,11 @@ proc_table_init(void)
 {
 
 	user_layout_init();
-	spin_init(&proc_table_lock);
-	spin_init(&page_lock);
-	spin_init(&pipe_lock);
-	spin_init(&fd_lock);
-	spin_init(&devbuf_lock);
+	qspin_init(&proc_table_lock);
+	qspin_init(&page_lock);
+	qspin_init(&pipe_lock);
+	qspin_init(&fd_lock);
+	qspin_init(&devbuf_lock);
 	procs = (struct process *)kern_table_alloc((unsigned)PROC_TABLE_VA,
 	    (unsigned)NPROC * (unsigned)sizeof(struct process));
 	printf("usermode: %d proc slots at %x (%d KB)\n", NPROC,
@@ -4009,7 +4408,7 @@ proc_alloc(void)
 	 * bzero + claim one step.  It is held only for the initialisation,
 	 * never across a page allocation inside the caller.
 	 */
-	spin_lock(&proc_table_lock);
+	qspin_lock(&proc_table_lock);
 	for (i = 0; i < NPROC; i++)
 		if (procs[i].uk_state == P_FREE) {
 			int fd;
@@ -4029,10 +4428,10 @@ proc_alloc(void)
 			 * allocator must not see this slot as free, so mark
 			 * it with a private state here. */
 			procs[i].uk_state = P_ALLOC;
-			spin_unlock(&proc_table_lock);
+			qspin_unlock(&proc_table_lock);
 			return (&procs[i]);
 		}
-	spin_unlock(&proc_table_lock);
+	qspin_unlock(&proc_table_lock);
 	return (0);
 }
 
@@ -4126,7 +4525,7 @@ sched_percpu_init(int id, unsigned stack_top)
 	t = &per_cpu_idle[id];
 	bzero(t, sizeof(*t));
 	t->t_runq_cpu = -1;		/* S428: carriers are never queued */
-	t->t_state = KT_RUN;
+	t->t_state = KT_RUNNING;	/* it *is* this CPU's current TCB */
 	t->t_tid = -1;
 	t->t_name = "idle";
 	t->t_used = 1;			/* valid carrier, but not pooled */
@@ -4188,6 +4587,31 @@ proc_sched(void)
 		printf("smp: impossible cpu id %d\n", cid);
 		return;
 	}
+	/*
+	 * S434: the BSP has to be online in the scheduler's own view too.
+	 *
+	 * sched_percpu_init() refuses id 0 (it would have to invent an idle
+	 * carrier and a kernel stack for the CPU that is already running), so
+	 * sched_cpu[0].sc_online stayed 0 for the whole life of the machine.
+	 * Every "is this CPU usable" test therefore excluded cpu0: work
+	 * stealing never looked at the BSP's queue, sched_rq_sweep() refused
+	 * to move a TCB owned by cpu0 back home, and - worse - sched_rq_put()
+	 * treats an offline target by re-queueing locally, so a TCB owned by
+	 * cpu0 landed on the *other* CPU's queue, where nobody may pick it
+	 * (owned_by_other) and cpu0 never looks.  The baseline never noticed
+	 * because everything ran on cpu0 and the redirect happened to be a
+	 * no-op; with threads placed on APs it turned into "cpu1 queued tid 1
+	 * owned by cpu0" in every run.
+	 * S434：BSP 自己也要在调度器眼里"在线"。sched_percpu_init() 拒绝 id 0
+	 * （它没法给正在运行的 BSP 编一个 idle 载体和内核栈），于是
+	 * sched_cpu[0].sc_online 终身是 0：窃取从不看 BSP 的队列、sweep 不肯把
+	 * 属主为 cpu0 的 TCB 搬回家，而 sched_rq_put() 见到"目标核离线"就改排
+	 * 本地——属主是 cpu0 的 TCB 于是排到别的核的队列上，别人按属主规则跳过
+	 * 它，cpu0 自己又不会去看。基线全在 cpu0 上跑，这个改排恰好是空操作，
+	 * 所以一直没暴露。
+	 */
+	if (smp_bal)
+		sched_cpu[cid].sc_online = 1;
 	mt = cur_thread;
 	ps_mt[cid] = mt;
 	/*
@@ -4264,7 +4688,7 @@ proc_sched(void)
 		 */
 		/*
 		 * S424: ONE selection policy for the whole scheduler.  This
-		 * loop used to dispatch the first claimable KT_RUN slot in
+		 * loop used to dispatch the first claimable KT_RUNNABLE slot in
 		 * table order - i.e. "lowest TCB index wins" - while
 		 * sched_tick() used fair_pick_next() (effective priority,
 		 * then estcpu, then SMT affinity).  So a CPU-bound thread in
@@ -4294,6 +4718,11 @@ proc_sched(void)
 			 */
 			if (t != 0 && kthread_claim_cpu(t, cid)) {
 				p = t->t_proc;
+				/* S434: it is this CPU's now, and off every run
+				 * queue - the pick took it off, the claim made it
+				 * ours.  Publishing KT_RUNNING here (before
+				 * sig_deliver, which may turn it into a zombie) is
+				 * what keeps "state, queue, owner" one fact. */
 				main_thread = (t->t_tid == p->uk_pid);
 				regs = main_thread ? &p->uk_regs : &t->t_regs;
 				cur = p;
@@ -4317,7 +4746,7 @@ proc_sched(void)
 				pd_to_load = switch_pd_for(p);
 				hal_kernel_stack_set(t->t_stack_top);
 				sig_deliver(p, regs);
-				if (t->t_state == KT_RUN) {
+				if (KT_IS_ONCPU(t->t_state)) {
 					/* Leaving kernel cooperation: the BKL
 					 * must not travel into user mode. */
 					if (kstack_overflowed(t))
@@ -4330,14 +4759,13 @@ proc_sched(void)
 					idle_dumped = 0;
 					/*
 					 * S428: this CPU is leaving the caller
-					 * (mt).  It is still KT_RUN, so it has
-					 * to be on somebody's run queue before we
-					 * switch away - otherwise it would only
-					 * come back through the repair sweep.
+					 * (mt).  It is KT_RUNNING, so it has to be
+					 * on somebody's run queue before we switch
+					 * away - otherwise it would only come back
+					 * through the repair sweep.
 					 */
-					if (mt != 0 && mt != t &&
-					    mt->t_state == KT_RUN)
-						sched_rq_put_home(mt, cid);
+					if (mt != t)
+						sched_leave(mt, cid);
 					/* S424: release mt on the next entry */
 					sched_cpu[cid].sc_prev = mt;
 					sched_cpu[cid].sc_parked = 0;
@@ -4349,7 +4777,7 @@ proc_sched(void)
 				sched_rq_put_home(t, cid);
 			}
 		}
-		if (me != 0 && mt != 0 && mt->t_state == KT_RUN &&
+		if (me != 0 && mt != 0 && KT_IS_ONCPU(mt->t_state) &&
 		    me->uk_state != P_ZOMBIE && me->uk_state != P_EXITING) {
 			cur = me;
 			cur_thread = mt;
@@ -4407,6 +4835,19 @@ proc_sched(void)
 			 */
 			sched_cpu[cid].sc_parked = 1;	/* S424 */
 			/*
+			 * S434: symmetric half of the enqueue-side wake.  The
+			 * enqueuer links the TCB and then reads sc_parked; an
+			 * enqueue landing between our "nothing to run" decision
+			 * and the store above sees 0, sends no IPI, and we halt
+			 * with takeable work on our own queue.  Re-check after
+			 * publishing: if something is there, stay awake and let
+			 * the top of the loop pick it up.
+			 */
+			if (sched_local_work(cid)) {
+				sched_cpu[cid].sc_parked = 0;
+				continue;
+			}
+			/*
 			 * S413: one summary per busy->idle transition so the
 			 * multi-core work is visible: the per-CPU switch
 			 * counts only differ if user threads really ran on
@@ -4420,11 +4861,11 @@ proc_sched(void)
 			/*
 			 * PROBE (temporary): this CPU is about to sleep because it
 			 * found nothing to run.  If some thread is nonetheless
-			 * KT_RUN while sitting on no run queue, it is invisible to
+			 * KT_RUNNABLE while sitting on no run queue, it is invisible
 			 * every CPU and the work it belongs to hangs forever with
 			 * the machine looking perfectly healthy.  Say so.
 			 * 探针：本核因为找不到可运行者而准备睡眠。此时若仍有 TCB 处于
-			 * KT_RUN 却不在任何队列上，它对所有核都是隐身的，它所属的工作
+			 * KT_RUNNABLE 却不在任何队列上，它对所有核都是隐身的，它所属的工作
 			 * 会永久挂起，而整机看起来毫无异常。这里把它打出来。
 			 */
 			if ((++idle_checks & 1023) == 0)
@@ -4461,6 +4902,34 @@ proc_sched(void)
 			continue;
 		}
 		printf("\n[no runnable process]\n");
+		/*
+		 * S434 probe: this branch kills the machine, so it must say what
+		 * the scheduler actually saw - every live TCB with its state,
+		 * owner and queue, every queue's real contents, and every
+		 * process slot.  Without this the only symptom is "the box
+		 * stopped", which is exactly the kind of report that invites
+		 * guessing.
+		 * 探针：这个分支会停机，所以必须把调度器看到的现场打出来——每个存活
+		 * TCB 的状态/属主/队列、每条队列的真实内容、每个进程槽。否则唯一的
+		 * 现象就是"整机停了"，而这种报告最容易让人靠猜。
+		 */
+		kthread_dump_all("no runnable");
+		sched_dump_queues();
+		{
+			int pi;
+
+			for (pi = 0; pi < NPROC; pi++) {
+				struct process *pp = &procs[pi];
+
+				if (pp->uk_state == P_FREE || pp->uk_pid == 0)
+					continue;
+				printf("  proc %d state %d nthreads %d "
+				    "main %d cwd %s\n", pp->uk_pid,
+				    pp->uk_state, pp->uk_p_nthreads,
+				    pp->uk_p_thread != 0 ?
+				    pp->uk_p_thread->t_tid : -1, pp->uk_p_cwd);
+			}
+		}
 		/*
 		 * Idle report: physical pages still held when the last process
 		 * exits.  Fork/exit churn is only visible here - a per-spawn leak
@@ -4541,33 +5010,19 @@ sched_cpu_switches(int id)
 }
 
 /*
- * S413: wake one other CPU's scheduler.
+ * S413/S434: the old sched_kick_other() lived here.
  *
- * A freshly published thread (fork/clone) is unowned, so any CPU may take
- * it - but an idle AP sits in `hlt` and would only notice at the next clock
- * tick.  Kicking one AP in round-robin order makes a fork land on a second
- * CPU immediately, which is what turns "N CPUs online" into "N CPUs doing
- * work".  The IPI is advisory: if that CPU is busy it just sets its
- * reschedule flag.
- * S413：唤醒另一个核的调度器。新发布的线程无人占用，任何核都能领；但空闲 AP
- * 停在 hlt 里，要等下一个时钟才醒。按轮转踢一个 AP，fork 就能立刻落到第二个
- * 核上——这才把"在线 N 核"变成"N 核都在干活"。IPI 只是提示，对方忙就只置标志。
+ * It kicked one AP in round-robin order unconditionally (whether or not that
+ * AP was asleep, whether or not it could take the thread) because a fresh
+ * fork still ended up on the BSP's own queue - where every other CPU skips it
+ * via kthread_owned_by_other().  §7.8.0 replaced it with placement:
+ * sched_place_cpu() puts the new thread on a rotating CPU's queue and
+ * sched_wake_cpu() interrupts that CPU only when it is parked.
+ * S413/S434：这里原来的 sched_kick_other() 是无条件按轮转踢一个 AP——不管它
+ * 在不在睡、也不管它能不能领。因为新 fork 的线程仍然排在 BSP 自己的队列上，
+ * 别的核会按属主规则跳过它。§7.8.0 改成"投放"：sched_place_cpu() 把新线程
+ * 排到轮转核的队列，sched_wake_cpu() 只在该核 parked 时才打断它。
  */
-static int kick_next = 1;
-
-static void
-sched_kick_other(void)
-{
-	int id;
-
-	if (!smp_enabled || ncpu <= 1)
-		return;
-	if (kick_next < 1 || kick_next >= ncpu)
-		kick_next = 1;
-	id = kick_next;
-	kick_next = (kick_next + 1 >= ncpu) ? 1 : kick_next + 1;
-	smp_resched_cpu(id);
-}
 
 /* ------------------------------------------------------------------ */
 /* S413: big kernel lock                                              */
@@ -4626,6 +5081,14 @@ smp_bkl_held(void)
 {
 
 	return (smp_bkl_owner == cpu_id());
+}
+
+/* S434 probe: who owns the BKL right now (-1 = nobody). */
+int
+smp_bkl_owner_dbg(void)
+{
+
+	return (smp_bkl_owner);
 }
 
 /* EN: Release the BKL before this CPU switches to another thread. */
@@ -4714,7 +5177,8 @@ tcb_runnable(struct kthread *t)
 {
 	struct process *p;
 
-	if (t == 0 || !t->t_used || t->t_proc == 0 || t->t_state != KT_RUN)
+	if (t == 0 || !t->t_used || t->t_proc == 0 ||
+	    KT_BASE(t->t_state) != KT_RUNNABLE)
 		return (0);
 	p = t->t_proc;
 	if (p->uk_state == P_FREE || p->uk_state == P_ZOMBIE ||
@@ -4888,10 +5352,10 @@ sched_tick(struct sysregs *r)
 
 			if (!o->t_used || o == me)
 				continue;
-			if (o->t_state == KT_RUN) {
+			if (KT_IS_RUN(o->t_state)) {
 				if (o->t_starve < STARVE_THRESHOLD * 2)
 					o->t_starve++;
-			} else if (o->t_state == KT_BLOCK) {
+			} else if (KT_BASE(o->t_state) == KT_BLOCK) {
 				if (o->t_sleep_ticks < 0x40000000)
 					o->t_sleep_ticks++;
 			}
@@ -4955,6 +5419,16 @@ sched_tick(struct sysregs *r)
 	cur = p;
 	cur_thread = t;
 	cpus[cpu_id()].ci_curthread = t;
+	/*
+	 * S434: claimed, off the queue sched_rq_pick() took it from, and now
+	 * explicitly KT_RUNNING.  From here on the state, the CPU claim and
+	 * the queue membership all agree, so a stale-looking TCB really is
+	 * stale - which is what the sweep and the quiesce rely on.
+	 * S434：已领取、已离开取它的那条队列，这里显式置为 KT_RUNNING。此后状态、
+	 * CPU 属主、队列归属三者一致，于是"看起来不对"的 TCB 就真的不对——sweep
+	 * 和 quiesce 靠的正是这一点。
+	 */
+	t->t_state = KT_RUNNING;
 	t->t_want_cpu = cpu_id();	/* S424: affinity hint */
 	t->t_ticks = 0;		/* S424: fresh quantum, see proc_sched() */
 	/* KLT: irq0's iret does not reload CR3, so switch it here —
@@ -4971,12 +5445,13 @@ sched_tick(struct sysregs *r)
 	hal_kernel_stack_set(t->t_stack_top);
 	*r = *regs;
 	/*
-	 * S428: the preempted thread is still KT_RUN, so it has to go back on a
+	 * S428: the preempted thread is still runnable (KT_RUNNING until this
+	 * switch), so it has to go back on a
 	 * run queue before this CPU leaves its stack - another CPU may pick it
 	 * up straight away.  (The idle carrier has t_proc == 0, so it is
 	 * ignored by the queue code.)
 	 */
-	sched_rq_put(me, cpu_id());
+	sched_leave(me, cpu_id());
 	/* S424: this CPU is about to leave me's stack - release it next entry */
 	sched_cpu[cpu_id()].sc_prev = me;
 	sched_cpu[cpu_id()].sc_parked = 0;
@@ -5022,7 +5497,7 @@ do_fork(struct sysregs *r)
 		 * 线程此刻可能正在 close(2)（它会放掉 BKL），我们刚拷过来的那个
 		 * 描述符的 vnode 可能在 vn_ref() 之前就降到 ref 0，从而被复活。
 		 */
-		spin_lock(&fd_lock);
+		qspin_lock(&fd_lock);
 		bcopy(cur->uk_fds, p->uk_fds, sizeof(p->uk_fds));
 		for (i = 0; i < NFD; i++)
 			if (p->uk_fds[i].used && p->uk_fds[i].vp != 0)
@@ -5032,21 +5507,24 @@ do_fork(struct sysregs *r)
 			    p->uk_fds[i].pipeidx >= 0)
 				pipe_addref(&pipes[p->uk_fds[i].pipeidx],
 				    p->uk_fds[i].rw);
-		spin_unlock(&fd_lock);
+		qspin_unlock(&fd_lock);
 	}
 	p->uk_regs = *r;
 	p->uk_regs.eax = 0;		/* the child returns 0 from fork() */
 	/*
 	 * S413: publish the child last.  The TCB was created KT_BLOCK, so no
 	 * CPU could dispatch it while uk_pd / uk_regs were still being filled;
-	 * flipping it to KT_RUN here is the single point where the child
+	 * flipping it to KT_RUNNABLE here is the single point where the child
 	 * becomes visible to every scheduler.
 	 * S413：最后才发布子进程。TCB 建出来是 KT_BLOCK，填 uk_pd / uk_regs 期间
-	 * 没有核能派发它；这里置 KT_RUN 是子进程对所有调度器可见的唯一时刻。
+	 * 没有核能派发它；这里置 KT_RUNNABLE 是子进程对所有调度器可见的唯一时刻。
 	 */
-	if (p->uk_p_thread != 0)
-		sched_runnable(p->uk_p_thread, cpu_id());
-	sched_kick_other();		/* let an idle AP take the child now */
+	if (p->uk_p_thread != 0) {
+		int tc = sched_place_cpu();
+
+		sched_runnable(p->uk_p_thread, tc);
+		sched_wake_cpu(tc);	/* S434: the child starts on `tc` */
+	}
 
 	return (p->uk_pid);
 }
@@ -5088,9 +5566,12 @@ do_vfork(struct sysregs *r)
 	p->uk_regs.eax = 0;
 	p->uk_vfork_child = 1;
 	/* S413: same publish-last rule as do_fork(). */
-	if (p->uk_p_thread != 0)
-		sched_runnable(p->uk_p_thread, cpu_id());
-	sched_kick_other();
+	if (p->uk_p_thread != 0) {
+		int tc = sched_place_cpu();
+
+		sched_runnable(p->uk_p_thread, tc);	/* S434: placement */
+		sched_wake_cpu(tc);
+	}
 
 	/* the parent blocks until the child execs or exits */
 	cur->uk_regs = *r;
@@ -5150,6 +5631,25 @@ addrspace_quiesce(struct process *p)
 			struct kthread *t = &kthreads[i];
 
 			if (!t->t_used || t->t_proc != p || t == skip)
+				continue;
+			/*
+			 * S434: a TCB that is no longer runnable cannot be on any
+			 * stack.  proc_exit() retires the siblings with
+			 * sched_unrunnable(t, KT_ZOMBIE) before calling this
+			 * quiesce, and only a runnable TCB may be resumed - so the
+			 * check below must look at it *before* the t_oncpu mark.
+			 *
+			 * kthread_user_free() leaves t_oncpu set on purpose (only
+			 * that CPU's kthread_reap() may republish the slot), and
+			 * the CPU clears it on its next scheduler entry, which a
+			 * CPU busy with another thread may not reach for a long
+			 * time.  Waiting on that mark wedged the exit:
+			 * "pid 17: address space busy (tid 1273 cpu 7), directory
+			 * leaked", with the shell stuck in wait4 for a child that
+			 * had already left its stack.  The zombie test is the
+			 * precise condition: a zombie is never resumed.
+			 */
+			if (!KT_IS_RUN(t->t_state))
 				continue;
 			if (t->t_oncpu >= 0) {
 				/*
@@ -5219,7 +5719,7 @@ proc_exit(int code)
 
 	/*
 	 * S425: retire every sibling thread first.  A CPU may only resume a
-	 * KT_RUN thread, so flipping them to KT_ZOMBIE is what stops new
+	 * KT_RUNNABLE thread, so flipping them to KT_ZOMBIE is what stops new
 	 * dispatches while the address space is torn down underneath them.
 	 */
 	cur->uk_state = P_EXITING;
@@ -5314,6 +5814,19 @@ proc_exit(int code)
 		cur->uk_state = P_FREE;
 		printf("\n[user exit %d]\n", code);
 		mem_report();		/* the whole workload is gone: idle snapshot */
+		/*
+		 * S433: the run is over - dump the per-CPU summary here.
+		 * `smpinfo` is a monitor command and the monitor is gone once
+		 * the shell is running, so without this the switch counts of
+		 * a finished soak could only be read by guessing when CPU 0
+		 * first goes idle.  A/B runs (§7.7) compare exactly these
+		 * numbers, so they have to be in the log.
+		 * 跑完就在这里打一次每核汇总：`smpinfo` 是监视器命令，shell 一
+		 * 起来监视器就没了，否则 soak 结束时的 switch 计数只能靠"CPU0
+		 * 第一次空转"去猜。§7.7 的 A/B 对比用的正是这些数字。
+		 */
+		if (smp_enabled && ncpu > 1)
+			smp_print();
 		for (;;)
 			hal_cpu_halt();
 	}
@@ -5602,15 +6115,23 @@ sig_deliver(struct process *p, struct sysregs *r)
 }
 /* 中文：wait4 实现：回收指定（或任意）僵尸/停止子进程并写状态，无子进程返回 ECHILD，WNOHANG 立即返回，否则阻塞调度 */
 /* EN: wait4 implementation: reap a specific (or any) zombie/stopped child and write status; ECHILD if none, WNOHANG returns immediately, else block and schedule */
+/*
+ * S434: one reap attempt for do_wait4(); returns 1 when it produced a result
+ * in r->eax.  Split out of do_wait4() so the wait path can run the *same*
+ * scan twice: once before blocking (fast path) and once after publishing
+ * P_BLOCKED.  See the comment at the second call - that re-check is what
+ * closes the check-then-block race with proc_exit() on another CPU.
+ */
 static int
-do_wait4(int want, unsigned statusp, int options, struct sysregs *r)
+wait4_reap(struct process *self, int want, unsigned statusp, int options,
+    struct sysregs *r)
 {
 	struct process *p;
 	int i, pid;
 
 	for (i = 0; i < NPROC; i++) {
 		p = &procs[i];
-		if (p->uk_state == P_FREE || p->uk_ppid != cur->uk_pid)
+		if (p->uk_state == P_FREE || p->uk_ppid != self->uk_pid)
 			continue;
 		if (want > 0 && p->uk_pid != want)
 			continue;
@@ -5622,16 +6143,25 @@ do_wait4(int want, unsigned statusp, int options, struct sysregs *r)
 				    ((p->uk_exitcode & 0xff) << 8);
 			p->uk_state = P_FREE;
 			r->eax = pid;
-			return (0);
+			return (1);
 		}
 		if (p->uk_state == P_STOPPED && (options & WUNTRACED)) {
 			if (statusp != 0 && user_ok(statusp, 4))
 				*(int *)statusp =
 				    ((p->uk_p_stopsig & 0xff) << 8) | 0x7f;
 			r->eax = pid;
-			return (0);
+			return (1);
 		}
 	}
+	return (0);
+}
+
+static int
+do_wait4(int want, unsigned statusp, int options, struct sysregs *r)
+{
+
+	if (wait4_reap(cur, want, statusp, options, r))
+		return (0);
 	if (proc_children(cur->uk_pid) == 0) {
 		r->eax = (unsigned)-ECHILD;
 		return (0);
@@ -5645,6 +6175,28 @@ do_wait4(int want, unsigned statusp, int options, struct sysregs *r)
 	cur->uk_wait_status = statusp;
 	cur->uk_wait_options = options;
 	kthread_block_tcb(0);
+	/*
+	 * S434: re-check *after* publishing P_BLOCKED.
+	 *
+	 * The scan above and the block below are two steps, and a child running
+	 * on another CPU can exit in between: proc_exit() only wakes a parent
+	 * that is already P_BLOCKED, so it looked at us while we were still
+	 * P_RUN, found nobody to wake, and went away.  We would then sleep with
+	 * a zombie child and no waker - the shell of every soak loop hung at
+	 * the "wait for the last command" step, with all 8 CPUs idle.
+	 *
+	 * With P_BLOCKED published, an exit from here on *does* wake us
+	 * (proc_wake() restores the TCB to KT_RUNNABLE), so one re-scan closes
+	 * window from both sides: anything that happened before it, we find
+	 * here; anything after it, finds us.
+	 *
+	 * Same BKL note as the first call: this is still inside the syscall,
+	 * no lock is held across a context switch.
+	 */
+	if (wait4_reap(cur, want, statusp, options, r)) {
+		proc_wake(cur);		/* undo the block we just took */
+		return (0);
+	}
 	proc_sched();
 	r->eax = 0;
 	return (0);
@@ -6061,8 +6613,22 @@ exec_image(const char *path, unsigned uargv, unsigned uenvp, struct sysregs *r)
 			cur->uk_state = P_RUN;
 			cur = pp;
 			cur_thread = pp->uk_p_thread;
-			if (cur_thread != 0)
+			if (cur_thread != 0) {
+				/*
+				 * S434: proc_wake() just put this TCB on a run
+				 * queue, and we are about to jump straight into
+				 * it.  Resuming it as-is left it queued *and*
+				 * running, so another CPU could pick it up and
+				 * iret into the same kernel stack.  Take it off
+				 * the queue, claim this CPU and mark it running,
+				 * exactly like a normal dispatch does.
+				 * S434：proc_wake() 刚把它挂上运行队列，而我们马上就要直接跳进
+				 * 它。原样恢复会让它既在队列上又在运行，别的核可以取走并 iret 到
+				 * 同一张内核栈。这里按正常派发的做法摘牌、取属主、置 KT_RUNNING。
+				 */
+				sched_running(cur_thread, cpu_id());
 				hal_kernel_stack_set(cur_thread->t_stack_top);
+			}
 			resume_user(pp->uk_pd, &pp->uk_regs);
 		}
 	}
@@ -6260,7 +6826,12 @@ thread_create(struct sysregs *r)
 	t->t_sigmask = (cur_thread != 0) ? cur_thread->t_sigmask :
 	    cur->uk_p_sigmask;
 	/* S428: publish through the queue, see sched_runnable() */
-	sched_runnable(t, cpu_id());
+	{
+		int tc = sched_place_cpu();	/* S434: spread threads */
+
+		sched_runnable(t, tc);
+		sched_wake_cpu(tc);
+	}
 	/* kthread_user_spawn already linked t and bumped uk_p_nthreads */
 	return (tid);
 }
@@ -6386,7 +6957,7 @@ thread_join(int tid, struct sysregs *r)
 	t = kthread_user_find(tid);
 	if (t == 0)
 		return (-ESRCH);
-	if (t->t_state == KT_ZOMBIE) {
+	if (KT_BASE(t->t_state) == KT_ZOMBIE) {
 		code = t->t_exitcode;
 		/*
 		 * S424: uk_p_nthreads was already decremented when this TCB
@@ -6438,7 +7009,9 @@ thread_yield(struct sysregs *r)
 		cur->uk_state = P_RUN;
 	} else {
 		cur_thread->t_regs = *r;
-		cur_thread->t_state = KT_RUN;
+		/* S434: still on this CPU; proc_sched()/sched_tick() flip
+		 * it to KT_RUNNABLE when the switch really happens. */
+		cur_thread->t_state = KT_RUNNING;
 	}
 	proc_sched();
 }
@@ -6559,17 +7132,17 @@ bsd45_syscall(struct sysregs *r)
 			 * tmpfs 现在有节点锁，惰性分配的数据页与 n->size 不会再被并发改写。
 			 * 只放行 tmpfs：JLFS 写仍走 ATA + 日志，BKL 继续串行它。
 			 */
-			spin_lock(&fd_lock);
+			qspin_lock(&fd_lock);
 			vp2 = cur->uk_fds[fd].vp;
 			if (vp2 == 0) {
-				spin_unlock(&fd_lock);
+				qspin_unlock(&fd_lock);
 				r->eax = (unsigned)-EBADF;
 				break;
 			}
 			off2 = cur->uk_fds[fd].off;
 			nodrop = !tmpfs_is_vnode(vp2);
 			vn_ref(vp2);
-			spin_unlock(&fd_lock);
+			qspin_unlock(&fd_lock);
 
 			if (nodrop)
 				n2 = vfs_write_sync(vp2, off2,
@@ -6581,10 +7154,10 @@ bsd45_syscall(struct sysregs *r)
 				smp_bkl_enter();
 			}
 
-			spin_lock(&fd_lock);
+			qspin_lock(&fd_lock);
 			if (n2 > 0 && cur->uk_fds[fd].vp == vp2)
 				cur->uk_fds[fd].off = off2 + (unsigned)n2;
-			spin_unlock(&fd_lock);
+			qspin_unlock(&fd_lock);
 			vn_put(vp2);
 			r->eax = (unsigned)n2;
 			break;
@@ -6613,21 +7186,21 @@ bsd45_syscall(struct sysregs *r)
 
 			/* §7.2.1 item 5: same shape as the read side. */
 			/* 中文：§7.2.1 第 5 条：与读端同构。 */
-			spin_lock(&fd_lock);
+			qspin_lock(&fd_lock);
 			if (!cur->uk_fds[fd].used ||
 			    cur->uk_fds[fd].type != FD_PIPE ||
 			    cur->uk_fds[fd].rw != 2) {
-				spin_unlock(&fd_lock);
+				qspin_unlock(&fd_lock);
 				r->eax = (unsigned)-EBADF;
 				break;
 			}
 			pp = &pipes[cur->uk_fds[fd].pipeidx];
-			spin_unlock(&fd_lock);
+			qspin_unlock(&fd_lock);
 
 			smp_bkl_drop();
-			spin_lock(&pipe_lock);
+			qspin_lock(&pipe_lock);
 			if (pp->readers <= 0) {
-				spin_unlock(&pipe_lock);
+				qspin_unlock(&pipe_lock);
 				smp_bkl_enter();
 				r->eax = (unsigned)-EPIPE;
 				break;
@@ -6641,7 +7214,7 @@ bsd45_syscall(struct sysregs *r)
 				cur->uk_pipelen = len;
 				pp->wpid = cur->uk_pid;
 				kthread_block_tcb(0);
-				spin_unlock(&pipe_lock);
+				qspin_unlock(&pipe_lock);
 				proc_sched();
 				break;		/* resumed by the reader */
 			}
@@ -6657,7 +7230,7 @@ bsd45_syscall(struct sysregs *r)
 			pp->wpos = (pp->wpos + n) % PIPESZ;
 			pp->count += n;
 			pipe_wake_reader_locked(pp, 0);
-			spin_unlock(&pipe_lock);
+			qspin_unlock(&pipe_lock);
 			smp_bkl_enter();
 			r->eax = n;
 			break;
@@ -6739,7 +7312,7 @@ bsd45_syscall(struct sysregs *r)
 			 * devbuf_lock), which is the S422 deadlock pattern.
 			 * 中文：ps_snap_buf 是文件级静态量，用 devbuf_lock 串行化。此处刻意不摘 BKL——若持锁跨越 smp_bkl_enter()，会反转 BKL -> devbuf_lock 次序（已持 BKL 的兄弟核可能正等 devbuf_lock），正是 S422 的死锁形态。
 			 */
-			spin_lock(&devbuf_lock);
+			qspin_lock(&devbuf_lock);
 			if (off == 0)
 				ps_snap_len = proc_list_text(ps_snap_buf,
 				    sizeof(ps_snap_buf));
@@ -6752,7 +7325,7 @@ bsd45_syscall(struct sysregs *r)
 				bcopy(ps_snap_buf + off, (char *)buf, n2);
 				cur->uk_fds[fd].off = off + n2;
 			}
-			spin_unlock(&devbuf_lock);
+			qspin_unlock(&devbuf_lock);
 			r->eax = n2;
 			break;
 		}
@@ -6773,7 +7346,7 @@ bsd45_syscall(struct sysregs *r)
 			 * BKL stays held for the same lock-order reason as /dev/ps.
 			 * 中文：mbuf/mlen 为静态量，用 devbuf_lock 串行化；与 /dev/ps 同因，BKL 不摘。
 			 */
-			spin_lock(&devbuf_lock);
+			qspin_lock(&devbuf_lock);
 			if (off == 0)
 				mlen = vfs_mount_list(mbuf, sizeof(mbuf));
 			if (off >= (unsigned)mlen)
@@ -6785,7 +7358,7 @@ bsd45_syscall(struct sysregs *r)
 				bcopy(mbuf + off, (char *)buf, n2);
 				cur->uk_fds[fd].off = off + n2;
 			}
-			spin_unlock(&devbuf_lock);
+			qspin_unlock(&devbuf_lock);
 			r->eax = n2;
 			break;
 		}
@@ -6803,7 +7376,7 @@ bsd45_syscall(struct sysregs *r)
 			 * BKL stays held (same lock-order reason as /dev/ps).
 			 * 中文：vbuf 为静态量，用 devbuf_lock 串行化；BKL 不摘（同 /dev/ps 的锁序原因）。
 			 */
-			spin_lock(&devbuf_lock);
+			qspin_lock(&devbuf_lock);
 			vlen = vfs_cache_report(vbuf, sizeof(vbuf));
 			if (off >= (unsigned)vlen)
 				n2 = 0;
@@ -6814,7 +7387,7 @@ bsd45_syscall(struct sysregs *r)
 				bcopy(vbuf + off, (char *)buf, n2);
 				cur->uk_fds[fd].off = off + n2;
 			}
-			spin_unlock(&devbuf_lock);
+			qspin_unlock(&devbuf_lock);
 			r->eax = n2;
 			break;
 		}
@@ -6842,30 +7415,30 @@ bsd45_syscall(struct sysregs *r)
 			 * descriptor still names the same vnode.
 			 */
 			/* 中文：§7.2 第一条摘掉 BKL 的路径：普通文件 read(2)。锁内校验 fd、固定 vnode（fd_lock -> vfs_lock）并取偏移快照，页缓存读在放掉 BKL 后执行；它触及的结构都已加锁（pc_lock、vfs_lock -> nc_lock）。只有在 fd 仍指向同一 vnode 时才回写偏移。 */
-			spin_lock(&fd_lock);
+			qspin_lock(&fd_lock);
 			vp2 = cur->uk_fds[fd].vp;
 			if (vp2 == 0) {
-				spin_unlock(&fd_lock);
+				qspin_unlock(&fd_lock);
 				r->eax = (unsigned)-EBADF;
 				break;
 			}
 			if (vp2->type == VDIR) {
-				spin_unlock(&fd_lock);
+				qspin_unlock(&fd_lock);
 				r->eax = (unsigned)-EISDIR;
 				break;
 			}
 			off2 = cur->uk_fds[fd].off;
 			vn_ref(vp2);
-			spin_unlock(&fd_lock);
+			qspin_unlock(&fd_lock);
 
 			smp_bkl_drop();
 			n2 = vfs_read_sync(vp2, off2, (void *)buf, len);
 			smp_bkl_enter();
 
-			spin_lock(&fd_lock);
+			qspin_lock(&fd_lock);
 			if (n2 > 0 && cur->uk_fds[fd].vp == vp2)
 				cur->uk_fds[fd].off = off2 + (unsigned)n2;
-			spin_unlock(&fd_lock);
+			qspin_unlock(&fd_lock);
 			vn_put(vp2);
 			r->eax = (unsigned)n2;
 			break;
@@ -6916,22 +7489,22 @@ bsd45_syscall(struct sysregs *r)
 			 * 一次性发布 uk_regs/uk_pipeidx/uk_piperw/uk_pipeat/uk_pipelen
 			 * 与 pp->rpid。
 			 */
-			spin_lock(&fd_lock);
+			qspin_lock(&fd_lock);
 			if (!cur->uk_fds[fd].used ||
 			    cur->uk_fds[fd].type != FD_PIPE ||
 			    cur->uk_fds[fd].rw != 1) {
-				spin_unlock(&fd_lock);
+				qspin_unlock(&fd_lock);
 				r->eax = (unsigned)-EBADF;
 				break;
 			}
 			pp = &pipes[cur->uk_fds[fd].pipeidx];
-			spin_unlock(&fd_lock);
+			qspin_unlock(&fd_lock);
 
 			smp_bkl_drop();
-			spin_lock(&pipe_lock);
+			qspin_lock(&pipe_lock);
 			if (pp->count == 0) {
 				if (pp->writers <= 0) {		/* EOF */
-					spin_unlock(&pipe_lock);
+					qspin_unlock(&pipe_lock);
 					smp_bkl_enter();
 					r->eax = 0;
 					break;
@@ -6943,7 +7516,7 @@ bsd45_syscall(struct sysregs *r)
 				cur->uk_pipelen = len;
 				pp->rpid = cur->uk_pid;
 				kthread_block_tcb(0);
-				spin_unlock(&pipe_lock);
+				qspin_unlock(&pipe_lock);
 				proc_sched();
 				break;		/* resumed by the writer */
 			}
@@ -6959,7 +7532,7 @@ bsd45_syscall(struct sysregs *r)
 			pp->rpos = (pp->rpos + n) % PIPESZ;
 			pp->count -= n;
 			pipe_wake_writer_locked(pp, 0);
-			spin_unlock(&pipe_lock);
+			qspin_unlock(&pipe_lock);
 			smp_bkl_enter();
 			r->eax = n;
 			break;
@@ -6996,12 +7569,12 @@ bsd45_syscall(struct sysregs *r)
 			    FD_CONSOLE;
 			/* §7.2.1 item 7: claim under fd_lock (see fd_alloc()). */
 			/* 中文：§7.2.1 第 7 条：在 fd_lock 内认领（见 fd_alloc()）。 */
-			spin_lock(&fd_lock);
+			qspin_lock(&fd_lock);
 			for (fd = 0; fd < NFD; fd++)
 				if (!cur->uk_fds[fd].used)
 					break;
 			if (fd >= NFD) {
-				spin_unlock(&fd_lock);
+				qspin_unlock(&fd_lock);
 				r->eax = (unsigned)-EMFILE;
 				break;
 			}
@@ -7012,7 +7585,7 @@ bsd45_syscall(struct sysregs *r)
 			cur->uk_fds[fd].pipeidx = -1;
 			cur->uk_fds[fd].node = -1;
 			cur->uk_fds[fd].vp = 0;
-			spin_unlock(&fd_lock);
+			qspin_unlock(&fd_lock);
 			r->eax = (unsigned)fd;
 			break;
 		}
@@ -7393,16 +7966,16 @@ bsd45_syscall(struct sysregs *r)
 		 * under the BKL (tmpfs has no node lock yet).
 		 */
 		/* 中文：§7.2.1 第 2 条：fstat 只读元数据。锁内固定 vnode，getattr 在放掉 BKL 后调用；stat 缓冲在重新进入 BKL 后才写，且不在持 fd_lock 时写用户内存。非 vnode 类型仍留在 BKL 内。 */
-		spin_lock(&fd_lock);
+		qspin_lock(&fd_lock);
 		if (r->ebx >= NFD || !cur->uk_fds[r->ebx].used) {
-			spin_unlock(&fd_lock);
+			qspin_unlock(&fd_lock);
 			r->eax = (unsigned)-EBADF;
 			break;
 		}
 		fvp = cur->uk_fds[r->ebx].vp;
 		if (fvp != 0)
 			vn_ref(fvp);
-		spin_unlock(&fd_lock);
+		qspin_unlock(&fd_lock);
 
 		if (fvp != 0) {
 			unsigned mode = 0, size = 0;
@@ -7416,11 +7989,11 @@ bsd45_syscall(struct sysregs *r)
 			break;
 		}
 
-		spin_lock(&fd_lock);
+		qspin_lock(&fd_lock);
 		ftype = cur->uk_fds[r->ebx].type;
 		fnode = cur->uk_fds[r->ebx].node;
 		flen = cur->uk_fds[r->ebx].len;
-		spin_unlock(&fd_lock);
+		qspin_unlock(&fd_lock);
 
 		if (ftype == FD_TMPFILE)
 			fill_stat(0100644, tmpfs[fnode].size, (unsigned *)r->ecx);
@@ -7554,16 +8127,16 @@ bsd45_syscall(struct sysregs *r)
 		 * (§7.2.1 item 4), and the BKL still serialises those paths.
 		 */
 		/* 中文：§7.2.1 第 1 条摘 BKL 的路径：lseek 纯 fd 表操作。锁内校验 fd 并固定 vnode，getattr（仅 SEEK_END 需要）在放掉 BKL 后调用（它会走 ISO/缓冲缓存）；只有 fd 仍指向同一 vnode 才回写偏移。tmpfs/目录/设备等非 vnode 类型只读内核字段，仍留在 BKL 内（tmpfs 尚无节点锁）。 */
-		spin_lock(&fd_lock);
+		qspin_lock(&fd_lock);
 		if (fd >= NFD || !cur->uk_fds[fd].used) {
-			spin_unlock(&fd_lock);
+			qspin_unlock(&fd_lock);
 			r->eax = (unsigned)-EBADF;
 			break;
 		}
 		lvp = cur->uk_fds[fd].vp;
 		if (lvp != 0)
 			vn_ref(lvp);
-		spin_unlock(&fd_lock);
+		qspin_unlock(&fd_lock);
 
 		if (lvp != 0) {
 			unsigned mode = 0, size = 0;
@@ -7572,7 +8145,7 @@ bsd45_syscall(struct sysregs *r)
 			lvp->ops->getattr(lvp, &mode, &size);
 			smp_bkl_enter();
 
-			spin_lock(&fd_lock);
+			qspin_lock(&fd_lock);
 			if (cur->uk_fds[fd].vp == lvp) {
 				if (wh == 0)
 					cur->uk_fds[fd].off = off;
@@ -7583,12 +8156,12 @@ bsd45_syscall(struct sysregs *r)
 				r->eax = cur->uk_fds[fd].off;
 			} else
 				r->eax = (unsigned)-EBADF;
-			spin_unlock(&fd_lock);
+			qspin_unlock(&fd_lock);
 			vn_put(lvp);
 			break;
 		}
 
-		spin_lock(&fd_lock);
+		qspin_lock(&fd_lock);
 		if (cur->uk_fds[fd].type == FD_TMPFILE) {
 			if (wh == 0)
 				cur->uk_fds[fd].off = off;
@@ -7618,7 +8191,7 @@ bsd45_syscall(struct sysregs *r)
 				cur->uk_fds[fd].off = cur->uk_fds[fd].len;
 			r->eax = cur->uk_fds[fd].off;
 		}
-		spin_unlock(&fd_lock);
+		qspin_unlock(&fd_lock);
 		break;
 	}
 	case 89:			/* getdtablesize */
@@ -7669,9 +8242,9 @@ bsd45_syscall(struct sysregs *r)
 			 * 被另一个核关掉（close(2) 会放掉 BKL）而夹在中间，它的
 			 * vnode 引用会降到 0，fd_ref() 就会复活已释放的 vnode。
 			 */
-			spin_lock(&fd_lock);
+			qspin_lock(&fd_lock);
 			if (!cur->uk_fds[fd].used) {
-				spin_unlock(&fd_lock);
+				qspin_unlock(&fd_lock);
 				r->eax = (unsigned)-EBADF;
 				break;
 			}
@@ -7679,7 +8252,7 @@ bsd45_syscall(struct sysregs *r)
 				if (!cur->uk_fds[newfd].used)
 					break;
 			if (newfd >= NFD) {
-				spin_unlock(&fd_lock);
+				qspin_unlock(&fd_lock);
 				r->eax = (unsigned)-EMFILE;
 				break;
 			}
@@ -7689,7 +8262,7 @@ bsd45_syscall(struct sysregs *r)
 			    cur->uk_fds[newfd].pipeidx >= 0)
 				pipe_addref(&pipes[cur->uk_fds[newfd].pipeidx],
 				    cur->uk_fds[newfd].rw);
-			spin_unlock(&fd_lock);
+			qspin_unlock(&fd_lock);
 			r->eax = newfd;
 			break;
 		}
@@ -7709,9 +8282,9 @@ bsd45_syscall(struct sysregs *r)
 		}
 		/* §7.2.1 item 7: scan, copy and reference bump under fd_lock. */
 		/* 中文：§7.2.1 第 7 条：扫描、拷贝与引用递增都在 fd_lock 内。 */
-		spin_lock(&fd_lock);
+		qspin_lock(&fd_lock);
 		if (!cur->uk_fds[from].used) {
-			spin_unlock(&fd_lock);
+			qspin_unlock(&fd_lock);
 			r->eax = (unsigned)-EBADF;
 			break;
 		}
@@ -7719,7 +8292,7 @@ bsd45_syscall(struct sysregs *r)
 			if (!cur->uk_fds[to].used)
 				break;
 		if (to >= NFD) {
-			spin_unlock(&fd_lock);
+			qspin_unlock(&fd_lock);
 			r->eax = (unsigned)-EMFILE;
 			break;
 		}
@@ -7728,7 +8301,7 @@ bsd45_syscall(struct sysregs *r)
 		if (cur->uk_fds[to].type == FD_PIPE && cur->uk_fds[to].pipeidx >= 0)
 			pipe_addref(&pipes[cur->uk_fds[to].pipeidx],
 			    cur->uk_fds[to].rw);
-		spin_unlock(&fd_lock);
+		qspin_unlock(&fd_lock);
 		r->eax = to;
 		break;
 	}
@@ -7746,13 +8319,13 @@ bsd45_syscall(struct sysregs *r)
 			r->eax = (unsigned)-EMFILE;
 			break;
 		}
-		spin_lock(&pipe_lock);
+		qspin_lock(&pipe_lock);
 		pp->readers = 1;
 		pp->writers = 1;
-		spin_unlock(&pipe_lock);
+		qspin_unlock(&pipe_lock);
 		/* §7.2.1 item 7: claim under fd_lock (see fd_alloc()). */
 		/* 中文：§7.2.1 第 7 条：在 fd_lock 内认领（见 fd_alloc()）。 */
-		spin_lock(&fd_lock);
+		qspin_lock(&fd_lock);
 		for (i = 3; i < NFD && nfd < 2; i++) {
 			if (!cur->uk_fds[i].used) {
 				fds[nfd++] = i;
@@ -7769,11 +8342,11 @@ bsd45_syscall(struct sysregs *r)
 				cur->uk_fds[i].rw = (nfd == 1) ? 1 : 2;
 			}
 		}
-		spin_unlock(&fd_lock);
+		qspin_unlock(&fd_lock);
 		if (nfd < 2) {
-			spin_lock(&pipe_lock);
+			qspin_lock(&pipe_lock);
 			pp->used = 0;
-			spin_unlock(&pipe_lock);
+			qspin_unlock(&pipe_lock);
 			r->eax = (unsigned)-EMFILE;
 			break;
 		}
@@ -7807,9 +8380,9 @@ bsd45_syscall(struct sysregs *r)
 		 * （close(2) 在 BKL 外运行）。只在这对操作外面拿 BKL 已经不够：
 		 * fd_close_common() 归还槽位时并不持 BKL。
 		 */
-		spin_lock(&fd_lock);
+		qspin_lock(&fd_lock);
 		if (!cur->uk_fds[from].used) {
-			spin_unlock(&fd_lock);
+			qspin_unlock(&fd_lock);
 			r->eax = (unsigned)-EBADF;
 			break;
 		}
@@ -7818,7 +8391,7 @@ bsd45_syscall(struct sysregs *r)
 		if (cur->uk_fds[to].type == FD_PIPE && cur->uk_fds[to].pipeidx >= 0)
 			pipe_addref(&pipes[cur->uk_fds[to].pipeidx],
 			    cur->uk_fds[to].rw);
-		spin_unlock(&fd_lock);
+		qspin_unlock(&fd_lock);
 		r->eax = to;
 		break;
 	}
@@ -8001,7 +8574,7 @@ bsd45_syscall(struct sysregs *r)
 			break;
 		}
 		t->t_sig |= SIG_TO_MASK(sig);
-		if (t->t_state == KT_BLOCK)
+		if (KT_BASE(t->t_state) == KT_BLOCK)
 			sched_runnable(t, t->t_oncpu >= 0 ? t->t_oncpu :
 			    cpu_id());
 		proc_wake(t->t_proc);
@@ -8172,7 +8745,8 @@ syscall_dispatch(struct sysregs *r)
 			cur->uk_state = P_RUN;
 		} else {
 			cur_thread->t_regs = *r;
-			cur_thread->t_state = KT_RUN;
+			/* S434: still on this CPU; the switch-out flips it. */
+			cur_thread->t_state = KT_RUNNING;
 		}
 		/* proc_sched() drops the BKL itself before resuming a
 		 * thread, and never returns. */
@@ -8270,22 +8844,29 @@ start_prog(const char *path, const char *script)
 	cur->uk_p_next_tid = TID_USER_BASE + 1 * TID_STRIDE;
 	if (cur->uk_p_thread != 0) {
 		hal_kernel_stack_set(cur->uk_p_thread->t_stack_top);
-		/* S413: the pid-1 TCB becomes runnable only now that its
-		 * address space, stack and registers are all in place. */
-		sched_runnable(cur->uk_p_thread, cpu_id());
 		/*
-		 * S413: and it belongs to the CPU that is about to run it.
-		 * enter_user() below jumps straight into ring 3 without going
-		 * through the scheduler, so without this claim an AP could
-		 * claim the same TCB and run pid 1 on a second CPU (same
-		 * kernel stack, same address space) - which is exactly how the
-		 * first SMP port died, during init's execve.
-		 * S413：它属于即将运行它的这个核。下面的 enter_user 直接跳进 ring3，
-		 * 不经过调度器；不在这里占位的话，AP 会领走同一个 TCB，在两个核上同时
-		 * 跑 pid 1（同一内核栈、同一地址空间）——S413 第一版就死在 init 的
-		 * execve 期间。
+		 * S413: the pid-1 TCB becomes runnable only now that its
+		 * address space, stack and registers are all in place.
+		 *
+		 * S434: it then goes straight into ring 3 below, without ever
+		 * passing through the scheduler - so it must not stay on the
+		 * queue it was just put on (a queued TCB offered to an AP
+		 * would be a second CPU on the same kernel stack, which is
+		 * exactly how the first SMP port died, during init's execve).
+		 * sched_running() makes the three facts one: this CPU owns it,
+		 * it is off every queue, and it is KT_RUNNING.  The CPU's
+		 * cur_thread is set too, so the first clock tick can preempt
+		 * init instead of finding no current TCB.
+		 * S413：地址空间、栈、寄存器都就位后，pid 1 的 TCB 才变可运行。
+		 * S434：它随后直接进 ring3，不经过调度器——所以不能留在刚挂上的队列里
+		 * （把队列里的 TCB 交给 AP，就是两个核跑同一张内核栈，S413 第一版正是
+		 * 死在 init 的 execve 期间）。sched_running() 把三件事一次做完：本核
+		 * 持有它、它不在任何队列上、状态为 KT_RUNNING；同时设好本核的
+		 * cur_thread，让第一个时钟中断就能正常抢占 init，而不是看不到当前 TCB。
 		 */
-		(void)kthread_claim_cpu(cur->uk_p_thread, cpu_id());
+		sched_running(cur->uk_p_thread, cpu_id());
+		cur_thread = cur->uk_p_thread;
+		cpus[cpu_id()].ci_curthread = cur->uk_p_thread;
 	}
 
 	syscall_gate_init();

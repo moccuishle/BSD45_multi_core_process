@@ -59,20 +59,38 @@ sync_block(struct kthread *t, void *wchan)
 	/* user thread: proc_sched observes KT_BLOCK and deschedules it */
 }
 
-/* sync_wake(t) - make a sleeping TCB runnable again. */
+/* sync_wake(t) - make a sleeping TCB runnable again.
+ *
+ * S434: the wake has to *publish* the thread, not just flip a bit.  The old
+ * body set t_state = KT_RUN and left a user TCB off every run queue, on the
+ * strength of a comment saying "proc_sched picks it up on its next scan" -
+ * but proc_sched only ever looks at the per-CPU queues now, so the woken
+ * thread was invisible until some CPU happened to run the O(nkthread) repair
+ * sweep from its idle path.  Under load that window is unbounded: a
+ * condvar/mutex/ksem wake could sit unfindable for as long as the machine
+ * stayed busy, which is one of the shapes of the pthread stalls.
+ * 中文：唤醒必须"发布"线程，而不只是翻一个状态位。旧实现置 KT_RUN 却把用户
+ * TCB 留在所有队列之外，依据是一句"proc_sched 下次扫描会取它"的注释——但
+ * proc_sched 现在只看每核队列，被唤醒的线程因此对调度器隐身，直到某个核
+ * 恰好从空闲路径跑一次 O(nkthread) 的修复扫描。负载下这个窗口无界：条件变量/
+ * 互斥量/信号量的唤醒可以一直找不到人取，这正是 pthread 卡顿的一种形态。
+ */
 static void
 sync_wake(struct kthread *t)
 {
 
-	if (t == 0 || t->t_state != KT_BLOCK)
+	if (t == 0 || KT_BASE(t->t_state) != KT_BLOCK)
 		return;
 	t->t_sleep_ticks++;
 	sched_on_wake(t);
-	t->t_state = KT_RUN;
 	t->t_wchan = 0;
-	if (t != curk)
-		kthread_wake(t);		/* kernel thread: back on run queue */
-	/* user thread: proc_sched picks it up on its next scan */
+	if (t == curk) {
+		/* This CPU's own kernel thread: it never left the CPU. */
+		t->t_state = KT_RUNNING;
+		return;
+	}
+	/* User TCBs go on a per-CPU queue; kernel ones on the global one. */
+	sched_make_runnable(t);
 }
 
 /* ------------------------------------------------------------------ */
@@ -408,7 +426,7 @@ sync_selftest(void)
 	 */
 	bzero(&fake, sizeof(fake));
 	fake.t_tid = 0x7fff;
-	fake.t_state = KT_RUN;
+	fake.t_state = KT_RUNNING;	/* a running TCB, not a queued one */
 	saved_curk = curk;
 	curk = &fake;
 
