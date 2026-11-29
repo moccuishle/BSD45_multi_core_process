@@ -506,7 +506,7 @@ kthread_spawn(const char *name, void (*entry)(void *), void *arg)
 	if ((t = tcb_reserve(&i)) == 0)
 		return (0);
 	bzero(t, sizeof(*t));
-	t->t_state = KT_RUN;
+	t->t_state = KT_RUNNABLE;	/* enters the run queue just below */
 	t->t_tid = TID_KERN_BASE + i;	/* high range: never collides with pid/tid */
 	t->t_name = name;
 	t->t_entry = entry;
@@ -557,10 +557,10 @@ kthread_user_spawn(struct process *p, int tid)
 	 * S413: a new user TCB starts BLOCKED, not runnable.
 	 *
 	 * The caller fills t_regs / the process's uk_regs *after* this returns.
-	 * Publishing it as KT_RUN here is a uniprocessor-safe race that SMP
+	 * Publishing it as KT_RUNNABLE here is a uniprocessor-safe race that SMP
 	 * turns fatal: another CPU can dispatch the TCB in the window and
 	 * iret to eip=0 (general protection at resume_user's iret).  The
-	 * caller flips it to KT_RUN once the context is valid.
+	 * caller flips it to KT_RUNNABLE once the context is valid.
 	 * S413：新用户 TCB 先置 BLOCK 而不是 RUN。调用者在这之后才填 t_regs /
 	 * 进程的 uk_regs；在这里就置 RUN 是单核下安全的竞态，SMP 下会让另一个核
 	 * 在这个窗口里派发它，iret 到 eip=0（resume_user 的 iret 触发 GP）。
@@ -633,12 +633,12 @@ kthread_user_free(struct kthread *t)
 	 * cuts the list in half, and every TCB behind it becomes unreachable
 	 * while the CPU that owns the list goes idle - the queue still looks
 	 * non-empty (sc_nrun > 0) so nothing ever repairs it.  That was the
-	 * "KT_RUN, rq 0, pstate P_RUN, never dispatched" hang.
+	 * "KT_RUNNABLE, rq 0, pstate P_RUN, never dispatched" hang.
 	 * S432：必须在槽位被复用之前把 TCB 从所有运行队列摘掉。tcb_reserve()
 	 * 会把槽位交给 kthread_user_spawn() 并 bzero 它；队列链里一旦出现被清零
 	 * 的 t_runq，链表就被拦腰截断，其后的 TCB 全部不可达，而属主核空转——
 	 * sc_nrun 仍大于 0，看起来队列非空，没有任何路径会去修它。这正是
-	 * "KT_RUN / rq 0 / pstate P_RUN 却永远不被派发" 的那个挂死。
+	 * "KT_RUNNABLE / rq 0 / pstate P_RUN 却永远不被派发" 的那个挂死。
 	 */
 	kthread_rq_detach(t);
 	/* KLT: unlink from the owning process's thread list */
@@ -725,13 +725,13 @@ kthread_block(void)
  *
  * kthread_block() tests nothing, so "check the condition, then block" is a
  * lost-wakeup race: a waker that runs in between calls kthread_wake(), sees
- * KT_RUN, does nothing, and the thread then sleeps with the work pending.
+ * KT_RUNNING, does nothing, and the thread then sleeps with the work pending.
  * A caller that holds the lock protecting its condition can close the window
  * by publishing KT_BLOCK *inside* that lock - any waker taking the lock
  * afterwards sees KT_BLOCK and its wake lands.  Drop the lock, then call
  * kthread_block_commit() to actually switch away.
  * 中文：kthread_block() 不做检查，所以"先判条件、再阻塞"必然有丢唤醒窗口：
- * 唤醒者挤在中间调用 kthread_wake()，看到的是 KT_RUN，什么也不做，线程随后
+ * 唤醒者挤在中间调用 kthread_wake()，看到的是 KT_RUNNING，什么也不做，线程随后
  * 带着待办睡下。持有"条件锁"的调用者在锁内先发布 KT_BLOCK 就能合上这个窗口
  * ——之后取到该锁的唤醒者一定看到 KT_BLOCK，唤醒不会丢。放锁后再调用
  * kthread_block_commit() 真正切栈。
@@ -763,12 +763,12 @@ kthread_block_commit(void)
  * kthread_report_invisible - print any thread that is runnable but on no run
  * queue at all.
  *
- * A TCB in KT_RUN must sit on exactly one queue (t_onrq for kernel threads,
+ * A TCB in KT_RUNNABLE must sit on exactly one queue (t_onrq for kernel threads,
  * t_runq_cpu >= 0 for user threads).  If it sits on neither, no CPU will ever
  * pick it: the process is alive, its syscall never returns, and nothing in the
  * machine looks wrong.  Called from the idle path, which is precisely the
  * state such a machine is in.
- * 中文：KT_RUN 的 TCB 必须待在且只待在一个队列上（内核线程看 t_onrq，用户
+ * 中文：KT_RUNNABLE 的 TCB 必须待在且只待在一个队列上（内核线程看 t_onrq，用户
  * 线程看 t_runq_cpu >= 0）。两者都不满足，就没有任何核会取它：进程还在、
  * 系统调用永不返回，整机看起来却完全正常。空闲路径正是这种机器的状态，
  * 所以在那里扫描。
@@ -783,7 +783,12 @@ kthread_report_invisible(void)
 
 		if (!t->t_used || t == curk)
 			continue;
-		if (t->t_state != KT_RUN)
+		/*
+		 * S434: only KT_RUNNABLE can be invisible.  A KT_RUNNING TCB is
+		 * on a CPU by definition (t_oncpu names it) and has every right
+		 * to be on no queue.
+		 */
+		if (KT_BASE(t->t_state) != KT_RUNNABLE)
 			continue;
 		if (t->t_onrq || t->t_runq_cpu >= 0)
 			continue;
@@ -810,10 +815,18 @@ kthread_dump_all(const char *why)
 
 		if (!t->t_used)
 			continue;
-		printf("  tid %d pid %d %-10s state %d oncpu %d rq %d"
+		/*
+		 * S434: print the base state plus the critical-section bit,
+		 * not the raw word - a thread in a spin-lock section is
+		 * KT_RUNNING|KT_CRITICAL_SECTION, and "68" tells nobody that.
+		 */
+		printf("  tid %d pid %d %-10s state %d%s oncpu %d rq %d"
 		    " pstate %d nthr %d join %d wchan %p%s\n", t->t_tid,
 		    t->t_proc != 0 ? t->t_proc->uk_pid : -1,
-		    t->t_name != 0 ? t->t_name : "?", t->t_state, t->t_oncpu,
+		    t->t_name != 0 ? t->t_name : "?",
+		    KT_BASE(t->t_state),
+		    KT_IN_CS(t->t_state) ? "+cs" : "",
+		    t->t_oncpu,
 		    t->t_runq_cpu,
 		    t->t_proc != 0 ? t->t_proc->uk_state : -1,
 		    t->t_proc != 0 ? t->t_proc->uk_p_nthreads : -1,
@@ -822,16 +835,16 @@ kthread_dump_all(const char *why)
 	}
 }
 
-/* 中文：唤醒处于阻塞状态的线程，将其状态改回 KT_RUN */
-/* EN: Wake a blocked thread, setting its state back to KT_RUN */
+/* 中文：唤醒处于阻塞状态的线程，将其状态改回 KT_RUNNABLE */
+/* EN: Wake a blocked thread, setting its state back to KT_RUNNABLE */
 void
 kthread_wake(struct kthread *t)
 {
 
-	if (t != 0 && t->t_state == KT_BLOCK) {
+	if (t != 0 && KT_BASE(t->t_state) == KT_BLOCK) {
 		t->t_sleep_ticks++;	/* it really slept a tick */
 		sched_on_wake(t);	/* I/O/interactive boost + quantum class */
-		t->t_state = KT_RUN;
+		t->t_state = KT_RUNNABLE;
 		rq_enqueue(t);		/* affinity: re-enter at tail for now */
 	}
 }
@@ -866,8 +879,8 @@ kthread_exit(void)
 		;
 }
 
-/* 中文：检查是否存在可运行的内核线程（已使用、非用户线程且状态为 KT_RUN） */
-/* EN: Check whether any kernel thread (used, non-user, KT_RUN) is runnable */
+/* 中文：检查是否存在可运行的内核线程（已使用、非用户线程且状态为 KT_RUNNABLE） */
+/* EN: Check whether any kernel thread (used, non-user, KT_RUNNABLE) is runnable */
 int
 kthread_runnable(void)
 {
@@ -906,6 +919,15 @@ kthread_poll(void)
 		return;
 	}
 	curk = t;
+	/*
+	 * S434: popped off the run queue and now executing here - the same
+	 * "on a CPU, off every queue" transition the user-thread path makes,
+	 * so kernel threads obey the same invariant and can carry
+	 * KT_CRITICAL_SECTION while holding a spin lock.
+	 * S434：已从运行队列取出、正在本核执行——与用户线程路径同一次迁移，
+	 * 内核线程因此遵守同一条不变式，也能在持锁时带上 KT_CRITICAL_SECTION。
+	 */
+	t->t_state = KT_RUNNING;
 	t->t_lastcpu = cpu_id();	/* S413: remember the host CPU */
 	kthread_switches++;
 	hal_switch_stack(&sched_esp[cpu_id()], t->t_ksp);
@@ -1000,15 +1022,47 @@ kthread_count(void)
 
 /* ------------------------------------------------- preemption control */
 
+/*
+ * S434: KT_CRITICAL_SECTION is a bit on top of KT_RUNNING - the thread is
+ * still running (it owns a CPU and is on no run queue), it just may not be
+ * preempted, because the lock it holds is exactly what the next thread would
+ * need.  Setting it on the outermost disable and clearing it on the last
+ * enable keeps the bit and t_preempt_cnt as one fact, so "state says
+ * non-preemptable but the count is zero" (or the reverse) cannot happen.
+ * 中文：KT_CRITICAL_SECTION 是叠加在 KT_RUNNING 上的一个位——线程仍在运行
+ * （占着 CPU、不在任何队列上），只是不可被抢占，因为它是持有的锁正是下一个线程
+ * 要的东西。最外层 disable 置位、最后一次 enable 清位，位与 t_preempt_cnt
+ * 因此始终是同一个事实，不会出现"状态说不可抢占而计数为零"或反过来。
+ */
+static void
+preempt_state_enter(struct kthread *t)
+{
+
+	if (t == 0)
+		return;
+	if (t->t_preempt_cnt++ == 0 && KT_IS_ONCPU(t->t_state))
+		t->t_state |= KT_CRITICAL_SECTION;
+}
+
+static void
+preempt_state_leave(struct kthread *t)
+{
+
+	if (t == 0 || t->t_preempt_cnt == 0)
+		return;
+	if (--t->t_preempt_cnt == 0)
+		t->t_state &= ~KT_CRITICAL_SECTION;
+}
+
 /* EN: Enter a non-preemptable kernel critical section (nestable). */
 void
 preempt_disable(void)
 {
 
 	if (curk != 0)
-		curk->t_preempt_cnt++;
+		preempt_state_enter(curk);
 	else if (cur_proc_kthread() != 0)	/* user thread running in kernel */
-		cur_proc_kthread()->t_preempt_cnt++;
+		preempt_state_enter(cur_proc_kthread());
 }
 
 /* EN: Leave a critical section.  The actual reschedule is deferred to the
@@ -1018,11 +1072,8 @@ preempt_enable(void)
 {
 	struct kthread *t = (curk != 0) ? curk : cur_proc_kthread();
 
-	if (t == 0)
-		return;
-	if (t->t_preempt_cnt > 0)
-		t->t_preempt_cnt--;
 	/* need_resched is consumed only at a safe point, never here */
+	preempt_state_leave(t);
 }
 
 /* EN: Is the current thread in a kernel critical section? */
@@ -1333,7 +1384,7 @@ sched_prio_selftest(void)
 	sched_prio_init(&holder, PRI_BATCH);	/* 5: low-priority holder */
 	waiter.t_tid = 90;
 	holder.t_tid = 91;
-	waiter.t_state = holder.t_state = KT_RUN;
+	waiter.t_state = holder.t_state = KT_RUNNING;	/* local fakes: "running" */
 
 	/* higher must outrank lower */
 	if (sched_effective_prio(&waiter) <= sched_effective_prio(&holder))

@@ -90,10 +90,10 @@ softirq_thread(void *arg)
 		/*
 		 * Same lost-wakeup shape as the aio worker: testing the ring and
 		 * then blocking lets a producer queue work and wake a thread
-		 * that is still KT_RUN, after which it sleeps with work pending.
+		 * that is still KT_RUNNING, after which it sleeps with work pending.
 		 * Publish KT_BLOCK inside the ring lock instead.
 		 * 与 aio worker 同一种丢唤醒形状：先判空再阻塞时，生产者可能在
-		 * 中间入队并唤醒一个仍是 KT_RUN 的线程，随后它带着待办睡下。改为
+		 * 中间入队并唤醒一个仍是 KT_RUNNING 的线程，随后它带着待办睡下。改为
 		 * 在队列锁内发布 KT_BLOCK。
 		 */
 		spin_lock(&defer_lock);

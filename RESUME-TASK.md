@@ -4,19 +4,24 @@
 状态：**S0–S17 全部落地**；P0（aio 应答丢失）已收口；P1（8 核 soak +
 `smp_user_dispatch` 默认 1）已收口；P2（BKL 拆分）已收口；
 S433（15 把表锁换排队锁）已上库；**S434（§7.8.0 空闲核唤醒/工作窃取）
-完成调查与三处修复，负载均衡部分在 `smpbal` 开关后（默认关）**。
+完成调查与三处修复，负载均衡部分在 `smpbal` 开关后（默认关）**；
+**S435（TCB 状态拆分：`KT_RUNNABLE` / `KT_RUNNING` / `KT_CRITICAL_SECTION` 位）
+代码已落地，但引出一个"启动后第一条外部命令即停机"的回归，未收口**。
 微内核路线已放弃并删除实现（§6.2.18）；`kernel/` 下的 x86 汇编（含内联）
 已全部收进 `kernel/arch/i386/`（§6.2.19）。
 
-**当前唯一主线**：§7.8.0 的下一步 1–3（TCB 生命周期 + `cur`/`sc_curthread`
-交接），做完才能把 `smpbal` 打成默认并让 `qspininfo` 的 `contended` 真正 > 0。
+**当前唯一主线**：先收口 S435 的启动回归（见 [§7.8.0.1](#7801-s435-tcb-状态拆分kt_runnable--kt_running--kt_critical_section-位)），
+再回到 §7.8.0 的下一步 1–3（TCB 生命周期 + `cur`/`sc_curthread` 交接），
+做完才能把 `smpbal` 打成默认并让 `qspininfo` 的 `contended` 真正 > 0。
 其余任务卡状态见 [§7 开头的看板](#7-下次开工清单2026-11-25按优先级排好可直接动手)。
 仓库：https://github.com/moccuishle/BSD45_multi_core_process （5 仓同步，见 §0.4）
 
 > **新机器请直接跳到 [§0.4 新机器快速恢复](#04-新机器快速恢复2026-11-26)**：
 > 克隆 5 仓、装工具链、构建、跑全套验收、以及"上次停在哪、下一步做什么"。
-> **本次上库落点**：`f1548f1`（S434）。工作区应为干净；构建会重写
-> `bsd45/hdd/BSD45.JLFS`，上库前 `git checkout --` 还原。
+> **本次上库落点**：HEAD（提交标题 `S435 part 1: split KT_RUN ...`）。
+> 工作区应为干净；构建会重写 `bsd45/hdd/BSD45.JLFS`，上库前 `git checkout --` 还原。
+> **只推两个仓**：`origin`（`BSD45_multi_core_process`）与 `alloc`
+> （`BSD45_multiprocess_allocation`）；其余 3 个镜像仓本轮不再同步（用户要求）。
 
 > 本文件是恢复入口，并**合并了原 `恢复.md`**（4.5BSD VFS/VM 缓存层盘点与路线）。
 > 完整的 S0–S17 功能记录、43+ 条踩坑、构建脚本细节在
@@ -59,7 +64,9 @@ S433（15 把表锁换排队锁）已上库；**S434（§7.8.0 空闲核唤醒/�
 | `git@github.com:moccuishle/BSD45_device_microkernel.git` | 镜像 |
 | `git@github.com:moccuishle/BSD45_microkernel.git` | 镜像 |
 
-- 只开发主仓；4 个镜像仓用 `commit-tree` 生成同树提交后快进推送（§7.0）。
+- **2026-11-30 起只推 2 个仓**：`BSD45_multi_core_process`（`origin`）与
+  `BSD45_multiprocess_allocation`（`alloc`）。其余 3 个镜像仓本轮起暂停同步。
+- 只开发主仓；恢复镜像同步时用 `commit-tree` 生成同树提交后快进推送（§7.0）。
 - SSH 22 端口在国内常被拒：`~/.ssh/config` 里给 `github.com` 指定
   `HostName ssh.github.com` / `Port 443` 即可。
 - 上次停下的位置：主仓 `2844c02`，树 `261ddce`（5 仓一致）。
@@ -1223,6 +1230,7 @@ CPU 时间不涨），改用 `-serial file:` 手工起 QEMU 只证明了 8 核�
 | §7.5 P5 长期路线 | ⬜ **部分已落地 / 部分取消** | COW + 按需缺页已实现（§6.4）；UFS/FFS 仍无实现；微内核路线已删除；路线 A 未动 |
 | §7.7 S433 排队锁 | ✅ **已上库** | 15 把 `struct qspinlock`：`aio_q_lock`/`tmpfs_lock`/`vfs_lock`/`bio_lock`/`nc_lock`/`devbuf_lock`/`proc_table_lock`/`page_lock`/`pmap_lock`/`aio_lock`/`fd_lock`/`pipe_lock`/`kthread_alloc_lock`/`pc_lock`/`zc_lock` |
 | §7.8.0 S434 空闲核唤醒 / 工作窃取 | 🚧 **调查完成 + 三处修复已上库**；负载均衡在 `smpbal` 后（默认关） | `f1548f1`；默认路径 20 轮 soak PASS、26 套验收与基线一致；打开 `smpbal` 仍卡在 TCB 生命周期 |
+| §7.8.0.1 S435 TCB 状态拆分 | 🚧 **代码落地、启动回归未收口**（下次开工第一件事） | `kthread.h` 状态定义 + `usermode.c` 迁移配对 + `sched_trace()` 轨迹；现象与现场见 §7.8.0.1 |
 | §7.8.1–§7.8.4 | ⬜ **未开工** | — |
 
 ### 7.0 每次开工的固定动作
@@ -1245,9 +1253,22 @@ CPU 时间不涨），改用 `-serial file:` 手工起 QEMU 只证明了 8 核�
 4. 抓 triple fault 用 `--qemu-extra=-d --qemu-extra=cpu_reset --qemu-extra=-D
    --qemu-extra=diag_cpu.log`；**以 `-` 开头的值必须写成等号形式**，
    `--qemu-extra -d` 会被 argparse 当成新选项直接退出。
-5. 上库：主仓 `git push origin main`；4 个镜像用
-   `git commit-tree $(git rev-parse HEAD^{tree}) -p <remote>/main` 生成提交后
-   push，最后 `git fetch` 校验 5 棵树一致。
+5. **跑 QEMU 前核对 ISO 时间戳**（第 6 条会让 ISO 悄悄是旧的）：
+   ```sh
+   ls -l --time-style=+%H:%M:%S out/BSD45-ELF-x86.iso   # 必须晚于最后一次改内核
+   ```
+6. **构建输出一律落盘，不要用管道过滤**：把 `build_all.ps1` 的输出重定向到
+   `C:\tmp\build.log` 再查看。用 `| Select-String -First N` 会让子构建进程因
+   管道关闭被杀，结果是"用户态编完、内核和 ISO 没编"，日志却看不出错。
+7. 上库（**2026-11-30 起只推两个仓**，用户要求）：
+   ```sh
+   git push origin main      # BSD45_multi_core_process
+   git push alloc  main      # BSD45_multiprocess_allocation
+   ```
+   其余 3 个镜像仓（`net_microkernel` / `device_microkernel` / `microkernel`）
+   本轮起不再同步；若要恢复，用
+   `git commit-tree $(git rev-parse HEAD^{tree}) -p <remote>/main` 生成同树提交
+   后 push。
 
 ### 7.0.1 P0 — aio 应答丢失修复（**已收口，2026-11-29 上库**）
 
@@ -2032,6 +2053,131 @@ qspin: acquire 225117 contended 0 handoff 0 waitsucc 0 spins 0 nofree 0 migrated
 3. 两件都干净之后，再按本节验收判据跑 `fdbench 8 20000` 与 200 轮 soak，
    确认 `qspininfo` 的 `contended` > 0。
 
+
+### 7.8.0.1 S435 TCB 状态拆分（`KT_RUNNABLE` / `KT_RUNNING` / `KT_CRITICAL_SECTION` 位）
+
+> **一句话状态（2026-11-30）**：状态模型已按设计落地并编译通过，但**启动后
+> 第一条外部命令（`/bin/ls`）就进 `[no runnable process]` 停机**——根因锁定
+> 在"某个迁移把 TCB 留成 `KT_RUNNABLE` 却没挂队列"，轨迹探针已上库，
+> 下次开工第一步就是跑一次把它点出来。
+
+**为什么要拆**
+
+旧的 `KT_RUN` 同时表示两件不同的事：*可运行（因此必在某条运行队列上）* 和
+*正在某个 CPU 上跑*。两者混在一起，"可运行但不在任何队列上"的幽灵 TCB 与
+正常状态在字段上完全一样，只能靠空闲路径的 O(nkthread) sweep 兜底，而 sweep
+一跑不上就等于永久隐身（§7.8.0 第 6 条现场：`parked 1 cur 3 currun 1`）。
+
+**现在的定义（`bsd45/kernel/thread/kthread.h`）**
+
+| 名字 | 值 | 含义 |
+|---|---|---|
+| `KT_FREE` | 0 | 槽位空闲 |
+| `KT_RUNNABLE` | 1 | 可运行，**必在某条运行队列上**（用户线程 `t_runq_cpu >= 0`，内核线程 `t_onrq`） |
+| `KT_BLOCK` | 2 | 阻塞（睡在 `t_wchan`） |
+| `KT_ZOMBIE` | 3 | 已退出、等待回收 |
+| `KT_RUNNING` | 4 | 正在某个 CPU 上跑：持有 `t_oncpu`，是该核 `cur_thread`/`curk`，**不在任何队列上** |
+| `KT_CRITICAL_SECTION` | **0x10 位** | **OR 在 `KT_RUNNING` 上**，不是独立状态：线程仍在运行，只是处于自旋锁临界区、不可被抢占（`t_preempt_cnt > 0`） |
+
+辅助宏（**所有状态比较都要走它们**，直接 `== KT_RUNNING` 会被
+`0x10` 位骗过）：
+
+```c
+#define KT_STATE_MASK  0x0f
+#define KT_BASE(s)     ((s) & KT_STATE_MASK)     /* 去掉标志位的基础状态 */
+#define KT_IS_RUN(s)   (KT_BASE(s) == KT_RUNNABLE || KT_BASE(s) == KT_RUNNING)
+#define KT_IS_ONCPU(s) (KT_BASE(s) == KT_RUNNING)
+#define KT_IN_CS(s)    (((s) & KT_CRITICAL_SECTION) != 0)
+```
+
+**不变式（排障时先用它筛）**
+
+1. `KT_BASE(t_state) == KT_RUNNABLE` ⟺ 该 TCB 在且仅在一条运行队列上。
+2. `KT_IS_ONCPU(t_state)` ⟹ `t_runq_cpu == -1` 且 `t_oncpu >= 0`。
+3. `KT_IN_CS()` ⟹ `t_preempt_cnt > 0`（`preempt_disable/enable` 维护，最外层
+   置位、最后一次清位）。
+4. 任何"状态说 RUNNABLE 但 `t_runq_cpu == -1`"或"非 RUNNABLE 却
+   `t_runq_cpu >= 0`"都是缺陷，`sched_rq_sweep()` 会双向修，但**修只是止损**。
+
+**迁移只允许走这四个口（`bsd45/kernel/sys/usermode.c`）**
+
+| 函数 | 作用 |
+|---|---|
+| `sched_runnable(t, cpu)` | → `KT_RUNNABLE` + 入队（唤醒/新建线程） |
+| `sched_running(t, cpu)` | 摘牌 + `kthread_claim_cpu()` + `KT_RUNNING`（派发/直接 resume） |
+| `sched_leave(t, cpu)` | `KT_RUNNING` → `KT_RUNNABLE` + 回属主队列（切出 CPU）；若发现 `KT_IN_CS()` 会打印"持锁被切走"告警 |
+| `sched_unrunnable(t, state)` | 摘牌 + 目标状态（阻塞/僵尸） |
+
+内核线程同样遵守：`kthread_poll()` 取出后置 `KT_RUNNING`，
+`kthread_wake()` 置 `KT_RUNNABLE` + `rq_enqueue()`。
+
+**本次补齐的三处"既在队列又在运行"**（原来都是"单核碰巧没事"）
+
+1. `start_prog()`：pid 1 的 TCB 原来 `sched_runnable()` 挂队后**直接
+   `enter_user()` 进 ring3**，队列里那份会被 AP 再领一次（同一内核栈）。改为
+   `sched_running()`，并设好本核 `cur_thread`，让第一个 tick 就能抢占 init。
+2. `execve()` 的 vfork 分支：`proc_wake(pp)` 刚把父 TCB 挂队，紧接着直接
+   `resume_user()`。改为先 `sched_running()` 摘牌取属主。
+3. `sched_tick()` 派发：claim 成功后没置状态，TCB 一直自称 `KT_RUNNABLE`。
+
+**顺带修掉的幽灵源头**：`sync.c:sync_wake()` 原来对用户线程只写
+`t_state = KT_RUN` 就完事（注释还写着"proc_sched 下次扫描会取它"，而
+`proc_sched` 早已只走队列）。现在用户线程走 `sched_make_runnable()`
+（`kthread.h` 新增）直接挂到每核队列。
+
+**未收口的回归（下次开工第一件事）**
+
+- 复现：
+  ```sh
+  export PATH=/c/msys64/ucrt64/bin:$PATH MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL="*"
+  python tools/qdrive.py --iso out/BSD45-ELF-x86.iso --mem 3072 --smp 8 \
+      --timeout 200 --boot-wait 110 --sync --cmd shell --cmd /bin/ls
+  ```
+  现象：`shell` 进得去、`#` 提示符正常，敲 `/bin/ls` 后没有任何输出，直接
+  `[no runnable process]` 并停机。
+- 停机现场（`usermode.c` 的 `[no runnable process]` 分支现在会打全量 TCB +
+  队列 + 进程表）：
+  ```
+  kthread dump (no runnable): ncpu 1
+    tid 1073741824 pid -1 softirq state 2 oncpu -1 rq -1
+    tid 1073741825 pid -1 aio     state 2 oncpu -1 rq -1
+    tid 1 pid 1 user state 2 oncpu 0 rq -1 pstate 2   <- init，阻塞在 wait4（正常）
+    tid 2 pid 2 user state 1 oncpu -1 rq -1 pstate 1  <- sh：RUNNABLE 却不在队列、无属主
+  ```
+  `sh`（pid 2）明明正在执行，TCB 却是"可运行 + 不在队列 + 无属主"，于是
+  `fair_pick_next()` 取不到它，`proc_sched()` 的"回落自己"分支又要求
+  `KT_IS_ONCPU(mt)`，两边都不认，就判定无事可做。
+- **已上库的定位工具**：`sched_trace()`（`usermode.c`）+ 监控命令
+  **`schedtrace`**（默认关）。打开后对 `t_tid < 100` 的 TCB 每次状态迁移打
+  一行，共七种：`runnable / unrunnable / running / leave / put / put-dup /
+  pick / del`，每行带 `state cs rq oncpu`。
+- 下次第一步：重编（**确认 ISO 时间戳变了**，见 §7.0 第 5 条）→ 起机后先在
+  监控提示符下敲 `schedtrace`，再 `shell`，再敲 `/bin/ls` → 在日志里找
+  `tid 2` 的最后几行：
+  - `pick tid 2` 之后既没有 `running tid 2` 也没有 `put tid 2` → 取走没还，
+    看 `sched_tick()` 的 claim 失败分支（`usermode.c` 约 5333 行）；
+  - `leave tid 2` 后紧跟 `put-dup tid 2` → `sched_rq_put()` 的
+    `cmpxchg(-1→cpu)` 提前返回，说明 `t_runq_cpu` 是脏的（该核队列里其实
+    没有它），要按"入队权/队列归属"两条线一起查；
+  - 完全没有 `running tid 2` → 说明 pid 2 从来没被派发过，问题在 `do_fork` /
+    `execve` 的发布点。
+- 定死之后按 §7.0 的 8 核基线（`smpbal` 仍默认 0）跑 20 轮 soak + `all_tests.sh`
+  （26 套、允许 `test_subsys`/`test_ipl` 两套既有失效），确认不比 S434 基线差，
+  再回到 §7.8.0 的下一步 1–3。
+
+**这一段踩过的构建/工具坑（都会让人白跑一轮）**
+
+1. **不要用 `| Select-String -First N` 过滤构建输出**：管道读端提前关闭会把
+   `build_all.ps1` 的子构建进程打死，结果是"用户态编完了、内核和 ISO 没编"，
+   而且日志看起来一切正常。一律 `*> C://tmp//build.log` 再查日志。
+2. **跑 QEMU 前必须核对 `out/BSD45-ELF-x86.iso` 的 `LastWriteTime`**：
+   `qdrive.py` 不会抱怨 ISO 是旧的，现象会变成"改了内核没反应"。
+3. `qdrive.py` 传 `/bin/xxx` 时必须 `MSYS_NO_PATHCONV=1`
+   （`MSYS2_ARG_CONV_EXCL="*"`），否则 Git Bash 会把它改写成
+   `C:/.../usr/bin/xxx`。
+4. `qemu-system-i386` 在 `C://msys64//ucrt64//bin`，PATH 里要有它。
+5. 停机探针不要用 `tail -n` 管道跑 qdrive：整段输出会被缓冲到进程结束，
+   中途看不到任何东西；用 `> /c/tmp/q.log 2>&1` 落盘再读。
 
 ### 7.8.1 P3：缺页路径的分配器互斥（**推荐先做"不经过 malloc"**）
 

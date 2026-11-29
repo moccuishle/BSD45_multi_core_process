@@ -379,7 +379,7 @@ monitor(void)
 			    			    "      kthread  softirq  kthreadtest  softirqtest\n"
 			    "      schedtest  synctest  smpinfo  cpuinfo  smpping  ipitest\n"
 			    "      qspintest  qspininfo  (S433 queued spinlock)\n"
-			    "      smpon  smpuser  smpbal  memplan\n"
+			    "      smpon  smpuser  smpbal  memplan  schedtrace\n"
 			    "      ipctest  ipcinfo\n"
 			    "      clock  lat  cow\n"
 			    "      zcomp  zcomptest\n"
@@ -438,6 +438,25 @@ monitor(void)
 			printf("smpbal: load balancing %s\n",
 			    smp_bal ? "on (round robin)" :
 			    "off (creating CPU)");
+		}
+		else if (!strcmp(line, "schedtrace")) {
+			/*
+			 * S435: toggle the TCB state-transition trace.  The
+			 * state model now has an invariant ("on a queue <=>
+			 * KT_RUNNABLE"), so a wedged thread is a bug in one
+			 * specific transition; this names it instead of leaving
+			 * "state 1, rq -1, oncpu -1" to be guessed at.  Off by
+			 * default because a soak produces thousands of lines.
+			 * S435：切换 TCB 状态迁移轨迹。状态现在有不变式（"在队列上 ⟺
+			 * KT_RUNNABLE"），卡住的线程一定是某次迁移写错；轨迹直接点名，
+			 * 而不是让人对着 "state 1, rq -1, oncpu -1" 猜。默认关，因为
+			 * soak 会打出上千行。
+			 */
+			extern int sched_trace_on;
+
+			sched_trace_on = !sched_trace_on;
+			printf("schedtrace: TCB state trace %s\n",
+			    sched_trace_on ? "on (tids < 100)" : "off");
 		}
 		else if (!strcmp(line, "cpuinfo"))
 			cpuinfo_print();

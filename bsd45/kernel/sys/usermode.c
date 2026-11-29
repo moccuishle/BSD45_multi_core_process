@@ -580,13 +580,13 @@ static int tcb_runnable(struct kthread *t);
 static int smt_affinity_score(struct kthread *t, int cid);
 
 /*
- * Per-CPU run queues.  Every user TCB that is KT_RUN (and whose process may
+ * Per-CPU run queues.  Every user TCB that is KT_RUNNABLE (and whose process
  * run) sits on exactly one CPU's queue; t_runq_cpu names it, -1 means "not
  * queued".  Kernel threads keep their own global queue (rq_head in
  * kthread.c) because they are runnable regardless of any process state.
  *
  * The invariants are enforced by three call sites rather than by every writer:
- * sched_rq_put() on a transition to KT_RUN, sched_rq_del() on a transition
+ * sched_rq_put() on a transition to KT_RUNNABLE, sched_rq_del() on a transition
  * away from it, and sched_rq_sweep() as the repair pass.  Queue mutation is
  * serialised by the BKL (all state transitions hold it); the spinlock only
  * keeps the scheduler's pick/steal from tearing a list another CPU is
@@ -594,6 +594,29 @@ static int smt_affinity_score(struct kthread *t, int cid);
  * BKL -> sc_rqlock is acyclic.
  */
 #define	RQ_SCAN		32	/* candidates examined per pick (bounded cost) */
+
+/*
+ * S434 trace: the TCB state now has an invariant ("on a queue <=> runnable"),
+ * so a ghost is a bug in one specific transition.  Printing each transition of
+ * a user TCB costs a handful of lines per boot and names the culprit instead
+ * of leaving "state 1, rq -1, oncpu -1" to be guessed at.  Only low tids (real
+ * processes, not TID_KERN_BASE threads) are traced.
+ * S434 轨迹：状态现在有不变式（"在队列上 ⟺ 可运行"），幽灵一定是某一次迁移写
+ * 错了。把用户 TCB 的每次迁移打出来，代价是每次启动几行，换来的是直接点名，
+ * 而不是对着 "state 1, rq -1, oncpu -1" 猜。只跟踪低 tid（真实进程）。
+ */
+int sched_trace_on = 0;		/* monitor `schedtrace` turns it on */
+
+static void
+sched_trace(const char *what, struct kthread *t, int cpu)
+{
+
+	if (!sched_trace_on || t == 0 || t->t_tid >= 100)
+		return;
+	printf("sched: %-9s tid %d cpu %d state %d cs %d rq %d oncpu %d\n",
+	    what, t->t_tid, cpu, KT_BASE(t->t_state), t->t_preempt_cnt,
+	    t->t_runq_cpu, t->t_oncpu);
+}
 
 /*
  * S434: Floyd cycle detection for a per-CPU run queue.
@@ -677,8 +700,11 @@ sched_rq_put(struct kthread *t, int cpu)
 	 * 个都进去，后一个覆盖 t->t_runq（前一条链表的前向指针），把那条队列拦腰
 	 * 截断。只有把 t_runq_cpu 从 -1 改成 cpu 的那个核才真正挂链。
 	 */
-	if (atomic_cmpxchg(&t->t_runq_cpu, -1, cpu) != -1)
+	if (atomic_cmpxchg(&t->t_runq_cpu, -1, cpu) != -1) {
+		sched_trace("put-dup", t, cpu);
 		return;			/* already queued somewhere */
+	}
+	sched_trace("put", t, cpu);
 	spin_lock(&sc->sc_rqlock);
 	/*
 	 * S432: a truncated list leaves sc_rqhead == 0 with a stale tail.  New
@@ -828,6 +854,7 @@ sched_rq_del(struct kthread *t)
 		t->t_runq = 0;
 		t->t_runq_cpu = -1;
 		spin_unlock(&sc->sc_rqlock);
+		sched_trace("del", t, cpu);
 		return;
 	}
 }
@@ -892,7 +919,7 @@ sched_dump_queues(void)
 	printf("  online %d smp_user_dispatch %d\n", n, smp_user_dispatch);
 	for (c = 0; c < nkthread; c++) {
 		p = &kthreads[c];
-		if (p->t_used && p->t_state == KT_RUN && p->t_runq_cpu >= 0)
+		if (p->t_used && KT_BASE(p->t_state) == KT_RUNNABLE && p->t_runq_cpu >= 0)
 			printf("  runs-on cpu%d claim: tid %d\n",
 			    p->t_runq_cpu, p->t_tid);
 	}
@@ -943,6 +970,7 @@ sched_rq_pick(int cpu)
 		best->t_runq_cpu = -1;
 	}
 	spin_unlock(&sc->sc_rqlock);
+	sched_trace("pick", best, cpu);
 	return (best);
 }
 
@@ -1017,7 +1045,7 @@ sched_local_work(int cid)
 }
 
 /*
- * Repair pass.  A transition that returned a thread to KT_RUN without
+ * Repair pass.  A transition that returned a thread to KT_RUNNABLE without
  * enqueueing it (or one that left it queued after it stopped being runnable)
  * would otherwise make it invisible: the thread would never be picked again.
  * Only the idle path calls this, so the O(nkthread) walk costs nothing.
@@ -1032,9 +1060,26 @@ sched_rq_sweep(int cid)
 
 		if (!t->t_used)
 			continue;
-		if (t->t_state == KT_RUN && t->t_proc != 0) {
+		/*
+		 * S434: the invariant is "on a run queue <=> KT_RUNNABLE".
+		 * Anything else still chained into a queue is stale and has to
+		 * come off, or a picker will take it and resume a context that
+		 * is blocked or dead.  This is the other half of the repair: a
+		 * transition that forgot to dequeue can no longer hide.
+		 * S434：不变式是"在运行队列上 ⟺ KT_RUNNABLE"。其它状态却仍挂在
+		 * 链上，就是过期的——不摘掉的话，取线程的人会把它领走并恢复一个已经
+		 * 阻塞或死掉的上下文。这是修复的另一半：忘记摘牌的迁移再也藏不住。
+		 */
+		if (KT_BASE(t->t_state) != KT_RUNNABLE) {
+			if (t->t_runq_cpu >= 0)
+				sched_rq_del(t);
+			continue;
+		}
+		if (t->t_proc == 0)	/* kernel thread: global queue, not ours */
+			continue;
+		{
 			/*
-			 * S432: a KT_RUN TCB must sit on the queue of the CPU
+			 * S432: a KT_RUNNABLE TCB must sit on the queue of the CPU
 			 * that owns it - sched_rq_pick() refuses a TCB owned by
 			 * another CPU.  A TCB left on the wrong queue is
 			 * therefore invisible to everyone: its owner's queue
@@ -1042,7 +1087,7 @@ sched_rq_sweep(int cid)
 			 * That is exactly how the aio child wedged: picked from
 			 * cpu0's queue, claim lost to cpu4, requeued on cpu0.
 			 * Move it home and wake the owner.
-			 * S432：KT_RUN 的 TCB 必须待在属主核的队列上——
+			 * S432：KT_RUNNABLE 的 TCB 必须待在属主核的队列上——
 			 * sched_rq_pick() 会跳过属主为别核的 TCB。排错队列就等于
 			 * 对所有人隐身：属主队列里没有它，其他核又跳过它。aio 子
 			 * 进程正是这样卡死的：从 cpu0 队列取走、领给 cpu4 失败、
@@ -1060,7 +1105,20 @@ sched_rq_sweep(int cid)
 					smp_resched_cpu(own);
 				continue;
 			}
-			if (t->t_runq_cpu < 0 && tcb_runnable(t)) {
+			/*
+			 * S434: only an *unowned* TCB may be requeued here.  A
+			 * TCB that is off every queue but already claimed by a
+			 * CPU is exactly what a dispatch looks like between
+			 * kthread_claim_cpu() and resume_user(); putting it back
+			 * on a queue would offer a running thread to a second
+			 * CPU.  It is that CPU's business now.
+			 * S434：这里只补"无主"的 TCB。已经不在任何队列上、却已被某个
+			 * 核领走的 TCB，正是派发过程中 kthread_claim_cpu() 到
+			 * resume_user() 之间的形态；把它塞回队列就等于把一个正在运行的
+			 * 线程再递给第二个核。那是那个核自己的事。
+			 */
+			if (t->t_runq_cpu < 0 && t->t_oncpu < 0 &&
+			    tcb_runnable(t)) {
 				/*
 				 * S434: go *home*, never to the scanning CPU.  This
 				 * used to be sched_rq_put(t, cid), which put a TCB
@@ -1072,12 +1130,8 @@ sched_rq_sweep(int cid)
 				 * at cpu1's queue).
 				 */
 				sched_rq_put_home(t, cid);
-				if (t->t_oncpu >= 0 && t->t_oncpu != cid &&
-				    sched_cpu[t->t_oncpu].sc_parked)
-					smp_resched_cpu(t->t_oncpu);
 			}
-		} else if (t->t_runq_cpu >= 0)
-			sched_rq_del(t);
+		}
 	}
 }
 
@@ -1088,7 +1142,8 @@ sched_runnable(struct kthread *t, int cpu)
 
 	if (t == 0)
 		return;
-	t->t_state = KT_RUN;
+	t->t_state = KT_RUNNABLE;
+	sched_trace("runnable", t, cpu);
 	sched_rq_put(t, cpu);
 }
 
@@ -1100,6 +1155,78 @@ sched_unrunnable(struct kthread *t, int state)
 		return;
 	sched_rq_del(t);
 	t->t_state = state;
+	sched_trace("unrunnable", t, cpu_id());
+}
+
+/*
+ * S434: a TCB that is about to execute on this CPU.  Three facts always
+ * change together - the CPU claim, "off every run queue", and KT_RUNNING -
+ * which is what makes the state usable as an invariant instead of a label.
+ * 中文：一个即将在本核执行的 TCB。取属主、离开所有运行队列、置 KT_RUNNING，
+ * 三件事必须一起变；状态能当不变式用，靠的就是这一点。
+ */
+static void
+sched_running(struct kthread *t, int cpu)
+{
+
+	if (t == 0)
+		return;
+	sched_rq_del(t);
+	(void)kthread_claim_cpu(t, cpu);
+	t->t_state = KT_RUNNING;
+	sched_trace("running", t, cpu);
+}
+
+/*
+ * S434: this CPU is switching away from t.  If t is still fit to run it must
+ * go back on a run queue *before* the CPU leaves its stack - another CPU may
+ * pick it up immediately - and it must stop claiming to be KT_RUNNING.
+ *
+ * Only a KT_RUNNING TCB is eligible: block/zombie transitions already took it
+ * off the queue and set their own state, and the idle carrier (t_proc == 0)
+ * is never queued at all.
+ * 中文：本核正从 t 切走。若它仍可运行，必须在离开它的内核栈之前回到运行队列
+ * （别的核可能立刻取走），同时不再自称 KT_RUNNING。只处理 KT_RUNNING：阻塞/
+ * 僵尸迁移已经摘牌并设好了自己的状态，idle 载体（t_proc == 0）从不入队。
+ */
+static void
+sched_leave(struct kthread *t, int cpu)
+{
+
+	if (t == 0 || t->t_proc == 0)
+		return;
+	if (!KT_IS_ONCPU(t->t_state))
+		return;			/* blocked, zombie: not runnable */
+	/*
+	 * S434: a thread must never leave a CPU while holding a spin lock -
+	 * the next thread on this CPU would spin on a lock its holder is not
+	 * running to release.  The bit exists so this can be stated instead of
+	 * assumed; say it loudly if it ever happens.
+	 */
+	if (KT_IN_CS(t->t_state))
+		printf("sched: cpu%d tid %d switched out in a critical section "
+		    "(preempt_cnt %d)\n", cpu, t->t_tid, t->t_preempt_cnt);
+	t->t_state = KT_RUNNABLE;
+	sched_trace("leave", t, cpu);
+	sched_rq_put_home(t, cpu);
+}
+
+/*
+ * S434: non-static bridge used by the sync primitives (see kthread.h).  A
+ * woken kernel thread goes back on the global queue; a woken user thread on a
+ * per-CPU one.  Both must be linked, not merely marked.
+ */
+void
+sched_make_runnable(struct kthread *t)
+{
+
+	if (t == 0)
+		return;
+	if (t->t_proc == 0) {
+		kthread_wake(t);
+		return;
+	}
+	sched_runnable(t, t->t_oncpu >= 0 ? t->t_oncpu : cpu_id());
 }
 
 /*
@@ -1145,14 +1272,14 @@ kthread_block_tcb(void *wchan)
 	if (cur != 0 && cur->uk_p_nthreads <= 1) {
 		cur->uk_state = P_BLOCKED;
 		/*
-		 * Also block the main TCB.  If t_state stays KT_RUN,
-		 * proc_sched()'s fall-back-to-self branch (mt->t_state==KT_RUN)
+		 * Also block the main TCB.  If t_state stays KT_RUNNING,
+		 * proc_sched()'s fall-back-to-self branch (mt->t_state==KT_RUNNING)
 		 * fires and immediately resumes the just-blocked process, so a
 		 * blocking syscall would "return" with a stale eax instead of
-		 * waiting for its waker.  proc_wake() restores KT_RUN.
-		 * 中文：同时阻塞主 TCB。若 t_state 仍为 KT_RUN，proc_sched()
+		 * waiting for its waker.  proc_wake() restores KT_RUNNABLE.
+		 * 中文：同时阻塞主 TCB。若 t_state 仍为 KT_RUNNING，proc_sched()
 		 * 末尾的"回落自己"分支会立即恢复刚阻塞的进程，使阻塞中的系统调用
-		 * 不等唤醒就带着旧 eax 返回。proc_wake() 会恢复 KT_RUN。
+		 * 不等唤醒就带着旧 eax 返回。proc_wake() 会恢复 KT_RUNNABLE。
 		 */
 		if (t != 0)
 			sched_unrunnable(t, KT_BLOCK);
@@ -1184,7 +1311,7 @@ proc_wake(struct process *p)
 	p->uk_state = P_RUN;
 	for (i = 0; i < nkthread; i++) {
 		t = &kthreads[i];
-		if (t->t_used && t->t_proc == p && t->t_state == KT_BLOCK) {
+		if (t->t_used && t->t_proc == p && KT_BASE(t->t_state) == KT_BLOCK) {
 			t->t_sleep_ticks++;	/* account wake from sleep/I/O */
 			sched_on_wake(t);	/* boost interactivity, pick quantum */
 			/*
@@ -4398,7 +4525,7 @@ sched_percpu_init(int id, unsigned stack_top)
 	t = &per_cpu_idle[id];
 	bzero(t, sizeof(*t));
 	t->t_runq_cpu = -1;		/* S428: carriers are never queued */
-	t->t_state = KT_RUN;
+	t->t_state = KT_RUNNING;	/* it *is* this CPU's current TCB */
 	t->t_tid = -1;
 	t->t_name = "idle";
 	t->t_used = 1;			/* valid carrier, but not pooled */
@@ -4561,7 +4688,7 @@ proc_sched(void)
 		 */
 		/*
 		 * S424: ONE selection policy for the whole scheduler.  This
-		 * loop used to dispatch the first claimable KT_RUN slot in
+		 * loop used to dispatch the first claimable KT_RUNNABLE slot in
 		 * table order - i.e. "lowest TCB index wins" - while
 		 * sched_tick() used fair_pick_next() (effective priority,
 		 * then estcpu, then SMT affinity).  So a CPU-bound thread in
@@ -4591,6 +4718,11 @@ proc_sched(void)
 			 */
 			if (t != 0 && kthread_claim_cpu(t, cid)) {
 				p = t->t_proc;
+				/* S434: it is this CPU's now, and off every run
+				 * queue - the pick took it off, the claim made it
+				 * ours.  Publishing KT_RUNNING here (before
+				 * sig_deliver, which may turn it into a zombie) is
+				 * what keeps "state, queue, owner" one fact. */
 				main_thread = (t->t_tid == p->uk_pid);
 				regs = main_thread ? &p->uk_regs : &t->t_regs;
 				cur = p;
@@ -4614,7 +4746,7 @@ proc_sched(void)
 				pd_to_load = switch_pd_for(p);
 				hal_kernel_stack_set(t->t_stack_top);
 				sig_deliver(p, regs);
-				if (t->t_state == KT_RUN) {
+				if (KT_IS_ONCPU(t->t_state)) {
 					/* Leaving kernel cooperation: the BKL
 					 * must not travel into user mode. */
 					if (kstack_overflowed(t))
@@ -4627,14 +4759,13 @@ proc_sched(void)
 					idle_dumped = 0;
 					/*
 					 * S428: this CPU is leaving the caller
-					 * (mt).  It is still KT_RUN, so it has
-					 * to be on somebody's run queue before we
-					 * switch away - otherwise it would only
-					 * come back through the repair sweep.
+					 * (mt).  It is KT_RUNNING, so it has to be
+					 * on somebody's run queue before we switch
+					 * away - otherwise it would only come back
+					 * through the repair sweep.
 					 */
-					if (mt != 0 && mt != t &&
-					    mt->t_state == KT_RUN)
-						sched_rq_put_home(mt, cid);
+					if (mt != t)
+						sched_leave(mt, cid);
 					/* S424: release mt on the next entry */
 					sched_cpu[cid].sc_prev = mt;
 					sched_cpu[cid].sc_parked = 0;
@@ -4646,7 +4777,7 @@ proc_sched(void)
 				sched_rq_put_home(t, cid);
 			}
 		}
-		if (me != 0 && mt != 0 && mt->t_state == KT_RUN &&
+		if (me != 0 && mt != 0 && KT_IS_ONCPU(mt->t_state) &&
 		    me->uk_state != P_ZOMBIE && me->uk_state != P_EXITING) {
 			cur = me;
 			cur_thread = mt;
@@ -4730,11 +4861,11 @@ proc_sched(void)
 			/*
 			 * PROBE (temporary): this CPU is about to sleep because it
 			 * found nothing to run.  If some thread is nonetheless
-			 * KT_RUN while sitting on no run queue, it is invisible to
+			 * KT_RUNNABLE while sitting on no run queue, it is invisible
 			 * every CPU and the work it belongs to hangs forever with
 			 * the machine looking perfectly healthy.  Say so.
 			 * 探针：本核因为找不到可运行者而准备睡眠。此时若仍有 TCB 处于
-			 * KT_RUN 却不在任何队列上，它对所有核都是隐身的，它所属的工作
+			 * KT_RUNNABLE 却不在任何队列上，它对所有核都是隐身的，它所属的工作
 			 * 会永久挂起，而整机看起来毫无异常。这里把它打出来。
 			 */
 			if ((++idle_checks & 1023) == 0)
@@ -4771,6 +4902,34 @@ proc_sched(void)
 			continue;
 		}
 		printf("\n[no runnable process]\n");
+		/*
+		 * S434 probe: this branch kills the machine, so it must say what
+		 * the scheduler actually saw - every live TCB with its state,
+		 * owner and queue, every queue's real contents, and every
+		 * process slot.  Without this the only symptom is "the box
+		 * stopped", which is exactly the kind of report that invites
+		 * guessing.
+		 * 探针：这个分支会停机，所以必须把调度器看到的现场打出来——每个存活
+		 * TCB 的状态/属主/队列、每条队列的真实内容、每个进程槽。否则唯一的
+		 * 现象就是"整机停了"，而这种报告最容易让人靠猜。
+		 */
+		kthread_dump_all("no runnable");
+		sched_dump_queues();
+		{
+			int pi;
+
+			for (pi = 0; pi < NPROC; pi++) {
+				struct process *pp = &procs[pi];
+
+				if (pp->uk_state == P_FREE || pp->uk_pid == 0)
+					continue;
+				printf("  proc %d state %d nthreads %d "
+				    "main %d cwd %s\n", pp->uk_pid,
+				    pp->uk_state, pp->uk_p_nthreads,
+				    pp->uk_p_thread != 0 ?
+				    pp->uk_p_thread->t_tid : -1, pp->uk_p_cwd);
+			}
+		}
 		/*
 		 * Idle report: physical pages still held when the last process
 		 * exits.  Fork/exit churn is only visible here - a per-spawn leak
@@ -5018,7 +5177,8 @@ tcb_runnable(struct kthread *t)
 {
 	struct process *p;
 
-	if (t == 0 || !t->t_used || t->t_proc == 0 || t->t_state != KT_RUN)
+	if (t == 0 || !t->t_used || t->t_proc == 0 ||
+	    KT_BASE(t->t_state) != KT_RUNNABLE)
 		return (0);
 	p = t->t_proc;
 	if (p->uk_state == P_FREE || p->uk_state == P_ZOMBIE ||
@@ -5192,10 +5352,10 @@ sched_tick(struct sysregs *r)
 
 			if (!o->t_used || o == me)
 				continue;
-			if (o->t_state == KT_RUN) {
+			if (KT_IS_RUN(o->t_state)) {
 				if (o->t_starve < STARVE_THRESHOLD * 2)
 					o->t_starve++;
-			} else if (o->t_state == KT_BLOCK) {
+			} else if (KT_BASE(o->t_state) == KT_BLOCK) {
 				if (o->t_sleep_ticks < 0x40000000)
 					o->t_sleep_ticks++;
 			}
@@ -5259,6 +5419,16 @@ sched_tick(struct sysregs *r)
 	cur = p;
 	cur_thread = t;
 	cpus[cpu_id()].ci_curthread = t;
+	/*
+	 * S434: claimed, off the queue sched_rq_pick() took it from, and now
+	 * explicitly KT_RUNNING.  From here on the state, the CPU claim and
+	 * the queue membership all agree, so a stale-looking TCB really is
+	 * stale - which is what the sweep and the quiesce rely on.
+	 * S434：已领取、已离开取它的那条队列，这里显式置为 KT_RUNNING。此后状态、
+	 * CPU 属主、队列归属三者一致，于是"看起来不对"的 TCB 就真的不对——sweep
+	 * 和 quiesce 靠的正是这一点。
+	 */
+	t->t_state = KT_RUNNING;
 	t->t_want_cpu = cpu_id();	/* S424: affinity hint */
 	t->t_ticks = 0;		/* S424: fresh quantum, see proc_sched() */
 	/* KLT: irq0's iret does not reload CR3, so switch it here —
@@ -5275,12 +5445,13 @@ sched_tick(struct sysregs *r)
 	hal_kernel_stack_set(t->t_stack_top);
 	*r = *regs;
 	/*
-	 * S428: the preempted thread is still KT_RUN, so it has to go back on a
+	 * S428: the preempted thread is still runnable (KT_RUNNING until this
+	 * switch), so it has to go back on a
 	 * run queue before this CPU leaves its stack - another CPU may pick it
 	 * up straight away.  (The idle carrier has t_proc == 0, so it is
 	 * ignored by the queue code.)
 	 */
-	sched_rq_put(me, cpu_id());
+	sched_leave(me, cpu_id());
 	/* S424: this CPU is about to leave me's stack - release it next entry */
 	sched_cpu[cpu_id()].sc_prev = me;
 	sched_cpu[cpu_id()].sc_parked = 0;
@@ -5343,10 +5514,10 @@ do_fork(struct sysregs *r)
 	/*
 	 * S413: publish the child last.  The TCB was created KT_BLOCK, so no
 	 * CPU could dispatch it while uk_pd / uk_regs were still being filled;
-	 * flipping it to KT_RUN here is the single point where the child
+	 * flipping it to KT_RUNNABLE here is the single point where the child
 	 * becomes visible to every scheduler.
 	 * S413：最后才发布子进程。TCB 建出来是 KT_BLOCK，填 uk_pd / uk_regs 期间
-	 * 没有核能派发它；这里置 KT_RUN 是子进程对所有调度器可见的唯一时刻。
+	 * 没有核能派发它；这里置 KT_RUNNABLE 是子进程对所有调度器可见的唯一时刻。
 	 */
 	if (p->uk_p_thread != 0) {
 		int tc = sched_place_cpu();
@@ -5461,6 +5632,25 @@ addrspace_quiesce(struct process *p)
 
 			if (!t->t_used || t->t_proc != p || t == skip)
 				continue;
+			/*
+			 * S434: a TCB that is no longer runnable cannot be on any
+			 * stack.  proc_exit() retires the siblings with
+			 * sched_unrunnable(t, KT_ZOMBIE) before calling this
+			 * quiesce, and only a runnable TCB may be resumed - so the
+			 * check below must look at it *before* the t_oncpu mark.
+			 *
+			 * kthread_user_free() leaves t_oncpu set on purpose (only
+			 * that CPU's kthread_reap() may republish the slot), and
+			 * the CPU clears it on its next scheduler entry, which a
+			 * CPU busy with another thread may not reach for a long
+			 * time.  Waiting on that mark wedged the exit:
+			 * "pid 17: address space busy (tid 1273 cpu 7), directory
+			 * leaked", with the shell stuck in wait4 for a child that
+			 * had already left its stack.  The zombie test is the
+			 * precise condition: a zombie is never resumed.
+			 */
+			if (!KT_IS_RUN(t->t_state))
+				continue;
 			if (t->t_oncpu >= 0) {
 				/*
 				 * S424: a CPU parked in the idle loop has
@@ -5529,7 +5719,7 @@ proc_exit(int code)
 
 	/*
 	 * S425: retire every sibling thread first.  A CPU may only resume a
-	 * KT_RUN thread, so flipping them to KT_ZOMBIE is what stops new
+	 * KT_RUNNABLE thread, so flipping them to KT_ZOMBIE is what stops new
 	 * dispatches while the address space is torn down underneath them.
 	 */
 	cur->uk_state = P_EXITING;
@@ -5996,7 +6186,7 @@ do_wait4(int want, unsigned statusp, int options, struct sysregs *r)
 	 * the "wait for the last command" step, with all 8 CPUs idle.
 	 *
 	 * With P_BLOCKED published, an exit from here on *does* wake us
-	 * (proc_wake() restores the TCB to KT_RUN), so one re-scan closes the
+	 * (proc_wake() restores the TCB to KT_RUNNABLE), so one re-scan closes
 	 * window from both sides: anything that happened before it, we find
 	 * here; anything after it, finds us.
 	 *
@@ -6423,8 +6613,22 @@ exec_image(const char *path, unsigned uargv, unsigned uenvp, struct sysregs *r)
 			cur->uk_state = P_RUN;
 			cur = pp;
 			cur_thread = pp->uk_p_thread;
-			if (cur_thread != 0)
+			if (cur_thread != 0) {
+				/*
+				 * S434: proc_wake() just put this TCB on a run
+				 * queue, and we are about to jump straight into
+				 * it.  Resuming it as-is left it queued *and*
+				 * running, so another CPU could pick it up and
+				 * iret into the same kernel stack.  Take it off
+				 * the queue, claim this CPU and mark it running,
+				 * exactly like a normal dispatch does.
+				 * S434：proc_wake() 刚把它挂上运行队列，而我们马上就要直接跳进
+				 * 它。原样恢复会让它既在队列上又在运行，别的核可以取走并 iret 到
+				 * 同一张内核栈。这里按正常派发的做法摘牌、取属主、置 KT_RUNNING。
+				 */
+				sched_running(cur_thread, cpu_id());
 				hal_kernel_stack_set(cur_thread->t_stack_top);
+			}
 			resume_user(pp->uk_pd, &pp->uk_regs);
 		}
 	}
@@ -6753,7 +6957,7 @@ thread_join(int tid, struct sysregs *r)
 	t = kthread_user_find(tid);
 	if (t == 0)
 		return (-ESRCH);
-	if (t->t_state == KT_ZOMBIE) {
+	if (KT_BASE(t->t_state) == KT_ZOMBIE) {
 		code = t->t_exitcode;
 		/*
 		 * S424: uk_p_nthreads was already decremented when this TCB
@@ -6805,7 +7009,9 @@ thread_yield(struct sysregs *r)
 		cur->uk_state = P_RUN;
 	} else {
 		cur_thread->t_regs = *r;
-		cur_thread->t_state = KT_RUN;
+		/* S434: still on this CPU; proc_sched()/sched_tick() flip
+		 * it to KT_RUNNABLE when the switch really happens. */
+		cur_thread->t_state = KT_RUNNING;
 	}
 	proc_sched();
 }
@@ -8368,7 +8574,7 @@ bsd45_syscall(struct sysregs *r)
 			break;
 		}
 		t->t_sig |= SIG_TO_MASK(sig);
-		if (t->t_state == KT_BLOCK)
+		if (KT_BASE(t->t_state) == KT_BLOCK)
 			sched_runnable(t, t->t_oncpu >= 0 ? t->t_oncpu :
 			    cpu_id());
 		proc_wake(t->t_proc);
@@ -8539,7 +8745,8 @@ syscall_dispatch(struct sysregs *r)
 			cur->uk_state = P_RUN;
 		} else {
 			cur_thread->t_regs = *r;
-			cur_thread->t_state = KT_RUN;
+			/* S434: still on this CPU; the switch-out flips it. */
+			cur_thread->t_state = KT_RUNNING;
 		}
 		/* proc_sched() drops the BKL itself before resuming a
 		 * thread, and never returns. */
@@ -8637,22 +8844,29 @@ start_prog(const char *path, const char *script)
 	cur->uk_p_next_tid = TID_USER_BASE + 1 * TID_STRIDE;
 	if (cur->uk_p_thread != 0) {
 		hal_kernel_stack_set(cur->uk_p_thread->t_stack_top);
-		/* S413: the pid-1 TCB becomes runnable only now that its
-		 * address space, stack and registers are all in place. */
-		sched_runnable(cur->uk_p_thread, cpu_id());
 		/*
-		 * S413: and it belongs to the CPU that is about to run it.
-		 * enter_user() below jumps straight into ring 3 without going
-		 * through the scheduler, so without this claim an AP could
-		 * claim the same TCB and run pid 1 on a second CPU (same
-		 * kernel stack, same address space) - which is exactly how the
-		 * first SMP port died, during init's execve.
-		 * S413：它属于即将运行它的这个核。下面的 enter_user 直接跳进 ring3，
-		 * 不经过调度器；不在这里占位的话，AP 会领走同一个 TCB，在两个核上同时
-		 * 跑 pid 1（同一内核栈、同一地址空间）——S413 第一版就死在 init 的
-		 * execve 期间。
+		 * S413: the pid-1 TCB becomes runnable only now that its
+		 * address space, stack and registers are all in place.
+		 *
+		 * S434: it then goes straight into ring 3 below, without ever
+		 * passing through the scheduler - so it must not stay on the
+		 * queue it was just put on (a queued TCB offered to an AP
+		 * would be a second CPU on the same kernel stack, which is
+		 * exactly how the first SMP port died, during init's execve).
+		 * sched_running() makes the three facts one: this CPU owns it,
+		 * it is off every queue, and it is KT_RUNNING.  The CPU's
+		 * cur_thread is set too, so the first clock tick can preempt
+		 * init instead of finding no current TCB.
+		 * S413：地址空间、栈、寄存器都就位后，pid 1 的 TCB 才变可运行。
+		 * S434：它随后直接进 ring3，不经过调度器——所以不能留在刚挂上的队列里
+		 * （把队列里的 TCB 交给 AP，就是两个核跑同一张内核栈，S413 第一版正是
+		 * 死在 init 的 execve 期间）。sched_running() 把三件事一次做完：本核
+		 * 持有它、它不在任何队列上、状态为 KT_RUNNING；同时设好本核的
+		 * cur_thread，让第一个时钟中断就能正常抢占 init，而不是看不到当前 TCB。
 		 */
-		(void)kthread_claim_cpu(cur->uk_p_thread, cpu_id());
+		sched_running(cur->uk_p_thread, cpu_id());
+		cur_thread = cur->uk_p_thread;
+		cpus[cpu_id()].ci_curthread = cur->uk_p_thread;
 	}
 
 	syscall_gate_init();

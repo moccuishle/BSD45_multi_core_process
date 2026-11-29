@@ -33,7 +33,7 @@ static int		aio_probe;
  * way aio_wait_sys() does: the condition is tested and KT_BLOCK published in
  * one critical section.
  * 中文：worker 睡在 "aio_head != 0" 上。先判条件再调 kthread_block() 留下了
- * 窗口：提交方在中间调 kthread_wake()，此时 worker 仍是 KT_RUN，唤醒被忽略，
+ * 窗口：提交方在中间调 kthread_wake()，此时 worker 仍是 KT_RUNNING，唤醒被忽略，
  * worker 随后带着请求睡下——这次 aio 读永远不会完成，进程永久睡死、整机空转。
  * 用 aio_q_lock 按 aio_wait_sys() 同样的办法合上：判条件与发布 KT_BLOCK 在
  * 同一个临界区内完成。
@@ -126,7 +126,7 @@ vfs_submit_async(struct kiocb *ki)
 		 * of letting the box go quiet.
 		 * 探针：唤醒后 worker 仍阻塞且队列非空，就是丢唤醒挂起的现场。
 		 */
-		if (aio_worker_thread->t_state == KT_BLOCK && aio_head != 0 &&
+		if (KT_BASE(aio_worker_thread->t_state) == KT_BLOCK && aio_head != 0 &&
 		    aio_probe++ < 8)
 			printf("aio: worker blocked with %u queued after wake\n",
 			    aio_pending);
