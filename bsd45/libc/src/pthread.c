@@ -188,9 +188,19 @@ pthread_mutex_lock(pthread_mutex_t *m)
 {
 	if (m == 0)
 		return (-1);
-	while (m->locked)
+	/*
+	 * S437: the old test-then-set was only correct on one CPU.  With APs
+	 * dispatching user threads, two threads can both observe locked == 0
+	 * and both enter the critical section (pthreadtest's counter lost
+	 * 833 of 4000 increments on 8 CPUs).  __sync_lock_test_and_set is a
+	 * single `xchg` on i386, so it needs no libatomic call.
+	 * 中文：原来的"先读后写"只在单核成立。AP 真正并行后，两个线程可以
+	 * 同时看到 locked==0 并一起进入临界区（8 核下 pthreadtest 的 4000 次
+	 * 自增丢了 833 次）。__sync_lock_test_and_set 在 i386 上就是一条
+	 * `xchg`，不会引入 libatomic 调用。
+	 */
+	while (__sync_lock_test_and_set(&m->locked, 1))
 		pthread_yield();	/* 协作式让出 / cooperative yield */
-	m->locked = 1;
 	return (0);
 }
 
@@ -199,9 +209,9 @@ pthread_mutex_trylock(pthread_mutex_t *m)
 {
 	if (m == 0)
 		return (-1);
-	if (m->locked)
+	/* S437: atomic test-and-set, see pthread_mutex_lock(). */
+	if (__sync_lock_test_and_set(&m->locked, 1))
 		return (1);		/* 忙碌 / busy */
-	m->locked = 1;
 	return (0);
 }
 
@@ -210,7 +220,8 @@ pthread_mutex_unlock(pthread_mutex_t *m)
 {
 	if (m == 0)
 		return (-1);
-	m->locked = 0;
+	/* S437: release store; x86 keeps it ordered after the critical section. */
+	__sync_lock_release(&m->locked);
 	return (0);
 }
 

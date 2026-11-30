@@ -7,8 +7,11 @@ S433（15 把表锁换排队锁）已上库；**S434（§7.8.0 空闲核唤醒/�
 完成调查与三处修复，负载均衡部分在 `smpbal` 开关后（默认关）**；
 **S435（TCB 状态拆分：`KT_RUNNABLE` / `KT_RUNNING` / `KT_CRITICAL_SECTION` 位）
 已收口（2026-12-01）**：两处漏掉的迁移已修（§7.8.0.1）；随后 200 轮
-默认路径 soak 暴露的"BSP 属主 / 离线核"丢唤醒也已修（**S436**，§7.8.0.2）。
-26 套验收回到 24 PASS + 2 套既有失效，8 核 200 轮 soak 全绿。
+默认路径 soak 暴露的"BSP 属主 / 离线核"丢唤醒也已修（**S436**，§7.8.0.2）；
+**S437（§7.8.0.3）修掉 qspin 解锁窗口与派发原子性后，`smpbal=1` 已能跑完
+`fdbench 8 20000`、pthread 全中、20 轮 soak 无 TRAP**，但吞吐未达 4× 且
+用户态 stdio 并发输出仍会搅乱提示符，所以 `smpbal` 保持默认关。
+26 套验收 24 PASS + 2 套既有失效，默认路径 8 核 200 轮 soak 全绿。
 微内核路线已放弃并删除实现（§6.2.18）；`kernel/` 下的 x86 汇编（含内联）
 已全部收进 `kernel/arch/i386/`（§6.2.19）。
 
@@ -19,8 +22,9 @@ S433（15 把表锁换排队锁）已上库；**S434（§7.8.0 空闲核唤醒/�
 
 > **新机器请直接跳到 [§0.4 新机器快速恢复](#04-新机器快速恢复2026-11-26)**：
 > 克隆 5 仓、装工具链、构建、跑全套验收、以及"上次停在哪、下一步做什么"。
-> **本次上库落点**：HEAD（提交标题 `S435 part 2: publish KT_RUNNING ...`，
-> 附 S436 的 BSP 在线/禁止偷 BSP 队列修复）。
+> **本次上库落点**：HEAD（提交标题 `S437: fix qspin unlock window ...`；
+> S435/S436 已在上一提交，本次把 `smpbal` 从"一开就死锁"修到可跑完
+> `fdbench 8 20000`）。
 > 工作区应为干净；构建会重写 `bsd45/hdd/BSD45.JLFS`，上库前 `git checkout --` 还原。
 > **只推两个仓**：`origin`（`BSD45_multi_core_process`）与 `alloc`
 > （`BSD45_multiprocess_allocation`）；其余 3 个镜像仓本轮不再同步（用户要求）。
@@ -1234,6 +1238,7 @@ CPU 时间不涨），改用 `-serial file:` 手工起 QEMU 只证明了 8 核�
 | §7.8.0 S434 空闲核唤醒 / 工作窃取 | 🚧 **调查完成 + 三处修复已上库**；负载均衡在 `smpbal` 后（默认关） | `f1548f1`；默认路径 20 轮 soak PASS、26 套验收与基线一致；打开 `smpbal` 仍卡在 TCB 生命周期 |
 | §7.8.0.1 S435 TCB 状态拆分 | ✅ **已收口（2026-12-01）** | `kthread.h` 状态定义 + 四个迁移 helper；修 `proc_sched()` 派发漏发 `KT_RUNNING`、`execve()` vfork 子进程未回队；26 套 24 PASS + 2 既有失效，200 轮 soak 全绿。现场与修法见 §7.8.0.1 |
 | §7.8.0.2 S436 默认路径丢唤醒 | ✅ **已收口（2026-12-01）** | BSP 在调度器眼里始终在线；`smp_bal=0` 时禁止 AP 偷 BSP 队列。修 `tid 3 oncpu 0 rq 5` 的永久隐身；200 轮默认路径 soak 全绿 |
+| §7.8.0.3 S437 smpbal 跑通 | 🟡 **功能跑通、性能未达标（默认仍关）** | 修 qspin 解锁顺序、picker 原子 claim、pthread mutex、用户 write 串口锁；`fdbench 8 20000` PASS、pthread 4000、20 轮 soak 绿；吞吐 5517/s 仍低于单核 8000/s，待 §7.8.4 分锁 |
 | §7.8.1–§7.8.4 | ⬜ **未开工** | — |
 
 ### 7.0 每次开工的固定动作
@@ -1558,8 +1563,9 @@ P1 收口后核对内存，发现"在用页"随轮数线性增长。用同一份
   `--tail-wait`（`exit 0` 后不再耗满 timeout）、`--abort-after`（连续无提示符
   即判挂死）、`--cmdfile`（绕过 Windows 32 KB 命令行上限）、`--verbose`。
   实测 3 循环从 7 分 00 秒降到 55 秒。
-- `soak_p1.sh` 已随仓库提供（`bash tools/soak_p1.sh 200 8 3072 [0|1]`，第 4 个
-  参数 0 = 不发 `smpuser`，即默认路径），不再依赖旧 workspace 里的脚本。
+- `soak_p1.sh` 已随仓库提供（`bash tools/soak_p1.sh 200 8 3072 [0|1] [0|1]`，
+  第 4 个参数 0 = 不发 `smpuser`（默认路径），第 5 个参数 1 = 发 `smpbal`
+  打开负载均衡），不再依赖旧 workspace 里的脚本。
 
 **§7.1 收口**：`smp_user_dispatch` 默认值已改为 1（`usermode.c`），`smpuser`
 保留为应急开关（敲一次退回 BSP-only，无需重编）。默认路径 200 轮 soak 全绿、
@@ -2242,6 +2248,75 @@ qspin: acquire 225117 contended 0 handoff 0 waitsucc 0 spins 0 nofree 0 migrated
   `sched_release_prev()` 在离开栈之后清。
 - **验收**：`tools/all_tests.sh` 24 PASS + 2 既有失效；8 核 3 GB、
   `smpbal=0` 的 200 轮 soak 全绿（0 TRAP / 0 fault / 0 no-prompt）。
+
+### 7.8.0.3 S437 让 `smpbal` 真正跑起来：排队锁的解锁窗口 + 派发原子性
+
+> **一句话状态（2026-12-01）**：S435/S436 之后打开 `smpbal`，`fdbench 8`
+> 第一条 cycle 就死在 `vfs_lock`；用带上下文的 qspin 诊断抓到
+> `owner -1 tail 10 depth 0`，根因是**解锁顺序**，不是 TCB 生命周期。
+> 修完后 `smpbal=1` 能跑完 `fdbench 8 20000`、`pthread` 4000 次自增全中、
+> 20 轮 soak 无 TRAP/fault；但吞吐仍未达 4×，且用户态 stdio 的并发
+> `printf` 会把提示符搅乱，所以 `smpbal` **仍保持默认关**。
+
+**① qspin 解锁把新持有者抹掉（真正的死锁根因）**
+
+`qspin_unlock()` 的无后继路径原来先 `cmpxchg(ql_tail, idx+1, 0)`、再清
+`ql_owner/ql_node/ql_depth`。新持有者可以在两步之间 `xchg` 队尾、看到
+`prev == 0` 走快路径并写好自己的 owner/node；旧持有者随后把三者覆盖成 -1。
+锁于是有两个主人，第二次 unlock 打 `bad node -1`，而队尾还挂着一个永远等
+不到交接的核：
+
+```
+qspin: unlock of 0xfe1910c0 with bad node -1 (owner -1 tail 10 depth 0
+        cpu 6 curk -1 cur 7 state 20 oncpu 6)
+spin: lock 0xfe12cc00 stuck, held by cpu 1, cpu 4 waiting   <- BKL
+qspin: lock 0xfe1910c0 stuck, owner cpu -1, cpu 1 queued
+```
+
+修法：**先清 owner/node/depth，再释放队尾**；新持有者只能在队尾归零之后
+进入快路径，之后写自己的字段，旧持有者不会再覆盖它。
+
+**② 派发不能再把"已被领走"的 TCB 放回队列**
+
+`put-dup`/`running tid 7 rq 6` 的轨迹说明：picker 摘链后、caller claim 前
+有窗口，并且 claim 失败分支会 `sched_rq_put_home()` 把另一个核已经领走的
+TCB 重新挂链——一个持锁线程同时在队列上，就可能被恢复两次。改为：
+
+- `sched_rq_pick()` 在队列锁内完成 **claim + 置 `KT_RUNNING` + 摘链**；
+- `sched_rq_put()` 在队列锁内复核：状态不是 `KT_RUNNABLE`、或属主是别核，
+  一律拒绝挂链并撤回入队权；
+- `sched_running()` 返回成败；vfork 直接跳父进程前必须 claim 成功，否则让
+  父进程留在属主核队列里，子进程按正常 execve 返回；
+- 调用方不再二次 claim，也不再"claim 失败就放回"。
+
+**③ 用户态 pthread mutex 不是原子的**
+
+8 核下 `pthreadtest` 的 4000 次自增只到了 3167。`pthread_mutex_lock()` 是
+`while (m->locked) yield(); m->locked = 1;`，两个核可同时看到 0。改为
+`__sync_lock_test_and_set()`（i386 上就是一条 `xchg`，不需要 libatomic）。
+
+**④ 用户 write 与 printf 抢串口**
+
+qdrive 在 `pthmain` 后连续报 "no prompt"，现场所有 AP 已 parked、shell 在
+`console_read` 等输入——不是死锁，是 worker 的 `printf` 与 shell 提示符
+逐字符穿插（`pthmai#`、`worker arts 2 workers`）。内核侧新增
+`console_write()`：用户 `write(2)` 整段持有 `console_lock`。这能让**一次
+write** 原子，但 4.4BSD stdio 在多线程共享 `FILE*` 时本身没有 flockfile，
+用户态仍可能把两条 printf 的缓冲搅在一起——这是下一步的用户态问题。
+
+**验证（2026-12-01）**
+
+| 项目 | 结果 |
+|---|---|
+| `smpbal=1` + `pthread`/`aiotest`/`fdbench 8 20000` | 全部完成，无 TRAP/fault；`pthread counter=4000`、`detach 5000` |
+| `fdbench` | `160000 cycles in 29000 ms (5517 cycles/s)`，PASS；`qspin contended ≈ 97k` |
+| `smpbal=1` soak 20 轮 | pthread 20/20，0 TRAP / 0 user fault / 0 STACK OVERFLOW / 0 triple fault |
+| 26 套验收（默认路径） | 24 PASS + 2 既有失效（`test_subsys` / `test_ipl`） |
+
+**仍未做**：`fdbench` 只有约 0.7× 单核（基线 8000 cycles/s），`vfs_lock`
+仍是全局一把，真正的扩展性要等 §7.8.4 的 per-vnode/hash 分锁；AP parked
+时仍会按住最后一个已释放 TCB 的栈，槽位要等该核再次被投放置才回收（§7.8.0
+第 1 条）。因此 `smpbal` 保持 opt-in。
 
 ### 7.8.1 P3：缺页路径的分配器互斥（**推荐先做"不经过 malloc"**）
 

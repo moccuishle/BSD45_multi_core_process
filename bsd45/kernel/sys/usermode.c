@@ -138,6 +138,7 @@ extern void syscall_entry(void);
 extern int IdlePTD;		/* physical address of the kernel page dir */
 extern int cngetc(void);
 extern void cnputc(int c);
+extern void console_write(const char *buf, unsigned len);
 /* Dynamic physical-memory ceiling: physmem is the page count reported by the
  * BIOS multiboot path (machdep.c: physmem = btoc(...)).  Deriving the bump
  * allocator's limit from it lets a VMware VM with more RAM host more
@@ -707,6 +708,23 @@ sched_rq_put(struct kthread *t, int cpu)
 	sched_trace("put", t, cpu);
 	spin_lock(&sc->sc_rqlock);
 	/*
+	 * S437: re-check under the queue lock.  A picker takes the same lock,
+	 * claims the TCB, sets KT_RUNNING and unlinks it in one critical
+	 * section; a wake that raced with that must not re-link the TCB.
+	 * Same for an owner on another CPU: that CPU's stack is live, and the
+	 * TCB is not ours to publish.
+	 * 中文：在队列锁内复核。取线程的人在同一个临界区里 claim、置
+	 * KT_RUNNING、摘链；与它竞争的唤醒不能把 TCB 再挂回去。属主在别的核
+	 * 上同理：那张栈是活的，轮不到这里发布。
+	 */
+	if (KT_BASE(t->t_state) != KT_RUNNABLE ||
+	    (t->t_oncpu >= 0 && t->t_oncpu != cpu)) {
+		t->t_runq_cpu = -1;	/* withdraw the enqueue right */
+		spin_unlock(&sc->sc_rqlock);
+		sched_trace("put-refuse", t, cpu);
+		return;
+	}
+	/*
 	 * S432: a truncated list leaves sc_rqhead == 0 with a stale tail.  New
 	 * TCBs would chain onto that unreachable tail forever, so nrun grows
 	 * while the head stays empty ("cpu5 nrun 14 head -1").  Forget a tail
@@ -957,7 +975,35 @@ sched_rq_pick(int cpu)
 			best_aff = aff;
 		}
 	}
-	if (best != 0) {
+	if (best != 0 && !kthread_claim_cpu(best, cpu_id())) {
+		/*
+		 * S437: somebody else claimed it between the scan and here.
+		 * That owner will take it off this queue itself (sched_running
+		 * calls sched_rq_del), so leave the link alone and report
+		 * nothing this round.  The caller must NOT put it back: it is
+		 * no longer ours, and enqueueing a TCB that is already running
+		 * on another CPU is what produced "running tid 7 rq 6" and the
+		 * vfs_lock/qspin corruption (a lock holder that was also on a
+		 * run queue could be resumed twice).
+		 * 中文：扫描到这里之间被别的核领走了。属主会自己把它从队列摘掉
+		 * （sched_running 会调 sched_rq_del），所以不要动链、本轮返回空。
+		 * 调用方也绝不能"放回去"：它已经不属于本核，把正在另一个核上跑的
+		 * TCB 重新入队，正是 "running tid 7 rq 6" 和 vfs_lock/qspin 损坏
+		 * 的来源（持锁线程同时还在队列上，可能被恢复两次）。
+		 */
+		best = 0;
+	} else if (best != 0) {
+		/*
+		 * S437: claim and state change happen under the queue lock,
+		 * together with the unlink.  A concurrent sched_rq_put() (wake)
+		 * takes the same lock and refuses to link anything that is no
+		 * longer KT_RUNNABLE, so "on a queue" and "runnable" can no
+		 * longer disagree.
+		 * 中文：领取与状态变更和摘链一起放在队列锁内。并发的唤醒
+		 * sched_rq_put() 拿同一把锁，并拒绝把已不是 KT_RUNNABLE 的 TCB
+		 * 挂链，于是"在队列上"与"可运行"不会再各说各话。
+		 */
+		best->t_state = KT_RUNNING;
 		if (bestprev != 0)
 			bestprev->t_runq = best->t_runq;
 		else
@@ -968,6 +1014,7 @@ sched_rq_pick(int cpu)
 			sc->sc_nrun--;
 		best->t_runq = 0;
 		best->t_runq_cpu = -1;
+		best->t_want_cpu = cpu_id();
 	}
 	spin_unlock(&sc->sc_rqlock);
 	sched_trace("pick", best, cpu);
@@ -1155,6 +1202,15 @@ sched_runnable(struct kthread *t, int cpu)
 
 	if (t == 0)
 		return;
+	/*
+	 * S437: a TCB owned by another CPU is that CPU's live stack, not a
+	 * wake candidate.  Bail out before touching the state, or we would
+	 * publish a running thread as runnable.
+	 * 中文：属主是别的核，说明那张栈还活着，不是唤醒对象。动状态之前就
+	 * 退出，否则会把正在跑的线程标成可运行。
+	 */
+	if (t->t_oncpu >= 0 && t->t_oncpu != cpu)
+		return;
 	t->t_state = KT_RUNNABLE;
 	sched_trace("runnable", t, cpu);
 	sched_rq_put(t, cpu);
@@ -1178,16 +1234,28 @@ sched_unrunnable(struct kthread *t, int state)
  * 中文：一个即将在本核执行的 TCB。取属主、离开所有运行队列、置 KT_RUNNING，
  * 三件事必须一起变；状态能当不变式用，靠的就是这一点。
  */
-static void
+static int
 sched_running(struct kthread *t, int cpu)
 {
 
 	if (t == 0)
-		return;
+		return (0);
+	/*
+	 * S437: the claim can fail when the TCB is still owned by the CPU it
+	 * was last on.  In that case it must NOT be marked running here -
+	 * that CPU's stack is live and resuming it from this one is two CPUs
+	 * on one kernel stack.  Report the failure so the caller can leave
+	 * the thread queued for its owner instead.
+	 * 中文：TCB 仍属于它上一次所在的核时 claim 会失败。此时绝不能在这里
+	 * 置 RUNNING——那张栈是活的，从这个核 resume 就是两核同栈。返回失败，
+	 * 让调用方把它留给属主核。
+	 */
+	if (!kthread_claim_cpu(t, cpu))
+		return (0);
 	sched_rq_del(t);
-	(void)kthread_claim_cpu(t, cpu);
 	t->t_state = KT_RUNNING;
 	sched_trace("running", t, cpu);
+	return (1);
 }
 
 /*
@@ -4740,36 +4808,16 @@ proc_sched(void)
 			int main_thread;
 
 			/*
-			 * S413: the claim is the SMP-critical part.  It fails
-			 * when another CPU already owns the TCB (which is how
-			 * N CPUs share one table without running a thread
-			 * twice or sharing its kernel stack) - and it can fail
-			 * for a thread fair_pick_next() just chose, because
-			 * another CPU may have claimed it in the meantime.
+			 * S437: fair_pick_next() claimed the TCB and set
+			 * KT_RUNNING under the queue lock, so it is already
+			 * ours and already off every queue.  Claiming again
+			 * here would open exactly the window this closes.
+			 * 中文：fair_pick_next() 已在队列锁内 claim 并置
+			 * KT_RUNNING，TCB 已经属于本核、且已离开所有队列；这里再 claim
+			 * 一次只会重新打开那道窗口。
 			 */
-			if (t != 0 && kthread_claim_cpu(t, cid)) {
+			if (t != 0) {
 				p = t->t_proc;
-				/*
-				 * S435: the claim is not the state.  Before the
-				 * split, KT_RUN meant both "queued" and "running",
-				 * so the KT_IS_ONCPU() test below passed on the
-				 * strength of the claim alone.  Now the TCB is
-				 * still KT_RUNNABLE (sched_rq_pick() only unlinks
-				 * it), and the test would fail, skip the switch,
-				 * and release the claim again - leaving a
-				 * KT_RUNNABLE TCB on no queue with no owner, which
-				 * is exactly the `[no runnable process]` dump
-				 * (tid 2 state 1 rq -1 oncpu -1).  Publish
-				 * KT_RUNNING through the helper so state, queue and
-				 * owner change together.
-				 * 中文：claim 不等于状态。拆分前 KT_RUN 同时表示"在队列"
-				 * 和"正在跑"，下面的 KT_IS_ONCPU() 靠 claim 就能通过；
-				 * 现在 pick 只摘牌、状态仍是 KT_RUNNABLE，判据失败后跳过
-				 * 恢复并释放 claim，于是留下"可运行、不在队列、无属主"的
-				 * 幽灵 TCB——正是 [no runnable process] 那份 TCB 转储。
-				 * 这里必须走 helper 把 KT_RUNNING 一并发布。
-				 */
-				sched_running(t, cid);
 				main_thread = (t->t_tid == p->uk_pid);
 				regs = main_thread ? &p->uk_regs : &t->t_regs;
 				cur = p;
@@ -4819,9 +4867,6 @@ proc_sched(void)
 					resume_user(pd_to_load, regs);
 				}
 				kthread_release_cpu(t);	/* sig_deliver killed it */
-			} else if (t != 0) {
-				/* S428: claim lost (or sig killed it): requeue */
-				sched_rq_put_home(t, cid);
 			}
 		}
 		if (me != 0 && mt != 0 && KT_IS_ONCPU(mt->t_state) &&
@@ -4930,9 +4975,35 @@ proc_sched(void)
 				idle_tick_start = clock_get_ticks();
 			if (!idle_dumped &&
 			    (unsigned)(clock_get_ticks() - idle_tick_start) > 200) {
+				int pi;
+
 				idle_dumped = 1;
 				kthread_dump_all("idle >2s");
 				sched_dump_queues();
+				/*
+				 * S437 probe: the TCB dump only shows live TCBs
+				 * (t_used).  A process that has been marked FREE
+				 * while its parent still waits in wait4 is
+				 * invisible there, so print the process slots too.
+				 * 中文：TCB 转储只显示 t_used 的槽。若进程已被置
+				 * FREE、父进程却还在 wait4 里等，它在 TCB 转储里完全
+				 * 看不见，因此这里把进程槽也打出来。
+				 */
+				for (pi = 0; pi < NPROC; pi++) {
+					struct process *pp = &procs[pi];
+
+					if (pp->uk_state == P_FREE || pp->uk_pid == 0)
+						continue;
+					printf("  proc %d state %d nthreads %d "
+					    "main %d ppid %d wait %d/%d cwd %s\n",
+					    pp->uk_pid, pp->uk_state,
+					    pp->uk_p_nthreads,
+					    pp->uk_p_thread != 0 ?
+					    pp->uk_p_thread->t_tid : -1,
+					    pp->uk_ppid, pp->uk_wait_pid,
+					    pp->uk_wait_status,
+					    pp->uk_p_cwd);
+				}
 			}
 			/*
 			 * S432: `sti; hlt` used to be inlined here; it is now
@@ -5426,12 +5497,19 @@ sched_tick(struct sysregs *r)
 		if (t == 0 || (!quantum_expired && !need_resched &&
 		               next_prio <= me_prio)) {
 			/*
-			 * S428: fair_pick_next() took `t` off a run queue.
-			 * Keeping the current thread means putting it back,
-			 * otherwise the candidate stays invisible until the
-			 * next repair sweep.
+			 * S428/S437: fair_pick_next() returned a *claimed,
+			 * KT_RUNNING* TCB (claim and unlink are one critical
+			 * section now).  Keeping the current thread means
+			 * releasing it through the normal leave path, not
+			 * sched_rq_put_home() - the latter would enqueue a TCB
+			 * that still says RUNNING and still owns this CPU.
+			 * 中文：fair_pick_next() 现在返回的是已 claim、已置
+			 * KT_RUNNING 的 TCB（claim 与摘链在同一临界区）。保持当前
+			 * 线程时要走正常的 leave 路径；sched_rq_put_home() 会把一个
+			 * 仍自称 RUNNING、仍占着本核的 TCB 直接挂回队列。
 			 */
-			sched_rq_put_home(t, cpu_id());
+			if (t != 0)
+				sched_leave(t, cpu_id());
 			return;			/* keep running current thread */
 		}
 	}
@@ -5448,35 +5526,15 @@ sched_tick(struct sysregs *r)
 	main_thread = (t->t_tid == p->uk_pid);
 	regs = main_thread ? &p->uk_regs : &t->t_regs;
 	/*
-	 * S413: claim before resuming.  If another CPU grabbed the thread in
-	 * the window between the scan and here, keep running the current one
-	 * instead of putting two CPUs on one kernel stack.
-	 * S413：恢复前先领。如果在扫描到这里之间别的核抢先领走了，就继续跑
-	 * 当前线程，绝不让两个核同时落在一个内核栈上。
+	 * S437: fair_pick_next() already claimed this TCB and set KT_RUNNING
+	 * while unlinking it, so the scan cannot hand the same thread to a
+	 * second CPU.  Nothing to claim here any more.
+	 * S437：fair_pick_next() 已经在摘链时 claim 并置了 KT_RUNNING，扫描
+	 * 不可能再把同一个线程交给第二个核，这里不再重复 claim。
 	 */
-	if (!kthread_claim_cpu(t, cpu_id())) {
-		/* S428: lost the race for a queued thread - put it back */
-		sched_rq_put_home(t, cpu_id());
-		if (me->t_tid == mp->uk_pid)
-			mp->uk_regs = *r;
-		else
-			me->t_regs = *r;
-		return;
-	}
 	cur = p;
 	cur_thread = t;
 	cpus[cpu_id()].ci_curthread = t;
-	/*
-	 * S434: claimed, off the queue sched_rq_pick() took it from, and now
-	 * explicitly KT_RUNNING.  From here on the state, the CPU claim and
-	 * the queue membership all agree, so a stale-looking TCB really is
-	 * stale - which is what the sweep and the quiesce rely on.
-	 * S434：已领取、已离开取它的那条队列，这里显式置为 KT_RUNNING。此后状态、
-	 * CPU 属主、队列归属三者一致，于是"看起来不对"的 TCB 就真的不对——sweep
-	 * 和 quiesce 靠的正是这一点。
-	 */
-	t->t_state = KT_RUNNING;
-	t->t_want_cpu = cpu_id();	/* S424: affinity hint */
 	t->t_ticks = 0;		/* S424: fresh quantum, see proc_sched() */
 	/* KLT: irq0's iret does not reload CR3, so switch it here —
 	 * but only when the selected thread is from another process.
@@ -6697,25 +6755,26 @@ exec_image(const char *path, unsigned uargv, unsigned uenvp, struct sysregs *r)
 			 */
 			smp_bkl_drop();
 			sched_leave(cur_thread, cpu_id());
-			cur = pp;
-			cur_thread = pp->uk_p_thread;
-			if (cur_thread != 0) {
-				/*
-				 * S434: proc_wake() just put this TCB on a run
-				 * queue, and we are about to jump straight into
-				 * it.  Resuming it as-is left it queued *and*
-				 * running, so another CPU could pick it up and
-				 * iret into the same kernel stack.  Take it off
-				 * the queue, claim this CPU and mark it running,
-				 * exactly like a normal dispatch does.
-				 * S434：proc_wake() 刚把它挂上运行队列，而我们马上就要直接跳进
-				 * 它。原样恢复会让它既在队列上又在运行，别的核可以取走并 iret 到
-				 * 同一张内核栈。这里按正常派发的做法摘牌、取属主、置 KT_RUNNING。
-				 */
-				sched_running(cur_thread, cpu_id());
+			/*
+			 * S437: the direct jump is only safe when this CPU can
+			 * claim the parent's TCB.  With placement on, the parent
+			 * may still be owned by the CPU it blocked on; claiming
+			 * would fail, and resuming it here would put two CPUs on
+			 * one kernel stack.  In that case leave it queued for
+			 * its owner and let this child return from execve into
+			 * its new image - the normal syscall exit does the rest.
+			 * 中文：只有本核能 claim 父 TCB 时才能直接跳。开了投放后，
+			 * 父进程可能仍属于它阻塞时所在的核；claim 会失败，从这里
+			 * resume 就是两核同栈。失败时把它留给属主核排队，本子进程
+			 * 按正常 execve 返回到新映像即可。
+			 */
+			if (pp->uk_p_thread != 0 &&
+			    sched_running(pp->uk_p_thread, cpu_id())) {
+				cur = pp;
+				cur_thread = pp->uk_p_thread;
 				hal_kernel_stack_set(cur_thread->t_stack_top);
+				resume_user(pp->uk_pd, &pp->uk_regs);
 			}
-			resume_user(pp->uk_pd, &pp->uk_regs);
 		}
 	}
 	return (0);
@@ -7184,7 +7243,6 @@ bsd45_syscall(struct sysregs *r)
 	}
 	case 4: {			/* write(fd, buf, len) */
 		unsigned fd = r->ebx, buf = r->ecx, len = r->edx;
-		unsigned i;
 
 		if (!user_ok(buf, len)) {
 			r->eax = (unsigned)-EFAULT;
@@ -7332,8 +7390,8 @@ bsd45_syscall(struct sysregs *r)
 			r->eax = (unsigned)-EBADF;
 			break;
 		}
-		for (i = 0; i < len; i++)
-			cnputc(((const char *)buf)[i]);
+		/* S437: one user write = one atomic console line. */
+		console_write((const char *)buf, len);
 		r->eax = len;
 		break;
 	}

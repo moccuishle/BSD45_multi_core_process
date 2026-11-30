@@ -202,6 +202,31 @@ printf(const char *fmt, ...)
 	spin_unlock(&console_lock);
 }
 
+/*
+ * S437: a user write(2) is one logical line, so it must hold the same
+ * console lock as printf().  Without it, an AP's worker output and the
+ * shell prompt interleave character by character (`pthmai#`, `worker arts
+ * 2 workers`), and qdrive can no longer see the prompt - which turns into a
+ * 90 s "no prompt" per command and makes an smpbal soak look wedged when
+ * the shell is merely waiting for input.
+ * 中文：用户 write(2) 通常就是一行，必须和 printf() 用同一把控制台锁。否则
+ * AP 上的 worker 输出与 shell 提示符逐字符穿插（`pthmai#`、`worker arts 2
+ * workers`），qdrive 就看不到提示符——每条命令白等 90 秒，smpbal soak 看起来
+ * 像挂死，实际只是 shell 在等输入。
+ */
+void
+console_write(const char *buf, unsigned len)
+{
+	unsigned i;
+
+	if (buf == 0)
+		return;
+	spin_lock(&console_lock);
+	for (i = 0; i < len; i++)
+		cnputc(buf[i]);
+	spin_unlock(&console_lock);
+}
+
 /* 中文：内核 printf 别名，与 printf 同样经 vprintf 格式化输出 */
 /* EN: Kernel printf alias, formatting output through vprintf just like printf */
 void
