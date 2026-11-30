@@ -699,10 +699,16 @@ qspin_lock(struct qspinlock *lk)
 		 */
 		if (++spins == 20000000) {
 			if (!qs_stuck) {
+				struct kthread *ct = cur_proc_kthread();
+
 				qs_stuck = 1;
 				printf("qspin: lock %p stuck, owner cpu %d, "
-				    "cpu %d queued\n", lk, lk->ql_owner,
-				    me);
+				    "cpu %d queued (node %d tail %d cur %d "
+				    "state %d oncpu %d)\n", lk, lk->ql_owner,
+				    me, lk->ql_node, lk->ql_tail,
+				    ct != 0 ? ct->t_tid : -1,
+				    ct != 0 ? ct->t_state : -1,
+				    ct != 0 ? ct->t_oncpu : -1);
 			}
 			spins = 0;
 		}
@@ -732,7 +738,14 @@ qspin_unlock(struct qspinlock *lk)
 	}
 	idx = lk->ql_node;
 	if (idx < 0 || idx >= QSPIN_MAXNODE) {
-		printf("qspin: unlock of %p with bad node %d\n", lk, idx);
+		struct kthread *ct = cur_proc_kthread();
+		struct kthread *ck = curk;
+
+		printf("qspin: unlock of %p with bad node %d (owner %d tail %d "
+		    "depth %d cpu %d curk %d cur %d state %d oncpu %d)\n",
+		    lk, idx, lk->ql_owner, lk->ql_tail, lk->ql_depth, cpu_id(),
+		    ck != 0 ? ck->t_tid : -1, ct != 0 ? ct->t_tid : -1,
+		    ct != 0 ? ct->t_state : -1, ct != 0 ? ct->t_oncpu : -1);
 		return;
 	}
 	if (lk->ql_owner != cpu_id())
@@ -749,10 +762,27 @@ qspin_unlock(struct qspinlock *lk)
 		 * 有人用 xchg 把自己换进了队尾、马上就会写 qn_next，于是等那
 		 * 一次写，而不是把锁丢掉。
 		 */
+		/*
+		 * S437: publish "free" *before* releasing the tail.  The old
+		 * order cleared ql_owner/ql_node/ql_depth after the cmpxchg,
+		 * and a new acquirer could slip into that window: it xchg's
+		 * the tail to its own node, sees prev == 0, takes the fast
+		 * path and sets owner/node - then the old holder's stores
+		 * overwrite them with -1.  The lock now has two owners, and
+		 * the second unlock finds `bad node -1` while the tail still
+		 * names a waiter that nobody will ever grant (observed as
+		 * `owner -1 tail 10 depth 0`, then vfs_lock deadlocked).
+		 * 中文：必须先把"空闲"发布出去，再释放队尾。旧顺序在 cmpxchg
+		 * 之后才清 owner/node/depth，新持有者可以正好落进这个窗口：它
+		 * xchg 队尾、看到 prev==0 走快路径并写好自己的 owner/node，随后
+		 * 旧持有者的三次写把它们覆盖成 -1。锁于是有两个主人，第二次
+		 * unlock 报 `bad node -1`，而队尾还挂着一个永远等不到交接的核
+		 * （现场：`owner -1 tail 10 depth 0`，随后 vfs_lock 死锁）。
+		 */
+		lk->ql_owner = -1;
+		lk->ql_node = -1;
+		lk->ql_depth = 0;
 		if (atomic_cmpxchg(&lk->ql_tail, idx + 1, 0) == idx + 1) {
-			lk->ql_owner = -1;
-			lk->ql_node = -1;
-			lk->ql_depth = 0;
 			qspin_node_put(idx);
 			preempt_enable();
 			return;
