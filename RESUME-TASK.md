@@ -9,8 +9,10 @@ S433（15 把表锁换排队锁）已上库；**S434（§7.8.0 空闲核唤醒/�
 已收口（2026-12-01）**：两处漏掉的迁移已修（§7.8.0.1）；随后 200 轮
 默认路径 soak 暴露的"BSP 属主 / 离线核"丢唤醒也已修（**S436**，§7.8.0.2）；
 **S437（§7.8.0.3）修掉 qspin 解锁窗口与派发原子性后，`smpbal=1` 已能跑完
-`fdbench 8 20000`、pthread 全中、20 轮 soak 无 TRAP**，但吞吐未达 4× 且
-用户态 stdio 并发输出仍会搅乱提示符，所以 `smpbal` 保持默认关。
+`fdbench 8 20000`、pthread 全中、20 轮 soak 无 TRAP**；**S438（§7.8.0.4）
+补上用户态 stdio 流锁并修掉"让出线程被按主线程寄存器恢复"的真并行崩溃**，
+`pthmain` 在 `smpbal=1` 下 6/6 双 worker 全打印、0 user fault。
+吞吐仍未达 4×，所以 `smpbal` 保持默认关。
 26 套验收 24 PASS + 2 套既有失效，默认路径 8 核 200 轮 soak 全绿。
 微内核路线已放弃并删除实现（§6.2.18）；`kernel/` 下的 x86 汇编（含内联）
 已全部收进 `kernel/arch/i386/`（§6.2.19）。
@@ -88,8 +90,19 @@ S433（15 把表锁换排队锁）已上库；**S434（§7.8.0 空闲核唤醒/�
 cd bsd45
 powershell -NoProfile -ExecutionPolicy Bypass -File .\build_all.ps1   # 内核+用户态+ISO
 # 单步：build_kernel.ps1 / build_sh.ps1 / build_iso.ps1
+$env:BSD45_JOBS = 8          # 可选：并发编译的进程数（默认 = 逻辑 CPU 数）
 ```
 
+- **S438：编译是多核并行的**。`tools-find.ps1` 里的 `Invoke-CompileBatch`
+  每个源文件起一个 gcc 进程，最多 `BSD45_JOBS`（默认 `ProcessorCount`）个同时
+  跑；`build_kernel.ps1`、`build_sh.ps1` 的编译循环都走它。实测本机（16 逻辑核）
+  内核 2min→35s、全量 7min→4min18s。
+  两个坑已经踩过并修好：`Start-Process` 会把 `$env` 复制进大小写不敏感的字典，
+  本机同时存在 `HTTPS_PROXY`/`https_proxy` 时直接抛"已添加相同键"、一个编译器
+  都起不来（批量期间先清代理变量、结束还原）；`-PassThru` 进程的 `ExitCode` 在
+  PS 5.1 上不可靠（成功也会读成失败），所以成败一律按**目标文件是否生成**判定。
+- bash 侧（Ubuntu）同步支持：`build_kernel.sh` / `build_sh.sh` 用后台进程池，
+  并发度同样由 `BSD45_JOBS` 控制（默认 `nproc`）。
 - 产物：`bsd45/out/BSD45-ELF-x86.iso`（约 16.2 MB）、`bsd45/build/bsd45.elf`。
 - **不要**在 bash 里跑 `build_all.sh`：`MINGW_BIN` 这类变量会被环境层过滤，
   且 `ld` 接 140 个 `.o` 会崩；PowerShell 链已改用 `@response.rsp`。
@@ -1239,6 +1252,7 @@ CPU 时间不涨），改用 `-serial file:` 手工起 QEMU 只证明了 8 核�
 | §7.8.0.1 S435 TCB 状态拆分 | ✅ **已收口（2026-12-01）** | `kthread.h` 状态定义 + 四个迁移 helper；修 `proc_sched()` 派发漏发 `KT_RUNNING`、`execve()` vfork 子进程未回队；26 套 24 PASS + 2 既有失效，200 轮 soak 全绿。现场与修法见 §7.8.0.1 |
 | §7.8.0.2 S436 默认路径丢唤醒 | ✅ **已收口（2026-12-01）** | BSP 在调度器眼里始终在线；`smp_bal=0` 时禁止 AP 偷 BSP 队列。修 `tid 3 oncpu 0 rq 5` 的永久隐身；200 轮默认路径 soak 全绿 |
 | §7.8.0.3 S437 smpbal 跑通 | 🟡 **功能跑通、性能未达标（默认仍关）** | 修 qspin 解锁顺序、picker 原子 claim、pthread mutex、用户 write 串口锁；`fdbench 8 20000` PASS、pthread 4000、20 轮 soak 绿；吞吐 5517/s 仍低于单核 8000/s，待 §7.8.4 分锁 |
+| §7.8.0.4 S438 stdio 流锁 + 让出者恢复寄存器 | ✅ **已收口（2026-12-01）** | 每 `FILE` 可重入流锁（`_lock/_lockown/_lockdepth` + `_flockfile`），`vfprintf`/`__sfvwrite`/`__swbuf`/`fflush` 加锁；修 `proc_sched()` 回落分支用 `&me->uk_regs` 恢复次级线程导致的 `eip 0`；`idle >2s` 转储改由 `schedtrace` 门控 |
 | §7.8.1–§7.8.4 | ⬜ **未开工** | — |
 
 ### 7.0 每次开工的固定动作
@@ -2317,6 +2331,108 @@ write** 原子，但 4.4BSD stdio 在多线程共享 `FILE*` 时本身没有 flo
 仍是全局一把，真正的扩展性要等 §7.8.4 的 per-vnode/hash 分锁；AP parked
 时仍会按住最后一个已释放 TCB 的栈，槽位要等该核再次被投放置才回收（§7.8.0
 第 1 条）。因此 `smpbal` 保持 opt-in。
+
+### 7.8.0.4 S438 stdio 流锁、假"停机"、以及两个只在真并行下成立的 bug
+
+> **一句话状态（2026-12-01）**：`smpbal=1` 下 `pthmain` 反复报的"挂死"其实大半
+> 不是挂死——per-CPU 面包屑证明 `bkl owner -1 depth 0`、7 个 AP 全 parked、shell
+> 正在 `console_read` 轮询等键；真正的问题是**两个 worker 的 `printf` 互相覆盖**，
+> 把提示符粘到上一行（`pthmai# kthread dump`），qdrive 的 `\n# ` 永远匹配不到。
+> 补上每 `FILE` 可重入流锁之后，真并行又暴露出两个真 bug：让出 CPU 的 worker 被
+> 按**主线程**的寄存器恢复（`eip 0 va 0`），以及 `pthread_create` 的 tid 发布
+> 竞态（`done[i]` 永远不置位，`pthread_join` 死等）。
+
+**① 先证伪"死锁"：per-CPU 面包屑 `where`**
+
+`kthread dump (idle >2s)` 只能说明"某个核空闲"，分不清"在等 BKL / 在轮询键盘 /
+在 hlt / 在系统调用里"。新增 `sched_where[MAXCPU]`，在系统调用入口、BKL 自旋、
+调度循环、控制台轮询、hlt 之前打一个编号，`sched_dump_queues()` 直接打印：
+
+```
+cpu0  nrun 0 head -1: | parked 0 cur 1 currun 4 need 1 where 0
+cpu1..7 nrun 0 head -1: | parked 1 cur 3 ... where 6
+bkl owner -1 depth 0
+proc 1 state 1 nthreads 1 main 1 ppid 0
+```
+
+`bkl owner -1` + 全 parked + `where 6` = 正常空闲。这条探针本身也踩了一个坑：
+`smp_bkl_drop()` 末尾走 `smp_bkl_exit()`，会把本核的面包屑清回 0，所以
+`console_read` 里 `SCHED_WHERE(5)` 必须写在 drop **之后**，否则等于自我擦除，
+一个明明在自旋等键的核会显示 `where 0`（第一次就是被这个骗了）。
+
+**② 4.4BSD stdio 在多线程下没有 flockfile**
+
+两个 worker 同时 `printf`，各自推进同一个 `fp->_p`，一条输出会写在另一条的
+缓冲区位置上：
+
+```
+pthmain: worker arts 2 workers, 0h done      <- 主线程那行被 worker 覆盖
+```
+
+修法：给 `struct __sFILE` 末尾加 `_lock / _lockown / _lockdepth`，
+新增 `flockfile.c` 实现**按线程可重入**的流锁（`__sync_lock_test_and_set`
+一条 `xchg`，争用时 `thread_yield`）。因为可重入，公共入口可以无脑加锁：
+
+- `vfprintf()` 整个格式串持锁（一条 `printf` 才真正原子）；
+- `__sfvwrite()` / `__swbuf()` / `fflush()` 各自持锁；
+- 栈上的字符串流（`sprintf/snprintf/scanf` 一族 + `__sbprintf` 的 `FILE fake`）
+  必须清零锁字段，否则垃圾 `_lock` 会让 `vfprintf` 在它上面永远自旋。
+
+**③ 让出的次级线程被按主线程寄存器恢复（`eip 0`）**
+
+```
+user fault: pid 2 tid 1033 sig 11 eip 0 va 0 (cpu 3 state 4 oncpu 3 rq -1)
+```
+
+`proc_sched()` 里"没别人可跑就把调用者放回去"那个分支，无条件用
+`&me->uk_regs`（进程的寄存器块，只属于主线程）恢复。worker 经
+`thread_yield()`（stdio 锁争抢）进来时，于是被按主线程的 eip/esp 恢复，两个
+worker 跑在同一张用户栈上，下一次 `ret` 就跳到地址 0。改为按 tid 判断：
+`mt->t_tid == me->uk_pid ? &me->uk_regs : &mt->t_regs`。只在 `smpbal=1`（真并行）
+且让出者无别人可跑时出现——主线程已是僵尸，可运行队列里只有 worker。
+
+**④ `pthread_create` 的 tid 发布竞态**
+
+默认路径 200 轮 soak 在第 61 轮卡死：`pthreadtest: created 4 threads, self=336`
+之后 90 秒无输出，转储里 `proc 336 nthreads 1`、两个 worker 已是 zombie——
+worker 全部正常退出，`done[i]` 却没人置位。原因：`thread_create(2)` 在系统调用
+内部就把 TCB 挂上运行队列，**出口安全点可能在 `pthread_create()` 返回用户态之前
+就派发它**；那一刻 `tids[i]` 还没写，短命的 worker（1000 次自增）跑完
+`pthread_exit()` 找不到自己的槽位，`done[i]` 永远为 0，`pthread_join()` 死等。
+
+修法：`struct pstart` 加一个 `volatile int gate`，trampoline 进用户函数前先等
+创建者写完 `tids[i]`（等的时候 `pthread_yield()`），创建者写完才置 1。
+
+**⑤ 顺手证伪一个假失败：`pthread` 的裸 `counter++`**
+
+闸门修完后连跑 90 次 `pthread`：80 PASS + **10 FAIL**，全是
+`counter=3332 / 3065 / 3867` 这种小于 4000 的值、`join=ok`。查各核切换计数
+（`smp: sched cpu5 switches 400108`）可见 8 个核都在跑用户线程——从 S432
+`smp_user_dispatch` 默认 1 起，AP 本来就参与派发，四个 worker 确实会重叠，
+裸 `counter++` 在 C 里就是 data race，丢更新是正常的。对照组：`smpuser`
+关掉（仅 BSP 派发）跑 20 次 → **20/20 PASS**。
+
+因此改的是**测试**而不是内核：`libexec/pthread.c` 的 worker 改用
+`pthread_mutex_lock/unlock` 包住自增。断言仍是 `counter == 4000`，但含义变
+清楚了——丢唤醒表现为 `< 4000`，互斥量坏了表现为 `!= 4000`，顺带把 S437 的
+原子 mutex 放到 8 核上真争抢。
+
+**验证（2026-12-01）**
+
+| 项目 | 结果 |
+|---|---|
+| 26 套验收（默认路径） | 24 PASS + 2 既有失效（`test_subsys` / `test_ipl`） |
+| `smpbal=1` 连续 6 次 `pthmain` | 6/6 两个 worker 都打印、0 user fault（修前 3/3 全崩） |
+| `pthread` 连续 90 次（AP 派发默认开） | **90/90 PASS，0 FAIL，0 user fault**（闸门前 80 PASS + 10 FAIL，计数改用互斥前） |
+| `pthread` 20 次（`smpuser` 关，仅 BSP） | 20/20 PASS（对照） |
+| 默认路径 200 轮 soak | **pthread 200/200、aiotest 200/200，0 TRAP / 0 user fault / 0 no prompt**（闸门前第 61 轮卡死） |
+| `smpbal=1` 40 轮 soak | **pthread 40/40、aiotest 40/40，0 TRAP / 0 user fault / 0 no prompt**；`qspin contended 26 handoff 26`（真正在争抢且交接成功） |
+
+**仍未做**：`fdbench` 吞吐仍约 0.7× 单核（`vfs_lock` 全局一把，等 §7.8.4
+per-vnode/hash 分锁）；流锁的持有者若被 SIGKILL 杀死会留下永久锁住的
+`FILE`（进程内其他线程会一直让出等待）；AP parked 时仍按住最后一个已释放
+TCB 的栈（§7.8.0 第 1 条）；`build_sh.sh` 的 37 个小工具仍是"编译完立刻链接"
+的串行循环（`.ps1` 已改成先并行编译再链接）。
 
 ### 7.8.1 P3：缺页路径的分配器互斥（**推荐先做"不经过 malloc"**）
 

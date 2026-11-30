@@ -26,9 +26,36 @@ static volatile int done[NTHREADS];
 static void	*retv[NTHREADS];
 static int	detached[NTHREADS];
 
+/*
+ * S438: the start record now carries a gate.
+ *
+ * thread_create(2) hands the TCB a run queue *inside the syscall*, and the
+ * syscall-exit safe point may dispatch the brand-new thread before
+ * pthread_create() has even returned to user mode.  The tid is not in
+ * tids[i] yet at that moment, so a worker that finished its 1000 iterations
+ * before the creator resumed ran pthread_exit(), found no slot with its own
+ * tid, set no done[i], and exited.  The creator then published a dead tid
+ * and pthread_join() spun on done[i] forever:
+ *
+ *	pthreadtest: created 4 threads, self=4
+ *	（之后 90 秒无输出；停机转储里 pid 4 nthreads 1，两个 worker 是 zombie）
+ *
+ * The worker now waits at the gate until the creator has published tids[i]
+ * (and `used[i]`), so the tid lookup in pthread_exit() can never miss.
+ * 中文：启动记录里加一道闸门。thread_create(2) 在系统调用内部就把 TCB 挂上
+ * 运行队列，而系统调用出口的安全点可能在 pthread_create() 还没返回用户态时
+ * 就派发这个新线程——那一刻 tid 还没写进 tids[i]，于是"1000 次自增已经跑完"
+ * 的 worker 在 pthread_exit() 里找不到自己的槽位、不置 done[i] 就退出，创建者
+ * 随后发布的是一个已死的 tid，pthread_join() 永远等 done[i]：
+ *	pthreadtest: created 4 threads, self=4
+ *	（之后 90 秒无输出；转储显示 pid 4 nthreads 1，两个 worker 已 zombie）
+ * 现在 worker 在闸门口等到创建者写完 tids[i]（和 used[i]）才进入函数，
+ * pthread_exit() 的 tid 查找就不会再落空。
+ */
 struct pstart {
 	void	*(*fn)(void *);
 	void	*arg;
+	volatile int gate;	/* S438: creator sets to 1 after publishing tid */
 };
 
 static struct pstart pss[NTHREADS];
@@ -62,6 +89,7 @@ pthread_create(pthread_t *tid, const pthread_attr_t *attr,
 	if (i < 0)
 		return (-1);
 	ps = &pss[i];
+	ps->gate = 0;			/* S438: worker must wait for tids[i] */
 	ps->fn = start;
 	ps->arg = arg;
 	r = sc(440, (int)pthread_tramp, (int)ps, 0);
@@ -71,6 +99,7 @@ pthread_create(pthread_t *tid, const pthread_attr_t *attr,
 	}
 	tids[i] = r;
 	*tid = r;
+	ps->gate = 1;			/* S438: publish, now the worker may run */
 	return (0);
 }
 

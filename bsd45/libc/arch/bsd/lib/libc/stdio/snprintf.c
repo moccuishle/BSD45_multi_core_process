@@ -59,6 +59,7 @@ snprintf(str, n, fmt, va_alist)
 	va_list ap;
 	FILE f;
 
+	f._lock = f._lockown = f._lockdepth = 0;	/* S438: private lock */
 	if ((int)n < 1)
 		return (EOF);
 #if __STDC__

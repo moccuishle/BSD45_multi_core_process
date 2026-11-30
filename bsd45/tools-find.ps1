@@ -1,4 +1,4 @@
-# tools-find.ps1 - locate MSYS2 minw32 / mkisofs / QEMU on this machine.
+﻿# tools-find.ps1 - locate MSYS2 minw32 / mkisofs / QEMU on this machine.
 # Dot-source it from the build scripts:  . (Join-Path $ws "tools-find.ps1")
 
 function Find-Msys2Root {
@@ -98,6 +98,139 @@ function Invoke-LdRsp {
     $code = $LASTEXITCODE
     $log | Select-Object -First 40 | ForEach-Object { Write-Host $_ }
     return $code
+}
+
+# ---------------------------------------------------------------- parallel build
+# S438: gcc/as invocations are independent processes, so a build can use every
+# core.  Each compile is one Start-Process (no PowerShell job objects, no
+# serialisation), at most $Parallel at a time.  The kernel used to take ~2 min
+# and the userland ~5 min purely because 150 compiles ran one after another.
+# BSD45_JOBS overrides the degree: `$env:BSD45_JOBS = 4` or `-Jobs 4`.
+# 中文：gcc/as 之间互不依赖，构建本可以用满所有核。每次编译就是一个
+# Start-Process（不用 job 对象、不做序列化），同时最多 $Parallel 个。内核原来
+# 要 ~2 分钟、用户态 ~5 分钟，纯粹是 150 次编译在排队。BSD45_JOBS 可覆盖并发度。
+function Get-BuildJobs {
+    if ($env:BSD45_JOBS) {
+        $n = 0
+        if ([int]::TryParse($env:BSD45_JOBS, [ref]$n) -and $n -gt 0) { return $n }
+    }
+    return [Math]::Max(1, [Environment]::ProcessorCount)
+}
+
+# Invoke-CompileBatch - run $Exe once per spec, up to $Parallel at a time.
+#
+# spec: @{ Name = "usermode.c"; Args = @(...); Out = "build\obj\usermode.o" }
+# Each spec is stamped Bad = $true on failure (and the first 40 lines of that
+# compiler's stderr are printed), so the caller can filter its object list
+# with `Where-Object { -not $_.Bad }`.  Returns the list of failed specs.
+function Invoke-CompileBatch {
+    param(
+        [string]$Exe,
+        [object[]]$Specs,
+        [int]$Parallel = 0
+    )
+    $bad = @()
+    if (!$Specs -or $Specs.Count -eq 0) { return $bad }
+    if ($Parallel -le 0) { $Parallel = Get-BuildJobs }
+    if ($Parallel -gt $Specs.Count) { $Parallel = $Specs.Count }
+
+    if ($Parallel -le 1) {                 # serial: identical to the old loop
+        foreach ($s in $Specs) {
+            $log = & $Exe @($s.Args) 2>&1
+            if ($LASTEXITCODE -ne 0) {
+                Write-Host "FAIL $($s.Name)" -ForegroundColor Red
+                $log | Select-Object -First 40 | ForEach-Object { Write-Host "   $_" }
+                $s | Add-Member -NotePropertyName Bad -NotePropertyValue $true -Force
+                $bad += $s
+            }
+        }
+        return $bad
+    }
+
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) ("bsd45-cc-" + [guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+    # Start-Process copies $env into a case-insensitive dictionary before it
+    # launches anything, so an environment block that holds the same name
+    # twice in different case throws "key already added" and *no* compiler
+    # ever starts.  This box has both HTTPS_PROXY and https_proxy; clear the
+    # proxy variables for the duration of the batch and put them back after.
+    # (gcc needs no network, so nothing is lost.)
+    # 中文：Start-Process 在真正启动之前会把 $env 复制进一个大小写不敏感的字典，
+    # 因此环境块里同名不同大小写的两个变量会让它抛"已添加了具有相同键的项"，
+    # 一个编译器都起不来。本机同时有 HTTPS_PROXY 和 https_proxy；批量编译期间
+    # 先清掉代理变量，结束后还原（gcc 不需要网络，没有损失）。
+    $proxyNames = @("http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY",
+                    "all_proxy", "ALL_PROXY", "no_proxy", "NO_PROXY")
+    $savedEnv = @{}
+    foreach ($n in $proxyNames) {
+        $v = [Environment]::GetEnvironmentVariable($n)
+        if ($v) { $savedEnv[$n] = $v; [Environment]::SetEnvironmentVariable($n, $null) }
+    }
+    $queue = New-Object System.Collections.Queue
+    foreach ($s in $Specs) { $queue.Enqueue($s) }
+    $run = @{}
+    $done = New-Object System.Collections.ArrayList
+    $n = 0
+    while ($queue.Count -gt 0 -or $run.Count -gt 0) {
+        while ($queue.Count -gt 0 -and $run.Count -lt $Parallel) {
+            $s = $queue.Dequeue()
+            $n++
+            # A stale object from the previous build must never survive a
+            # failed compile: success is decided by "the output exists".
+            # 中文：上一次构建留下的 .o 绝不能在这次编译失败后继续存在——成败由
+            # "输出文件是否生成"判定。
+            if ($s.Out) { Remove-Item $s.Out -Force -ErrorAction SilentlyContinue }
+            # Start-Process joins -ArgumentList with single spaces, so anything
+            # that contains a space has to arrive pre-quoted.
+            $argv = @()
+            foreach ($a in $s.Args) {
+                if ($a -match '\s' -and $a -notmatch '^".*"$') { $argv += "`"$a`"" } else { $argv += $a }
+            }
+            $so = Join-Path $tmp "$n.out"
+            $se = Join-Path $tmp "$n.err"
+            try {
+                $p = Start-Process -FilePath $Exe -ArgumentList $argv -NoNewWindow -PassThru `
+                    -RedirectStandardOutput $so -RedirectStandardError $se
+            } catch {
+                Write-Host "FAIL $($s.Name): cannot start $Exe ($_)" -ForegroundColor Red
+                $s | Add-Member -NotePropertyName Bad -NotePropertyValue $true -Force
+                $bad += $s
+                continue
+            }
+            $run[$p.Id] = @{ P = $p; Spec = $s; Err = $se; Out = $so }
+        }
+        Start-Sleep -Milliseconds 15
+        foreach ($id in @($run.Keys)) {
+            $r = $run[$id]
+            if (-not $r.P.HasExited) { continue }
+            [void]$done.Add($r)
+            $run.Remove($id)
+        }
+    }
+    # Judge by output, not by ExitCode: a -PassThru process under -NoNewWindow
+    # plus redirection does not expose ExitCode reliably on PS 5.1 (reading it
+    # after HasExited gave $null, which marked every successful compile as a
+    # failure; WaitForExit() then gave 0 for a compile that had really failed).
+    # gcc/as write the object last and leave nothing behind on error, so the
+    # existence of $s.Out is the honest signal.
+    # 中文：用"输出是否生成"判定，而不是 ExitCode：在 -NoNewWindow + 重定向下
+    # -PassThru 的进程在 PS 5.1 上拿不到可靠的 ExitCode（HasExited 之后读到
+    # $null，于是每次成功都被判失败；调用 WaitForExit() 后又把真失败读成 0）。
+    # gcc/as 都是最后才写出目标文件、失败时不留残留，所以"输出存在"才是可信信号。
+    foreach ($f in $done) {
+        if ($f.Spec.Out -and (Test-Path $f.Spec.Out)) { continue }
+        Write-Host "FAIL $($f.Spec.Name)" -ForegroundColor Red
+        if (Test-Path $f.Err) {
+            Get-Content $f.Err | Select-Object -First 40 | ForEach-Object { Write-Host "   $_" }
+        }
+        $f.Spec | Add-Member -NotePropertyName Bad -NotePropertyValue $true -Force
+        $bad += $f.Spec
+    }
+    Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    foreach ($n in $savedEnv.Keys) {
+        [Environment]::SetEnvironmentVariable($n, $savedEnv[$n])
+    }
+    return $bad
 }
 
 function Get-Mkisofs {

@@ -1,4 +1,4 @@
-# build_kernel.ps1 - cross-build the 4.5BSD-Lite2 i386 kernel as UNIX ELF
+﻿# build_kernel.ps1 - cross-build the 4.5BSD-Lite2 i386 kernel as UNIX ELF
 # using the MSYS2 mingw32 (i686-w64-mingw32) gcc.
 param(
     [switch]$NoLink,
@@ -295,17 +295,62 @@ $c_sources = [ordered]@{
 "vfs.o"      = @("c",   "$ws\kernel\fs\vfs.c")
 }
 
+# S438: the compiles below run in parallel (Invoke-CompileBatch, one gcc
+# process per file, up to $env:BSD45_JOBS or the CPU count at a time).  The
+# old sequential loop was the whole reason a kernel build took two minutes on
+# a 16-core machine: 50 gcc runs, one after another, each ~1-2 s.
+# 中文：下面的编译改为并行（Invoke-CompileBatch，每个文件一个 gcc 进程，同时最多
+# $env:BSD45_JOBS 或 CPU 个数个）。原来的顺序循环就是 16 核机器上内核要编译两分钟
+# 的全部原因：50 次 gcc，一次一个，每次 1–2 秒。
+$asmflags = @(
+    "-m32", "-c", "-x", "assembler-with-cpp",
+    "-nostdinc", "-I", $bld, "-I", $inc, "-I", $gen, "-I", $src,
+    "-I", (Join-Path $src "arch"), "-I", (Join-Path $src "fs"),
+    "-I", (Join-Path $src "driver"), "-I", (Join-Path $src "net"),
+    "-I", (Join-Path $inc "sys"), "-DKERNEL", "-DLOCORE",
+    "-B", $ccb
+)
+
 $objs = @()
-$fail = 0
+$cspecs = @()
+$aspecs = @()
 foreach ($k in $c_sources.Keys) {
-    if ($Only -and $k -ne $Only) { if (Test-Path "$obj\$k") { $objs += "$obj\$k" }; continue }
+    if ($Only -and $k -ne $Only) { continue }
     $kind, $path = $c_sources[$k]
     $out = "$obj\$k"
-    if ($kind -eq "asm") { $ok = Assemble $path $out } else { $ok = Compile-C $path $out }
-    if ($ok) { $objs += $out } else { $fail++ }
+    # a failed compile must not leave last build's object behind for the link
+    Remove-Item $out -Force -ErrorAction SilentlyContinue
+    if ($kind -eq "asm") {
+        $aspecs += [pscustomobject]@{ Name = $k; Out = $out
+            Args = ($asmflags + @("-o", $out, $path)) }
+    } else {
+        $cspecs += [pscustomobject]@{ Name = $k; Out = $out
+            Args = ($cflags + @("-c", "-o", $out, $path)) }
+    }
 }
 
+$jobs = Get-BuildJobs
+Write-Host ("compiling {0} C and {1} asm objects, {2} at a time" -f
+    $cspecs.Count, $aspecs.Count, [Math]::Min($jobs, $cspecs.Count + $aspecs.Count))
+$bad = @()
+if ($cspecs.Count) { $bad += Invoke-CompileBatch -Exe $GCC -Specs $cspecs -Parallel $jobs }
+if ($aspecs.Count) { $bad += Invoke-CompileBatch -Exe $GCC -Specs $aspecs -Parallel $jobs }
+$fail = @($bad).Count
 if ($fail) { Write-Host "$fail file(s) failed" -ForegroundColor Red; exit 1 }
+
+# Link order follows $c_sources; with -Only the untouched objects are reused.
+$all = @($cspecs) + @($aspecs)
+foreach ($k in $c_sources.Keys) {
+    $hit = $null
+    foreach ($s in $all) {
+        if ($s.Name -eq $k) { $hit = $s.Out; break }
+    }
+    if ($hit) {
+        if (Test-Path $hit) { $objs += $hit }
+    } elseif (Test-Path "$obj\$k") {
+        $objs += "$obj\$k"
+    }
+}
 if ($NoLink) { Write-Host "objects built"; exit 0 }
 
 # ------------------------------------------------------ shrink BSS objects

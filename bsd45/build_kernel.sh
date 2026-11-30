@@ -201,25 +201,37 @@ if [ -n "${KERNEL_DEFINE:-}" ]; then
 	done
 fi
 
+# S438: the compiles run in parallel - one compiler process per file, at most
+# $JOBS at a time (BSD45_JOBS overrides; default = nproc).  Compiling 50 files
+# one after another is what made a kernel build take minutes on any machine,
+# no matter how many cores it had.
+# 中文：编译改为并行——每个文件一个编译器进程，同时最多 $JOBS 个（BSD45_JOBS
+# 可覆盖，默认 nproc）。50 个文件顺序编译，就是内核构建在任何机器上都要几分钟
+# 的原因，核多也没用。
+JOBS="${BSD45_JOBS:-$(nproc 2>/dev/null || echo 2)}"
+[ "$JOBS" -ge 1 ] 2>/dev/null || JOBS=2
+FAILED="$bld/.failed"
+: > "$FAILED"
+
 compile_c() {
 	local file="$1" out="$2" log
-	if [ ! -f "$file" ]; then echo "FAIL $file (missing)"; fail=$((fail+1)); return 1; fi
+	if [ ! -f "$file" ]; then echo "FAIL $file (missing)"; echo "$out" >> "$FAILED"; return 1; fi
 	log="$("$CC" "${cflags[@]}" -c -o "$out" "$file" 2>&1)"
 	if [ $? -ne 0 ]; then
-		echo "FAIL $file"; echo "$log" | head -40 | sed 's/^/   /'; fail=$((fail+1)); return 1
+		echo "FAIL $file"; echo "$log" | head -40 | sed 's/^/   /'; echo "$out" >> "$FAILED"; return 1
 	fi
 	return 0
 }
 
 assemble() {
 	local file="$1" out="$2" log
-	if [ ! -f "$file" ]; then echo "FAIL $file (missing)"; fail=$((fail+1)); return 1; fi
+	if [ ! -f "$file" ]; then echo "FAIL $file (missing)"; echo "$out" >> "$FAILED"; return 1; fi
 	log="$("$CC" "${TARGET32[@]}" "${CROSSBIN[@]}" -c -x assembler-with-cpp -nostdinc \
 		-I "$bld" -I "$inc" -I "$gen" -I "$src" -I "$src/arch" -I "$src/fs" \
 		-I "$src/driver" -I "$src/net" -I "$inc/sys" -DKERNEL -DLOCORE \
 		-o "$out" "$file" 2>&1)"
 	if [ $? -ne 0 ]; then
-		echo "FAIL $file"; echo "$log" | head -40 | sed 's/^/   /'; fail=$((fail+1)); return 1
+		echo "FAIL $file"; echo "$log" | head -40 | sed 's/^/   /'; echo "$out" >> "$FAILED"; return 1
 	fi
 	return 0
 }
@@ -279,14 +291,31 @@ sources=(
 for spec in "${sources[@]}"; do
 	kind="${spec%%:*}"; file="${spec#*:}"
 	out="$obj/$(basename "${file%.*}").o"
-	if [ -n "$only" ]; then
-		[ "$(basename "$out")" = "$only" ] || { [ -f "$out" ] && objects+=("$out"); continue; }
+	if [ -n "$only" ] && [ "$(basename "$out")" != "$only" ]; then
+		continue		# --only: leave the other objects alone
 	fi
+	# S438: a failed compile must not leave the previous object behind.
+	rm -f "$out"
+	# keep at most $JOBS compilers running
+	while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do
+		wait -n 2>/dev/null || break
+	done
 	if [ "$kind" = "asm" ]; then
-		assemble "$file" "$out" && objects+=("$out")
+		assemble "$file" "$out" &
 	else
-		compile_c "$file" "$out" && objects+=("$out")
+		compile_c "$file" "$out" &
 	fi
+done
+wait
+fail=$((fail + $(wc -l < "$FAILED" 2>/dev/null | tr -d ' ')))
+
+# Link order follows the source list; with --only the untouched objects are
+# reused.  A file that failed has no object and is simply left out - the
+# failure count above already turned this into a non-zero exit.
+for spec in "${sources[@]}"; do
+	file="${spec#*:}"
+	out="$obj/$(basename "${file%.*}").o"
+	[ -f "$out" ] && objects+=("$out")
 done
 
 if [ "$fail" -ne 0 ]; then echo "$fail file(s) failed" >&2; exit 1; fi

@@ -145,6 +145,39 @@ typedef	struct __sFILE {
 	/* Unix stdio files get aligned to block boundaries on fseek() */
 	int	_blksize;	/* stat.st_blksize (may be != _bf._size) */
 	fpos_t	_offset;	/* current lseek offset (see WARNING) */
+
+	/*
+	 * S438: per-stream reentrancy lock.
+	 *
+	 * A BSD45 process can have several threads sharing one FILE (every
+	 * worker of pthmain printf()s to stdout).  Without a lock they all
+	 * mutate _p/_w and the shared buffer at once, and one printf's text
+	 * is written over another's: the observed output was
+	 * "pthmain: worker arts 2 workers, 0h done" - the tail of the main
+	 * thread's line overwritten by a worker's.  The kernel already makes
+	 * a single write(2) atomic, so serialising the whole stdio operation
+	 * (not just the flush) is enough.
+	 *
+	 * _lock 0 = free, 1 = held; _lockown is the holder's kernel thread id
+	 * and _lockdepth counts recursive acquires (vfprintf -> __sfvwrite),
+	 * so the public entry points can lock without juggling "unlocked"
+	 * internal variants that a later edit would inevitably get wrong.
+	 * The fields sit at the end of the structure on purpose: the
+	 * positional initialisers in findfp.c stop at __swrite and leave
+	 * everything after it zero.
+	 * 中文：S438 每流重入锁。一个进程的多线程可以共享同一个 FILE（pthmain
+	 * 的两个 worker 都 printf 到 stdout），没有锁时它们同时改 _p/_w 和共享
+	 * 缓冲区，一个 printf 的文本会盖到另一个上——实测输出
+	 * "pthmain: worker arts 2 workers, 0h done" 就是主线程那行的尾巴被 worker
+	 * 覆盖。内核已保证单次 write(2) 原子，所以这里只要把整个 stdio 操作串行化。
+	 * _lock 0=空闲 1=占用，_lockown 是持有者的内核线程号，_lockdepth 记递归
+	 * 次数（vfprintf -> __sfvwrite），于是公共入口直接加锁即可，不必维护一对
+	 * 容易写错的 "unlocked" 内部变体。字段故意放在结构末尾：findfp.c 的位置
+	 * 初始化只写到 __swrite，其后的成员自然为 0。
+	 */
+	volatile int _lock;	/* 0 free, 1 held */
+	volatile int _lockown;	/* holder's thread id */
+	volatile int _lockdepth;/* recursive acquire count */
 } FILE;
 
 __BEGIN_DECLS

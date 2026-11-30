@@ -46,6 +46,7 @@ static char sccsid[] = "@(#)fflush.c	8.1 (Berkeley) 6/4/93";
 fflush(fp)
 	register FILE *fp;
 {
+	int ret;
 
 	if (fp == NULL)
 		return (_fwalk(__sflush));
@@ -53,7 +54,17 @@ fflush(fp)
 		errno = EBADF;
 		return (EOF);
 	}
-	return (__sflush(fp));
+	/*
+	 * S438: flushing is an operation on the stream's buffer, so it takes
+	 * the stream lock.  Recursive, because __swbuf()/__sfvwrite() call
+	 * this while already holding it.
+	 * 中文：flush 是对流缓冲区的操作，必须持流锁。锁可重入：
+	 * __swbuf/__sfvwrite 都是在持锁状态下调用它。
+	 */
+	FLOCKFILE(fp);
+	ret = __sflush(fp);
+	FUNLOCKFILE(fp);
+	return (ret);
 }
 
 __sflush(fp)

@@ -49,6 +49,7 @@ vsnprintf(str, n, fmt, ap)
 	int ret;
 	FILE f;
 
+	f._lock = f._lockown = f._lockdepth = 0;	/* S438: private lock */
 	if ((int)n < 1)
 		return (EOF);
 	f._flags = __SWR | __SSTR;

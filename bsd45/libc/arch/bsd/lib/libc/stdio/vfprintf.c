@@ -60,6 +60,12 @@ static char sccsid[] = "@(#)vfprintf.c	8.1 (Berkeley) 6/4/93";
 #include "local.h"
 #include "fvwrite.h"
 
+/*
+ * S438: the locked entry point, defined at the bottom of this file.
+ * 中文：加锁入口，定义在本文件末尾。
+ */
+static int __vfprintf __P((FILE *, const char *, va_list));
+
 /* Define FLOATING_POINT to get floating point. */
 #define	FLOATING_POINT
 
@@ -99,6 +105,9 @@ __sbprintf(fp, fmt, ap)
 	FILE fake;
 	unsigned char buf[BUFSIZ];
 
+	/* S438: stack stream, private (zeroed) lock */
+	fake._lock = fake._lockown = fake._lockdepth = 0;
+
 	/* copy the important variables */
 	fake._flags = fp->_flags & ~__SNBF;
 	fake._file = fp->_file;
@@ -111,7 +120,7 @@ __sbprintf(fp, fmt, ap)
 	fake._lbfsize = 0;	/* not actually used, but Just In Case */
 
 	/* do the work, then copy any error status */
-	ret = vfprintf(&fake, fmt, ap);
+	ret = __vfprintf(&fake, fmt, ap);
 	if (ret >= 0 && fflush(&fake))
 		ret = EOF;
 	if (fake._flags & __SERR)
@@ -275,7 +284,7 @@ static int exponent __P((char *, int, int));
 #define	ZEROPAD		0x080		/* zero (as opposed to blank) pad */
 #define FPT		0x100		/* Floating point number */
 int
-vfprintf(fp, fmt0, ap)
+__vfprintf(fp, fmt0, ap)
 	FILE *fp;
 	const char *fmt0;
 	va_list ap;
@@ -857,3 +866,33 @@ exponent(p0, exp, fmtch)
 	return (p - p0);
 }
 #endif /* FLOATING_POINT */
+
+/*
+ * S438: one printf() is one locked operation.
+ *
+ * The lock has to cover the whole format, not just the final flush:
+ * vfprintf() hands its pieces to __sfvwrite() one at a time, and with two
+ * threads sharing stdout the pieces of one format landed between the pieces
+ * of another, so a line came out as
+ * "pthmain: worker arts 2 workers, 0h done".  Holding the stream lock for
+ * the entire call makes the line atomic; __sfvwrite() takes the same
+ * (recursive) lock, which is why there is no separate unlocked variant.
+ * 中文：一次 printf 就是一次加锁操作。锁必须覆盖整个格式串，而不只是最后的
+ * flush：vfprintf 把各片段逐次交给 __sfvwrite，两个线程共享 stdout 时，一次
+ * 格式的片段会插到另一次的片段之间，输出成了
+ * "pthmain: worker arts 2 workers, 0h done"。整个调用持锁后一行才是原子的；
+ * __sfvwrite 取同一把（可重入）锁，所以不需要另做 unlocked 变体。
+ */
+int
+vfprintf(fp, fmt, ap)
+	FILE *fp;
+	const char *fmt;
+	va_list ap;
+{
+	int ret;
+
+	FLOCKFILE(fp);
+	ret = __vfprintf(fp, fmt, ap);
+	FUNLOCKFILE(fp);
+	return (ret);
+}
