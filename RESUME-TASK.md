@@ -2570,6 +2570,49 @@ python tools/qdrive.py --iso out/BSD45-ELF-x86.iso --mem 3072 --smp 8 \
     --cmdfile C:/tmp/p6.cmds --log C:/tmp/p6.log
 ```
 
+### 7.8.0.6 S439c：用"最后一次迁移"把幽灵线程和卡死线程分开
+
+不再靠猜：`struct kthread` 增加 `t_last_ev / t_last_cpu / t_last_st /
+t_last_oncpu / t_last_rq`（`kthread.h`），`sched_note()` 在每个状态迁移点记一笔
+（`put / put-dup / refuse / pick / running / runnable / leave / unrun`），
+`kthread_report_invisible()` 和 `kthread_dump_all()` 把这段快照一起打印。
+只写几个字节、与 `sched_trace_on` 无关，可在 soak 里常开。
+
+**对用户问的 `tid 695 is RUN but on no queue` 的判定（`/c/tmp/soak_s439.log:8291`）**
+
+- `tid 695 == pid 695`，而 `TID_USER_BASE=1000 / TID_STRIDE=16`，worker 的 tid
+  是 12120+n——所以这是 **pthpre 的主线程，卡在 `pthread_join()`**，不是 worker。
+- 现场 `state 1(RUNNABLE) oncpu 0 wchan 0`，进程仍活着；后面 `A: done` /
+  `B: done` 说明两个 worker 都正常跑完。**它不是幽灵（TCB 没被释放），而是一个
+  活线程被留在"可运行、却不在任何队列、属主仍是 cpu0"的形态**——`sched_rq_sweep()`
+  只补 `t_oncpu < 0` 的 TCB，这种"有主但脱队"的会被它故意跳过，于是永远没人再取它。
+- 结论：**用户说的"runnable/running 状态不同步"成立；但"幽灵线程"是另一个
+  独立现象**，两者在同一次 soak 里同时出现。
+
+**带快照复现抓到的真·幽灵（`/c/tmp/repro100.log:4983`、`repro120.log:3343`）**
+
+```
+tid 416   pid -1 user state 0 oncpu 5 rq -1 last put-dup/3 st 4 oc 5 rqc -1
+tid 7657  pid -1 user state 0 oncpu 0 rq -1 last unrun/5  st 3 oc 0 rqc -1
+tid 279   pid -1 user state 0 oncpu 7 rq -1 last pick/7   st 4 oc 7 rqc -1
+tid 5465  pid -1 user state 0 oncpu 0 rq -1 last unrun/7  st 3 oc 0 rqc -1
+```
+
+- `state 0 == KT_FREE`、`pid -1 == t_proc 已清空`，却仍 `oncpu N` 且是某核的
+  `ci_curthread`——**释放后的 TCB 仍被属主核认作当前线程**，这才是幽灵。
+- `last` 说明它是怎么到这一步的：`pick ... st 4`（刚被 claim 成 RUNNING）或
+  `unrun ... st 3`（刚置 ZOMBIE）之后槽位就被 `kthread_user_free()` 回收，
+  而 `kthread_reap(leaving)` 又明确跳过 `t == leaving`——属主核正踩在这张栈上，
+  所以没人发布这个槽位，`oncpu` 永远摘不掉。
+- 还有双重派发的直接证据：`tid 5499 ... last pick/5 st 4 oc 1`——cpu5 的 pick
+  落笔时 `t_oncpu` 已经是 1，紧接着就是 `STACK OVERFLOW tid 5499 cpu 1` 和
+  pid 281 在 `eip == va`（首条文本页）fault。
+
+**下一步**：修 §7.8.0 第 1 条——`kthread_user_free()` 在 `KT_FREE`/`t_proc=0`
+之后不能让 `t_oncpu` 继续指向任何核；释放前必须让属主核先 `sched_release_prev()`
+或等效地清 claim，并让 `kthread_reap()` 能回收 `t == leaving` 的槽位（换栈后）。
+不要再从锁上找，锁计数 `qspin: contended 0 spins 0` 一直干净。
+
 ### 7.8.1 P3：缺页路径的分配器互斥（**推荐先做"不经过 malloc"**）
 
 - **卡点**：`page_alloc()` → `map_page()` → `pmap_enter()` → `malloc()`。

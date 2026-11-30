@@ -612,6 +612,30 @@ static int smt_affinity_score(struct kthread *t, int cid);
 int sched_trace_on = 0;		/* monitor `schedtrace` turns it on */
 
 /*
+ * S439: remember the last transition of a TCB, always, whether or not the
+ * verbose trace is on.  The idle-path probe prints it, so a stuck thread
+ * names the transition that left it runnable with no queue instead of
+ * leaving "state 1, rq -1, oncpu 0" to be guessed at.  Called *after* the
+ * state change so the snapshot is what the transition produced.
+ * 中文：永远记住一个 TCB 的最后一次迁移，与是否打开详细轨迹无关。空闲路径的
+ * 探针会把它打出来，于是卡住的线程自己说出"是哪次迁移把它留成可运行却不在
+ * 队列上"，而不是留一句 "state 1, rq -1, oncpu 0" 让人猜。调用点在状态
+ * 改动*之后*，快照即该迁移的结果。
+ */
+static void
+sched_note(struct kthread *t, int ev, int cpu)
+{
+
+	if (t == 0)
+		return;
+	t->t_last_ev = (unsigned char)ev;
+	t->t_last_cpu = (signed char)((cpu > 120 || cpu < -120) ? -1 : cpu);
+	t->t_last_st = (signed char)KT_BASE(t->t_state);
+	t->t_last_oncpu = (short)t->t_oncpu;
+	t->t_last_rq = (short)t->t_runq_cpu;
+}
+
+/*
  * S439: the trace used to stop at tid 100, which is exactly where user
  * threads live (pthread ids start at TID_USER_BASE = 1024 and each process
  * strides by that much).  Every `tid 1032 is RUN but on no queue` dump had
@@ -719,6 +743,7 @@ sched_rq_put(struct kthread *t, int cpu)
 	 */
 	if (atomic_cmpxchg(&t->t_runq_cpu, -1, cpu) != -1) {
 		sched_trace("put-dup", t, cpu);
+		sched_note(t, SCEV_PUTDUP, cpu);
 		return;			/* already queued somewhere */
 	}
 	sched_trace("put", t, cpu);
@@ -738,6 +763,7 @@ sched_rq_put(struct kthread *t, int cpu)
 		t->t_runq_cpu = -1;	/* withdraw the enqueue right */
 		spin_unlock(&sc->sc_rqlock);
 		sched_trace("put-refuse", t, cpu);
+		sched_note(t, SCEV_REFUSE, cpu);
 		return;
 	}
 	/*
@@ -760,6 +786,7 @@ sched_rq_put(struct kthread *t, int cpu)
 		sc->sc_rqhead = t;
 	sc->sc_rqtail = t;
 	sc->sc_nrun++;
+	sched_note(t, SCEV_PUT, cpu);	/* inside the lock: snapshot == link state */
 	spin_unlock(&sc->sc_rqlock);
 	/*
 	 * S434: publish the work first, then wake a parked CPU - but only if
@@ -1036,6 +1063,7 @@ sched_rq_pick(int cpu)
 	}
 	spin_unlock(&sc->sc_rqlock);
 	sched_trace("pick", best, cpu);
+	sched_note(best, SCEV_PICK, cpu);
 	return (best);
 }
 
@@ -1230,6 +1258,7 @@ sched_runnable(struct kthread *t, int cpu)
 	if (t->t_oncpu >= 0 && t->t_oncpu != cpu)
 		return;
 	t->t_state = KT_RUNNABLE;
+	sched_note(t, SCEV_RUNNABLE, cpu);
 	sched_trace("runnable", t, cpu);
 	sched_rq_put(t, cpu);
 }
@@ -1242,6 +1271,7 @@ sched_unrunnable(struct kthread *t, int state)
 		return;
 	sched_rq_del(t);
 	t->t_state = state;
+	sched_note(t, SCEV_UNRUN, cpu_id());
 	sched_trace("unrunnable", t, cpu_id());
 }
 
@@ -1272,6 +1302,7 @@ sched_running(struct kthread *t, int cpu)
 		return (0);
 	sched_rq_del(t);
 	t->t_state = KT_RUNNING;
+	sched_note(t, SCEV_RUNNING, cpu);
 	sched_trace("running", t, cpu);
 	return (1);
 }
@@ -1306,6 +1337,7 @@ sched_leave(struct kthread *t, int cpu)
 		printf("sched: cpu%d tid %d switched out in a critical section "
 		    "(preempt_cnt %d)\n", cpu, t->t_tid, t->t_preempt_cnt);
 	t->t_state = KT_RUNNABLE;
+	sched_note(t, SCEV_LEAVE, cpu);
 	sched_trace("leave", t, cpu);
 	sched_rq_put_home(t, cpu);
 }
@@ -2026,6 +2058,29 @@ page_free(unsigned pa)
 
 	if (pa == 0 || (pa & (PAGE_SIZE - 1)) != 0)
 		return;
+	/*
+	 * S439: a page that reaches the free list with a live reference count
+	 * is the source of every "the process's own text page vanished" crash
+	 * on this port.  Whoever still maps it keeps using memory that the
+	 * next allocation hands to somebody else - and once that somebody is
+	 * a page table, the victim reads physical addresses (0x7200720 in the
+	 * last soak was a page directory) and dies with SIGSEGV several
+	 * rounds later, far from the free.
+	 *
+	 * A legitimate free always sees ref == 1 (a page we just allocated)
+	 * or 0 (page_put() decremented it to zero first), so ref > 1 here is
+	 * never right: say so, with the process that did it.
+	 * 中文：带着活引用计数回到空闲链表的页，是本端所有"进程自己的代码页消失"
+	 * 崩溃的来源：还映射着它的那一方会继续用一块下一轮就发给别人的内存——一旦
+	 * 拿到它的是页表，受害者就会读到物理地址（上次 soak 里的 0x7200720 是一个
+	 * 页目录）并在若干轮之后死掉，离真正释放它的地方很远。
+	 * 合法的释放看到的计数一定是 1（刚分配的页）或 0（page_put 已经减到 0），
+	 * 所以这里 > 1 从来不对：打出来，并带上做这件事的进程。
+	 */
+	if (page_ref_get(pa) > 1)
+		printf("page: free %x ref %u pid %d tid %d cpu %d\n", pa,
+		    page_ref_get(pa), cur != 0 ? cur->uk_pid : -1,
+		    cur_thread != 0 ? cur_thread->t_tid : -1, cpu_id());
 	qspin_lock(&page_lock);
 	p = map_page(SCRATCH_PAGE, pa);
 	*p = page_free_list;

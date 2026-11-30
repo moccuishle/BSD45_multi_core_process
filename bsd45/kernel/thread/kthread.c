@@ -773,6 +773,18 @@ kthread_block_commit(void)
  * 系统调用永不返回，整机看起来却完全正常。空闲路径正是这种机器的状态，
  * 所以在那里扫描。
  */
+/* S439: human-readable name for the last transition recorded by sched_note(). */
+static const char *
+scev_name(unsigned char ev)
+{
+	static const char * const names[] = {
+		"none", "runnable", "put", "put-dup", "refuse",
+		"pick", "running", "leave", "unrun"
+	};
+
+	return (ev < sizeof(names) / sizeof(names[0])) ? names[ev] : "?";
+}
+
 int
 kthread_report_invisible(void)
 {
@@ -793,9 +805,12 @@ kthread_report_invisible(void)
 		if (t->t_onrq || t->t_runq_cpu >= 0)
 			continue;
 		printf("sched: tid %d pid %d is RUN but on no queue "
-		    "(oncpu %d wchan %p prio %d)\n", t->t_tid,
+		    "(oncpu %d wchan %p prio %d) last %s cpu %d st %d "
+		    "oncpu %d rq %d\n", t->t_tid,
 		    t->t_proc != 0 ? t->t_proc->uk_pid : -1, t->t_oncpu,
-		    t->t_wchan, t->t_curprio);
+		    t->t_wchan, t->t_curprio,
+		    scev_name(t->t_last_ev), t->t_last_cpu, t->t_last_st,
+		    t->t_last_oncpu, t->t_last_rq);
 		found++;
 		if (found >= 8)
 			break;
@@ -821,6 +836,7 @@ kthread_dump_all(const char *why)
 		 * KT_RUNNING|KT_CRITICAL_SECTION, and "68" tells nobody that.
 		 */
 		printf("  tid %d pid %d %-10s state %d%s oncpu %d rq %d"
+		    " last %s/%d st %d oc %d rqc %d"
 		    " pstate %d nthr %d join %d wchan %p%s\n", t->t_tid,
 		    t->t_proc != 0 ? t->t_proc->uk_pid : -1,
 		    t->t_name != 0 ? t->t_name : "?",
@@ -828,6 +844,8 @@ kthread_dump_all(const char *why)
 		    KT_IN_CS(t->t_state) ? "+cs" : "",
 		    t->t_oncpu,
 		    t->t_runq_cpu,
+		    scev_name(t->t_last_ev), t->t_last_cpu, t->t_last_st,
+		    t->t_last_oncpu, t->t_last_rq,
 		    t->t_proc != 0 ? t->t_proc->uk_state : -1,
 		    t->t_proc != 0 ? t->t_proc->uk_p_nthreads : -1,
 		    t->t_join_tid, t->t_wchan,
