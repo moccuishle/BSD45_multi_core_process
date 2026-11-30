@@ -130,17 +130,43 @@ vn_newid(void)
 	return (id);
 }
 
-/* EN: Increment a vnode's reference count under the pool lock. */
-/* 中文：在 vnode 池锁保护下递增引用计数。 */
+/*
+ * S439: the reference count is atomic, and vn_ref() no longer takes the pool
+ * lock.
+ *
+ * `fdbench 8 20000` takes vfs_lock about ten times per cycle - every vn_ref()
+ * and every vn_put() - and all eight CPUs queued on that one cache line.  The
+ * count itself needs no lock (it is a single word), so the increments became
+ * `lock xadd` and only the *last* reference still takes the pool lock, where
+ * the slot is actually recycled (vn_free_locked / dir_cache_keep_locked touch
+ * the pool arrays, the name cache and the page cache).
+ *
+ * Why this is safe without the lock in vn_ref():
+ *   - vn_ref() is only ever called on a vnode the caller already holds a
+ *     reference to (an fd's vp, a namei result), so the count cannot be 0 at
+ *     that moment and no resurrect-a-freed-vnode race exists;
+ *   - the paths that *can* find a vnode with ref == 0 - the name cache and
+ *     vn_alloc() - both run under vfs_lock and use vn_ref_locked(), which is
+ *     atomic too, so a lock-free increment can never be lost against them;
+ *   - vn_put() still takes the lock for the 1 -> 0 transition, so "who frees
+ *     the slot" is still decided by exactly one CPU.
+ * 中文：引用计数改成原子，vn_ref() 不再取池锁。fdbench 每周期要取十次 vfs_lock
+ * （每次 vn_ref/vn_put），八个核全排在这一条 cache line 上。计数本身只是一个字，
+ * 不需要锁：递增改成 `lock xadd`，只有*最后一个*引用仍然取池锁，因为回收槽位
+ * （vn_free_locked / dir_cache_keep_locked）要动池数组、名字缓存和页缓存。
+ * 不加锁为什么安全：① vn_ref() 只在调用者已持有一个引用时调用（fd 的 vp、
+ * namei 的返回值），那一刻计数不可能为 0，不存在"复活已释放 vnode"的竞态；
+ * ② 真能找到 ref == 0 的 vnode 的路径——名字缓存与 vn_alloc()——都在 vfs_lock
+ * 下用 vn_ref_locked()，它也是原子的，无锁递增不会被它们吞掉；③ vn_put() 仍在
+ * 1 -> 0 时取锁，所以"由谁释放槽位"仍只由一个核决定。
+ */
 void
 vn_ref(struct vnode *vp)
 {
 
 	if (vp == 0)
 		return;
-	qspin_lock(&vfs_lock);
-	vn_ref_locked(vp);
-	qspin_unlock(&vfs_lock);
+	atomic_fetch_add((atomic_t *)&vp->ref, 1);
 }
 
 /* EN: vn_ref() with the pool lock already held (see the lock-order note in vfs.h). */
@@ -149,8 +175,17 @@ void
 vn_ref_locked(struct vnode *vp)
 {
 
+	/*
+	 * S439: atomic even here.  A plain `++` under the pool lock would
+	 * race with the lock-free increments above (load/add/store can lose
+	 * one), so every update of this word is a read-modify-write the
+	 * hardware serialises.
+	 * 中文：这里也要原子。池锁下的普通 `++` 会和上面的无锁递增打架
+	 * （load/add/store 会丢更新），所以这个字的每次修改都必须是硬件串行的
+	 * 读-改-写。
+	 */
 	if (vp != 0)
-		vp->ref++;
+		atomic_fetch_add((atomic_t *)&vp->ref, 1);
 }
 
 /* EN: Export the pool lock for the name cache, whose lock is ordered inside it. */
@@ -291,7 +326,14 @@ vn_put(struct vnode *vp)
 	if (vp == 0 || vp == &iso_rootv || tmpfs_is_root(vp) || ffs_is_root(vp) || jlfs_is_root(vp))
 		return;
 	qspin_lock(&vfs_lock);
-	if (--vp->ref <= 0) {
+	/*
+	 * S439: atomic decrement.  vn_ref() increments without the pool lock,
+	 * so a plain `--` here could lose one of those increments and free a
+	 * vnode that still has a user.
+	 * 中文：原子递减。vn_ref() 现在不取池锁就能递增，普通 `--` 会丢掉其中一次
+	 * 递增，把仍有用户的 vnode 释放掉。
+	 */
+	if (atomic_fetch_add((atomic_t *)&vp->ref, -1) <= 1) {
 		vp->ref = 0;
 		/*
 		 * S17: keep read-only (ISO9660) directory vnodes around so the
