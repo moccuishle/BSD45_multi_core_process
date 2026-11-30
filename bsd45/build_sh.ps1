@@ -100,6 +100,32 @@ function Compile-Asm([string]$file, [string]$out) {
     return $true
 }
 
+# ---------------------------------------------------------------- parallel C
+# S438: one gcc process per source file, up to $env:BSD45_JOBS (default: the
+# CPU count) at a time.  The userland is ~150 compiles; run one after another
+# that is a five-minute build on any machine, however many cores it has.
+# 中文：每个源文件一个 gcc 进程，同时最多 $env:BSD45_JOBS（默认 CPU 个数）个。
+# 用户态有 ~150 次编译，顺序执行在任何机器上都要五分钟，核多也没用。
+function Compile-CMany([object[]]$Items) {
+    $specs = @()
+    foreach ($it in $Items) {
+        if (!(Test-Path $it.Src)) {
+            Write-Host "  missing $($it.Src)"
+            $script:fail++
+            continue
+        }
+        $specs += [pscustomobject]@{
+            Name = (Split-Path $it.Src -Leaf)
+            Out  = $it.Out
+            Args = ($common + @($it.Extra) + @("-c", "-o", $it.Out, $it.Src))
+        }
+    }
+    if (!$specs.Count) { return @() }
+    $bad = Invoke-CompileBatch -Exe $GCC -Specs $specs
+    $script:fail += @($bad).Count
+    return @($specs | Where-Object { -not $_.Bad } | ForEach-Object { $_.Out })
+}
+
 $objs = @()
 
 # ---------------------------------------------------------------- startup
@@ -123,10 +149,13 @@ foreach ($af in $asmSrcs) {
 
 # ---------------------------------------------------------------- our libc glue
 Write-Step "port glue"
-if (Compile-C (Join-Path $ws "libc\src\libc_sys.c") "$obj\libc_sys.o") { $objs += "$obj\libc_sys.o" }
-if (Compile-C (Join-Path $ws "libc\src\pthread.c") "$obj\pthread_lib.o") { $objs += "$obj\pthread_lib.o" }
-if (Compile-C (Join-Path $ws "libc\src\dtoa.c") "$obj\dtoa.o") { $objs += "$obj\dtoa.o" }
-if (Compile-C (Join-Path $ws "libc\src\histedit_stub.c") "$obj\histedit_stub.o") { $objs += "$obj\histedit_stub.o" }
+$glueItems = @(
+    @{ Src = (Join-Path $ws "libc\src\libc_sys.c");      Out = "$obj\libc_sys.o";      Extra = @() }
+    @{ Src = (Join-Path $ws "libc\src\pthread.c");       Out = "$obj\pthread_lib.o";   Extra = @() }
+    @{ Src = (Join-Path $ws "libc\src\dtoa.c");          Out = "$obj\dtoa.o";          Extra = @() }
+    @{ Src = (Join-Path $ws "libc\src\histedit_stub.c"); Out = "$obj\histedit_stub.o"; Extra = @() }
+)
+$objs += Compile-CMany $glueItems
 
 # ---------------------------------------------------------------- 4.5BSD libc
 Write-Step "4.5BSD libc subset"
@@ -152,18 +181,19 @@ $libc_files = @(
     "stdio\fseek.c","stdio\ftell.c","stdio\rewind.c","stdio\fdopen.c",
     "stdio\fileno.c","stdio\feof.c","stdio\ferror.c","stdio\clrerr.c",
     "stdio\ungetc.c","stdio\gets.c","stdio\puts.c","stdio\getc.c",
-    "stdio\getchar.c","stdio\fgetc.c",
+    "stdio\getchar.c","stdio\fgetc.c","stdio\flockfile.c",
     "gen\isatty.c","gen\opendir.c","gen\readdir.c","gen\closedir.c",
     "gen\telldir.c","gen\seekdir.c","gen\rewinddir.c",
     "gen\glob.c","gen\fnmatch.c",
     "stdio\stdio.c","stdio\fvwrite.c"
 )
+$libcItems = @()
 foreach ($f in $libc_files) {
     $src = Join-Path $lc $f
     $o = "$obj\lc_" + ((Split-Path $f -Leaf) -replace '\.c$', '.o')
     $extra = @()
     if ($f -like "stdio\*") { $extra = @("-I", (Join-Path $lc "stdio")) }
-    if (Compile-C $src $o $extra) { $objs += $o }
+    $libcItems += @{ Src = $src; Out = $o; Extra = $extra }
 }
 
 # Files that 4.5BSD compiles several times with different macros.
@@ -182,11 +212,11 @@ $multi = @(
 foreach ($m in $multi) {
     $src = Join-Path $lc $m.f
     if (!(Test-Path $src)) { continue }
-    if (Compile-C $src "$obj\lc_$($m.o).o" $m.d) { $objs += "$obj\lc_$($m.o).o" }
+    $libcItems += @{ Src = $src; Out = "$obj\lc_$($m.o).o"; Extra = $m.d }
 }
-# Classic (pre-rune) ctype table, from 4.3BSD-Reno.
-if (Compile-C (Join-Path $ws "libc\src\errlst.c") "$obj\lc_errlst.o") { $objs += "$obj\lc_errlst.o" }
-if (Compile-C (Join-Path $ws "libc\src\ctype_table.c") "$obj\ctype_table.o") { $objs += "$obj\ctype_table.o" }
+$libcItems += @{ Src = (Join-Path $ws "libc\src\errlst.c");      Out = "$obj\lc_errlst.o";   Extra = @() }
+$libcItems += @{ Src = (Join-Path $ws "libc\src\ctype_table.c"); Out = "$obj\ctype_table.o"; Extra = @() }
+$objs += Compile-CMany $libcItems
 
 # gcc -m32 helpers: there is no 32-bit libgcc in an x86_64 MSYS2 install,
 # so __divdi3 and friends (plus __chkstk_ms) come from our own sources.
@@ -281,21 +311,21 @@ if ($Target -eq "sh") {
         "options.c","parser.c","redir.c","show.c","trap.c","output.c","var.c",
         "builtins.c","init.c","nodes.c","syntax.c","arith.c","arith_lex.c"
     )
+    $shItems = @()
     foreach ($f in $sh_c) {
-        $o = "$obj\sh_" + ($f -replace '\.c$', '.o')
-        if (Compile-C (Join-Path $gen $f) $o) { $objs += $o }
+        $shItems += @{ Src = (Join-Path $gen $f); Out = "$obj\sh_" + ($f -replace '\.c$', '.o'); Extra = @() }
     }
     foreach ($f in @("bltin\echo.c")) {
-        $o = "$obj\sh_" + ($f -replace '.*\\', '' -replace '\.c$', '.o')
-        if (Compile-C (Join-Path $shsrc $f) $o) { $objs += $o }
+        $shItems += @{ Src = (Join-Path $shsrc $f); Out = "$obj\sh_" + ($f -replace '.*\\', '' -replace '\.c$', '.o'); Extra = @() }
     }
     $printf = Join-Path $usr "usr.bin\printf\printf.c"
     if (Test-Path $printf) {
-        if (Compile-C $printf "$obj\sh_printf.o" @("-I", (Join-Path $usr "usr.bin\printf"))) { $objs += "$obj\sh_printf.o" }
+        $shItems += @{ Src = $printf; Out = "$obj\sh_printf.o"; Extra = @("-I", (Join-Path $usr "usr.bin\printf")) }
     }
+    $objs += Compile-CMany $shItems
 } else {
     Write-Step "compiling libc test program"
-    if (Compile-C (Join-Path $ws "libexec\t_libc.c") "$obj\t_libc.o") { $objs += "$obj\t_libc.o" }
+    $objs += Compile-CMany @(@{ Src = (Join-Path $ws "libexec\t_libc.c"); Out = "$obj\t_libc.o"; Extra = @() })
 }
 
 if ($fail) { Write-Host "$fail file(s) failed" -ForegroundColor Red; exit 1 }
@@ -321,16 +351,24 @@ Write-Host ("built {0} ({1:N0} bytes)" -f $elf, (Get-Item $elf).Length)
 
 if ($Target -eq "sh") {
     # /bin/echo, /bin/ls: small tools linked against the same libc.
-    foreach ($tool in @("echo", "ls", "cat", "mkdir", "kill", "sleep", "rm", "cp", "mv", "wc", "grep", "head", "tail", "df", "mount", "ps", "uname", "true", "false", "date", "vmstat", "mmaptest", "subtest", "pthread", "schedtest", "pthpreempt", "pthmain", "aiotest", "rdstress", "uring", "spin", "cowtest", "crash", "badptr", "ipctest", "proctest", "fdbench")) {
+    # S438: compile them all in one parallel batch first, then link - the link
+    # step is a fraction of a second and does not parallelise well.
+    # 中文：先把所有小工具并行编译完，再逐个链接——链接只占零头，并行收益不大。
+    $tools = @("echo", "ls", "cat", "mkdir", "kill", "sleep", "rm", "cp", "mv", "wc", "grep", "head", "tail", "df", "mount", "ps", "uname", "true", "false", "date", "vmstat", "mmaptest", "subtest", "pthread", "schedtest", "pthpreempt", "pthmain", "aiotest", "rdstress", "uring", "spin", "cowtest", "crash", "badptr", "ipctest", "proctest", "fdbench")
+    $toolItems = @()
+    foreach ($tool in $tools) {
+        $toolItems += @{ Src = (Join-Path $ws "libexec\$tool.c"); Out = "$obj\$tool.o"; Extra = @() }
+    }
+    $toolObjs = Compile-CMany $toolItems
+    foreach ($tool in $tools) {
         $tobj = "$obj\$tool.o"
-        if (Compile-C (Join-Path $ws "libexec\$tool.c") $tobj) {
-            $tobjs = @($libobjs) + @($tobj)
-            $rc = Invoke-LdRsp -Ld $LD -LdFlags $ldflags -Out "$bld\$tool.pe" -Objects $tobjs -Tail $libgcc -RspPath "$bld\link_$tool.rsp"
-            if ($rc -eq 0) {
-                & $OC -O elf32-i386 -R .idata -R .reloc "$bld\$tool.pe" "$outd\$tool.elf"
-                if ($LASTEXITCODE -eq 0) {
-                    Write-Host ("built {0} ({1:N0} bytes)" -f "$outd\$tool.elf", (Get-Item "$outd\$tool.elf").Length)
-                }
+        if (!(Test-Path $tobj)) { continue }
+        $tobjs = @($libobjs) + @($tobj)
+        $rc = Invoke-LdRsp -Ld $LD -LdFlags $ldflags -Out "$bld\$tool.pe" -Objects $tobjs -Tail $libgcc -RspPath "$bld\link_$tool.rsp"
+        if ($rc -eq 0) {
+            & $OC -O elf32-i386 -R .idata -R .reloc "$bld\$tool.pe" "$outd\$tool.elf"
+            if ($LASTEXITCODE -eq 0) {
+                Write-Host ("built {0} ({1:N0} bytes)" -f "$outd\$tool.elf", (Get-Item "$outd\$tool.elf").Length)
             }
         }
     }

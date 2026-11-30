@@ -46,7 +46,8 @@ static char sccsid[] = "@(#)wbuf.c	8.1 (Berkeley) 6/4/93";
  * the given file.  Flush the buffer out if it is or becomes full,
  * or if c=='\n' and the file is line buffered.
  */
-__swbuf(c, fp)
+static int
+__swbuf_inner(c, fp)
 	register int c;
 	register FILE *fp;
 {
@@ -85,4 +86,25 @@ __swbuf(c, fp)
 		if (fflush(fp))
 			return (EOF);
 	return (c);
+}
+
+/*
+ * S438: putc()/putchar() reach here through the __sputc inline, so this is
+ * the one place where a single-character write can be made atomic on a
+ * shared stream.  The lock is recursive: the body calls fflush(), which
+ * takes it again.
+ * 中文：putc/putchar 经 __sputc 内联走到这里，这是单字符写唯一能加锁的地方。
+ * 锁可重入：函数体内调用 fflush，会再次取同一把锁。
+ */
+int
+__swbuf(c, fp)
+	int c;
+	FILE *fp;
+{
+	int ret;
+
+	FLOCKFILE(fp);
+	ret = __swbuf_inner(c, fp);
+	FUNLOCKFILE(fp);
+	return (ret);
 }

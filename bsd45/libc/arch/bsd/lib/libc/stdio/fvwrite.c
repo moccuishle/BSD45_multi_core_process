@@ -49,7 +49,8 @@ static char sccsid[] = "@(#)fvwrite.c	8.1 (Berkeley) 6/4/93";
  * This routine is large and unsightly, but most of the ugliness due
  * to the three different kinds of output buffering is handled here.
  */
-__sfvwrite(fp, uio)
+static int
+__sfvwrite_inner(fp, uio)
 	register FILE *fp;
 	register struct __suio *uio;
 {
@@ -186,4 +187,26 @@ __sfvwrite(fp, uio)
 err:
 	fp->_flags |= __SERR;
 	return (EOF);
+}
+
+/*
+ * S438: every caller of the vector writer holds the stream for the whole
+ * call.  fputs()/puts()/fwrite() use this directly, vfprintf() holds the
+ * same (recursive) lock around its entire format - so a locked acquire here
+ * is a depth++, not a second wait.
+ * 中文：向量写出的每个调用者都在整次调用期间持有该流。fputs/puts/fwrite 直接
+ * 用它，vfprintf 又在整个格式串外面持同一把（可重入）锁——所以这里的加锁只是
+ * 深度加一，不会二次等待。
+ */
+int
+__sfvwrite(fp, uio)
+	FILE *fp;
+	struct __suio *uio;
+{
+	int ret;
+
+	FLOCKFILE(fp);
+	ret = __sfvwrite_inner(fp, uio);
+	FUNLOCKFILE(fp);
+	return (ret);
 }

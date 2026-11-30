@@ -139,6 +139,9 @@ extern int IdlePTD;		/* physical address of the kernel page dir */
 extern int cngetc(void);
 extern void cnputc(int c);
 extern void console_write(const char *buf, unsigned len);
+/* S438: per-CPU kernel breadcrumb, defined with the scheduler globals below. */
+extern int sched_where[MAXCPU];
+#define	SCHED_WHERE(n)	(sched_where[cpu_id()] = (n))
 /* Dynamic physical-memory ceiling: physmem is the page count reported by the
  * BIOS multiboot path (machdep.c: physmem = btoc(...)).  Deriving the bump
  * allocator's limit from it lets a VMware VM with more RAM host more
@@ -902,6 +905,7 @@ sched_dump_queues(void)
 	struct kthread *p;
 
 	extern int smp_bkl_owner_dbg(void);
+	extern int smp_bkl_depth_dbg(void);
 
 	for (c = 0; c < MAXCPU; c++) {
 		struct sched_cpu *sc = &sched_cpu[c];
@@ -923,13 +927,14 @@ sched_dump_queues(void)
 		 * parked (lost wakeup) or spinning inside the kernel (BKL); the
 		 * three numbers tell the two apart without another rebuild.
 		 */
-		printf(" | parked %d cur %d currun %d need %d\n",
+		printf(" | parked %d cur %d currun %d need %d where %d\n",
 		    sc->sc_parked,
 		    sc->sc_curthread != 0 ? sc->sc_curthread->t_tid : -1,
 		    sc->sc_curthread != 0 ? sc->sc_curthread->t_state : -1,
-		    sc->sc_need_resched);
+		    sc->sc_need_resched, sched_where[c]);
 	}
-	printf("  bkl owner %d\n", smp_bkl_owner_dbg());
+	printf("  bkl owner %d depth %d\n", smp_bkl_owner_dbg(),
+	    smp_bkl_depth_dbg());
 	n = 0;
 	for (c = 0; c < MAXCPU; c++)
 		if (sched_cpu[c].sc_online)
@@ -4741,6 +4746,7 @@ proc_sched(void)
 		 * the per-CPU copy is not on this stack.
 		 */
 		mt = ps_mt[cid];
+		SCHED_WHERE(3);		/* S438: in the scheduler loop */
 
 		/*
 		 * S413: the caller's kernel epoch ends here, on every path -
@@ -4871,17 +4877,50 @@ proc_sched(void)
 		}
 		if (me != 0 && mt != 0 && KT_IS_ONCPU(mt->t_state) &&
 		    me->uk_state != P_ZOMBIE && me->uk_state != P_EXITING) {
+			/*
+			 * S438: resume the caller with ITS OWN saved context.
+			 *
+			 * This branch is "nothing else to run, put the caller
+			 * back".  It used to pass &me->uk_regs unconditionally -
+			 * the *process's* register block, which only belongs to
+			 * the main thread.  For a secondary thread (pthmain's
+			 * workers) that is the wrong user context: the worker
+			 * came here through thread_yield() (a contended stdio
+			 * lock), and got resumed at the main thread's eip/esp
+			 * instead of its own.  Both workers then ran on one
+			 * stack and the next return went to address 0:
+			 *   user fault: pid 2 tid 1033 sig 11 eip 0 va 0
+			 *     (cpu 3 state 4 oncpu 3 rq -1)
+			 * Only reachable with real parallelism (smpbal on) and
+			 * only when the yielding thread has nothing else to run
+			 * - the main thread was already a zombie, so the workers
+			 * were the whole run queue.
+			 * 中文：用*它自己的*保存上下文恢复调用者。这个分支是"没别人可跑，
+			 * 把调用者放回去"。原来无条件传 &me->uk_regs——那是*进程*的寄存器
+			 * 块，只属于主线程。对次级线程（pthmain 的两个 worker）来说那是
+			 * 别人的用户上下文：worker 经 thread_yield（stdio 锁争抢）进来，
+			 * 却被按主线程的 eip/esp 恢复，两个 worker 因此跑在同一张用户栈上，
+			 * 下一次 ret 就跳到地址 0：
+			 *   user fault: pid 2 tid 1033 sig 11 eip 0 va 0
+			 *     (cpu 3 state 4 oncpu 3 rq -1)
+			 * 该路径只在真并行（smpbal 开）且让出者无别人可跑时出现——主线程
+			 * 已是僵尸，可运行队列里只有这两个 worker。
+			 */
+			struct sysregs *mregs;
+
+			mregs = (mt->t_tid == me->uk_pid) ?
+			    &me->uk_regs : &mt->t_regs;
 			cur = me;
 			cur_thread = mt;
 			cpus[cid].ci_curthread = mt;
 			pd_to_load = switch_pd_for(me);
 			hal_kernel_stack_set(mt->t_stack_top);
-			sig_deliver(me, &me->uk_regs);
+			sig_deliver(me, mregs);
 			smp_bkl_drop();
 			sched_cpu[cid].sc_switches++;
 			sched_cpu[cid].sc_prev = mt;	/* S424 */
 			sched_cpu[cid].sc_parked = 0;
-			resume_user(pd_to_load, &me->uk_regs);
+			resume_user(pd_to_load, mregs);
 		}
 		/* nothing runnable: let deferred work drain, then halt */
 		kthread_run();
@@ -4973,7 +5012,24 @@ proc_sched(void)
 			 */
 			if (idle_tick_start == 0)
 				idle_tick_start = clock_get_ticks();
-			if (!idle_dumped &&
+			/*
+			 * S438: only while `schedtrace` is on.  An idle machine
+			 * with a shell waiting at the prompt is *normal*, not a
+			 * wedge, and the dump is long enough to land in the
+			 * middle of the prompt line - which is exactly what made
+			 * qdrive report "no prompt" on a perfectly healthy box
+			 * (the log showed `pthmai# kthread dump (idle >2s)`).
+			 * The operator turns the trace on when chasing a hang
+			 * and gets the dump then; the hard `[no runnable
+			 * process]` dump below still fires unconditionally.
+			 * 中文：只在 `schedtrace` 打开时打印。空闲机器上 shell 停在
+			 * 提示符等输入是*正常*的，不是卡死；而这份转储长到会落在提示符
+			 * 那一行中间——正是它让 qdrive 在完全正常的机器上报
+			 * "no prompt"（日志里的 `pthmai# kthread dump (idle >2s)`）。
+			 * 排查挂死时打开轨迹才需要它；下面 `[no runnable process]`
+			 * 的硬停机转储仍然无条件打印。
+			 */
+			if (!idle_dumped && sched_trace_on &&
 			    (unsigned)(clock_get_ticks() - idle_tick_start) > 200) {
 				int pi;
 
@@ -5016,6 +5072,7 @@ proc_sched(void)
 			 * arch/i386/x86.asm）。二者不可拆开，否则中断落在中间时
 			 * 处理完会一直睡到再下一个时钟。
 			 */
+			SCHED_WHERE(6);	/* S438: parked in hlt */
 			hal_cpu_idle();
 			continue;
 		}
@@ -5076,6 +5133,21 @@ proc_sched(void)
  * deferred work is handled at syscall exit via softirq_dispatch().
  */
 unsigned sched_switches;
+
+/*
+ * S438 probe: per-CPU "where is this CPU inside the kernel" breadcrumb.
+ *
+ * The idle dump can say that a CPU holds the BKL and never comes back, but
+ * not *which loop* it is sitting in - "spinning for the BKL", "polling the
+ * keyboard with the lock released", "parked in hlt" and "inside a syscall"
+ * look identical from the outside.  Every suspect loop stamps a small
+ * number here, and sched_dump_queues() prints it next to the CPU, so the
+ * wedge names itself instead of being inferred from a TCB dump.
+ * 编号：0 内核外/未知，1 刚进系统调用（准备取 BKL），2 系统调用体内（持 BKL），
+ * 3 调度器循环，4 正在自旋等 BKL，5 控制台等键（已放 BKL），6 停放 hlt，
+ * 7 正在恢复用户态。
+ */
+int	sched_where[MAXCPU];
 
 /*
  * S413: runtime switch for AP user-thread dispatch (monitor `smpuser`).
@@ -5176,9 +5248,11 @@ smp_bkl_enter(void)
 		smp_bkl_depth++;
 		return;
 	}
+	SCHED_WHERE(4);			/* S438: spinning for the BKL */
 	spin_lock(&smp_bkl_lock);
 	smp_bkl_owner = me;
 	smp_bkl_depth = 1;
+	SCHED_WHERE(2);
 }
 
 void
@@ -5191,6 +5265,7 @@ smp_bkl_exit(void)
 	if (--smp_bkl_depth > 0)
 		return;
 	smp_bkl_owner = -1;
+	sched_where[me] = 0;		/* S438: back out of the kernel body */
 	spin_unlock(&smp_bkl_lock);
 }
 
@@ -5207,6 +5282,15 @@ smp_bkl_owner_dbg(void)
 {
 
 	return (smp_bkl_owner);
+}
+
+/* S438 probe: nesting depth of the BKL (a leaked re-entry shows as depth > 1
+ * on a CPU that is not in a syscall). */
+int
+smp_bkl_depth_dbg(void)
+{
+
+	return (smp_bkl_depth);
 }
 
 /* EN: Release the BKL before this CPU switches to another thread. */
@@ -5968,8 +6052,25 @@ user_fault(int sig, unsigned eip, unsigned va)
 		for (;;)
 			hal_cpu_halt();
 	}
-	printf("\nuser fault: pid %d sig %d eip %x va %x\n",
-	    cur->uk_pid, sig, eip, va);
+	/*
+	 * S438: name the thread, not just the process.  pthmain has three
+	 * threads with one pid, and "pid 2 sig 11 eip 1" says nothing about
+	 * which of them jumped to address 1 - or whether the CPU believed it
+	 * was running a TCB that another CPU had already resumed.  The TCB
+	 * dump that follows answers exactly that.
+	 * 中文：要指出线程而不只是进程。pthmain 有三个线程共用一个 pid，
+	 * "pid 2 sig 11 eip 1" 完全看不出是哪一个跳到了地址 1——也看不出这颗 CPU
+	 * 是不是在跑一个已经被别的核恢复过的 TCB。后面的 TCB 转储正是回答这个的。
+	 */
+	printf("\nuser fault: pid %d tid %d sig %d eip %x va %x "
+	    "(cpu %d state %d oncpu %d rq %d)\n",
+	    cur->uk_pid,
+	    cur_thread != 0 ? cur_thread->t_tid : -1, sig, eip, va,
+	    cpu_id(),
+	    cur_thread != 0 ? cur_thread->t_state : -1,
+	    cur_thread != 0 ? cur_thread->t_oncpu : -1,
+	    cur_thread != 0 ? cur_thread->t_runq_cpu : -1);
+	kthread_dump_all("user fault");
 	cur->uk_p_termsig = sig;
 	/* a thread-fatal signal ends the whole process (os.md 9.2/9.4) */
 	for (i = 0; i < nkthread; i++) {
@@ -6815,10 +6916,24 @@ console_read(char *buf, unsigned len)
 		 * 都在 smp_bkl_enter() 之后。
 		 */
 		smp_bkl_drop();
+		/*
+		 * S438: stamp *after* the drop.  smp_bkl_drop() ends in
+		 * smp_bkl_exit(), which clears this CPU's breadcrumb on the way
+		 * out of the kernel body - stamping before it would erase the
+		 * very fact we want to see ("this CPU is not stuck, it is
+		 * polling the keyboard"), and the idle dump showed `where 0`
+		 * for a CPU that was plainly spinning in here.
+		 * 中文：必须在放锁*之后*写面包屑。smp_bkl_drop() 最终走
+		 * smp_bkl_exit()，而后者会在离开内核体时清掉本核的面包屑——放在
+		 * 前面写等于立刻自我擦除，空闲转储于是对一个明明在这里自旋等键的核
+		 * 显示 `where 0`。
+		 */
+		SCHED_WHERE(5);		/* waiting for a key, BKL released */
 		do {
 			c = cngetc();
 		} while (c == 0);
 		smp_bkl_enter();
+		SCHED_WHERE(2);
 		if (c == '\r' || c == '\n') {
 			cnputc('\n');
 			buf[i++] = '\n';
@@ -8864,6 +8979,7 @@ syscall_dispatch(struct sysregs *r)
 	 * smp_bkl_drop 释放，所以阻塞系统调用不会拖住别的核；用户态本身始终
 	 * 不带锁，并行度就来自这里。
 	 */
+	SCHED_WHERE(1);			/* S438: kernel entry, no lock yet */
 	smp_bkl_enter();
 	(void)bsd45_syscall(r);		/* writes the result into r->eax itself */
 	/*

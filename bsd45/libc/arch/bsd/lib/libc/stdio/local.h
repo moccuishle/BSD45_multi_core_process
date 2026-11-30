@@ -60,6 +60,36 @@ extern int	__sflags __P((const char *, int *));
 extern int	__sdidinit;
 
 /*
+ * S438: stream lock.  Every public output entry point takes it, and the
+ * internals they call (__sfvwrite, __swbuf) take it again - the lock is
+ * recursive per thread, so that is legal and keeps the code free of a
+ * parallel set of "unlocked" variants.
+ * 中文：S438 流锁。每个公共输出入口都加锁，它们调用的内部函数
+ * （__sfvwrite/__swbuf）会再加一次——该锁按线程可重入，所以合法，并且省掉了
+ * 一整套平行的 "unlocked" 变体。
+ */
+extern void	_flockfile(FILE *);
+extern void	_funlockfile(FILE *);
+
+#define	FLOCKFILE(fp)	_flockfile(fp)
+#define	FUNLOCKFILE(fp)	_funlockfile(fp)
+
+/*
+ * S438: the string streams (sprintf/snprintf/scanf families) build a FILE on
+ * the stack and only initialise the fields they use.  Those fields now
+ * include the stream lock, and an uninitialised lock is a live grenade: a
+ * garbage _lock looks "held" and vfprintf() would spin on it forever.  They
+ * clear it with three plain assignments (`f._lock = f._lockown =
+ * f._lockdepth = 0;`) rather than a macro, because not every one of those
+ * files includes this header.
+ * 中文：字符串流（sprintf/snprintf/scanf 一族）在栈上构造 FILE，只初始化自己
+ * 用到的字段。现在这些字段里多了流锁，而未初始化的锁是颗手榴弹：垃圾 _lock
+ * 看起来"已被占用"，vfprintf 会在它上面永远自旋。它们用三句直接赋值清零
+ * （`f._lock = f._lockown = f._lockdepth = 0;`），不用宏，因为那几个文件并非
+ * 都包含本头文件。
+ */
+
+/*
  * Return true iff the given FILE cannot be written now.
  */
 #define	cantwrite(fp) \

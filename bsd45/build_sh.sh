@@ -83,15 +83,36 @@ common=("${TARGET32[@]}" "${CROSSBIN[@]}" "${LEADUS[@]}"
 
 compile_c() {    # compile_c <src> <out> [extra flags...]
 	local src="$1" out="$2"; shift 2
-	if [ ! -f "$src" ]; then echo "  missing $src"; fail=$((fail+1)); return 1; fi
+	if [ ! -f "$src" ]; then echo "  missing $src"; echo "$out" >> "$FAILED"; fail=$((fail+1)); return 1; fi
 	local log
 	log="$("$CC" "${common[@]}" "$@" -c -o "$out" "$src" 2>&1)"
 	if [ $? -ne 0 ]; then
 		echo "FAIL $(basename "$src")"
 		echo "$log" | head -12 | sed 's/^/   /'
-		fail=$((fail+1)); return 1
+		echo "$out" >> "$FAILED"; fail=$((fail+1)); return 1
 	fi
 	return 0
+}
+
+# S438: run the compiles in parallel - one gcc per file, at most $JOBS at a
+# time (BSD45_JOBS overrides, default nproc).  The userland is ~150 files, so
+# the serial loop was the whole build time.  The object list is rebuilt from
+# "does the .o exist" after the pool drains, which keeps the order identical
+# to the source list and drops failures.
+# 中文：并行编译——每个文件一个 gcc，同时最多 $JOBS 个（BSD45_JOBS 可覆盖，
+# 默认 nproc）。用户态有 ~150 个文件，顺序循环就是全部构建时间。池排空后按
+# "目标文件是否存在"重建对象列表：顺序与源码列表一致，失败的自动被丢掉。
+JOBS="${BSD45_JOBS:-$(nproc 2>/dev/null || echo 2)}"
+[ "$JOBS" -ge 1 ] 2>/dev/null || JOBS=2
+FAILED="$bld/.failed"
+: > "$FAILED"
+
+compile_bg() {   # compile_c in the background, throttled to $JOBS
+	rm -f "$2"
+	compile_c "$@" &
+	while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do
+		wait -n 2>/dev/null || break
+	done
 }
 
 compile_asm() {
@@ -165,7 +186,7 @@ libc_files=(
 	stdio/fseek.c stdio/ftell.c stdio/rewind.c stdio/fdopen.c
 	stdio/fileno.c stdio/feof.c stdio/ferror.c stdio/clrerr.c
 	stdio/ungetc.c stdio/gets.c stdio/puts.c stdio/getc.c
-	stdio/getchar.c stdio/fgetc.c
+	stdio/getchar.c stdio/fgetc.c stdio/flockfile.c
 	gen/isatty.c gen/opendir.c gen/readdir.c gen/closedir.c
 	gen/telldir.c gen/seekdir.c gen/rewinddir.c
 	gen/glob.c gen/fnmatch.c
@@ -175,7 +196,12 @@ for f in "${libc_files[@]}"; do
 	o="$obj/lc_$(basename "${f%.c}").o"
 	extra=()
 	case "$f" in stdio/*) extra=(-I "$lc/stdio") ;; esac
-	compile_c "$lc/$f" "$o" ${extra[@]+"${extra[@]}"} && add "$o"
+	compile_bg "$lc/$f" "$o" ${extra[@]+"${extra[@]}"}
+done
+wait
+for f in "${libc_files[@]}"; do
+	o="$obj/lc_$(basename "${f%.c}").o"
+	[ -f "$o" ] && add "$o"
 done
 
 # files 4.5BSD compiles several times with different macros
@@ -190,7 +216,18 @@ for spec in "string/bcopy.c:" "string/bcopy.c:-DMEMCOPY:memcpy" \
 	[ -f "$lc/$srcf" ] || continue
 	dflags=()
 	[ -n "$def" ] && dflags=("$def")
-	compile_c "$lc/$srcf" "$obj/lc_$name.o" ${dflags[@]+"${dflags[@]}"} && add "$obj/lc_$name.o"
+	compile_bg "$lc/$srcf" "$obj/lc_$name.o" ${dflags[@]+"${dflags[@]}"}
+done
+wait
+for spec in "string/bcopy.c:" "string/bcopy.c:-DMEMCOPY:memcpy" \
+            "string/bcopy.c:-DMEMMOVE:memmove" "string/memset.c:" \
+            "string/memset.c:-DBZERO:bzero" "string/index.c:" \
+            "string/index.c:-DSTRCHR:strchr" "string/rindex.c:" \
+            "string/rindex.c:-DSTRRCHR:strrchr" "string/swab.c:"; do
+	srcf="${spec%%:*}"; rest="${spec#*:}"
+	def="${rest%%:*}"; name="${rest#*:}"
+	[ "$name" = "$rest" ] && name="$(basename "${srcf%.c}")"
+	[ -f "$obj/lc_$name.o" ] && add "$obj/lc_$name.o"
 done
 
 # Classic (pre-rune) ctype table, from 4.3BSD-Reno.
@@ -314,17 +351,24 @@ if [ "$target" = "sh" ]; then
 	      options.c parser.c redir.c show.c trap.c output.c var.c
 	      builtins.c init.c nodes.c syntax.c arith.c arith_lex.c)
 	for f in "${sh_c[@]}"; do
-		compile_c "$gen/$f" "$obj/sh_${f%.c}.o" && add "$obj/sh_${f%.c}.o"
+		compile_bg "$gen/$f" "$obj/sh_${f%.c}.o"
 	done
-	compile_c "$shsrc/bltin/echo.c" "$obj/sh_echo_builtin.o" && add "$obj/sh_echo_builtin.o"
+	compile_bg "$shsrc/bltin/echo.c" "$obj/sh_echo_builtin.o"
 	if [ -f "$usr/usr.bin/printf/printf.c" ]; then
-		compile_c "$usr/usr.bin/printf/printf.c" "$obj/sh_printf.o" -I "$usr/usr.bin/printf" &&
-			add "$obj/sh_printf.o"
+		compile_bg "$usr/usr.bin/printf/printf.c" "$obj/sh_printf.o" -I "$usr/usr.bin/printf"
 	fi
+	wait
+	for f in "${sh_c[@]}"; do
+		[ -f "$obj/sh_${f%.c}.o" ] && add "$obj/sh_${f%.c}.o"
+	done
+	[ -f "$obj/sh_echo_builtin.o" ] && add "$obj/sh_echo_builtin.o"
+	[ -f "$obj/sh_printf.o" ] && add "$obj/sh_printf.o"
 else
 	step "compiling libc test program"
 	compile_c "$ws/libexec/t_libc.c" "$obj/t_libc.o" && add "$obj/t_libc.o"
 fi
+
+fail=$((fail + $(wc -l < "$FAILED" 2>/dev/null | tr -d ' ')))
 
 if [ "$fail" -ne 0 ]; then echo "$fail file(s) failed" >&2; exit 1; fi
 
