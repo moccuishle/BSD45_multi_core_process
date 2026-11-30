@@ -140,6 +140,17 @@ extern int	nkthread;	/* runtime TCB slots, set by mem_plan_init() */
 
 struct process;
 
+/* S439: scheduler transition codes, recorded in t_last_ev by sched_note(). */
+#define	SCEV_NONE	0
+#define	SCEV_RUNNABLE	1	/* wake: state set to RUNNABLE */
+#define	SCEV_PUT	2	/* enqueued on a CPU run queue */
+#define	SCEV_PUTDUP	3	/* put skipped: already linked somewhere */
+#define	SCEV_REFUSE	4	/* put withdrawn under the queue lock */
+#define	SCEV_PICK	5	/* unlinked by a picker */
+#define	SCEV_RUNNING	6	/* claimed and KT_RUNNING on a CPU */
+#define	SCEV_LEAVE	7	/* switching away: back to RUNNABLE */
+#define	SCEV_UNRUN	8	/* blocked / zombie */
+
 struct kthread {
 	int		t_state;
 	int		t_tid;
@@ -227,6 +238,26 @@ struct kthread {
 	int		t_eff_ipl;	/* base + priority inheritance */
 	int		t_preemptable;	/* may its resources be taken over? */
 	int		t_boosted;	/* inheriting a higher level */
+	/*
+	 * S439: the last scheduler transition of this TCB.
+	 *
+	 * The idle-path probe can only say "this TCB is RUNNABLE and on no
+	 * queue"; it cannot say *which* transition left it there, and turning
+	 * on sched_trace() for a 100-round soak writes millions of lines.
+	 * Recording one transition per TCB costs a handful of stores on a
+	 * path that already touches the same cache line, and it survives to
+	 * the dump - which is what "find it, don't guess" needs.
+	 * 中文：这个 TCB 的最后一次调度迁移。空闲探针只能说出"这个 TCB 可运行且不在
+	 * 任何队列上"，说不出是哪次迁移留下的；而 100 轮 soak 打开 sched_trace()
+	 * 要写几百万行。每个 TCB 只记最后一次迁移，代价是几次写（本来就在同一条
+	 * cache line 上），却能一直留到转储那一刻——"定位问题不要靠猜"要的就是这个。
+	 */
+	unsigned char	t_last_ev;	/* S439: SCEV_* code */
+	signed char	t_last_cpu;
+	signed char	t_last_st;
+	short		t_last_oncpu;
+	short		t_last_rq;
+	short		t_last_pad;
 };
 
 /*
