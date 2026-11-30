@@ -3238,12 +3238,31 @@ do_munmap(unsigned addr, unsigned len)
 			if (pa)
 				pagecache_unref_key(v->vid, i / PAGE_SIZE);
 		} else {
-			/* private/anon page is owned by the process */
+			/*
+			 * private/anon page is owned by the process
+			 *
+			 * S439: "private" does not mean "unshared".  After fork()
+			 * every page - including the ones behind a MAP_PRIVATE
+			 * vma - is COW-shared with the child, so its refcount is
+			 * 2 and this process only owns one of them.  page_free()
+			 * here returned the page to the free list with the other
+			 * process still mapping it: the next allocation handed
+			 * that page to somebody else and the survivor read,
+			 * executed or stored into whatever landed there.  Only
+			 * the last reference may free it, which is exactly what
+			 * page_put() decides.
+			 * 中文："私有"不等于"没有被共享"。fork() 之后包括
+			 * MAP_PRIVATE 在内的每一页都与子进程 COW 共享，引用计数是 2，
+			 * 本进程只拥有其中一份。这里用 page_free() 会把页直接放回空闲
+			 * 链表，而另一个进程还映射着它：下一次分配把该页交给别人，活下来
+			 * 的那个进程就会读到、执行到或写进别人放进去的内容。只有最后
+			 * 一个引用才能释放，这正是 page_put() 的判断。
+			 */
 			unsigned pa = user_getpa(cur->uk_pd, va);
 
 			user_unmap(cur->uk_pd, va);
 			if (pa)
-				page_free(pa);
+				page_put(pa);
 		}
 	}
 	if (len >= v->len) {
