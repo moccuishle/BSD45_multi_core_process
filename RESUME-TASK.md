@@ -1238,8 +1238,9 @@ CPU 时间不涨），改用 `-serial file:` 手工起 QEMU 只证明了 8 核�
 > **代码起点 → 前置依赖 → 动手步骤 → 验收命令 → 已知坑**。
 > **新机器/新会话请直接读 §7.8**：那里是按卡点排好序的"内核态整体并行"路线，
 > 含每步的代码位置、做法、验收与已知坑，不需要先读完全文。
-> 当前 HEAD `f1548f1`（S434），工作区应干净；构建会重写
-> `bsd45/hdd/BSD45.JLFS`，上库前 `git checkout --` 还原。
+> 当前 HEAD `ec0d8bf`（S439d/e，两类幽灵根治；2026-12-01 已推两个仓），工作区
+> 应干净；构建会重写 `bsd45/hdd/BSD45.JLFS`，上库前 `git checkout --` 还原。
+> 仓库下有未跟踪的 `os_aifs.md`（AIFS 设计分析，未实现）与本文，非代码产物。
 > 开工前先读 §6.2.2（BKL 拆分状态）与 §6.2.4（构建/测试工具与三个坑）。
 
 ### 任务看板（2026-11-30 按内核代码逐条核对）
@@ -1259,7 +1260,10 @@ CPU 时间不涨），改用 `-serial file:` 手工起 QEMU 只证明了 8 核�
 | §7.8.0.3 S437 smpbal 跑通 | 🟡 **功能跑通、性能未达标（默认仍关）** | 修 qspin 解锁顺序、picker 原子 claim、pthread mutex、用户 write 串口锁；`fdbench 8 20000` PASS、pthread 4000、20 轮 soak 绿；吞吐 5517/s 仍低于单核 8000/s，待 §7.8.4 分锁 |
 | §7.8.0.4 S438 stdio 流锁 + 让出者恢复寄存器 | ✅ **已收口（2026-12-01）** | 每 `FILE` 可重入流锁（`_lock/_lockown/_lockdepth` + `_flockfile`），`vfprintf`/`__sfvwrite`/`__swbuf`/`fflush` 加锁；修 `proc_sched()` 回落分支用 `&me->uk_regs` 恢复次级线程导致的 `eip 0`；`idle >2s` 转储改由 `schedtrace` 门控 |
 | §7.8.0.5 S439 per-fd 锁 + 原子引用 + panic 控制台 | 🟡 **三项落地验证通过；同时钉死一个既有调度 bug** | fd 锁改每进程一把并修掉 `fd_alloc_vnode` 满表漏解锁；`vn_ref` 无锁原子（`qspin acquire` 7.45M→3.37M，fdbench 8 进程 5925→7272 cycles/s）；`panictest` 验证持 `console_lock` 仍能 panic；`sched_trace` 去掉 `tid<100` 盲区。`pthpre` 卡死经 A/B 确认在 S438 基线上同样复现，见 §7.8.0.5 末尾 |
-| §7.8.1–§7.8.4 | ⬜ **未开工**（§7.8.4 的 fd 表项已随 S439 做完） | — |
+| §7.8.0.6 S439c 迁移快照 | ✅ **已收口（2026-12-01）** | `sched_note()` + `t_last_*` 常开，看门狗/转储打印；判定 `tid 695` 非幽灵、真幽灵是 `state 0/pid -1/oncpu N` |
+| §7.8.0.7 S439d/e 两类幽灵根治 | ✅ **已收口（2026-12-01，`ec0d8bf`）** | `t_oncpu` 只做 claim、栈保护交 `t_reap_cpu`；free 先存 owner 再清 claim；`sched_release_prev` 短路只对活线程；`sched_rq_sweep` 补所有脱队 RUNNABLE 到 home。26 套验收 ×3、200 轮 soak ×2 全绿（0 fault/0 幽灵/0 no-prompt） |
+| §7.8.1–§7.8.4 | ⬜ **未开工，下一步从这里开始**（§7.8.4 的 fd 表项已随 S439 做完） | 见 §7.8 路线顶部的"下一步续接段" |
+| AIFS 小文件系统 | ⬜ **仅设计分析，未实现**（`os_aifs.md`） | 阶段 1 在 host/QEMU 应用层验证批量化，不动内核；见 §7.8.6 |
 
 ### 7.0 每次开工的固定动作
 
@@ -1996,8 +2000,43 @@ qspin: acquire 225117 contended 0 handoff 0 waitsucc 0 spins 0 nofree 0 migrated
 1. `soak_p1.sh 200 8 3072 0` 与 400 轮各跑 2 次全绿，0 TRAP / 0 user fault；
 2. 并发 fork/exec/exit + mmap + 文件读混跑 200 轮绿；
 3. `qspininfo` 的 `contended` 与核数同阶（真有并行争抢），且 `fdbench 8 N`
-   吞吐 ≥ 4× 单核。**今天是 `acquire 764343 contended 0`**——15 把锁一次都
-   没排队，说明活根本没铺开（§7.7），所以第 0 步不是可选项。
+   吞吐 ≥ 4× 单核。今天 15 把锁仍几乎不排队，说明活没铺开（§7.7）。
+
+### 7.8.★ 下一步续接段（2026-12-01，新机器从这里动手）
+
+**当前基线**：HEAD `ec0d8bf`，8 核 3 GB 默认路径 200 轮 soak ×2 全绿
+（`pthread`/`aiotest` 200/200，0 TRAP/fault/STACK OVERFLOW/no-prompt/幽灵），
+26 套验收 ×3 为 24 PASS + 2 既有失效。**`smpbal` 默认关**：§7.8.0.3 功能跑通
+但 `fdbench 8` 吞吐 5517/s < 单核 8000/s，要等锁 per-对象化才达标。
+
+**已完成（不要重做）**：§7.8.0 全系列 S434–S439d/e（空闲核唤醒、TCB 状态拆分、
+BSP 在线、pick 原子 claim、stdio 流锁、per-fd 锁、两类幽灵根治）。判据就用上面的
+200 轮 ×2 + 26 套验收；这一层已封板，后续任何改动都要保住它。
+
+**接下来的任务卡（按此顺序，逐张做、逐张提交、逐张 soak）**：
+
+1. **§7.8.1 缺页路径的分配器互斥** ← **下一张卡，直接动手**。
+   代码起点 `pmap_enter()`（`arch/i386/i386/pmap.c:403` 的 pv 项 `kmem_malloc`）、
+   `page_alloc()`、`map_page()` 的 SCRATCH 窗口。做法：给 scratch 窗口开"不建 pv 项"
+   的通道，让 `page_alloc()` 完全不进 `malloc()`；保证 scratch 永不
+   `pmap_remove`/`pmap_protect`，无 pv 项时 remove 安全跳过。然后才重开 P3
+   （判据顺序和"PTE present≠已处理、本端口无 TLB shootdown"的坑见 §7.8.1）。
+   验收：定向 9/9 + 200/400 轮 soak ×2 + `pf: N without BKL`。
+2. **§7.8.2 fork/exec/exit 事务原子性**：不切 CR3，改经 SCRATCH 按物理地址访问
+   （`usermode.c` 的 CR3 切换点已列在 §7.8.2）；验收并发 fork/exec/exit + mmap
+   混跑 200 轮、`smp_tlb_flushes` 不随核数线性增长。
+3. **§7.8.3 console panic 无锁旁路**：加 `console_emergency()` 直写 UART LSR 的
+   THRE，`panic()`/trap 改走它；一核狂打 printf 另一核 panic 能拿到完整文本。
+4. **§7.8.4 锁 per-对象化 + 内核线程按核队列 + 每核 LAPIC timer**：fd 表项已随
+   S439 做完；剩下 vnode hash 分桶、pmap per-space、`rq_lock` 每核队列、
+   LAPIC timer 解 mask（`smp.c` 写 `0x10000`）。每子项独立提交独立 soak，验收
+   加 `qspintest` + `fdbench 8 N` 吞吐对比。
+5. **§7.8.6 AIFS（可选，独立路线）**：`os_aifs.md` 是设计分析、**未实现**。
+   阶段 1 只在 host/QEMU 应用层验证"批量顺序写 + 聚合"，不动 BSD45 内核；
+   SSD/ZNS 分支只在 host 原型验证。介质定位（HDD 主目标、SSD 兼顾）见该文第 1 节。
+
+**开工前固定动作**（构建、回归基线、验收命令、上库只推两个仓、ISO 时间戳与
+构建输出落盘的坑）见 §7.0。
 
 ### 7.8.0 空闲核唤醒 / 工作窃取（**S434：调查完成、三处修复已上库；均衡默认关**）
 
@@ -2715,6 +2754,20 @@ tid 5465  pid -1 user state 0 oncpu 0 rq -1 last unrun/7  st 3 oc 0 rqc -1
 
 **验收（每一步都要）**：`qspintest` PASS + 26 套验收（24 PASS + 2 已知失效）
 + 200 轮 soak；有争议时用 `fdbench <并行度> <周期数>` 看吞吐是否随并行度上升。
+
+### 7.8.6 AIFS 小文件文件系统（可选路线，**仅设计分析，未实现**）
+
+- **文档**：仓库根 `os_aifs.md`（282 行，2026-12-01）。回答两问：小文件频繁读写
+  是否损坏磁盘（结论：HDD 写不坏但被随机寻道拖垮，SSD 有 P/E 上限要控写放大）；
+  若要做一个小文件友好的文件系统分几步走。核心设计：**追加顺序写 + 批量聚合**，
+  对 HDD（减寻道）与 SSD（减写放大）同时有效，**主目标是 HDD、兼顾 SSD**。
+- **状态**：⬜ 未实现，不占主线 §7.8.1–7.8.4 的优先级；先做完内核并行卡点再说。
+- **落地顺序**（该文第 8 节）：① 阶段 1 在 QEMU 虚拟磁盘上验证应用层批量化 +
+  noatime 收益（虚拟盘寻道语义与真 HDD 不完全等价）；② 阶段 3 在 host 用 FUSE
+  做 log-structured 原型，**不碰 BSD45 内核**（QEMU 做寿命加速太慢）；③ 阶段 4
+  才对接 vnode 操作表（`kernel/fs/vfs.c`），动手前必读 §6.2.2（BKL 状态）与 §7.7
+  （排队锁）防锁序反转；④ 只做 HDD 主线，SSD 的 TRIM/ZNS 只在 host 原型验证；
+  ⑤ 别碰已删除的微内核路线、无 ATA 驱动的 UFS/FFS、前提未凑齐的 turnstile。
 
 ### 7.8.5 新机器 bootstrap（照抄即可）
 
