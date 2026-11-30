@@ -2608,10 +2608,46 @@ tid 5465  pid -1 user state 0 oncpu 0 rq -1 last unrun/7  st 3 oc 0 rqc -1
   落笔时 `t_oncpu` 已经是 1，紧接着就是 `STACK OVERFLOW tid 5499 cpu 1` 和
   pid 281 在 `eip == va`（首条文本页）fault。
 
-**下一步**：修 §7.8.0 第 1 条——`kthread_user_free()` 在 `KT_FREE`/`t_proc=0`
-之后不能让 `t_oncpu` 继续指向任何核；释放前必须让属主核先 `sched_release_prev()`
-或等效地清 claim，并让 `kthread_reap()` 能回收 `t == leaving` 的槽位（换栈后）。
-不要再从锁上找，锁计数 `qspin: contended 0 spins 0` 一直干净。
+### 7.8.0.7 S439d/e：两类幽灵的根治（已修，验证通过）
+
+**两类幽灵，一个共同根因**：`t_oncpu` 同时承担"派发 claim（谁能 resume 这张栈）"
+和"栈占用保护（谁还站在栈上、槽位不能发布）"两个互斥职责。
+
+- **第一类 FREE-oncpu**（`state 0 / pid -1 / oncpu N`）：`kthread_user_free()`
+  置 `KT_FREE`/`t_proc=0` 后故意不清 `t_oncpu`，留给 `kthread_reap()`；但后者
+  跳过 `t == leaving`，而退出线程所在核在 idle 里一直把 freed TCB 当 `cur_thread`，
+  于是 claim 永不释放，`ci_curthread` 永远指向它。现场
+  `tid 416/7657 last put-dup/unrun ... state 0 oncpu 5/0`。
+- **第二类 RUNNABLE-but-no-queue**（`tid 695/137/12120 is RUN but on no queue`）：
+  给 `sched_rq_del` 加了 `SCEV_DEL` 记录后定位到 `last del cpu 0 st 1 oncpu 0 rq -1`
+  ——TCB 被摘链后仍是 `KT_RUNNABLE`、属主是 cpu0，却没入队。`sched_rq_sweep`
+  原来只补"无主"TCB（`t_oncpu < 0`），把这种"有主但脱队"的故意跳过，于是永久
+  隐身。成因是 `sched_rq_sweep` 的搬移路径 `del` 后 `put` 与 claim 竞争输了，
+  `put-refuse` 丢掉它，而属主核再也没扫自己的队列。
+
+**修复**（`kthread.c`/`usermode.c`/`kthread.h`）：
+
+1. 拆开两个语义：栈保护交给**本就为此存在的** `t_reap_cpu`/`nreap[]`；
+   `kthread_user_free()` 在**先存下 owner**（joiner 释放他核 TCB 仍需它做延迟发布，
+   否则又会 TRAP 12 双写栈）之后，用 `atomic_xchg` 立即清 `t_oncpu`。
+2. `sched_release_prev()` 的 `prev == cur_thread` 短路只对**活**线程成立；
+   freed TCB 即使还被 `cur_thread` 指着也必须走清 claim 路径。
+3. `sched_rq_sweep()` 改为补**所有**脱队的 `KT_RUNNABLE` TCB（有主也补），
+   一律 `sched_rq_put_home`。安全性由状态不变式保证：真正的派发窗口是
+   `KT_RUNNING`（claim+摘链+置位在同一队列锁临界区），早于本分支的
+   `state != RUNNABLE continue` 已把它排除，不会被二次投递。
+4. 看门狗/转储增加 `SCEV_DEL`，让脱队现场能自证。
+
+**验证**（修复后，同一台 8 核 3 GB）：
+
+- 26 套验收 ×3 遍：**24 PASS + 2 既有失效**（`test_subsys`/`test_ipl`），无卡住。
+- 200 轮 soak ×2 遍：`qdrive rc 0`、`user exit 0 1`、`pthread 200/200`、
+  `aiotest 200/200`，**0 TRAP / 0 user fault / 0 triple fault /
+  0 STACK OVERFLOW / 0 no-prompt / 0 幽灵 / 0 RUN-无队列**。
+- 修复前相同负载在第 25~125 轮必现 `tid 695/137/12120` 卡死与 STACK OVERFLOW。
+
+结论：不再从锁上找——锁计数 `qspin: contended 0 spins 0` 一直干净。
+根因是 TCB 生命周期状态机，不是锁竞争。
 
 ### 7.8.1 P3：缺页路径的分配器互斥（**推荐先做"不经过 malloc"**）
 

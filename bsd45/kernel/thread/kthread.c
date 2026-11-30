@@ -668,9 +668,36 @@ kthread_user_free(struct kthread *t)
 		if (t->t_proc->uk_p_thread == t)
 			t->t_proc->uk_p_thread = t->t_next;
 	}
+	/*
+	 * S439d: capture the stack owner BEFORE dropping the dispatch claim
+	 * below.  A joiner releasing a zombie on another CPU still needs the
+	 * old t_oncpu to defer publication until that CPU leaves the stack;
+	 * reading it after the clear would hand out a live stack and bring
+	 * back the TRAP 12 double-scribble.
+	 */
+	if (t == cur_proc_kthread())
+		owner = cpu_id();
+	else
+		owner = t->t_oncpu;
 	t->t_state = KT_FREE;
 	t->t_proc = 0;
 	t->t_next = 0;
+	/*
+	 * S439d: a FREE TCB must never keep a dispatch claim.  t_oncpu used
+	 * to carry two incompatible meanings at once - "which CPU may resume
+	 * this thread" and "which CPU is still standing on this stack" - and
+	 * the latter was why free left it set for kthread_reap() to clear.
+	 * That is a ghost: a thread that exited on its own stack goes idle on
+	 * that same stack, sched_release_prev() takes its `prev == cur_thread`
+	 * short-circuit and never clears the claim, and kthread_reap() skips
+	 * `t == leaving`, so the TCB stays oncpu=N forever with state FREE and
+	 * t_proc=0 while still being a CPU's curthread.  Stack protection is
+	 * t_reap_cpu's job (kthread_defer_reap below); drop the claim here so
+	 * a FREE TCB is inert to the scheduler.  A stale claim also made
+	 * addrspace_quiesce() and sched_rq_sweep() treat the dead thread as
+	 * live and skip the very repair that would have reclaimed it.
+	 */
+	(void)atomic_xchg(&t->t_oncpu, -1);
 	/*
 	 * Never publish a slot while a CPU can still be executing on its
 	 * stack.  That covers two cases:
@@ -683,10 +710,6 @@ kthread_user_free(struct kthread *t)
 	 * Hand the slot to the owning CPU; kthread_reap() publishes it
 	 * only after that CPU has switched off this stack.
 	 */
-	if (t == cur_proc_kthread())
-		owner = cpu_id();
-	else
-		owner = t->t_oncpu;
 	if (owner >= 0) {
 		if (smpdbg)
 			printf("smp: defer cpu%d slot %d tid %d\n", owner,
@@ -779,7 +802,7 @@ scev_name(unsigned char ev)
 {
 	static const char * const names[] = {
 		"none", "runnable", "put", "put-dup", "refuse",
-		"pick", "running", "leave", "unrun"
+		"pick", "running", "leave", "unrun", "del"
 	};
 
 	return (ev < sizeof(names) / sizeof(names[0])) ? names[ev] : "?";
