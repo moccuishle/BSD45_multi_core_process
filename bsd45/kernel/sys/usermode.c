@@ -611,11 +611,24 @@ static int smt_affinity_score(struct kthread *t, int cid);
  */
 int sched_trace_on = 0;		/* monitor `schedtrace` turns it on */
 
+/*
+ * S439: the trace used to stop at tid 100, which is exactly where user
+ * threads live (pthread ids start at TID_USER_BASE = 1024 and each process
+ * strides by that much).  Every `tid 1032 is RUN but on no queue` dump had
+ * no history behind it - the transitions that produced it were the ones
+ * being filtered out.  Trace every tid now; the volume is bounded by
+ * sched_trace_on and by the operator turning it on deliberately.
+ * 中文：原来的轨迹在 tid 100 就截止，而用户线程正好从这里开始（pthread 的 tid
+ * 从 TID_USER_BASE = 1024 起，每个进程按这个步长走）。所有
+ * `tid 1032 is RUN but on no queue` 现场都没有历史可查——产生它的那些迁移
+ * 正是被过滤掉的那些。现在全量跟踪；量由 sched_trace_on 和"操作者主动打开"
+ * 控制。
+ */
 static void
 sched_trace(const char *what, struct kthread *t, int cpu)
 {
 
-	if (!sched_trace_on || t == 0 || t->t_tid >= 100)
+	if (!sched_trace_on || t == 0)
 		return;
 	printf("sched: %-9s tid %d cpu %d state %d cs %d rq %d oncpu %d\n",
 	    what, t->t_tid, cpu, KT_BASE(t->t_state), t->t_preempt_cnt,
@@ -3527,8 +3540,44 @@ isofile_exists(const char *path)
  *   - the read(2) path below is the first user of it, together with the
  *     first BKL-dropped syscall path.
  */
-/* 中文：P2 fd 表锁：fd 表在 struct process 内、由同进程所有线程共享；BKL 一旦不再覆盖整条系统调用，pthread 就会在不同核上并发读写它。本移植用一把全局锁。规则：只做 fd 数组扫描/校验/偏移更新，绝不跨后端调用；锁内可递增 vnode 引用，锁序 fd_lock -> vfs_lock，反向不存在。§7.2.1 第 7 条起，所有槽位认领与"把一个描述符拷成另一个"时的引用递增都必须在本锁内：close(2) 交还槽位时已不持 BKL（§6.2.16），只靠 BKL 不再能串行化这张表。 */
-static struct qspinlock fd_lock;
+/* 中文：P2 fd 表锁：fd 表在 struct process 内、由同进程所有线程共享；BKL 一旦不再覆盖整条系统调用，pthread 就会在不同核上并发读写它。规则：只做 fd 数组扫描/校验/偏移更新，绝不跨后端调用；锁内可递增 vnode 引用，锁序 fd_lock -> vfs_lock，反向不存在。§7.2.1 第 7 条起，所有槽位认领与"把一个描述符拷成另一个"时的引用递增都必须在本锁内：close(2) 交还槽位时已不持 BKL（§6.2.16），只靠 BKL 不再能串行化这张表。 */
+
+/*
+ * S439: one lock per process slot, not one for the kernel.
+ *
+ * The table itself is per-process (`uk_fds[]` in struct process); a single
+ * global lock made every fd operation on every CPU queue behind every other
+ * one - `fdbench 8 20000` spent most of its BKL-free read/lseek/close time
+ * here.  Nothing in the fd table is shared between processes, so the lock
+ * lives beside the table, indexed by slot.
+ *
+ * The locks live in their own array rather than in struct process because
+ * the process table is allocated as one block at PROC_TABLE_VA (sized by the
+ * loader's low-memory ceiling); growing every slot by a cache line would
+ * move that block's size, and the array costs the same memory in .bss
+ * without touching a structure that assembly and the loader both look at.
+ * 中文：每个进程槽一把锁，而不是全内核一把。fd 表本来就在 struct process 里，
+ * 全局锁会让所有核上的所有 fd 操作互相排队——`fdbench 8 20000` 里 BKL 外的
+ * read/lseek/close 大部分时间就耗在这把锁上。进程之间不共享 fd 表，所以锁跟着
+ * 表走、按槽下标取。锁单独放一个数组而不是塞进 struct process：进程表是按
+ * 加载器低端内存上限一次性分配在 PROC_TABLE_VA 的整块内存，给每个槽加一条
+ * cache line 会改变这块内存的大小；放 .bss 花同样的内存，却不动汇编和加载器
+ * 都要看的那个结构。
+ */
+static struct qspinlock fd_tab_locks[NPROC];
+
+/* EN: The fd-table lock of process p (slot 0 when p is not from procs[]). */
+/* 中文：进程 p 的 fd 表锁（p 不属于 procs[] 时退回 0 号槽）。 */
+static struct qspinlock *
+fd_lock_of(struct process *p)
+{
+	int i;
+
+	i = (p != 0) ? (int)(p - procs) : 0;
+	if (i < 0 || i >= NPROC)
+		i = 0;
+	return (&fd_tab_locks[i]);
+}
 
 /* 中文：为 ramfs 文件 f 在当前进程分配一个 FD_FILE 描述符并初始化其数据/长度/偏移，返回 fd 号或 -1 */
 /* EN: Allocate an FD_FILE descriptor for ramfs file f in the current process and init its data/len/offset, returning the fd or -1 */
@@ -3546,7 +3595,7 @@ fd_alloc(struct file *f)
 	 * 归还槽位（§6.2.16），只靠 BKL 已不能阻止扫描者拿到另一个线程正在释放
 	 * 的槽。
 	 */
-	qspin_lock(&fd_lock);
+	qspin_lock(fd_lock_of(cur));
 	for (i = 3; i < NFD; i++) {
 		if (!cur->uk_fds[i].used) {
 			cur->uk_fds[i].used = 1;
@@ -3560,11 +3609,11 @@ fd_alloc(struct file *f)
 			cur->uk_fds[i].pipeidx = -1;
 			cur->uk_fds[i].rw = 0;
 			cur->uk_fds[i].node = -1;
-			qspin_unlock(&fd_lock);
+			qspin_unlock(fd_lock_of(cur));
 			return (i);
 		}
 	}
-	qspin_unlock(&fd_lock);
+	qspin_unlock(fd_lock_of(cur));
 	return (-1);
 }
 
@@ -3577,7 +3626,7 @@ fd_alloc_vnode(struct vnode *vp, int rw, unsigned off)
 
 	/* §7.2.1 item 7: claim under fd_lock (see fd_alloc()). */
 	/* 中文：§7.2.1 第 7 条：在 fd_lock 内认领（见 fd_alloc()）。 */
-	qspin_lock(&fd_lock);
+	qspin_lock(fd_lock_of(cur));
 	for (i = 3; i < NFD; i++) {
 		if (!cur->uk_fds[i].used) {
 			bzero(&cur->uk_fds[i], sizeof(cur->uk_fds[i]));
@@ -3589,10 +3638,20 @@ fd_alloc_vnode(struct vnode *vp, int rw, unsigned off)
 			cur->uk_fds[i].off = off;
 			cur->uk_fds[i].pipeidx = -1;
 			cur->uk_fds[i].node = -1;
-			qspin_unlock(&fd_lock);
+			qspin_unlock(fd_lock_of(cur));
 			return (i);
 		}
 	}
+	/*
+	 * S439: the full-table path used to return without unlocking, so the
+	 * first EMFILE left the fd lock held for ever - every later open(),
+	 * read(), close() in the system queued behind it and the machine
+	 * stopped answering.  One process reaching 16 descriptors is enough.
+	 * 中文：满表这条路径原来直接 return、没有解锁，于是第一次 EMFILE 就把 fd 锁
+	 * 永久按住了——此后全系统的 open/read/close 都排在它后面，整机不再响应。
+	 * 一个进程开满 16 个描述符就能触发。
+	 */
+	qspin_unlock(fd_lock_of(cur));
 	return (-1);
 }
 
@@ -3605,7 +3664,7 @@ fd_alloc_dir(unsigned lba, unsigned size)
 
 	/* §7.2.1 item 7: claim under fd_lock (see fd_alloc()). */
 	/* 中文：§7.2.1 第 7 条：在 fd_lock 内认领（见 fd_alloc()）。 */
-	qspin_lock(&fd_lock);
+	qspin_lock(fd_lock_of(cur));
 	for (i = 3; i < NFD; i++) {
 		if (!cur->uk_fds[i].used) {
 			cur->uk_fds[i].used = 1;
@@ -3619,11 +3678,11 @@ fd_alloc_dir(unsigned lba, unsigned size)
 			cur->uk_fds[i].pipeidx = -1;
 			cur->uk_fds[i].rw = 0;
 			cur->uk_fds[i].node = -1;
-			qspin_unlock(&fd_lock);
+			qspin_unlock(fd_lock_of(cur));
 			return (i);
 		}
 	}
-	qspin_unlock(&fd_lock);
+	qspin_unlock(fd_lock_of(cur));
 	return (-1);
 }
 
@@ -3759,7 +3818,7 @@ fd_alloc_tmpfile(struct tmpfs_node *n, int rw, unsigned off)
 
 	/* §7.2.1 item 7: claim under fd_lock (see fd_alloc()). */
 	/* 中文：§7.2.1 第 7 条：在 fd_lock 内认领（见 fd_alloc()）。 */
-	qspin_lock(&fd_lock);
+	qspin_lock(fd_lock_of(cur));
 	for (i = 3; i < NFD; i++) {
 		if (!cur->uk_fds[i].used) {
 			bzero(&cur->uk_fds[i], sizeof(cur->uk_fds[i]));
@@ -3770,11 +3829,11 @@ fd_alloc_tmpfile(struct tmpfs_node *n, int rw, unsigned off)
 			cur->uk_fds[i].off = off;
 			cur->uk_fds[i].len = n->size;
 			cur->uk_fds[i].pipeidx = -1;
-			qspin_unlock(&fd_lock);
+			qspin_unlock(fd_lock_of(cur));
 			return (i);
 		}
 	}
-	qspin_unlock(&fd_lock);
+	qspin_unlock(fd_lock_of(cur));
 	return (-1);
 }
 
@@ -3787,7 +3846,7 @@ fd_alloc_tmpdir(void)
 
 	/* §7.2.1 item 7: claim under fd_lock (see fd_alloc()). */
 	/* 中文：§7.2.1 第 7 条：在 fd_lock 内认领（见 fd_alloc()）。 */
-	qspin_lock(&fd_lock);
+	qspin_lock(fd_lock_of(cur));
 	for (i = 3; i < NFD; i++) {
 		if (!cur->uk_fds[i].used) {
 			bzero(&cur->uk_fds[i], sizeof(cur->uk_fds[i]));
@@ -3796,11 +3855,11 @@ fd_alloc_tmpdir(void)
 			cur->uk_fds[i].dpos = 0;
 			cur->uk_fds[i].node = -1;
 			cur->uk_fds[i].pipeidx = -1;
-			qspin_unlock(&fd_lock);
+			qspin_unlock(fd_lock_of(cur));
 			return (i);
 		}
 	}
-	qspin_unlock(&fd_lock);
+	qspin_unlock(fd_lock_of(cur));
 	return (-1);
 }
 
@@ -4042,10 +4101,10 @@ fd_close_common(int fd, int bklfree)
 
 	if (fd < 0 || fd >= NFD)
 		return;
-	qspin_lock(&fd_lock);
+	qspin_lock(fd_lock_of(cur));
 	fp = &cur->uk_fds[fd];
 	if (!fp->used) {
-		qspin_unlock(&fd_lock);
+		qspin_unlock(fd_lock_of(cur));
 		return;
 	}
 	pidx = (fp->type == FD_PIPE && fp->pipeidx >= 0 &&
@@ -4055,7 +4114,7 @@ fd_close_common(int fd, int bklfree)
 	fp->vp = 0;
 	fp->pipeidx = -1;
 	fp->used = 0;
-	qspin_unlock(&fd_lock);
+	qspin_unlock(fd_lock_of(cur));
 
 	/*
 	 * §7.2.1 item 7: close(2)/dup2(2) tear the descriptor down with the
@@ -4474,7 +4533,16 @@ proc_table_init(void)
 	qspin_init(&proc_table_lock);
 	qspin_init(&page_lock);
 	qspin_init(&pipe_lock);
-	qspin_init(&fd_lock);
+	/*
+	 * S439: one fd-table lock per process slot (see fd_lock_of()).
+	 * 中文：每个进程槽一把 fd 表锁（见 fd_lock_of()）。
+	 */
+	{
+		int i;
+
+		for (i = 0; i < NPROC; i++)
+			qspin_init(&fd_tab_locks[i]);
+	}
 	qspin_init(&devbuf_lock);
 	procs = (struct process *)kern_table_alloc((unsigned)PROC_TABLE_VA,
 	    (unsigned)NPROC * (unsigned)sizeof(struct process));
@@ -5686,7 +5754,7 @@ do_fork(struct sysregs *r)
 		 * 线程此刻可能正在 close(2)（它会放掉 BKL），我们刚拷过来的那个
 		 * 描述符的 vnode 可能在 vn_ref() 之前就降到 ref 0，从而被复活。
 		 */
-		qspin_lock(&fd_lock);
+		qspin_lock(fd_lock_of(cur));
 		bcopy(cur->uk_fds, p->uk_fds, sizeof(p->uk_fds));
 		for (i = 0; i < NFD; i++)
 			if (p->uk_fds[i].used && p->uk_fds[i].vp != 0)
@@ -5696,7 +5764,7 @@ do_fork(struct sysregs *r)
 			    p->uk_fds[i].pipeidx >= 0)
 				pipe_addref(&pipes[p->uk_fds[i].pipeidx],
 				    p->uk_fds[i].rw);
-		qspin_unlock(&fd_lock);
+		qspin_unlock(fd_lock_of(cur));
 	}
 	p->uk_regs = *r;
 	p->uk_regs.eax = 0;		/* the child returns 0 from fork() */
@@ -7391,17 +7459,17 @@ bsd45_syscall(struct sysregs *r)
 			 * tmpfs 现在有节点锁，惰性分配的数据页与 n->size 不会再被并发改写。
 			 * 只放行 tmpfs：JLFS 写仍走 ATA + 日志，BKL 继续串行它。
 			 */
-			qspin_lock(&fd_lock);
+			qspin_lock(fd_lock_of(cur));
 			vp2 = cur->uk_fds[fd].vp;
 			if (vp2 == 0) {
-				qspin_unlock(&fd_lock);
+				qspin_unlock(fd_lock_of(cur));
 				r->eax = (unsigned)-EBADF;
 				break;
 			}
 			off2 = cur->uk_fds[fd].off;
 			nodrop = !tmpfs_is_vnode(vp2);
 			vn_ref(vp2);
-			qspin_unlock(&fd_lock);
+			qspin_unlock(fd_lock_of(cur));
 
 			if (nodrop)
 				n2 = vfs_write_sync(vp2, off2,
@@ -7413,10 +7481,10 @@ bsd45_syscall(struct sysregs *r)
 				smp_bkl_enter();
 			}
 
-			qspin_lock(&fd_lock);
+			qspin_lock(fd_lock_of(cur));
 			if (n2 > 0 && cur->uk_fds[fd].vp == vp2)
 				cur->uk_fds[fd].off = off2 + (unsigned)n2;
-			qspin_unlock(&fd_lock);
+			qspin_unlock(fd_lock_of(cur));
 			vn_put(vp2);
 			r->eax = (unsigned)n2;
 			break;
@@ -7445,16 +7513,16 @@ bsd45_syscall(struct sysregs *r)
 
 			/* §7.2.1 item 5: same shape as the read side. */
 			/* 中文：§7.2.1 第 5 条：与读端同构。 */
-			qspin_lock(&fd_lock);
+			qspin_lock(fd_lock_of(cur));
 			if (!cur->uk_fds[fd].used ||
 			    cur->uk_fds[fd].type != FD_PIPE ||
 			    cur->uk_fds[fd].rw != 2) {
-				qspin_unlock(&fd_lock);
+				qspin_unlock(fd_lock_of(cur));
 				r->eax = (unsigned)-EBADF;
 				break;
 			}
 			pp = &pipes[cur->uk_fds[fd].pipeidx];
-			qspin_unlock(&fd_lock);
+			qspin_unlock(fd_lock_of(cur));
 
 			smp_bkl_drop();
 			qspin_lock(&pipe_lock);
@@ -7674,30 +7742,30 @@ bsd45_syscall(struct sysregs *r)
 			 * descriptor still names the same vnode.
 			 */
 			/* 中文：§7.2 第一条摘掉 BKL 的路径：普通文件 read(2)。锁内校验 fd、固定 vnode（fd_lock -> vfs_lock）并取偏移快照，页缓存读在放掉 BKL 后执行；它触及的结构都已加锁（pc_lock、vfs_lock -> nc_lock）。只有在 fd 仍指向同一 vnode 时才回写偏移。 */
-			qspin_lock(&fd_lock);
+			qspin_lock(fd_lock_of(cur));
 			vp2 = cur->uk_fds[fd].vp;
 			if (vp2 == 0) {
-				qspin_unlock(&fd_lock);
+				qspin_unlock(fd_lock_of(cur));
 				r->eax = (unsigned)-EBADF;
 				break;
 			}
 			if (vp2->type == VDIR) {
-				qspin_unlock(&fd_lock);
+				qspin_unlock(fd_lock_of(cur));
 				r->eax = (unsigned)-EISDIR;
 				break;
 			}
 			off2 = cur->uk_fds[fd].off;
 			vn_ref(vp2);
-			qspin_unlock(&fd_lock);
+			qspin_unlock(fd_lock_of(cur));
 
 			smp_bkl_drop();
 			n2 = vfs_read_sync(vp2, off2, (void *)buf, len);
 			smp_bkl_enter();
 
-			qspin_lock(&fd_lock);
+			qspin_lock(fd_lock_of(cur));
 			if (n2 > 0 && cur->uk_fds[fd].vp == vp2)
 				cur->uk_fds[fd].off = off2 + (unsigned)n2;
-			qspin_unlock(&fd_lock);
+			qspin_unlock(fd_lock_of(cur));
 			vn_put(vp2);
 			r->eax = (unsigned)n2;
 			break;
@@ -7748,16 +7816,16 @@ bsd45_syscall(struct sysregs *r)
 			 * 一次性发布 uk_regs/uk_pipeidx/uk_piperw/uk_pipeat/uk_pipelen
 			 * 与 pp->rpid。
 			 */
-			qspin_lock(&fd_lock);
+			qspin_lock(fd_lock_of(cur));
 			if (!cur->uk_fds[fd].used ||
 			    cur->uk_fds[fd].type != FD_PIPE ||
 			    cur->uk_fds[fd].rw != 1) {
-				qspin_unlock(&fd_lock);
+				qspin_unlock(fd_lock_of(cur));
 				r->eax = (unsigned)-EBADF;
 				break;
 			}
 			pp = &pipes[cur->uk_fds[fd].pipeidx];
-			qspin_unlock(&fd_lock);
+			qspin_unlock(fd_lock_of(cur));
 
 			smp_bkl_drop();
 			qspin_lock(&pipe_lock);
@@ -7828,12 +7896,12 @@ bsd45_syscall(struct sysregs *r)
 			    FD_CONSOLE;
 			/* §7.2.1 item 7: claim under fd_lock (see fd_alloc()). */
 			/* 中文：§7.2.1 第 7 条：在 fd_lock 内认领（见 fd_alloc()）。 */
-			qspin_lock(&fd_lock);
+			qspin_lock(fd_lock_of(cur));
 			for (fd = 0; fd < NFD; fd++)
 				if (!cur->uk_fds[fd].used)
 					break;
 			if (fd >= NFD) {
-				qspin_unlock(&fd_lock);
+				qspin_unlock(fd_lock_of(cur));
 				r->eax = (unsigned)-EMFILE;
 				break;
 			}
@@ -7844,7 +7912,7 @@ bsd45_syscall(struct sysregs *r)
 			cur->uk_fds[fd].pipeidx = -1;
 			cur->uk_fds[fd].node = -1;
 			cur->uk_fds[fd].vp = 0;
-			qspin_unlock(&fd_lock);
+			qspin_unlock(fd_lock_of(cur));
 			r->eax = (unsigned)fd;
 			break;
 		}
@@ -8225,16 +8293,16 @@ bsd45_syscall(struct sysregs *r)
 		 * under the BKL (tmpfs has no node lock yet).
 		 */
 		/* 中文：§7.2.1 第 2 条：fstat 只读元数据。锁内固定 vnode，getattr 在放掉 BKL 后调用；stat 缓冲在重新进入 BKL 后才写，且不在持 fd_lock 时写用户内存。非 vnode 类型仍留在 BKL 内。 */
-		qspin_lock(&fd_lock);
+		qspin_lock(fd_lock_of(cur));
 		if (r->ebx >= NFD || !cur->uk_fds[r->ebx].used) {
-			qspin_unlock(&fd_lock);
+			qspin_unlock(fd_lock_of(cur));
 			r->eax = (unsigned)-EBADF;
 			break;
 		}
 		fvp = cur->uk_fds[r->ebx].vp;
 		if (fvp != 0)
 			vn_ref(fvp);
-		qspin_unlock(&fd_lock);
+		qspin_unlock(fd_lock_of(cur));
 
 		if (fvp != 0) {
 			unsigned mode = 0, size = 0;
@@ -8248,11 +8316,11 @@ bsd45_syscall(struct sysregs *r)
 			break;
 		}
 
-		qspin_lock(&fd_lock);
+		qspin_lock(fd_lock_of(cur));
 		ftype = cur->uk_fds[r->ebx].type;
 		fnode = cur->uk_fds[r->ebx].node;
 		flen = cur->uk_fds[r->ebx].len;
-		qspin_unlock(&fd_lock);
+		qspin_unlock(fd_lock_of(cur));
 
 		if (ftype == FD_TMPFILE)
 			fill_stat(0100644, tmpfs[fnode].size, (unsigned *)r->ecx);
@@ -8386,16 +8454,16 @@ bsd45_syscall(struct sysregs *r)
 		 * (§7.2.1 item 4), and the BKL still serialises those paths.
 		 */
 		/* 中文：§7.2.1 第 1 条摘 BKL 的路径：lseek 纯 fd 表操作。锁内校验 fd 并固定 vnode，getattr（仅 SEEK_END 需要）在放掉 BKL 后调用（它会走 ISO/缓冲缓存）；只有 fd 仍指向同一 vnode 才回写偏移。tmpfs/目录/设备等非 vnode 类型只读内核字段，仍留在 BKL 内（tmpfs 尚无节点锁）。 */
-		qspin_lock(&fd_lock);
+		qspin_lock(fd_lock_of(cur));
 		if (fd >= NFD || !cur->uk_fds[fd].used) {
-			qspin_unlock(&fd_lock);
+			qspin_unlock(fd_lock_of(cur));
 			r->eax = (unsigned)-EBADF;
 			break;
 		}
 		lvp = cur->uk_fds[fd].vp;
 		if (lvp != 0)
 			vn_ref(lvp);
-		qspin_unlock(&fd_lock);
+		qspin_unlock(fd_lock_of(cur));
 
 		if (lvp != 0) {
 			unsigned mode = 0, size = 0;
@@ -8404,7 +8472,7 @@ bsd45_syscall(struct sysregs *r)
 			lvp->ops->getattr(lvp, &mode, &size);
 			smp_bkl_enter();
 
-			qspin_lock(&fd_lock);
+			qspin_lock(fd_lock_of(cur));
 			if (cur->uk_fds[fd].vp == lvp) {
 				if (wh == 0)
 					cur->uk_fds[fd].off = off;
@@ -8415,12 +8483,12 @@ bsd45_syscall(struct sysregs *r)
 				r->eax = cur->uk_fds[fd].off;
 			} else
 				r->eax = (unsigned)-EBADF;
-			qspin_unlock(&fd_lock);
+			qspin_unlock(fd_lock_of(cur));
 			vn_put(lvp);
 			break;
 		}
 
-		qspin_lock(&fd_lock);
+		qspin_lock(fd_lock_of(cur));
 		if (cur->uk_fds[fd].type == FD_TMPFILE) {
 			if (wh == 0)
 				cur->uk_fds[fd].off = off;
@@ -8450,7 +8518,7 @@ bsd45_syscall(struct sysregs *r)
 				cur->uk_fds[fd].off = cur->uk_fds[fd].len;
 			r->eax = cur->uk_fds[fd].off;
 		}
-		qspin_unlock(&fd_lock);
+		qspin_unlock(fd_lock_of(cur));
 		break;
 	}
 	case 89:			/* getdtablesize */
@@ -8501,9 +8569,9 @@ bsd45_syscall(struct sysregs *r)
 			 * 被另一个核关掉（close(2) 会放掉 BKL）而夹在中间，它的
 			 * vnode 引用会降到 0，fd_ref() 就会复活已释放的 vnode。
 			 */
-			qspin_lock(&fd_lock);
+			qspin_lock(fd_lock_of(cur));
 			if (!cur->uk_fds[fd].used) {
-				qspin_unlock(&fd_lock);
+				qspin_unlock(fd_lock_of(cur));
 				r->eax = (unsigned)-EBADF;
 				break;
 			}
@@ -8511,7 +8579,7 @@ bsd45_syscall(struct sysregs *r)
 				if (!cur->uk_fds[newfd].used)
 					break;
 			if (newfd >= NFD) {
-				qspin_unlock(&fd_lock);
+				qspin_unlock(fd_lock_of(cur));
 				r->eax = (unsigned)-EMFILE;
 				break;
 			}
@@ -8521,7 +8589,7 @@ bsd45_syscall(struct sysregs *r)
 			    cur->uk_fds[newfd].pipeidx >= 0)
 				pipe_addref(&pipes[cur->uk_fds[newfd].pipeidx],
 				    cur->uk_fds[newfd].rw);
-			qspin_unlock(&fd_lock);
+			qspin_unlock(fd_lock_of(cur));
 			r->eax = newfd;
 			break;
 		}
@@ -8541,9 +8609,9 @@ bsd45_syscall(struct sysregs *r)
 		}
 		/* §7.2.1 item 7: scan, copy and reference bump under fd_lock. */
 		/* 中文：§7.2.1 第 7 条：扫描、拷贝与引用递增都在 fd_lock 内。 */
-		qspin_lock(&fd_lock);
+		qspin_lock(fd_lock_of(cur));
 		if (!cur->uk_fds[from].used) {
-			qspin_unlock(&fd_lock);
+			qspin_unlock(fd_lock_of(cur));
 			r->eax = (unsigned)-EBADF;
 			break;
 		}
@@ -8551,7 +8619,7 @@ bsd45_syscall(struct sysregs *r)
 			if (!cur->uk_fds[to].used)
 				break;
 		if (to >= NFD) {
-			qspin_unlock(&fd_lock);
+			qspin_unlock(fd_lock_of(cur));
 			r->eax = (unsigned)-EMFILE;
 			break;
 		}
@@ -8560,7 +8628,7 @@ bsd45_syscall(struct sysregs *r)
 		if (cur->uk_fds[to].type == FD_PIPE && cur->uk_fds[to].pipeidx >= 0)
 			pipe_addref(&pipes[cur->uk_fds[to].pipeidx],
 			    cur->uk_fds[to].rw);
-		qspin_unlock(&fd_lock);
+		qspin_unlock(fd_lock_of(cur));
 		r->eax = to;
 		break;
 	}
@@ -8584,7 +8652,7 @@ bsd45_syscall(struct sysregs *r)
 		qspin_unlock(&pipe_lock);
 		/* §7.2.1 item 7: claim under fd_lock (see fd_alloc()). */
 		/* 中文：§7.2.1 第 7 条：在 fd_lock 内认领（见 fd_alloc()）。 */
-		qspin_lock(&fd_lock);
+		qspin_lock(fd_lock_of(cur));
 		for (i = 3; i < NFD && nfd < 2; i++) {
 			if (!cur->uk_fds[i].used) {
 				fds[nfd++] = i;
@@ -8601,7 +8669,7 @@ bsd45_syscall(struct sysregs *r)
 				cur->uk_fds[i].rw = (nfd == 1) ? 1 : 2;
 			}
 		}
-		qspin_unlock(&fd_lock);
+		qspin_unlock(fd_lock_of(cur));
 		if (nfd < 2) {
 			qspin_lock(&pipe_lock);
 			pp->used = 0;
@@ -8639,9 +8707,9 @@ bsd45_syscall(struct sysregs *r)
 		 * （close(2) 在 BKL 外运行）。只在这对操作外面拿 BKL 已经不够：
 		 * fd_close_common() 归还槽位时并不持 BKL。
 		 */
-		qspin_lock(&fd_lock);
+		qspin_lock(fd_lock_of(cur));
 		if (!cur->uk_fds[from].used) {
-			qspin_unlock(&fd_lock);
+			qspin_unlock(fd_lock_of(cur));
 			r->eax = (unsigned)-EBADF;
 			break;
 		}
@@ -8650,7 +8718,7 @@ bsd45_syscall(struct sysregs *r)
 		if (cur->uk_fds[to].type == FD_PIPE && cur->uk_fds[to].pipeidx >= 0)
 			pipe_addref(&pipes[cur->uk_fds[to].pipeidx],
 			    cur->uk_fds[to].rw);
-		qspin_unlock(&fd_lock);
+		qspin_unlock(fd_lock_of(cur));
 		r->eax = to;
 		break;
 	}

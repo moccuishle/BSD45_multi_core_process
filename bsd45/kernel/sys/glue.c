@@ -183,6 +183,38 @@ vprintf(const char *fmt, va_list ap)
 /* S413: serialises whole lines from different CPUs onto the UART. */
 static struct spinlock	console_lock;
 
+/*
+ * S439: the last-resort path must not wait for that lock.
+ *
+ * The console lock is held for a whole line, so a CPU that is printing when
+ * it takes a trap (or is simply descheduled inside the critical section)
+ * leaves the lock held.  A panic on another CPU then spins in spin_lock()
+ * for ever and the machine dies silently - no dump at all, which is the
+ * worst possible outcome for a kernel that is trying to explain itself.
+ *
+ * panic() and the kernel-trap dump set this flag first: from then on printf
+ * writes straight to the console without taking the lock.  Text from two
+ * CPUs can interleave, and that is the correct trade at this point - a
+ * garbled dump beats no dump.  It is a plain flag read/written by every CPU;
+ * the only writer is a CPU that is about to halt.
+ * 中文：临终路径不能等这把锁。控制台锁是按整行持有的：一个核正在输出时进了
+ * trap（或者干脆在临界区里被切走），锁就一直被按着。此时另一个核 panic，会在
+ * spin_lock() 里永远自旋，机器一声不响地死掉——对内核来说这是最糟的结局。
+ * panic() 与内核 trap 转储先把标志置起来，此后 printf 直接写控制台、不再取锁。
+ * 两个核的文本可能交错，这个时刻这是正确的取舍：乱掉的转储也好过没有转储。
+ * 这个标志是普通变量，唯一的写者是即将停机的核。
+ */
+static volatile int console_emerg;
+
+/* EN: Switch the console to lock-free output; called by panic() and the kernel-trap dump. */
+/* 中文：把控制台切到无锁输出；由 panic() 与内核 trap 转储调用。 */
+static void
+console_emergency(void)
+{
+
+	console_emerg = 1;
+}
+
 void
 printf(const char *fmt, ...)
 {
@@ -195,11 +227,17 @@ printf(const char *fmt, ...)
 	 * mixed with monitor output from the BSP.  The lock is a plain
 	 * spinlock, so it is safe in interrupt context too.
 	 */
-	spin_lock(&console_lock);
-	va_start(ap, fmt);
-	vprintf(fmt, ap);
-	va_end(ap);
-	spin_unlock(&console_lock);
+	if (!console_emerg) {
+		spin_lock(&console_lock);
+		va_start(ap, fmt);
+		vprintf(fmt, ap);
+		va_end(ap);
+		spin_unlock(&console_lock);
+	} else {
+		va_start(ap, fmt);
+		vprintf(fmt, ap);
+		va_end(ap);
+	}
 }
 
 /*
@@ -221,6 +259,11 @@ console_write(const char *buf, unsigned len)
 
 	if (buf == 0)
 		return;
+	if (console_emerg) {
+		for (i = 0; i < len; i++)
+			cnputc(buf[i]);
+		return;
+	}
 	spin_lock(&console_lock);
 	for (i = 0; i < len; i++)
 		cnputc(buf[i]);
@@ -234,6 +277,12 @@ kprintf(const char *fmt, ...)
 {
 	va_list ap;
 
+	if (console_emerg) {
+		va_start(ap, fmt);
+		vprintf(fmt, ap);
+		va_end(ap);
+		return;
+	}
 	spin_lock(&console_lock);
 	va_start(ap, fmt);
 	vprintf(fmt, ap);
@@ -248,6 +297,17 @@ panic(const char *fmt, ...)
 {
 	va_list ap;
 
+	/*
+	 * S439: claim the console before saying anything.  Something is
+	 * already wrong, so the machine may well be holding console_lock
+	 * (another CPU mid-line, or one that died inside it); waiting for it
+	 * would produce exactly the silent death this message is meant to
+	 * prevent.
+	 * 中文：先把控制台抢过来再说话。此时已经出事了，console_lock 很可能正被
+	 * 按着（另一个核正在输出，或已在临界区里死掉）；等它就等于制造这条消息
+	 * 本来要防止的"一声不响地死掉"。
+	 */
+	console_emergency();
 	printf("\npanic: ");
 	va_start(ap, fmt);
 	/* simple: panic strings are plain */
@@ -256,6 +316,30 @@ panic(const char *fmt, ...)
 	printf("\n");
 	for (;;)
 		;
+}
+
+/*
+ * S439 self-test for the emergency console path (monitor: `panictest`).
+ *
+ * Take the console lock, keep it, and panic.  Before S439 the panic message
+ * went through printf(), which waits for exactly this lock, so the machine
+ * stopped with no dump at all - the failure this whole exercise is about.
+ * With the emergency bypass the dump comes out, interleaved-proof or not.
+ * It halts the machine on purpose: there is no way to test "the dying CPU
+ * can still talk" without dying.
+ * 中文：S439 紧急控制台路径的自检（监视器命令 `panictest`）：把控制台锁拿住不
+ * 放，然后 panic。S439 之前 panic 消息要经 printf() 取同一把锁，于是机器一声
+ * 不响地停住——正是这次要解决的问题。有了紧急旁路，转储能打出来。这个命令
+ * 故意停机：不真的死一次，就没法验证"临终的核还能说话"。
+ */
+void
+console_panic_test(void)
+{
+
+	printf("panictest: holding console_lock, then panicking\n"
+	    "panictest: expect the panic text below; before S439 this hung\n");
+	spin_lock(&console_lock);
+	panic("S439 emergency console path");
 }
 
 /*
@@ -317,6 +401,14 @@ trap(struct trapframe *frame)
 		}
 		user_fault(sig, frame->tf_eip, va);
 	}
+	/*
+	 * S439: a kernel trap is the other "the machine is going down"
+	 * entry, so it takes the console the same way panic() does - a dump
+	 * that never appears is worse than an interleaved one.
+	 * 中文：内核 trap 是另一个"机器要停了"的入口，所以和 panic() 一样接管
+	 * 控制台——永远打不出来的转储比交错的转储更糟。
+	 */
+	console_emergency();
 	printf("\n\n*** kernel TRAP %d (%s) err=%x cpu=%d\n", frame->tf_trapno,
 	    frame->tf_trapno < 16 ? trapname[frame->tf_trapno] : "unknown",
 	    frame->tf_err, cpu_id());

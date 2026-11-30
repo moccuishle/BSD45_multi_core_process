@@ -13,20 +13,25 @@ S433（15 把表锁换排队锁）已上库；**S434（§7.8.0 空闲核唤醒/�
 补上用户态 stdio 流锁并修掉"让出线程被按主线程寄存器恢复"的真并行崩溃**，
 `pthmain` 在 `smpbal=1` 下 6/6 双 worker 全打印、0 user fault。
 吞吐仍未达 4×，所以 `smpbal` 保持默认关。
-26 套验收 24 PASS + 2 套既有失效，默认路径 8 核 200 轮 soak 全绿。
+**S439（§7.8.0.5）把 fd 锁拆成每进程一把（并修掉 `fd_alloc_vnode` 满表漏
+解锁）、vnode 引用改无锁原子、panic/trap 走无锁控制台，同时去掉了
+`sched_trace` 的 `tid<100` 盲区**；`qspin` 取锁次数减半，`fdbench` 8 进程
+5925→7272 cycles/s。
+26 套验收 24 PASS + 2 套既有失效；默认路径 200 轮 soak 这次**没过**——第 125 轮
+卡在 `pthpre` 上，A/B 已确认该 bug 在 S438 基线上同样复现（§7.8.0.5 末尾）。
 微内核路线已放弃并删除实现（§6.2.18）；`kernel/` 下的 x86 汇编（含内联）
 已全部收进 `kernel/arch/i386/`（§6.2.19）。
 
-**当前唯一主线**：回到 §7.8.0 的下一步 1–3（TCB 生命周期 + `cur`/`sc_curthread`
-交接），做完才能把 `smpbal` 打成默认并让 `qspininfo` 的 `contended` 真正 > 0。
+**当前唯一主线**：`pthpre` 的既有调度/生命周期 bug（§7.8.0.5 末尾有现场与
+1–6 次必中的复现命令）——它是 `smpbal` 打默认的最后一道坎，也挡住了 200 轮
+soak。现场已经指向 TCB 生命周期（`cur 1032 currun 0`：state 0 的 TCB 仍是
+某核的 cur）与"地址空间/TCB 过早回收"，按 §7.8.0 第 1–2 条查。
 其余任务卡状态见 [§7 开头的看板](#7-下次开工清单2026-11-25按优先级排好可直接动手)。
 仓库：https://github.com/moccuishle/BSD45_multi_core_process （5 仓同步，见 §0.4）
 
 > **新机器请直接跳到 [§0.4 新机器快速恢复](#04-新机器快速恢复2026-11-26)**：
 > 克隆 5 仓、装工具链、构建、跑全套验收、以及"上次停在哪、下一步做什么"。
-> **本次上库落点**：HEAD（提交标题 `S437: fix qspin unlock window ...`；
-> S435/S436 已在上一提交，本次把 `smpbal` 从"一开就死锁"修到可跑完
-> `fdbench 8 20000`）。
+> **本次上库落点**：HEAD（提交标题 `S439: per-process fd lock ...`）。
 > 工作区应为干净；构建会重写 `bsd45/hdd/BSD45.JLFS`，上库前 `git checkout --` 还原。
 > **只推两个仓**：`origin`（`BSD45_multi_core_process`）与 `alloc`
 > （`BSD45_multiprocess_allocation`）；其余 3 个镜像仓本轮不再同步（用户要求）。
@@ -1253,7 +1258,8 @@ CPU 时间不涨），改用 `-serial file:` 手工起 QEMU 只证明了 8 核�
 | §7.8.0.2 S436 默认路径丢唤醒 | ✅ **已收口（2026-12-01）** | BSP 在调度器眼里始终在线；`smp_bal=0` 时禁止 AP 偷 BSP 队列。修 `tid 3 oncpu 0 rq 5` 的永久隐身；200 轮默认路径 soak 全绿 |
 | §7.8.0.3 S437 smpbal 跑通 | 🟡 **功能跑通、性能未达标（默认仍关）** | 修 qspin 解锁顺序、picker 原子 claim、pthread mutex、用户 write 串口锁；`fdbench 8 20000` PASS、pthread 4000、20 轮 soak 绿；吞吐 5517/s 仍低于单核 8000/s，待 §7.8.4 分锁 |
 | §7.8.0.4 S438 stdio 流锁 + 让出者恢复寄存器 | ✅ **已收口（2026-12-01）** | 每 `FILE` 可重入流锁（`_lock/_lockown/_lockdepth` + `_flockfile`），`vfprintf`/`__sfvwrite`/`__swbuf`/`fflush` 加锁；修 `proc_sched()` 回落分支用 `&me->uk_regs` 恢复次级线程导致的 `eip 0`；`idle >2s` 转储改由 `schedtrace` 门控 |
-| §7.8.1–§7.8.4 | ⬜ **未开工** | — |
+| §7.8.0.5 S439 per-fd 锁 + 原子引用 + panic 控制台 | 🟡 **三项落地验证通过；同时钉死一个既有调度 bug** | fd 锁改每进程一把并修掉 `fd_alloc_vnode` 满表漏解锁；`vn_ref` 无锁原子（`qspin acquire` 7.45M→3.37M，fdbench 8 进程 5925→7272 cycles/s）；`panictest` 验证持 `console_lock` 仍能 panic；`sched_trace` 去掉 `tid<100` 盲区。`pthpre` 卡死经 A/B 确认在 S438 基线上同样复现，见 §7.8.0.5 末尾 |
+| §7.8.1–§7.8.4 | ⬜ **未开工**（§7.8.4 的 fd 表项已随 S439 做完） | — |
 
 ### 7.0 每次开工的固定动作
 
@@ -2433,6 +2439,100 @@ per-vnode/hash 分锁）；流锁的持有者若被 SIGKILL 杀死会留下永�
 `FILE`（进程内其他线程会一直让出等待）；AP parked 时仍按住最后一个已释放
 TCB 的栈（§7.8.0 第 1 条）；`build_sh.sh` 的 37 个小工具仍是"编译完立刻链接"
 的串行循环（`.ps1` 已改成先并行编译再链接）。
+
+### 7.8.0.5 S439 per-进程 fd 锁、原子 vnode 引用、panic 无锁控制台
+
+三件互不相关但都在 `smpbal` 主线上的事，各自独立、都可回退。
+
+**① fd 表锁 per-进程（§7.8.4 第 1 项）**
+
+`fd_lock` 从全局一把改成每进程一把：`fd_tab_locks[NPROC]` + `fd_lock_of(p)`
+（按 `p - procs` 取槽）。fd 表本来就在 `struct process` 里、进程之间不共享，
+全局锁只是让所有核的 fd 操作互相排队。锁**没有**塞进 `struct process`：进程表
+是按加载器低端内存上限在 `PROC_TABLE_VA` 一次性分配的整块内存，给每个槽加一条
+cache line 会改变这块内存的大小，而放 `.bss` 花同样内存、不动汇编和加载器都要
+看的那个结构。
+
+**顺带修掉一个真 bug**：`fd_alloc_vnode()` 在"表满"这条路径上**直接 return、
+没有解锁**。一个进程开满 16 个描述符（`EMFILE`）一次，就把 fd 锁永久按住，
+此后全系统的 `open/read/close` 全排在它后面——整机不再响应。这是读代码时发现
+的，不是猜的：`fd_alloc` / `fd_alloc_dir` / `fd_alloc_tmpfile` / `fd_alloc_tmpdir`
+四条路径都有解锁，只有这一条漏了。
+
+**② vnode 引用计数改原子（§7.8.4 vnode 池那一项的前半）**
+
+`vn_ref()` 不再取池锁，改成 `atomic_fetch_add`；`vn_ref_locked()` 也改原子
+（池锁下的普通 `++` 会和无锁递增互相丢更新）；`vn_put()` 仍在 `1 -> 0` 时取锁，
+所以"谁释放槽位"仍只由一个核决定。
+
+不做无锁 `vn_put` 的原因写在代码注释里：正常文件每条 fd 的生命周期结束时
+`ref` 都真的降到 0，快路径省不下什么，而 `dir_cache_keep_locked()` 用
+`ref == 0` 做淘汰判据，放开会引入"淘汰一个正在被释放的 vnode"。
+
+**效果**：`fdbench 8 20000` 的 `qspin: acquire` 从 **7.45M 降到 3.37M**
+（热路径少了一半取锁），默认路径吞吐 1 进程 4000→5000 cycles/s、8 进程
+5925→**7272** cycles/s（时钟只有 1 秒分辨率，数字按秒取整，只当趋势看）。
+
+**③ panic / kernel TRAP 的无锁控制台（§7.8.3）**
+
+`console_lock` 是按整行持有的：一个核正在输出时进了 trap，锁就一直被按着，
+另一个核 panic 时会在 `spin_lock()` 里永远自旋，机器一声不响地死掉。
+`panic()` 与内核 trap 转储现在先置 `console_emerg`，此后 `printf`/`kprintf`/
+`console_write` 直接写控制台、不取锁。两个核的文本可能交错，这个时刻这是正确
+的取舍。串口本身不会挂死：`com_ready()` 的 THRE 轮询本来就是有界的。
+
+配套加了监视器命令 **`panictest`**：拿住 `console_lock` 再 panic。这是唯一能
+确定性验证"临终的核还能说话"的办法——S439 之前它必然卡死在那儿。
+
+```
+bsd45> panictest
+panictest: holding console_lock, then panicking
+panictest: expect the panic text below; before S439 this hung
+
+panic: S439 emergency console path
+```
+
+**④ 轨迹探针的盲区**
+
+`sched_trace()` 原来在 `t_tid >= 100` 就过滤，而用户线程的 tid 从
+`TID_USER_BASE = 1024` 起、每进程按 1024 步长走。于是每一次
+`tid 1032 is RUN but on no queue` 都没有历史可查——产生它的那些迁移正好被
+过滤掉了。现在全量跟踪。
+
+**验证（2026-12-01）**
+
+| 项目 | 结果 |
+|---|---|
+| 26 套验收（默认路径） | 24 PASS + 2 既有失效（`test_subsys` / `test_ipl`） |
+| `panictest` | 持锁状态下仍完整打出 `panic: ...`（S439 前必挂） |
+| `fdbench` 默认路径 | 1 进程 5000 cycles/s、8 进程 **7272** cycles/s（S438：4000 / 5925） |
+| `qspin` 取锁次数（同负载） | 7.45M → **3.37M** |
+| 200 轮 soak | **未通过**：第 125 轮起 `pthpre` 卡在既有调度 bug 上，见下 |
+
+**这次没修、但用 A/B 钉死了是既有 bug 的**：`pthpre`（两个线程 + 纯用户态
+忙等）连续跑若干次会失败，两种形态：
+
+```
+sched: tid 1032 pid 2 is RUN but on no queue (oncpu 0 ...)      # 卡死
+user fault: pid 4 tid 1064 sig 11 eip 804cacc                   # 文本段凭空消失
+execve /bin/pthpre: entry 8048000 ... argc 0                    # 下一条命令 argv 读空
+```
+
+A/B 结论：**在 S438 干净树上同样复现**（`/c/tmp/s438.iso`，第一次 `pthpre`
+就卡在 `tid 1032 is RUN but on no queue`），所以不是 S439 引入的。现场还有
+`cpu0 switches 44944 / cpu4 switches 27372` 的对打，以及 `cur 1032 currun 0`
+——**一个 state 0（KT_FREE）的 TCB 仍是某核的 `cur`**，正是 §7.8.0 第 1 条
+说的 TCB 生命周期。三条线索合起来指向"地址空间/TCB 被过早回收 + 状态迁移与
+队列不同步"，下一步要按 §7.8.0 的 1–2 条查，不要从锁上找。
+
+复现命令（两个 ISO 都能跑，1–6 次必中一次）：
+
+```sh
+{ echo smpon; echo shell; for i in $(seq 1 6); do echo /bin/pthpre; done; echo "exit 0+5"; } > /tmp/p6.cmds
+python tools/qdrive.py --iso out/BSD45-ELF-x86.iso --mem 3072 --smp 8 \
+    --timeout 300 --boot-wait 110 --sync --max-wait 45 \
+    --cmdfile C:/tmp/p6.cmds --log C:/tmp/p6.log
+```
 
 ### 7.8.1 P3：缺页路径的分配器互斥（**推荐先做"不经过 malloc"**）
 

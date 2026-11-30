@@ -386,7 +386,8 @@ monitor(void)
 			    "      aio  aiotest\n"
 			    "      wtest\n"
 			    "      memplan            (128MB..24GB memory policy table)\n"
-			    "      install  disk      (ISO -> virtual disk install)\n");
+			    "      install  disk      (ISO -> virtual disk install)\n"
+			    "      panictest          (S439: panic with console_lock held)\n");
 		else if (!strcmp(line, "mem"))
 			cmd_mem();
 		else if (!strcmp(line, "memplan"))
@@ -413,6 +414,18 @@ monitor(void)
 			qspin_print();
 		else if (!strcmp(line, "qspintest"))
 			printf("qspintest: %s\n", qspin_probe() ? "PASS" : "FAIL");
+		else if (!strcmp(line, "panictest")) {
+			/*
+			 * S439: hold the console lock and panic.  Prints the
+			 * panic text only if the emergency bypass works, so
+			 * "hung with no dump" vs "dump" is the whole verdict.
+			 * 中文：拿住控制台锁再 panic。只有紧急旁路生效才会打出
+			 * panic 文本，所以"卡住无输出"与"有转储"就是全部判据。
+			 */
+			extern void console_panic_test(void);
+
+			console_panic_test();
+		}
 		else if (!strcmp(line, "smpuser")) {
 			/*
 			 * S413: toggle AP user-thread dispatch.  `smpon` alone
