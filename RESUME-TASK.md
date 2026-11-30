@@ -1,24 +1,26 @@
 # BSD45-ELF-x86 任务恢复文本（入口 + 缓存系统 S17）
 
-更新时间：2026-11-30（Asia/Shanghai）
+更新时间：2026-12-01（Asia/Shanghai）
 状态：**S0–S17 全部落地**；P0（aio 应答丢失）已收口；P1（8 核 soak +
 `smp_user_dispatch` 默认 1）已收口；P2（BKL 拆分）已收口；
 S433（15 把表锁换排队锁）已上库；**S434（§7.8.0 空闲核唤醒/工作窃取）
 完成调查与三处修复，负载均衡部分在 `smpbal` 开关后（默认关）**；
 **S435（TCB 状态拆分：`KT_RUNNABLE` / `KT_RUNNING` / `KT_CRITICAL_SECTION` 位）
-代码已落地，但引出一个"启动后第一条外部命令即停机"的回归，未收口**。
+已收口（2026-12-01）**：两处漏掉的迁移已修（§7.8.0.1）；随后 200 轮
+默认路径 soak 暴露的"BSP 属主 / 离线核"丢唤醒也已修（**S436**，§7.8.0.2）。
+26 套验收回到 24 PASS + 2 套既有失效，8 核 200 轮 soak 全绿。
 微内核路线已放弃并删除实现（§6.2.18）；`kernel/` 下的 x86 汇编（含内联）
 已全部收进 `kernel/arch/i386/`（§6.2.19）。
 
-**当前唯一主线**：先收口 S435 的启动回归（见 [§7.8.0.1](#7801-s435-tcb-状态拆分kt_runnable--kt_running--kt_critical_section-位)），
-再回到 §7.8.0 的下一步 1–3（TCB 生命周期 + `cur`/`sc_curthread` 交接），
-做完才能把 `smpbal` 打成默认并让 `qspininfo` 的 `contended` 真正 > 0。
+**当前唯一主线**：回到 §7.8.0 的下一步 1–3（TCB 生命周期 + `cur`/`sc_curthread`
+交接），做完才能把 `smpbal` 打成默认并让 `qspininfo` 的 `contended` 真正 > 0。
 其余任务卡状态见 [§7 开头的看板](#7-下次开工清单2026-11-25按优先级排好可直接动手)。
 仓库：https://github.com/moccuishle/BSD45_multi_core_process （5 仓同步，见 §0.4）
 
 > **新机器请直接跳到 [§0.4 新机器快速恢复](#04-新机器快速恢复2026-11-26)**：
 > 克隆 5 仓、装工具链、构建、跑全套验收、以及"上次停在哪、下一步做什么"。
-> **本次上库落点**：HEAD（提交标题 `S435 part 1: split KT_RUN ...`）。
+> **本次上库落点**：HEAD（提交标题 `S435 part 2: publish KT_RUNNING ...`，
+> 附 S436 的 BSP 在线/禁止偷 BSP 队列修复）。
 > 工作区应为干净；构建会重写 `bsd45/hdd/BSD45.JLFS`，上库前 `git checkout --` 还原。
 > **只推两个仓**：`origin`（`BSD45_multi_core_process`）与 `alloc`
 > （`BSD45_multiprocess_allocation`）；其余 3 个镜像仓本轮不再同步（用户要求）。
@@ -1230,7 +1232,8 @@ CPU 时间不涨），改用 `-serial file:` 手工起 QEMU 只证明了 8 核�
 | §7.5 P5 长期路线 | ⬜ **部分已落地 / 部分取消** | COW + 按需缺页已实现（§6.4）；UFS/FFS 仍无实现；微内核路线已删除；路线 A 未动 |
 | §7.7 S433 排队锁 | ✅ **已上库** | 15 把 `struct qspinlock`：`aio_q_lock`/`tmpfs_lock`/`vfs_lock`/`bio_lock`/`nc_lock`/`devbuf_lock`/`proc_table_lock`/`page_lock`/`pmap_lock`/`aio_lock`/`fd_lock`/`pipe_lock`/`kthread_alloc_lock`/`pc_lock`/`zc_lock` |
 | §7.8.0 S434 空闲核唤醒 / 工作窃取 | 🚧 **调查完成 + 三处修复已上库**；负载均衡在 `smpbal` 后（默认关） | `f1548f1`；默认路径 20 轮 soak PASS、26 套验收与基线一致；打开 `smpbal` 仍卡在 TCB 生命周期 |
-| §7.8.0.1 S435 TCB 状态拆分 | 🚧 **代码落地、启动回归未收口**（下次开工第一件事） | `kthread.h` 状态定义 + `usermode.c` 迁移配对 + `sched_trace()` 轨迹；现象与现场见 §7.8.0.1 |
+| §7.8.0.1 S435 TCB 状态拆分 | ✅ **已收口（2026-12-01）** | `kthread.h` 状态定义 + 四个迁移 helper；修 `proc_sched()` 派发漏发 `KT_RUNNING`、`execve()` vfork 子进程未回队；26 套 24 PASS + 2 既有失效，200 轮 soak 全绿。现场与修法见 §7.8.0.1 |
+| §7.8.0.2 S436 默认路径丢唤醒 | ✅ **已收口（2026-12-01）** | BSP 在调度器眼里始终在线；`smp_bal=0` 时禁止 AP 偷 BSP 队列。修 `tid 3 oncpu 0 rq 5` 的永久隐身；200 轮默认路径 soak 全绿 |
 | §7.8.1–§7.8.4 | ⬜ **未开工** | — |
 
 ### 7.0 每次开工的固定动作
@@ -2056,10 +2059,14 @@ qspin: acquire 225117 contended 0 handoff 0 waitsucc 0 spins 0 nofree 0 migrated
 
 ### 7.8.0.1 S435 TCB 状态拆分（`KT_RUNNABLE` / `KT_RUNNING` / `KT_CRITICAL_SECTION` 位）
 
-> **一句话状态（2026-11-30）**：状态模型已按设计落地并编译通过，但**启动后
-> 第一条外部命令（`/bin/ls`）就进 `[no runnable process]` 停机**——根因锁定
-> 在"某个迁移把 TCB 留成 `KT_RUNNABLE` 却没挂队列"，轨迹探针已上库，
-> 下次开工第一步就是跑一次把它点出来。
+> **一句话状态（2026-12-01）**：**已收口。** 启动回归不是一个错误，而是
+> 两处漏掉的迁移，都被 `schedtrace` 直接点名（不是推测）：
+> ① `proc_sched()` 派发分支 claim 成功后没有发布 `KT_RUNNING`，下面
+> `KT_IS_ONCPU()` 判据因此失败、跳过 resume 又释放 claim，留下
+> `KT_RUNNABLE / rq -1 / oncpu -1` 的幽灵（`/bin/ls` 停机现场）；
+> ② `execve()` 的 vfork 分支把子进程留成 `KT_RUNNING / rq -1` 就直接跳进
+> 父进程，而 S435 的 sweep 只补"无主" TCB，这个属主仍写着 cpu0 的 TCB
+> 永远修不到（`test_proc` / `test_s10` / `test_sig` 的停机现场）。
 
 **为什么要拆**
 
@@ -2125,7 +2132,7 @@ qspin: acquire 225117 contended 0 handoff 0 waitsucc 0 spins 0 nofree 0 migrated
 `proc_sched` 早已只走队列）。现在用户线程走 `sched_make_runnable()`
 （`kthread.h` 新增）直接挂到每核队列。
 
-**未收口的回归（下次开工第一件事）**
+**已收口的回归（2026-12-01，保留现场与修法）**
 
 - 复现：
   ```sh
@@ -2147,13 +2154,31 @@ qspin: acquire 225117 contended 0 handoff 0 waitsucc 0 spins 0 nofree 0 migrated
   `sh`（pid 2）明明正在执行，TCB 却是"可运行 + 不在队列 + 无属主"，于是
   `fair_pick_next()` 取不到它，`proc_sched()` 的"回落自己"分支又要求
   `KT_IS_ONCPU(mt)`，两边都不认，就判定无事可做。
+- **修法①（启动回归）**：`schedtrace` 显示 `pick tid 2` 之后没有 `running`
+  也没有 `put`，而 `sched_tick()` 已经在 claim 后显式置 `KT_RUNNING`——漏的是
+  `proc_sched()` 的派发分支（`usermode.c` 约 4719 行）。该处 claim 成功后仍
+  沿用旧语义，以为"claim 了就是 `KT_RUN`"，于是下面 `KT_IS_ONCPU(t->t_state)`
+  在 `KT_RUNNABLE` 上为假：跳过 `resume_user()`，再在 `kthread_release_cpu()`
+  里把属主放掉，TCB 正好落成 `state 1 / rq -1 / oncpu -1`。改为 claim 成功后
+  立即 `sched_running(t, cid)`（摘牌、claim、置 `KT_RUNNING` 三件事一起做）。
+- **修法②（vfork 子进程）**：`test_proc` 的停机现场是
+  `tid 3 pid 3 user state 4+cs oncpu 0 rq -1` 与阻塞的父进程
+  `tid 1 state 2 pstate 2` 并存。轨迹是 `running tid 3` → 建好 echo 映像 →
+  `runnable/put/running tid 1`（父）→ `P:vfork` → `unrunnable tid 1` →
+  `[no runnable process]`：`execve()` 的 vfork 分支直接 `resume_user()` 到
+  父进程，把子进程留成"`KT_RUNNING`、不在队列、属主仍写 cpu0"。S435 的
+  sweep 只补 `t_oncpu < 0` 的 TCB，所以这个幽灵永远修不到（S434 之前靠
+  "不看 `t_oncpu`"的 sweep 兜住了，拆分后兜底被收窄，缺陷才暴露）。修法：
+  切到父进程之前先 `smp_bkl_drop()`（BKL 是自旋锁，持有它会把子进程的
+  `t_preempt_cnt` 抬到 1，而这条路径不经过 syscall 出口，不释放就再也不能
+  被抢占），再 `sched_leave(cur_thread, cpu_id())` 把子进程放回运行队列。
 - **已上库的定位工具**：`sched_trace()`（`usermode.c`）+ 监控命令
   **`schedtrace`**（默认关）。打开后对 `t_tid < 100` 的 TCB 每次状态迁移打
   一行，共七种：`runnable / unrunnable / running / leave / put / put-dup /
   pick / del`，每行带 `state cs rq oncpu`。
-- 下次第一步：重编（**确认 ISO 时间戳变了**，见 §7.0 第 5 条）→ 起机后先在
-  监控提示符下敲 `schedtrace`，再 `shell`，再敲 `/bin/ls` → 在日志里找
-  `tid 2` 的最后几行：
+- 当时的判读规则（现在仍适用）：重编（**确认 ISO 时间戳变了**，见 §7.0
+  第 5 条）→ 起机后先在监控提示符下敲 `schedtrace`，再 `shell`，再敲
+  `/bin/ls` → 在日志里找 `tid 2` 的最后几行：
   - `pick tid 2` 之后既没有 `running tid 2` 也没有 `put tid 2` → 取走没还，
     看 `sched_tick()` 的 claim 失败分支（`usermode.c` 约 5333 行）；
   - `leave tid 2` 后紧跟 `put-dup tid 2` → `sched_rq_put()` 的
@@ -2161,9 +2186,13 @@ qspin: acquire 225117 contended 0 handoff 0 waitsucc 0 spins 0 nofree 0 migrated
     没有它），要按"入队权/队列归属"两条线一起查；
   - 完全没有 `running tid 2` → 说明 pid 2 从来没被派发过，问题在 `do_fork` /
     `execve` 的发布点。
-- 定死之后按 §7.0 的 8 核基线（`smpbal` 仍默认 0）跑 20 轮 soak + `all_tests.sh`
-  （26 套、允许 `test_subsys`/`test_ipl` 两套既有失效），确认不比 S434 基线差，
-  再回到 §7.8.0 的下一步 1–3。
+- **验收结果（2026-12-01）**：修复后 `/bin/ls`、连续两次 `ls`、`ps`、
+  `exit 0` 全部正常；`/test` 跑完 fork/vfork/wait4、信号与 `s10` 全部段落。
+  26 套验收 **24 PASS + 2 套既有失效**（`test_subsys` / `test_ipl`），
+  `test_proc` / `test_s10` / `test_sig` 从 FAILED 回到 PASSED；
+  8 核 3 GB、`smpbal=0` 默认路径 200 轮 soak：0 TRAP / 0 user fault /
+  0 triple fault / 0 STACK OVERFLOW / 0 no-prompt。此后回到 §7.8.0 的
+  下一步 1–3。
 
 **这一段踩过的构建/工具坑（都会让人白跑一轮）**
 
@@ -2178,6 +2207,41 @@ qspin: acquire 225117 contended 0 handoff 0 waitsucc 0 spins 0 nofree 0 migrated
 4. `qemu-system-i386` 在 `C://msys64//ucrt64//bin`，PATH 里要有它。
 5. 停机探针不要用 `tail -n` 管道跑 qdrive：整段输出会被缓冲到进程结束，
    中途看不到任何东西；用 `> /c/tmp/q.log 2>&1` 落盘再读。
+
+### 7.8.0.2 S436 默认路径 soak 的丢唤醒（BSP 属主 vs 离线核）
+
+> **一句话状态（2026-12-01）**：S435 收口后跑 200 轮默认路径 soak，第 34 轮
+> `ps` 静默卡死；S435 之前 20 轮从未覆盖到。现场不是"没活"，而是**有活但
+> 没人能取**。
+
+- **现场**（`kthread dump (idle >2s)`，未停机，`no runnable` 未触发）：
+  ```
+  tid 3 pid 3 user state 1 oncpu 0 rq 5 pstate 1
+  cpu5 nrun 1 head 3: 3 | parked 1 cur -1 currun 1 need 1
+  online 7 smp_user_dispatch 1
+  runs-on cpu5 claim: tid 3
+  ```
+  `tid 3` 在 cpu5 的队列上，`t_oncpu` 却写着 cpu0；cpu5 每次 pick 都用
+  `kthread_owned_by_other()` 跳过它（属主 0 ≠ 5），cpu0 不在 `sc_online`
+  里、调度器根本不去看它的队列。空闲路径的 `sched_local_work()` 只查本核，
+  于是 cpu5 停 hlt，TCB 永久隐身。
+- **根因**：`sched_cpu[0].sc_online` 终身是 0（S434 只在 `smp_bal` 打开时
+  才置 1）。`sched_rq_put(t, 0)` 见目标核离线，把入队改排到 `cpu_id()`
+  （这时是 cpu5），但**没有改 `t_oncpu`**——`proc_wake()` 正是用
+  `t->t_oncpu >= 0 ? t->t_oncpu : cpu_id()` 选目标，于是"属主 0、队列 5"
+  这一对不可能被任何核同时满足的形态被制造出来。这正是 §7.8.0 第 2 条
+  记录的老问题，只是当时默认路径全在 cpu0 上跑、改排恰好是空操作。
+- **修法**：BSP 在调度器眼里**始终在线**（`proc_sched()` 无条件置
+  `sc_online[0]`），但 `sched_rq_steal()` 在 `smp_bal == 0` 时**禁止 AP
+  偷 cpu0 的队列**。前者让 `t_oncpu == 0` 的 TCB 真正排进 cpu0 的队列并被
+  cpu0 取走；后者避免 S434 验证过的"只标在线、不开投放"死法（AP 抢走
+  BSP 每次 tick 释放的 TCB）。投放仍只在 `smp_bal` 后。
+- **不要**在 `sched_runnable()` 里清"属主为离线核"的 claim：被唤醒的
+  TCB 可能还停在 cpu0 的内核栈上（刚 `sched_unrunnable`、尚未切走），
+  此时清属主会让 AP 立刻 resume 同一张栈——两个核同栈。属主只能由
+  `sched_release_prev()` 在离开栈之后清。
+- **验收**：`tools/all_tests.sh` 24 PASS + 2 既有失效；8 核 3 GB、
+  `smpbal=0` 的 200 轮 soak 全绿（0 TRAP / 0 fault / 0 no-prompt）。
 
 ### 7.8.1 P3：缺页路径的分配器互斥（**推荐先做"不经过 malloc"**）
 

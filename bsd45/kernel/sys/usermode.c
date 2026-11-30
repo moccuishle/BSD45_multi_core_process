@@ -984,6 +984,19 @@ sched_rq_steal(int cid)
 	for (i = 0; i < MAXCPU; i++) {
 		if (i == cid || !sched_cpu[i].sc_online)
 			continue;
+		/*
+		 * S436: with balancing off the BSP is online (so its TCBs are
+		 * queued/owned consistently) but its queue is not a stealing
+		 * target - that was S434's "BSP online without placement"
+		 * wedge, where every TCB the BSP released was grabbed by an
+		 * AP.  Default-path distribution must stay BSP-only.
+		 * 中文：负载均衡关闭时 BSP 是"在线"的（这样它的 TCB 队列与属主
+		 * 一致），但它的队列不是窃取目标——那正是 S434 说过的"只把 BSP
+		 * 标在线、不开投放"会卡死的情形：BSP 每次释放的 TCB 都被 AP 抢走。
+		 * 默认路径的分布必须仍然只在 BSP 上。
+		 */
+		if (i == 0 && !smp_bal)
+			continue;
 		if (sched_cpu[i].sc_nrun <= 0)
 			continue;	/* unlocked hint only */
 		if ((t = sched_rq_pick(i)) != 0)
@@ -4610,8 +4623,26 @@ proc_sched(void)
 	 * 它，cpu0 自己又不会去看。基线全在 cpu0 上跑，这个改排恰好是空操作，
 	 * 所以一直没暴露。
 	 */
-	if (smp_bal)
-		sched_cpu[cid].sc_online = 1;
+	/*
+	 * S436: the BSP is a real scheduling target whether or not balancing
+	 * is on.  Leaving sc_online[0] == 0 made sched_rq_put() redirect every
+	 * enqueue aimed at cpu0 to the *caller's* CPU while t_oncpu still said
+	 * cpu0 - a TCB queued on cpu5 but owned by cpu0, invisible to both
+	 * (cpu5 skips an owned TCB, cpu0 is "offline").  The 200-round
+	 * default-path soak stopped exactly there:
+	 * `tid 3 user state 1 oncpu 0 rq 5`, cpu5 parked with nrun 1.
+	 * Placement stays behind smp_bal; APs are kept from stealing the
+	 * BSP's queue by sched_rq_steal() while smp_bal is off, so the
+	 * validated single-dispatch path keeps its distribution.
+	 * 中文：无论是否打开负载均衡，BSP 都是真实的调度目标。让
+	 * sc_online[0] 恒为 0 会使 sched_rq_put() 把目标 cpu0 的入队改排到
+	 * 调用者所在核，而 t_oncpu 仍写着 cpu0——TCB 排在 cpu5、属主是 cpu0，
+	 * 两边都不认（cpu5 跳过有主 TCB，cpu0 又"离线"）。200 轮默认路径
+	 * soak 正是停在这里：`tid 3 state 1 oncpu 0 rq 5`，cpu5 parked 且
+	 * nrun 1。投放仍然只在 smp_bal 后；smp_bal 关闭时 sched_rq_steal()
+	 * 禁止 AP 偷 BSP 的队列，保持已验证的单核派发分布。
+	 */
+	sched_cpu[cid].sc_online = 1;
 	mt = cur_thread;
 	ps_mt[cid] = mt;
 	/*
@@ -4718,11 +4749,27 @@ proc_sched(void)
 			 */
 			if (t != 0 && kthread_claim_cpu(t, cid)) {
 				p = t->t_proc;
-				/* S434: it is this CPU's now, and off every run
-				 * queue - the pick took it off, the claim made it
-				 * ours.  Publishing KT_RUNNING here (before
-				 * sig_deliver, which may turn it into a zombie) is
-				 * what keeps "state, queue, owner" one fact. */
+				/*
+				 * S435: the claim is not the state.  Before the
+				 * split, KT_RUN meant both "queued" and "running",
+				 * so the KT_IS_ONCPU() test below passed on the
+				 * strength of the claim alone.  Now the TCB is
+				 * still KT_RUNNABLE (sched_rq_pick() only unlinks
+				 * it), and the test would fail, skip the switch,
+				 * and release the claim again - leaving a
+				 * KT_RUNNABLE TCB on no queue with no owner, which
+				 * is exactly the `[no runnable process]` dump
+				 * (tid 2 state 1 rq -1 oncpu -1).  Publish
+				 * KT_RUNNING through the helper so state, queue and
+				 * owner change together.
+				 * 中文：claim 不等于状态。拆分前 KT_RUN 同时表示"在队列"
+				 * 和"正在跑"，下面的 KT_IS_ONCPU() 靠 claim 就能通过；
+				 * 现在 pick 只摘牌、状态仍是 KT_RUNNABLE，判据失败后跳过
+				 * 恢复并释放 claim，于是留下"可运行、不在队列、无属主"的
+				 * 幽灵 TCB——正是 [no runnable process] 那份 TCB 转储。
+				 * 这里必须走 helper 把 KT_RUNNING 一并发布。
+				 */
+				sched_running(t, cid);
 				main_thread = (t->t_tid == p->uk_pid);
 				regs = main_thread ? &p->uk_regs : &t->t_regs;
 				cur = p;
@@ -6611,6 +6658,45 @@ exec_image(const char *path, unsigned uargv, unsigned uenvp, struct sysregs *r)
 			proc_wake(pp);
 			cur->uk_regs = *r;
 			cur->uk_state = P_RUN;
+			/*
+			 * S435: the vfork child has just become runnable in
+			 * user mode (the image is built and *r holds its entry
+			 * point), but it is still KT_RUNNING on this CPU.  This
+			 * function then jumps straight into the parent, so the
+			 * child must be put back on a run queue *before* the
+			 * switch - exactly the "switching away from t" case
+			 * sched_leave() exists for.  Leaving it KT_RUNNING with
+			 * t_runq_cpu == -1 produced the test_proc stop:
+			 * `tid 3 pid 3 user state 4+cs oncpu 0 rq -1` next to a
+			 * blocked parent, and sched_rq_sweep() cannot repair it
+			 * any more (S435 only requeues *unowned* TCBs, and this
+			 * one still names cpu0 as its owner).
+			 * 中文：vfork 子进程此时已经可进用户态（映像已建好，*r 里就是
+			 * 入口），但状态仍是本核的 KT_RUNNING。下面直接跳到父进程，所以
+			 * 必须在切换前把子进程放回运行队列——正是 sched_leave() 的
+			 * "本核正从 t 切走"场景。若留成 KT_RUNNING / rq -1，就是
+			 * test_proc 的停机现场：父进程已阻塞，子进程
+			 * `state 4+cs oncpu 0 rq -1`，而 S435 的 sweep 只补"无主"的
+			 * TCB，它的属主仍写着 cpu0，永远修不到。
+			 */
+			/*
+			 * The BKL is a spinlock, so holding it also bumped this
+			 * TCB's t_preempt_cnt (KT_CRITICAL_SECTION).  The normal
+			 * syscall return releases it at syscall_dispatch()'s
+			 * exit, but this path never goes there: it jumps
+			 * straight into the parent.  Drop it here, while
+			 * cur_thread is still the child, or the child would keep
+			 * preempt_cnt 1 forever and could never be preempted
+			 * (the trace showed `running tid 3 state 4 cs 1`).
+			 * 中文：BKL 是自旋锁，持有它同时抬高了本 TCB 的
+			 * t_preempt_cnt（KT_CRITICAL_SECTION）。正常系统调用在
+			 * syscall_dispatch() 出口释放，但这条路径直接跳进父进程、根本
+			 * 不经过那里。必须趁 cur_thread 还是子进程时放掉，否则子进程
+			 * 的 preempt_cnt 永远是 1，再也无法被抢占（轨迹里的
+			 * `running tid 3 state 4 cs 1` 就是它）。
+			 */
+			smp_bkl_drop();
+			sched_leave(cur_thread, cpu_id());
 			cur = pp;
 			cur_thread = pp->uk_p_thread;
 			if (cur_thread != 0) {
