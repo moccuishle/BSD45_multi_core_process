@@ -464,7 +464,16 @@ sched_release_prev(void)
 
 	if (prev == 0)
 		return;
-	if (prev == cur_thread)
+	/*
+	 * S439d: a freed TCB is not "the stack we are back on" even when
+	 * cur_thread still names it - proc_exit() frees cur_thread while this
+	 * CPU keeps running on its stack until the next dispatch.  Taking the
+	 * short-circuit there left the last claim pinned forever (ghost:
+	 * state 0 / pid -1 / oncpu N), and addrspace_quiesce() kept treating
+	 * the dead thread as a live occupant.  Only a *live* current thread
+	 * may claim to be back on its own stack.
+	 */
+	if (prev == cur_thread && KT_BASE(prev->t_state) != KT_FREE)
 		return;			/* we are back on that very stack */
 	sched_cpu[id].sc_prev = 0;
 	/*
@@ -916,6 +925,7 @@ sched_rq_del(struct kthread *t)
 		t->t_runq_cpu = -1;
 		spin_unlock(&sc->sc_rqlock);
 		sched_trace("del", t, cpu);
+		sched_note(t, SCEV_DEL, cpu);
 		return;
 	}
 }
@@ -1212,29 +1222,25 @@ sched_rq_sweep(int cid)
 				continue;
 			}
 			/*
-			 * S434: only an *unowned* TCB may be requeued here.  A
-			 * TCB that is off every queue but already claimed by a
-			 * CPU is exactly what a dispatch looks like between
-			 * kthread_claim_cpu() and resume_user(); putting it back
-			 * on a queue would offer a running thread to a second
-			 * CPU.  It is that CPU's business now.
-			 * S434：这里只补"无主"的 TCB。已经不在任何队列上、却已被某个
-			 * 核领走的 TCB，正是派发过程中 kthread_claim_cpu() 到
-			 * resume_user() 之间的形态；把它塞回队列就等于把一个正在运行的
-			 * 线程再递给第二个核。那是那个核自己的事。
+			 * S439e: repair a RUNNABLE TCB that is off every queue,
+			 * owned or not.  The old "only unowned" rule protected a
+			 * real dispatch window - but that window is KT_RUNNING,
+			 * not KT_RUNNABLE: sched_rq_pick()/sched_running() set
+			 * KT_RUNNING in the same critical section as the claim and
+			 * the unlink.  A TCB that is still KT_RUNNABLE with a claim
+			 * is therefore NOT mid-dispatch; it is the ghost this pass
+			 * exists to fix ("tid 12120 ... last del ... oncpu 0 rq -1"
+			 * while A/B output stops).  It happens when a queue move
+			 * (del here, put on the owner) loses the race and put-refuse
+			 * drops it, and the owner then never sweeps its own queue.
+			 *
+			 * Always go *home*: putting it on the scanning CPU's queue
+			 * was the original invisibility (owner skips an owned TCB,
+			 * scanner never picks it).  A running thread is untouched
+			 * because its state is KT_RUNNING and the earlier
+			 * "state != RUNNABLE" branch already skipped it.
 			 */
-			if (t->t_runq_cpu < 0 && t->t_oncpu < 0 &&
-			    tcb_runnable(t)) {
-				/*
-				 * S434: go *home*, never to the scanning CPU.  This
-				 * used to be sched_rq_put(t, cid), which put a TCB
-				 * owned by another CPU on the sweeper's queue - the
-				 * exact invisibility this pass exists to repair, and
-				 * the reason the shell kept showing up as
-				 * "cpu1 queued tid 1 owned by cpu0" (nobody could
-				 * take it: cpu1 skips an owned TCB, cpu0 never looks
-				 * at cpu1's queue).
-				 */
+			if (t->t_runq_cpu < 0 && tcb_runnable(t)) {
 				sched_rq_put_home(t, cid);
 			}
 		}
@@ -5970,15 +5976,13 @@ addrspace_quiesce(struct process *p)
 			 * quiesce, and only a runnable TCB may be resumed - so the
 			 * check below must look at it *before* the t_oncpu mark.
 			 *
-			 * kthread_user_free() leaves t_oncpu set on purpose (only
-			 * that CPU's kthread_reap() may republish the slot), and
-			 * the CPU clears it on its next scheduler entry, which a
-			 * CPU busy with another thread may not reach for a long
-			 * time.  Waiting on that mark wedged the exit:
-			 * "pid 17: address space busy (tid 1273 cpu 7), directory
-			 * leaked", with the shell stuck in wait4 for a child that
-			 * had already left its stack.  The zombie test is the
-			 * precise condition: a zombie is never resumed.
+			 * S439d: kthread_user_free() now clears t_oncpu at the
+			 * moment it publishes KT_FREE, so a dead thread can no
+			 * longer hold a claim that blocks this wait.  Stack
+			 * publication is tracked separately in t_reap_cpu.
+			 * The runnable test below still matters: a zombie/ FREE
+			 * TCB is never resumed, so even a stale claim on one must
+			 * not wedge the exit ("pid 17: address space busy").
 			 */
 			if (!KT_IS_RUN(t->t_state))
 				continue;

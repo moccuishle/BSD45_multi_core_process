@@ -150,6 +150,7 @@ struct process;
 #define	SCEV_RUNNING	6	/* claimed and KT_RUNNING on a CPU */
 #define	SCEV_LEAVE	7	/* switching away: back to RUNNABLE */
 #define	SCEV_UNRUN	8	/* blocked / zombie */
+#define	SCEV_DEL	9	/* sched_rq_del: taken off a run queue */
 
 struct kthread {
 	int		t_state;
