@@ -2276,6 +2276,14 @@ user_map(unsigned pdpa, unsigned va, unsigned pa)
 static unsigned
 user_pte_ptr(unsigned pdpa, unsigned va, unsigned **ptp)
 {
+	unsigned ptpa;
+
+	return (user_pte_ptr_pa(pdpa, va, ptp, &ptpa));
+}
+
+static unsigned
+user_pte_ptr_pa(unsigned pdpa, unsigned va, unsigned **ptp, unsigned *ptpa_out)
+{
 	unsigned pdi = va >> 22, pti = (va >> 12) & 0x3ff;
 	unsigned *pd = map_page(SCRATCH_PD, pdpa);
 	unsigned *pt;
@@ -2284,9 +2292,57 @@ user_pte_ptr(unsigned pdpa, unsigned va, unsigned **ptp)
 		*ptp = 0;
 		return (0);
 	}
-	pt = map_page(SCRATCH_PT, pd[pdi] & PG_FRAME);
+	*ptpa_out = pd[pdi] & PG_FRAME;
+	pt = map_page(SCRATCH_PT, *ptpa_out);
 	*ptp = pt;
 	return (pti);
+}
+
+/*
+ * S7.8.5 probe (temporary).  soak #2 killed aiotest with a corrupted user
+ * stack (eip 0, then the shell at eip 7200720 - a page_free-list pointer,
+ * per the S439 note) while none of the aio/tmpfs/pagecache data probes
+ * fired, so the corruption is NOT on the aio data chain.  The remaining
+ * suspects all walk user page tables through the per-CPU SCRATCH windows
+ * with *no* preemption protection (user_ok / user_ok_w / user_pte_ptr
+ * callers); a clock tick that preempts the walker lets the next thread
+ * remap the window, and the suspended walker keeps going through a stale
+ * pointer.  This probe re-reads the live SCRATCH_PT PTE right before the
+ * window is used and complains when the frame no longer matches what
+ * user_pte_ptr_pa() just mapped - catching the culprit no matter whether
+ * it was a thread switch, an interrupt or a nested remap.  Silent when
+ * everything holds.
+ * 探针（临时）：soak #2 把 aiotest 打死（eip 0，随后 shell 死在
+ * eip 7200720——按 S439 的注释这是页空闲链表指针），而 aio/tmpfs/pagecache
+ * 数据探针全部沉默，所以坏的不在 aio 数据链上。剩下的嫌疑人都在无抢占
+ * 保护的情况下经每 CPU SCRATCH 窗口遍历用户页表（user_ok / user_ok_w /
+ * user_pte_ptr 的各调用点）：时钟中断抢先切走遍历者后，下一个线程重映射
+ * 窗口，被挂起的遍历者醒来继续用悬空指针。本探针在窗口每次使用前重读
+ * SCRATCH_PT 的活 PTE，页帧与 user_pte_ptr_pa() 刚映射的不符就喊出来——
+ * 无论凶手是线程切换、中断还是嵌套重映射都能抓到。一切正常时完全静默。
+ */
+static int	scratch_probe_hits;
+
+static void
+scratch_probe(unsigned want_pa, const char *who)
+{
+	struct pte *pte;
+	unsigned got;
+
+	if (scratch_probe_hits >= 8)
+		return;
+	pte = pmap_pte(kernel_pmap, (vm_offset_t)SCRATCH_PT);
+	if (pte == 0)
+		return;
+	got = *(unsigned *)pte & PG_FRAME;
+	if (got == want_pa)
+		return;
+	scratch_probe_hits++;
+	printf("scratch: %s window repointed want %x got %x cpu %d pid %d tid %d pcnt %d\n",
+	    who, want_pa, got, cpu_id(),
+	    cur != 0 ? cur->uk_pid : -1,
+	    cur_thread != 0 ? cur_thread->t_tid : -1,
+	    cur_thread != 0 ? cur_thread->t_preempt_cnt : -1);
 }
 
 /*
@@ -2358,7 +2414,11 @@ user_copy_noswitch(unsigned pdpa, unsigned va, void *kbuf, unsigned n,
 	 */
 	preempt_disable();
 	while (n > 0) {
-		pti = user_pte_ptr(pdpa, va, &pt);
+		unsigned ptpa;
+
+		pti = user_pte_ptr_pa(pdpa, va, &pt, &ptpa);
+		if (pt != 0)
+			scratch_probe(ptpa, "copy");
 		if (pt == 0 || (pt[pti] & PG_V) == 0) {
 			rv = -EFAULT;
 			break;
@@ -2803,6 +2863,7 @@ struct aio_slot {
 	unsigned char	*a_kbuf;
 	struct process	*a_proc;
 	struct kiocb	 a_ki;
+	unsigned	 a_probe_fp;	/* S7.8.5 probe: fingerprint at submit */
 };
 
 #define	NURING		2
@@ -3005,6 +3066,54 @@ aio_soft(void *arg)
 
 /* 中文：提交一次异步读写：校验 fd、长度与用户缓冲，占用一个 aio 槽，写时拷入用户数据并发起异步 VFS 读写，成功返回 token */
 /* EN: Submit one async read/write: validate fd, length and user buffer, reserve an aio slot, copy in user data for writes and start async VFS I/O, returning a token on success */
+
+/*
+ * S7.8.5 probe (temporary): aiotest occasionally reports "data mismatch"
+ * with the read-back all zeros, which means the async write carried zeros
+ * even though the submit reported success.  Two probes bisect the chain:
+ *
+ *   aio_kbuf_fp()    - byte-sum fingerprint of the slot's kernel buffer.
+ *   aio_kbuf_probe() - called by the aio worker right before it runs the
+ *                      write backend; recomputes the fingerprint and
+ *                      complains when the buffer no longer matches what
+ *                      submit copied in.  Silent when everything holds.
+ *
+ * 探针（临时）：aiotest 偶发"data mismatch"且读回全零——异步写明明报成功
+ * 却带的是零。两个探针做二分：提交时记录内核缓冲指纹，worker 执行写后端前
+ * 重算比对，不一致才喊一声。一切正常时完全静默。
+ */
+static int	aio_probe_clob;
+
+static unsigned
+aio_kbuf_fp(const unsigned char *p, unsigned n)
+{
+	unsigned fp = 0;
+	int j;
+
+	for (j = 0; j < (int)n && j < PAGE_SIZE; j++)
+		fp = fp * 31 + p[j];
+	return (fp);
+}
+
+void
+aio_kbuf_probe(struct kiocb *ki)
+{
+	struct aio_slot *s;
+	unsigned fp;
+
+	if (ki == 0 || ki->ki_private == 0)
+		return;
+	s = (struct aio_slot *)ki->ki_private;
+	if (!s->a_used || s->a_kbuf == 0)
+		return;
+	fp = aio_kbuf_fp(s->a_kbuf, s->a_len);
+	if (fp == s->a_probe_fp)
+		return;
+	if (aio_probe_clob++ < 8)
+		printf("aio: kbuf clobbered slot %d fp %x want %x len %u\n",
+		    (int)(s - aios), fp, s->a_probe_fp, s->a_len);
+}
+
 static int
 aio_submit_sys(int fd, int op, unsigned ubuf, unsigned len, unsigned off)
 {
@@ -3065,6 +3174,9 @@ aio_submit_sys(int fd, int op, unsigned ubuf, unsigned len, unsigned off)
 			s->a_used = 0;
 			return (-EFAULT);
 		}
+		/* S7.8.5 probe (temporary): remember what we copied in so the
+		 * worker can verify the buffer survived the queue trip. */
+		s->a_probe_fp = aio_kbuf_fp(s->a_kbuf, len);
 	} else
 		bzero(s->a_kbuf, len);
 
@@ -6839,8 +6951,11 @@ user_ok(unsigned p, unsigned len)
 	for (a = p; a < p + len; a = (a + PAGE_SIZE) & ~(PAGE_SIZE - 1)) {
 		unsigned *pt;
 		unsigned pti;
+		unsigned ptpa;
 
-		pti = user_pte_ptr(cur->uk_pd, a, &pt);
+		pti = user_pte_ptr_pa(cur->uk_pd, a, &pt, &ptpa);
+		if (pt != 0)
+			scratch_probe(ptpa, "user_ok");
 		if (pt == 0 || (pt[pti] & PG_V) == 0) {
 			/*
 			 * A legal heap address below brk is demand-paged here,
@@ -6852,7 +6967,9 @@ user_ok(unsigned p, unsigned len)
 			if (!zcomp_refault(a) && !demand_page(a) &&
 			    !mmap_fault(a & ~(PAGE_SIZE - 1)))
 				return (0);
-			pti = user_pte_ptr(cur->uk_pd, a, &pt);
+			pti = user_pte_ptr_pa(cur->uk_pd, a, &pt, &ptpa);
+			if (pt != 0)
+				scratch_probe(ptpa, "user_ok.demand");
 			if (pt == 0 || (pt[pti] & PG_V) == 0)
 				return (0);
 		}
@@ -6860,7 +6977,9 @@ user_ok(unsigned p, unsigned len)
 			/* output paths write here: give the page a private copy */
 			if (!user_page_fault(a, 7))
 				return (0);
-			pti = user_pte_ptr(cur->uk_pd, a, &pt);
+			pti = user_pte_ptr_pa(cur->uk_pd, a, &pt, &ptpa);
+			if (pt != 0)
+				scratch_probe(ptpa, "user_ok.cow");
 			if (pt == 0 || (pt[pti] & PG_V) == 0)
 				return (0);
 		}
@@ -6880,7 +6999,12 @@ user_ok_w(unsigned p, unsigned len)
 		return (0);
 	for (a = p; a < p + len; a = (a + PAGE_SIZE) & ~(PAGE_SIZE - 1)) {
 		unsigned *pt;
-		unsigned pti = user_pte_ptr(cur->uk_pd, a, &pt);
+		unsigned pti;
+		unsigned ptpa;
+
+		pti = user_pte_ptr_pa(cur->uk_pd, a, &pt, &ptpa);
+		if (pt != 0)
+			scratch_probe(ptpa, "user_ok_w");
 
 		if (pt == 0 || (pt[pti] & PG_RW) == 0)
 			return (0);

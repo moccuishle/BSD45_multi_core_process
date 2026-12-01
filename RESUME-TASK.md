@@ -1,4 +1,4 @@
-# BSD45-ELF-x86 任务恢复文本（入口 + 缓存系统 S17）
+# BSD45-ELF-x86 任务恢复文本（**全项目唯一恢复入口**）
 
 更新时间：2026-12-02（Asia/Shanghai）
 状态：**S0–S17 全部落地**；P0（aio 应答丢失）已收口；P1（8 核 soak +
@@ -42,10 +42,15 @@ S433（15 把表锁换排队锁）已上库；**S434（§7.8.0 空闲核唤醒/�
 只有属主核能输出，其它核沉默，panic 文本完整送达（`panicsmp`：3 个满速打行的内核
 线程 + 本核 panic，实测无插字）。"有界获取 `console_lock`"试过并撤销（把 soak 从
 0 次 aiotest 失败变成 64/200），原因与数据记在 §7.8.3.1。
-**当前唯一主线**：§7.8.5 `aiotest` 的间歇性数据损坏（同构建既能 200/200 也能
-25/200；已修 `vfs_page_unmap()` 的 pv 泄漏，候选机理见该节）。**在这条闭合之前，
-soak 闸门不算绿**。之后是 §7.8.4；§7.3 的 P3 缺页快路径重开需另起一次提交
-（判据与坑见 §7.8.1）。其余任务卡状态见
+**当前唯一主线**：§7.8.5 `aiotest` 间歇性数据损坏 / 用户栈被写坏（同构建既能
+200/200 也能 36 轮崩）。**2026-12-02 进展**：6 个数据链探针两次 soak 全沉默，
+排除 aio 上下文/tmpfs 窗口/v_id 复用/zcomp 触发四条机理；抓到新现场
+（aiotest `eip 0`、shell `eip 7200720` = 用户页被内核踩）；锁定最高嫌疑
+`user_ok`/`user_ok_w` 的 SCRATCH 遍历无抢占保护，并已装 `scratch_probe()`
+现行抓捕工具。**下一步：编译 + 连跑 3 次 200 轮 soak，看 `scratch:` 打印哪个
+`who`**（详见 §7.8.5）。**在这条闭合之前，soak 闸门不算绿**。
+之后是 §7.8.4；§7.3 的 P3 缺页快路径重开需另起一次提交（判据与坑见 §7.8.1）。
+其余任务卡状态见
 [§7 开头的看板](#7-下次开工清单2026-11-25按优先级排好可直接动手)。
 仓库：https://github.com/moccuishle/BSD45_multi_core_process （5 仓同步，见 §0.4）
 
@@ -56,9 +61,9 @@ soak 闸门不算绿**。之后是 §7.8.4；§7.3 的 P3 缺页快路径重开�
 > **只推两个仓**：`origin`（`BSD45_multi_core_process`）与 `alloc`
 > （`BSD45_multiprocess_allocation`）；其余 3 个镜像仓本轮不再同步（用户要求）。
 
-> 本文件是恢复入口，并**合并了原 `恢复.md`**（4.5BSD VFS/VM 缓存层盘点与路线）。
-> 完整的 S0–S17 功能记录、43+ 条踩坑、构建脚本细节在
-> [`bsd45/RESUME-TASK.md`](bsd45/RESUME-TASK.md)；缓存实现的设计细节在
+> **本文件是全项目唯一的恢复入口**：已合并原 `恢复.md`（4.5BSD VFS/VM 缓存层
+> 盘点与路线）与原 `bsd45/RESUME-TASK.md`（S10–S16 历史记录，见文末**附录 A**）。
+> 克隆仓库后**只读这一个文件**即可恢复。缓存实现的设计细节另见
 > [`docs/cache-mmap.md`](docs/cache-mmap.md)。
 
 ## 0. 最新状态（2026-11-17）
@@ -102,7 +107,11 @@ soak 闸门不算绿**。之后是 §7.8.4；§7.3 的 P3 缺页快路径重开�
 - 只开发主仓；恢复镜像同步时用 `commit-tree` 生成同树提交后快进推送（§7.0）。
 - SSH 22 端口在国内常被拒：`~/.ssh/config` 里给 `github.com` 指定
   `HostName ssh.github.com` / `Port 443` 即可。
-- 上次停下的位置：主仓 `2844c02`，树 `261ddce`（5 仓一致）。
+- **2026-12-02 起：`RESUME-TASK.md` 只有顶层这一份**（`work/RESUME-TASK.md`，
+  仓库根）。原 `bsd45/RESUME-TASK.md` 的 S10–S16 历史已并入本文**附录 A** 后删除。
+  克隆仓库后**只读这一份**即可恢复。
+- 上次停下的位置：见 `git log --oneline -3` 顶部（2026-12-02 的
+  "S7.8.5: probes + diagnosis for aiotest stack corruption"）。
 
 **② 装工具链**：按 [`ai_install_gccenv.md`](ai_install_gccenv.md) 装 MSYS2
 （`C:\msys64`）+ `mingw-w64-ucrt-x86_64-gcc` / `mingw-w64-i686-gcc` /
@@ -126,6 +135,13 @@ $env:BSD45_JOBS = 8          # 可选：并发编译的进程数（默认 = 逻�
   本机同时存在 `HTTPS_PROXY`/`https_proxy` 时直接抛"已添加相同键"、一个编译器
   都起不来（批量期间先清代理变量、结束还原）；`-PassThru` 进程的 `ExitCode` 在
   PS 5.1 上不可靠（成功也会读成失败），所以成败一律按**目标文件是否生成**判定。
+- **2026-12-02 新增坑（必读）**：在 Agent/自动化环境的 **bash 会话**里直接跑
+  `gcc` 会**静默退出 rc=1、零输出**——该会话 `PATH` 不含 `/c/msys64/mingw32/bin`，
+  `cc1.exe` 缺 `libgmp-10/libisl-23/libmpc-3/libmpfr-6/libzstd` 直接死掉。
+  **构建一律用 PowerShell**；非要在 bash 里手动编译，先
+  `export PATH=/c/msys64/mingw32/bin:$PATH`。另注意 `build_kernel.ps1` 失败时
+  只回显前 40 行日志（真错误常被截断），需要完整错误时用 `-Only <file>`；
+  并且 `cmd | grep` 会让 `$?` 变成 grep 的退出码，别据此判断编译成败。
 - bash 侧（Ubuntu）同步支持：`build_kernel.sh` / `build_sh.sh` 用后台进程池，
   并发度同样由 `BSD45_JOBS` 控制（默认 `nproc`）。
 - 产物：`bsd45/out/BSD45-ELF-x86.iso`（约 16.2 MB）、`bsd45/build/bsd45.elf`。
@@ -386,7 +402,7 @@ ALL SUITES PASSED
 
 ## 4. 相关文档
 
-- [`bsd45/RESUME-TASK.md`](bsd45/RESUME-TASK.md)：完整 S0–S17 记录、构建/验收、43+ 坑
+- **本文**：唯一恢复入口；S0–S17 记录、构建/验收、43+ 坑、附录 A（S10–S16 历史）
 - [`docs/cache-mmap.md`](docs/cache-mmap.md)：S17 设计、数据流、坑
 - [`shell.md`](shell.md)：PowerShell → bash 的固化写法与避坑
 - [`os_lock_preempt.md`](os_lock_preempt.md)：**锁设计方法论 + BSD45 的 IRQL/
@@ -2085,13 +2101,22 @@ BSP 在线、pick 原子 claim、stdio 流锁、per-fd 锁、两类幽灵根治�
 
 **接下来的任务卡（按此顺序，逐张做、逐张提交、逐张 soak）**：
 
-1. **§7.8.5 `aiotest` 间歇性数据损坏** ← **下一张卡，直接动手**。
+1. **§7.8.5 `aiotest` 间歇性数据损坏 / 用户栈被写坏** ← **进行中：定位过半，先看该节**。
    （§7.8.3 已于 2026-12-02 完成：临终核独占控制台 + `panicsmp` 自检；"有界获取
    控制台锁"试过并撤销，见 §7.8.3.1。）
-   先把机理钉死再动代码：① 确认 `aio_complete_kiocb`/`pipe_copy` 是否可能在中断
-   上下文被调用（若会，SCRATCH 窗口需要 `cli/popf` 级别的本核中断屏蔽，不能用
-   `splhigh()`）；② 用"一次启动内多轮 truncate/重写 `/tmp/aio`"把 pv 陈旧项的影响
-   分离出来；③ 给 `pmap_enter` 的重复 (pmap,va) 插入加断言式调试计数。
+   **2026-12-02 已排除**（逐条实证，不要再查）：① `aio_complete_kiocb` 不在中断
+   上下文（由 aio worker 内核线程同步回调）；② tmpfs 数据窗口每节点一次性映射 +
+   `tmpfs_lock`，无多核踩踏；③ pagecache 键用递增 `v_id`、不复用，无跨轮残留；
+   ④ `zcomp_reclaim` 本负载未到水位、未触发。**6 个数据链探针两次 200 轮 soak
+   全沉默**，说明坏的不是 aio 数据链。
+   **已抓到新现场**：aiotest `sig 11 eip 0 va 0`、随后 shell `eip 7200720`
+   （页空闲链表指针形态）= 用户页表/页内容被内核路径写坏。
+   **最高嫌疑**：`user_ok()`/`user_ok_w()` 遍历页表时没有任何抢占保护
+   （`qspin_lock` 自带保护、`user_copy_noswitch` 自带保护，唯独这两条裸奔）。
+   已加 `scratch_probe()`：在窗口使用前重读活 PTE，被重指就打印
+   `scratch: <who> window repointed ...`。
+   **下一步**：编译后连跑 3 次 200 轮 soak → 看 `scratch:` 打印哪个 `who` →
+   `user_ok*` 就给它加 `preempt_disable()`；`copy` 则回头查中断线。
    判据：连续 3 次 200 轮 soak 的 `aiotest` 都 200/200 且 `user fault` 为 0。
 2. **§7.8.4 锁 per-对象化 + 内核线程按核队列 + 每核 LAPIC timer**：fd 表项已随
    S439 做完；剩下 vnode hash 分桶、pmap per-space、`rq_lock` 每核队列、
@@ -2973,47 +2998,116 @@ S439 已经做了"panic 时绕过控制台锁"，但绕过之后**两个核都�
 **闸门未闭合**：本轮 soak 暴露出一个**间歇性**的 aio/tmpfs 数据损坏（与本节
 改动无关，见 §7.8.5），因此不能宣布本卡"全绿"。
 
-### 7.8.5 未闭合：`aiotest` 间歇性数据损坏（下一张卡）
+### 7.8.5 进行中：`aiotest` 间歇性数据损坏 / 用户栈被写坏（下一张卡）
 
-**现象**：`/bin/aiotest` 偶发 `data mismatch []`（`/tmp/aio` 读回全零），
-严重时同一轮里用户进程直接 `sig 11`（`eip 0 va 0` 或 `eip 7200720`，
-都是"返回地址被写坏"的样子），随后 shell 也死。
+**状态（2026-12-02 收工）**：⬜ **未闭合**，但"坏在哪一段"已钉掉大半。
 
-**实测速率（同一构建、同一负载，波动极大，说明与机器时序强相关）**
+**今天的核心结论（重要，别推翻重来）**
 
-| 构建 | 200 轮 soak 里 aiotest | 用户 fault |
-|---|---|---|
-| `b36e963`（7.8.2.1） | 200/200 ×2 | 0 |
-| 7.8.3（带 5000 万次有界锁） | 166/200、200/200 | 2、0 |
-| 7.8.3（改回 spin_lock） | 200/200、175/200 | 0、2 |
-| 7.8.3 + `vfs_page_unmap` 改 `pmap_remove`（已撤回） | 200/200、129 轮时崩、105/153 失败 | 0、2、0 |
+1. **数据链本身没有坏**。今天在 aio/tmpfs/pagecache 三层的 6 个探针（见下）
+   在两次 200 轮 soak 中**全部沉默**：submit 拷入 `a_kbuf` 的内容、worker 真正
+   写进 tmpfs 的内容、pagecache 服务出去的内容，都没有变成零。
+2. **抓到的是另一种现场：用户栈/代码页被写坏**。第 2 次 soak 第 36 轮，aiotest
+   在打印 `async read token=73 n=32` 之后、`async write token` 之前
+   `sig 11 eip 0 va 0`；紧接着 shell（pid 1）死在 `eip 7200720 va 7200720`。
+   `7200720` 是页目录/空闲链表指针形态（见 `page_free()` 的 S439 注释）。
+   即：**用户进程的页表项或页内容被内核路径改写**，进程随后取指/返回跳到 0
+   或跳到内核物理地址。
+3. **因此**：历史记录里的 "`data mismatch` 读回全零" 与今天这次 sig 11 是同一
+   根因的两个表现——都是"用户页被内核踩"，不是 aio 丢了数据。零也可能只是
+   "该页内容被 bzero/换成空页"的结果。
 
-同一份代码既能 200/200 全绿也能 25/200 失败，所以**不能靠单次 soak 判定**；
-`soak_p1.sh` 本身不统计 `aiotest: FAIL`，必须额外 `grep -c 'aiotest: FAIL'`。
+**两次关键 soak（2026-12-02，同一构建，纯时序差异）**
 
-**已排除/已修**
-- `proc_exit` 的 SCRATCH 写法：`preempt_disable()` 之后仍偶发，但 7.8.2 那种
-  稳定崩溃（每 120 轮必现）确实消失了。
-- **`vfs_page_unmap()` 的 pv 泄漏（分析成立，但修复已撤回）**：原来直接清 PTE，
-  不摘 pv 表项；同一 VA 每轮 truncate/重写就多一条"该 VA 仍映射旧页"的 pv 项。
-  改成走 `pmap_remove()` 后**实测更差**：同一负载下 aiotest 失败率从约 17–30%
-  升到约 69%（105/153），因此已撤回，只在 `vfs_page_unmap()` 处留下注释与这段
-  结论。要动它之前先把下面的机理钉死。
+| 构建 | 结果 |
+|---|---|
+| 探针版 #1（`soak_p1.sh 200 8 3072 1 0`） | aiotest 200/200、pthread 200/200、user exit 0、0 fault/TRAP、探针 0 触发 |
+| 探针版 #2（同上） | **第 36 轮崩**：aiotest `eip 0 va 0`（cpu 0）；shell `eip 7200720`；4 次 user fault、3 次 no-prompt |
 
-**下一步的候选机理（按可验证性排序，别直接动代码）**
-1. **同核重入**：`preempt_disable()` 只挡线程切换（`sched_tick` 在
-   `t_preempt_cnt > 0` 时推迟，`usermode.c:5806`），挡不住**在中断/软中断上下文
-   里再次使用同一组 SCRATCH 窗口**的路径。要确认 `aio_complete_kiocb` /
-   `pipe_copy` 是否有可能在中断上下文被调用（`vfs_read_async` 对 tmpfs 是同步
-   完成还是丢给块完成中断）。若是，窗口需要 `cli/popf` 级别的本核中断屏蔽，
-   而不是 `splhigh()`（那是全局 PIC）。
-2. **pv 链上的陈旧项**：`vfs_page_unmap` 修好之前留下的项不会自己消失（同一
-   次启动内累积），需要一次启动内多次 truncate 的实验来分离。
-3. **`pmap_enter` 对同一 (pmap,va) 重复插入**：`vfs_page_unmap` 改成
-   `pmap_remove` 后应当不再发生，值得加一个断言式的调试计数验证。
+> 同一份 ELF 一会全绿一会 36 轮崩，**单次 soak 不能作为判据**；且
+> `soak_p1.sh` 本身不统计 `aiotest: FAIL`，必须额外 `grep -c 'aiotest: FAIL'`。
 
-**判据**：连续 3 次 200 轮 soak 的 `aiotest` 都是 200/200 且 `user fault` 为 0
-（单次不算数）。
+**已排除的机理（今天逐条用代码/现场证伪，不是推测）**
+
+1. **`aio_complete_kiocb` 在中断上下文被调用** —— 排除。它由 `aio_worker()`
+   （`kernel/fs/aio.c`，普通内核线程）在跑完 `vfs_read_sync/vfs_write_sync` 后
+   通过 `ki_complete` 同步调回；`vfs_submit_async()` 只入队 + 唤醒线程，不存在
+   "块设备完成中断里回调"的路径。所以**不需要** `cli/popf` 级别的本核关中断。
+2. **tmpfs 数据窗口被多核互踩** —— 排除。`tmpfs_getdata_locked()` 一次性
+   `pmap_map(TMPFS_VA + i*PAGE_SIZE)`，之后只经 `n->data` 访问；所有节点访问
+   都在全局 `tmpfs_lock` 内。窗口不是"每次访问重映射"，无 PTE 半途被改的窗口。
+3. **page cache 跨轮命中旧 vnode 的残留页** —— 排除。`vn_alloc()` 的 `v_id`
+   来自 `vn_next_id++`（单调递增、**不复用**），`vn_free_locked()` 还会
+   `pagecache_purge_vp()`。aiotest 每轮 `O_TRUNC` 重建 `/tmp/aio` 拿到新 key。
+4. **`page_alloc() → zcomp_reclaim()` 在编辑页表中途重映射 SCRATCH** ——
+   **本负载下不成立**：触发条件是 `page_ninuse > max(physmem*3/4, 4096)`，
+   soak 结束实测 `1232 pages in use`，远低于水位。但代码路径本身仍是隐患，
+   见"下一步"第 4 条，不要当成已修。
+5. **`vfs_page_unmap()` 改 `pmap_remove()`** —— 已试过，**实测更差**
+   （105/153 失败），已撤回（`63308df`）。不要重做。
+
+**今天新增的探针（已就位；正常路径零输出，每类最多 8 条）**
+
+| 文件 | 探针 | 打印 | 判读 |
+|---|---|---|---|
+| `kernel/sys/usermode.c` | `aio_kbuf_fp()` + `aio_kbuf_probe()` | `aio: kbuf clobbered ...` | submit 拷入后被谁改写 |
+| `kernel/fs/tmpfs.c` | `tmpfs_write_op()` 写后检零 | `tmpfs: write wrote zeros ...` | 写入时数据已零（调用侧坏） |
+| `kernel/fs/tmpfs.c` | `tmpfs_readraw_op()` 读后检零 | `tmpfs: readraw zeros ...` | 写入后到读出前数据变零（页被换） |
+| `kernel/vm/pagecache.c` | `pagecache_read()` 服务前检零 | `pagecache: served zeros ...` | 缓存层给出零页 |
+| `kernel/sys/usermode.c` | `scratch_probe()`（`user_pte_ptr_pa()` 配套） | `scratch: <who> window repointed want X got Y cpu N pid P tid T pcnt C` | **SCRATCH_PT 在 map 与 use 之间被重指** |
+
+`scratch_probe()` 挂在 `user_ok` / `user_ok_w` / `user_copy_noswitch` 三处，
+是抓"窗口被重指"现行的关键工具：无论凶手是**线程切换**、**中断**还是
+**同线程嵌套重映射**，只要窗口在使用前被改指就会打印。
+
+**今天的定位进展（为什么盯上 `user_ok`）**
+
+- `qspin_lock()` 内部自带 `preempt_disable()`（`arch/i386/smp.c`），所以
+  `user_map`/`user_map_prot`/`user_map_if_absent`/`zcomp_reclaim` 等持
+  `pmap_lock` 的路径是抢占安全的；`user_copy_noswitch()` 自己也全程
+  `preempt_disable()`。
+- 但 **`user_ok()` / `user_ok_w()` 遍历页表时没有任何锁、也没有
+  `preempt_disable()`**：`user_pte_ptr()` 把目标页表映射进 `SCRATCH_PT`
+  并返回指针，随后几条指令就用 `pt[pti]` 读写。时钟中断恰好在这个窗口切走
+  线程 → 下一个线程重映射 `SCRATCH_PT` → 醒来的 `user_ok` 继续用悬空指针，
+  轻则误判 PTE（多 demand/多 COW），重则在 `user_page_fault()` 私有化时把
+  错误内容写进用户页表。`aio_submit()` 的两个 `user_ok` 正好在崩溃点之前。
+- 这是**代码读出来的路径**，还需要探针现场确认；`scratch_probe()` 就是为此
+  加的。
+
+**下一步（照顺序做，不要跳步）**
+
+1. **编译 + 连跑 3 次 200 轮 soak，观察 `scratch:` 是否打印**。
+   - 打印了 → 凶手确认，按 `who` 定位：
+     - `who=user_ok*` → 给 `user_ok()`/`user_ok_w()` 全程 `preempt_disable()`
+       （只挡本核切换，不动 PIC，与 `user_copy_noswitch` 同型，已验证安全）。
+     - `who=copy` → 说明 `preempt_disable()` 挡不住，凶手是中断上下文；回到
+       "中断里谁碰 SCRATCH"继续查（时钟/callout/块完成三条线）。
+   - 3 次全绿（3×200 aiotest 全 PASS + 0 user fault）→ 达到判据，再补一次
+     `soak_p1.sh 400` 确认后关闭本卡。
+2. **若 `scratch:` 沉默但仍崩**：在 user fault 打印处补现场 dump（fault 进程
+   `uk_regs` 全量、`va` 所在 PTE、栈页 PTE 的物理页、`page_ref_get`），把
+   "谁的页表被谁写"钉死；再看 `page_free()` 的 `ref>1` 告警有没有出现过。
+3. **顺带审 `user_pte_ptr()` 的其余调用点**（`usermode.c` 内 12 处，含
+   `user_getpa`/`do_munmap`/`user_page_fault`/`pipe_copy` 外层）：
+   凡是"取 pt 指针后跨调用使用"的，都要么在 `pmap_lock` 内，要么加
+   `preempt_disable()`。
+4. **`page_alloc → zcomp_reclaim` 的嵌套重映射风险**（今天排除为"未触发"）：
+   `user_map()` 持 `pmap_lock` 调 `page_alloc()`，压力水位真到达时 zcomp 会
+   重映射 `SCRATCH_PD/PT`，使 `user_map()` 的 `pd/pt` 悬空。修法是"先分配
+   页表页、再映射编辑"，或给这段加嵌套代数校验；**不要只加 preempt**
+   （挡不住同线程嵌套）。
+
+**判据（不变）**：连续 3 次 200 轮 soak 的 `aiotest` 都 200/200 且
+`user fault` 为 0。
+
+**构建环境坑（2026-12-02 踩到，新机器必读）**：在 WorkBuddy 的 Bash 会话里
+直接跑 `gcc` 会**静默退出 rc=1、零输出**——会话 `PATH` 里没有
+`/c/msys64/mingw32/bin`，`cc1.exe` 缺 `libgmp-10/libisl-23/libmpc-3/libmpfr-6/
+libzstd` 等 DLL 直接死掉。构建一律用 PowerShell（`powershell -File
+build_kernel.ps1`），或在 bash 里先 `export PATH=/c/msys64/mingw32/bin:$PATH`。
+另：`build_kernel.ps1` 失败时只回显前 40 行日志，真错误可能被截断——用
+`-Only <file>` 或手动复现完整输出（注意 `cmd | grep` 会让 `$?` 变成 grep 的）。
 
 ### 7.8.4 锁 per-对象化 + 内核线程按核队列 + 每核 LAPIC timer
 
@@ -3044,7 +3138,7 @@ S439 已经做了"panic 时绕过控制台锁"，但绕过之后**两个核都�
   （排队锁）防锁序反转；④ 只做 HDD 主线，SSD 的 TRIM/ZNS 只在 host 原型验证；
   ⑤ 别碰已删除的微内核路线、无 ATA 驱动的 UFS/FFS、前提未凑齐的 turnstile。
 
-### 7.8.5 新机器 bootstrap（照抄即可）
+### 7.8.7 新机器 bootstrap（照抄即可；与 §0.4 同义，这里是速查版）
 
 构建（Windows）：
 
@@ -3074,3 +3168,620 @@ bash tools/soak_p1.sh 200 8 3072 0 # 8 核 3GB 混合负载，约 2.5 分钟
   监视器命令，`shell` 一起来监视器就没了，否则 soak 结束读不到计数。
 - 抓 triple fault：`--qemu-extra=-d --qemu-extra=cpu_reset --qemu-extra=-D
   --qemu-extra=diag_cpu.log`（`-` 开头的值必须写成等号形式）。
+
+---
+
+## 附录 A：S10–S16 历史记录（合并自已删除的 `bsd45/RESUME-TASK.md`）
+
+> 以下为 2026-11-14～11-16 的原始记录，**只作历史存档**，恢复任务不必读。
+> S17 及之后的内容已并入正文（§3 缓存系统、§6 状态清单、§7 开工清单）。
+
+> 保留原因：开发约定的目录分工（`libexec/` vs `libc/src/`）、S10 各子项的实现要点、
+> 以及"残留 QEMU 占着 ISO 导致构建出截断镜像"这条坑的原始记录。
+
+## 开发约定（2026-11-14 起）
+
+- **`bsd45/libexec/`**：所有用户态程序源码（带 `main()` 的工具：`ls/cat/echo/mkdir/rm/cp/mv/wc/grep/kill/sleep`，
+  以及 `hello.c`/`init.c`/`sh.c`/`t_libc.c` 这类独立程序）。
+- **`bsd45/libc/src/`**：只放 libc 依赖实现（`libc_sys.c`、`dtoa.c`、`ctype_table.c`、
+  `errlst.c`、`quad32.c`、`histedit_stub.c`、`crt0.s`、`jmp.s`、`chkstk_ms.s`）和
+  `hostgen/`（构建期 host 工具：`mknodes.c`/`hostshim.h`/`hoststub.c`）。
+- 新增工具时：源码放 `libexec/`，在 `build_sh.ps1`/`build_sh.sh` 的工具列表里加名字，
+  并在 `build_iso.ps1`/`build_iso.sh` 里把产物拷成 `BIN/<NAME>.ELF`。
+## S10 任务（下次把仓库拉下来就从这里开始）
+
+目标：把"能跑"变成"像个系统"。四个方向按依赖顺序做，每步都要能过现有 7 套
+验收 + 新增验收。
+
+### S10.1 页 / vnode 回收与缓存 ✅（2026-11-14 完成）
+
+原状（存档）：`struct vnode` 池固定（96 个），`vn_put` 只减引用不回收；物理页
+`page_alloc()` 只分配不释放；tmpfs 文件数据页永不归还；反复
+`open/close/exec/cat` 后池子耗尽。
+
+**实现**（`kernel/other/usermode.c`、`kernel/fs/vfs.c`、`kernel/other/mon.c`）：
+
+1. **物理页回收**：`page_alloc()` 先弹 LIFO free list，空了才推进 bump 指针；
+   新增 `page_free(pa)`（空闲页首字存 next 指针，经 `SCRATCH_PAGE` 访问）、
+   `vfs_page_unmap(va)`（清 `kernel_pmap` 的 PTE + `tlbflush`）和计数器
+   `page_nalloc/page_nfree/page_ninuse`。
+2. **地址空间回收**：`proc_exit()` 先切 CR3 到 `IdlePTD`，再
+   `free_address_space(pd)` —— 逐个用户页 → 页表页 → 页目录页全部归还
+   （只扫 PDE 0..0x3f5，内核高半区不动）。
+3. **vnode 缓存**：`vnode_pool[96]` + LIFO free list；`vn_put` 到 0 才入队
+   （带重复 put 保护）；`vfs_stats()` 暴露 vnode/页计数。
+4. **tmpfs 页回收**：数据页改成**首次写才分配**（`tmpfs_getdata`）；
+   `truncate`/`remove`/`rmdir` 调 `tmpfs_putdata()` 先解映射再归还；
+   `>` 覆盖时旧页真正回到池子里。
+5. **监控命令**：`vstat`（vnode/pages 计数）、`vstress`（内核里跑
+   100× ISO 读 + 100× mkdir/rmdir + 100× 覆写，前后各打一次 vstat）。
+6. **`/test` 增加 S10 段**：用户态 50× open/read/close、50× mkdir/rmdir、
+   50× 覆写同一文件，全部 `bad=0`。
+
+**验收**：`tools/test_s10.ps1` / `test_s10.sh`：
+
+```
+vstat[before]: vnode total 96 used 0 free 96
+vstat[before]: pages alloc 0 freed 0 inuse 0
+vstress: iso read 100x ok=100
+vstress: tmpfs mkdir/rmdir 100x ok=100
+vstress: tmpfs rewrite 100x ok=100
+vstat[after]: vnode total 96 used 0 free 96
+vstat[after]: pages alloc 100 freed 100 inuse 0
+s10: iso open/read/close 50x bad=0
+s10: tmpfs mkdir/rmdir 50x bad=0
+s10: tmpfs rewrite 50x bad=0
+[user exit 0]
+```
+
+判据：vnode `used` 回到基线、页 `inuse` 回到基线、`alloc > 0 且 freed > 0`
+（证明真的回收过），且无 TRAP。QEMU 与 VMware 双平台都通过。
+
+### S10.2 信号投递 + 作业控制 ✅（2026-11-14 完成）
+
+**实现**（`kernel/other/usermode.c`、`libc/src/libc_sys.c`、`libexec/kill.c`、`libexec/sleep.c`）：
+
+1. **进程结构**：`p_sig`/`p_sigmask`/`p_sigignore`/`p_sigcatch`/`p_sighand[NSIG]`、
+   `p_pgrp`、`p_stopsig`、`p_termsig`、`p_cont`、`wait_options`；新增状态 `P_STOPPED`。
+2. **投递点**：`syscall_dispatch()` 返回前对 `cur` 调 `sig_deliver()`；`proc_sched()`
+   在 `resume_user()` 之前先切到目标进程的 CR3 再投递。处理函数用“用户栈上的
+   sigframe + 8 字节 trampoline（`movl $103,%eax; int $0x80; hlt`）”实现，
+   `sigreturn(103)` 校验 `SIGFRAME_MAGIC` 后恢复寄存器/栈/掩码。
+3. **系统调用**：`kill(37)`（pid>0 / 0=pgrp / -1 / <-1 pgrp）、`sigaction(46)`、
+   `sigprocmask(48)`、`sigreturn(103)`、`getpgrp(81)`、`setpgid(82)`、
+   `TIOCGPGRP/TIOCSPGRP`（控制台前台进程组）。
+4. **默认动作**：终止（`WIFSIGNALED`，`p_termsig` 记录信号）、
+   `SIGSTOP/SIGTSTP/TTIN/TTOU` 停止（`P_STOPPED` + `WUNTRACED` 上报
+   `((sig<<8)|0x7f)`）、`SIGCHLD/SIGCONT/URG/WINCH/INFO` 忽略；
+   `wait4` 支持 `WNOHANG`/`WUNTRACED` 与 `WIFSIGNALED/WIFSTOPPED`。
+5. **控制台**：`^C/^Z/^\` 分别生成 `SIGINT/SIGTSTP/SIGQUIT` 发给
+   `console_fg_pgrp`，`read` 返回 `-EINTR`（`st=130` 由此而来）。
+6. **用户态**：libc 增加 `signal/sigaction/sigprocmask/raise`；新增 `/bin/kill`
+   （`-sig`、`-l`）与 `/bin/sleep`（无时钟，忙等 `getpid()` 近似）。
+
+**验收**：`tools/test_sig.ps1` / `test_sig.sh`：
+
+```
+sig: handler ran / sig: handler count=1     <- 处理函数 + sigreturn
+sig: ignore ok                              <- SIG_IGN
+sig: blocked count=0 / unblocked count=1    <- sigprocmask
+sig: term signaled=1 sig=15                 <- 默认动作 + WIFSIGNALED
+sig: ignore-child exited=1 code=7
+shell: Ctrl-C on /bin/cat -> st=130
+shell: "sleep 5 &" + jobs -> [1] 2  sleep 5 ; kill -l 列出信号
+```
+
+**已知限制（留给 S10.2 续 / S11）**：`jobs` 能列后台任务、`/bin/kill` 能发信号，
+但 4.5BSD sh 只有 `bg/fg/jobs` 内建、**没有 kill 内建**，所以 `kill %1` 这种
+作业名写法要改成 `kill <pid>`；真正的 `fg`/`bg` 还要求 sh 进入监视模式
+（`set -m` + `tcsetpgrp` + `SIGTTIN` 停止后台读终端），协作式内核目前做不到
+后台任务读终端时的正确抢占（后台 `cat` 会和 shell 抢输入）。
+
+
+现状：没有 `kill(2)`、没有信号；`proc_sched` 是协作式；`wait4` 只有
+`WIFEXITED`。
+
+要做：
+
+1. **进程结构**：`struct uproc` 增加 `p_sig`（待投递位图）、`p_sigmask`、
+   `p_sigignore`、`p_sigcatch[NSIG]`、`p_pgrp`、`p_session`、`p_flag`
+   （`SSTOP`/`SWTED`）。
+2. **投递点**：`resume_user` 返回用户态之前检查 `p_sig & ~p_sigmask`；
+   有则把 `ucontext`（寄存器 + 栈）压到用户栈，PC 设为 handler，
+   `%eax` 设为 sig；handler `ret` 到 trampoline 调 `sigreturn`。
+3. **系统调用**：`kill(2)`、`signal(3)`（`sigaction` 简化版）、
+   `sigprocmask`、`sigreturn`、`wait4` 支持 `WIFSTOPPED`/`WIFSIGNALED`。
+4. **终端**：`pccon.c` 的 `^C`/`^Z`/`^\\` 生成 `SIGINT`/`SIGTSTP`/`SIGQUIT`
+   给前台进程组；`tcsetpgrp` 可后做。
+5. **sh**：4.4BSD sh 的 `jobs`/`fg`/`bg`/`kill` 已编译进来（`jobs.c`），
+   接上 `kill(2)`、`wait4` STOP 状态后应可直接用。
+6. **验收**：`tools/test_sig.sh`：`sleep 100 &`、`jobs`、`kill %1`、
+   `cat` 后 Ctrl-C、`echo $?` 130、`fg` 恢复。
+
+### S10.3 `/bin/rm`、`/bin/cp` 等工具
+
+现状：VFS 有 `create/remove/mkdir/rmdir/truncate`，但 syscall 层缺
+`unlink`/`rename`/`link`；用户态只有 echo/ls/cat/mkdir/printf/test。
+
+要做：
+
+1. **syscall**：`unlink(2)`、`rmdir(2)`、`rename(2)`、`link(2)`、`chmod(2)`
+   （后两个可先返回 `ENOSYS`），全部走 `vnodeops`。
+2. **工具**：`libc/src/rm.c`（`unlink`/`rmdir` + `-r` 递归用 `opendir`）、
+   `cp.c`（`open(O_CREAT|O_TRUNC)` + 读循环）、`mv.c`（`rename` 失败再
+   `cp`+`unlink`）、`wc.c`、`grep.c`（简单子串）。
+3. **ISO 只读**：`rm`/`cp` 写到 `/tmp` 要能工作；对 ISO 上文件 `unlink`
+   返回 `EROFS`。
+4. **验收**：`cp /readme.txt /tmp/r; cat /tmp/r; rm /tmp/r; mkdir /tmp/x;
+   rmdir /tmp/x; rm /nonexistent`（报错但不崩）。
+
+### S10.4 真正的 mount 表与 `chdir`/相对路径
+
+现状：`/tmp` 在 `vfs_init` 里硬编码挂 tmpfs；路径必须是绝对路径。
+
+要做：
+
+1. **mount 表**：`struct mount { vnode *m_root; char *m_path; mount *m_next; }`，
+   `vfs_mount(path, fs)`/`vfs_unmount(path)`；`/` 与 `/tmp` 走同一套。
+2. **cwd**：`struct uproc` 增 `p_cwd`（vnode 引用）；`chdir(2)`/`getcwd(2)`；
+   `namei` 支持相对路径（起点 `p_cwd`）、`..` 到根钳制、`//` 折叠。
+3. **sh**：`cd`、`pwd`、相对路径重定向（`> a`）随之可用；`execve` 的
+   路径解析同样走 `namei`。
+4. **验收**：`cd /tmp; pwd; echo hi > a; cat a; cd ..; pwd;
+   cat readme.txt`（相对）、`cd /nope` 报错。
+
+
+### S10.4 mount 表 + chdir/相对路径 ✅（2026-11-14 完成）
+
+**实现**（`kernel/fs/vfs.c`、`kernel/other/usermode.c`、`libexec/*`）：
+
+1. **路径绝对化只在系统调用层做一次**：新增 `vfs_absolutize(cwd, in, out, len)`
+   （有界、单遍、处理 `.`/`..`、去重斜杠、去尾斜杠），`usermode.c` 里
+   `path_arg()` 把 `open/stat/access/unlink/mkdir/rmdir/rename/chdir/execve`
+   的路径参数统一转换。`vfs_namei()` / `vfs_lookup_parent()` 保持原样，
+   只吃绝对路径 —— 因此 tmpfs 的 `dv == &tmp_root` 身份判断不受影响。
+2. **cwd**：`struct uproc` 增加 `p_cwd[128]`，`proc_alloc` 置 `/`，
+   `fork/vfork` 继承；`chdir(12)` 用 `vfs_namei` 校验目录后写入，
+   `getcwd(326)` 拷出（`ERANGE`/`ENOTDIR` 已定义）。
+3. `echo hi > a`、`ls`（`opendir(".")`）、`cd ..` 全部走相对路径。
+
+**踩的坑（都是 S10.4 里的真 bug）**：
+
+- 最初把绝对化塞进 `vfs_namei()`/`vfs_lookup_parent()` 内部 → 路径被二次改写，
+  `dv == &tmp_root` 失效，**S8/S10.3 全红**（已回退，改为只在 syscall 层做）。
+- `vfs_lookup_parent()` 用 `slash - path` 而 `slash` 指向绝对化缓冲 → 指针跨缓冲
+  相减，`dir` 变垃圾（相对路径创建必 ENOENT）。
+- `vfs_absolutize()` 先补 `/` 再给组件补 `/` → 生成 `"/tmp//a"`，
+  `lookup_parent` 取到 `dir="/tmp/"`，`vfs_namei("/tmp/")` 空组件 ENOENT
+  → 改成「按需补斜杠」+ 去尾斜杠。
+- `fork` 没继承 `p_cwd` → 子进程 `ls`/`cat` 的 cwd 丢回 `/`。
+
+**验收**：`tools/test_s10_4.ps1` / `test_s10_4.sh`：
+`cd /tmp; pwd` → `/tmp`；`echo vfs-rel > a; cat a` → `vfs-rel`；
+`cd /bin; ls` → `sh.elf`；无 TRAP。11 套验收全绿。
+
+### S11（下一步，未开工）`/dev/null`、`/dev/zero`、`/dev/tty`
+
+shell 脚本天天用 `> /dev/null`，先做这三个字符设备。不需要真 devfs，用特殊 fd 最省：
+
+1. `kernel/other/usermode.c` 的 fd 类型（第 109-114 行现有 `FD_FILE 0`…
+   `FD_CONSOLE 5`）后面加：
+   ```c
+   #define	FD_NULL	6
+   #define	FD_ZERO	7
+   #define	FD_TTY	8
+   ```
+2. `open()`（`case 5`，约第 1901 行）在 `vfs_namei` 之前判路径：
+   `/dev/null` / `/dev/zero` / `/dev/tty` → 找一个空 fd 槽（照 `fd_alloc_vnode()`
+   第 597 行的写法，`vp = 0`），设 `type`/`rw` 后直接返回，不走 VFS。
+3. `read()`（`case 3`，控制台分支约第 1827 行 `if (cur->fds[fd].type == FD_CONSOLE)`）：
+   `FD_NULL` → 0；`FD_ZERO` → `bzero(buf, len)` 返回 len；`FD_TTY` → 和控制台同路。
+4. `write()`（`case 4`）：`FD_NULL` / `FD_ZERO` → 直接返回 `len`（丢弃）。
+5. `fstat`：这三种返回 `0020666`（`S_IFCHR|0666`）。
+6. 验收 `tools/test_dev.ps1` / `test_dev.sh`：
+   ```
+   echo hi > /dev/null ; echo st=$?     -> st=0
+   cat /dev/null                        -> 无输出
+   cat /dev/zero | wc                   -> 行/字/字节为 0 但 read 成功
+   echo tty-ok > /dev/tty               -> 屏幕出现 tty-ok
+   ```
+   然后跑 `build/all_tests.sh`（12 套：S3…S10.4 + test_dev）。
+
+**流程约定（2026-11-14）**：完成后**先只提交、不推送**，等新的仓库地址再
+`git remote set-url origin <地址> && git push -u origin main`。
+
+### S12（下一步，未开工）`/bin/df` + `mount`：把挂载表暴露给用户态
+
+复用 S11 的「特殊 fd」套路，不新增系统调用号：
+
+1. `kernel/fs/vfs.c` 加
+   ```c
+   int vfs_mount_list(char *buf, unsigned len);   /* 文本，NUL 结尾 */
+   ```
+   用现有的 mount 表逐项格式化，例如：
+   ```
+   /        iso9660  lba=24  size=2048  ro
+   /tmp     tmpfs    lba=0   size=0     rw
+   ```
+   （ISO 的 `iso_root()/iso_root_size()` 已有；tmpfs 报 0。）
+2. `kernel/other/usermode.c`：
+   - fd 类型加 `#define FD_MOUNTS 8`
+   - `open()` 的 `/dev/*` 拦截块里加 `/dev/mounts` → `FD_MOUNTS`
+   - `read()` 复用 S11 的打包方式：第一次读时调 `vfs_mount_list()` 到静态缓冲，
+     之后按 `off` 返回剩余部分，读完返回 0
+3. 工具（`libexec/`）：
+   - `df.c`：`cat /dev/mounts` 的等价物（open/read/write 循环）
+   - `mount.c`：同样读 `/dev/mounts`，只是头部打印 `device on mount-point type`
+4. `build_sh.ps1/.sh` 工具列表加 `df mount`；`build_iso.ps1` 装
+   `BIN/DF.ELF`、`BIN/MOUNT.ELF`
+5. 验收 `tools/test_mount.ps1` / `.sh`：
+   ```
+   df            -> 出现 "/" 与 "/tmp" 两行
+   mount         -> 出现 iso9660 / tmpfs
+   cat /dev/mounts | wc   -> 行数 == 2
+   ```
+   然后跑 14 套（13 + test_mount）。
+
+**约定**：完成后 commit + push，仓库地址用用户当次给的（当前是
+`BSD45_libexec_fulll_userland`，新地址以用户消息为准）。
+
+## 0.7 暂停点与恢复指令（2026-11-14 07:20，重要，先读这节）
+
+### 当前状态（暂停时）
+
+| 项 | 值 |
+|---|---|
+| 仓库 | https://github.com/moccuishle/BSD45_libexec_fulll_userland |
+| 已推送 | `b51b334`（S12b：`/dev/mounts` + `df` + `mount`），14 套验收全绿 |
+| 工作区 | **有未提交改动**：S13（`/dev/ps` + `/bin/ps`）已实现并手工验证通过，但 15 套验收跑到一半被中断 |
+| 未提交文件 | `kernel/other/usermode.c`、`build_sh.ps1`、`build_sh.sh`、`build_iso.ps1`、`libexec/ps.c`、`tools/test_ps.ps1`、`tools/test_ps.sh` |
+| 未跟踪（本地辅助，已被 .gitignore 忽略） | `build/*.sh`、`build/*.py`（bash 驱动脚本） |
+
+S13 手工验证结果（直接跑 QEMU 得到的）：
+
+```
+# ps
+PID PPID PGRP STAT
+1 0 1 BLOCK
+2 1 2 RUN
+```
+
+### 恢复后按顺序做这几步
+
+```bash
+# 0) 所有命令都走 bash（见 work/shell.md）
+export PATH=/c/Windows/System32/WindowsPowerShell/v1.0:/usr/bin:/c/msys64/usr/bin
+cd /c/Users/Administrator/Desktop/work/bsd45
+
+# 1) 先杀掉残留 QEMU！否则它占着 out/BSD45-ELF-x86.iso，
+#    build_iso 会生成截断 ISO（2.3MB），所有启动测试全 "NO VERDICT"
+powershell -NoProfile -Command \
+  "Get-Process qemu-system-i386 -ErrorAction SilentlyContinue | Stop-Process -Force"
+sleep 2
+
+# 2) 重建（userland + sh + test + kernel + ISO）
+powershell -NoProfile -ExecutionPolicy Bypass -File build_all.ps1
+
+# 3) 15 套验收（S3 S4 S5 S6 S7 S8 S9 S10.1 S10.2 S10.3 S10.4 S11 tools S12 S13）
+bash tools/all_tests.sh        # 15 套，脚本已随仓库提交
+
+# 4) 全绿后提交并推送
+git add -A && git commit -m "S13: /dev/ps + /bin/ps" && git push origin main
+```
+
+`tools/all_tests.sh` 已包含全部 15 套（会先杀掉残留 QEMU 并检查 ISO 大小）。
+
+### 恢复时最容易踩的三个坑（本会话都真实发生过）
+
+1. **ISO 被占用 → 截断 → 全线 NO VERDICT**
+   `rm: Device or resource busy`（QEMU 或 VMware 挂着光驱）。现象：`build_iso` 报的
+   ISO 只有 ~2.3 MB 而不是 4,591,616 字节；11 套以上验收同时 "NO VERDICT"。
+   处理：杀 QEMU → `rm -f out/BSD45-ELF-x86.iso` → 重跑 `build_iso.ps1`。
+2. **PowerShell 吃 bash 的引号/管道**
+   带 `"` `|` `$` `()` 的 bash 逻辑**必须写成 `.sh` 文件**再执行，不要用
+   `bash -c '...'`（会报 `syntax error near unexpected token` 或把 `|` 当管道）。
+   详见 `work/shell.md`。
+3. **从 bash 给 `.ps1` 传数组**
+   `-Keys "a","b"` 会被当成一个字符串。用 `-Keys "a|b|c"`（`run_qemu_test.ps1`
+   已支持 `|` 分隔）。
+
+### 本会话已完成的里程碑（都已推送覆盖）
+
+| 阶段 | 内容 | 提交 |
+|---|---|---|
+| S10.4 | 挂载表 + `chdir`/`getcwd` + 相对路径 | `416b246` |
+| S11 | `/dev/null`、`/dev/zero`、`/dev/tty` | `d37bfa4` |
+| tools | `/bin/head`、`/bin/tail` | `01a7100` + `5b7ac0f` |
+| S12 | `/dev/mounts` 伪文件 + `/bin/df` | `474d640` |
+| S12b | `/bin/mount`（`mount.c` include `df.c`，看 `basename(argv[0])`） | `b51b334` |
+
+### 下一步候选（S13 收尾之后）
+
+1. **`/bin/uname`、`/bin/true`、`/bin/false`**（各 ~10 行，最快）
+2. **`/bin/ps` 增强**：加 `comm`（进程名）、`-a`/`-x` 过滤；再给 `kill` 支持 `%job`
+3. **真 `fg`/`bg`**：sh 监视模式 + `tcsetpgrp` + 后台读终端时 `SIGTTIN`（工作量最大）
+
+## 0.8 2026-11-15 会话：Windows 补齐工具链后 15 套全绿
+
+环境：MSYS2 里补装了 `bison flex git xorriso diffutils`
+（`pacman -S --needed bison flex git xorriso diffutils`）；编译器仍是
+`C:\msys64\ucrt64\bin\gcc.exe`（16.2.0，`-m32`），QEMU 11.1.3 不变。
+本机没有 VMware mkisofs，ISO 由 MSYS2 的 `/usr/bin/xorriso -as mkisofs` 生成。
+
+**改动（都已进本次提交）**
+
+1. `build_iso.ps1`：MSYS2 的 xorriso 是 POSIX 程序，直接传 `C:\...\isodir`
+   会得到 `xorriso : FAILURE : Cannot determine attributes of source file
+   '/c/.../C:\...\isodir'`（它把 cwd 和 Windows 路径拼在一起）。现在检测
+   `$MKISO` 是否位于 `\usr\bin\`，是则把 `-o` 与 ISO 目录都转成 `/c/...`；
+   VMware 的原生 `mkisofs.exe` 仍走 Windows 路径。
+2. `tools/test_mount.ps1` / `.sh`：不再断言 `iso9660 lba=24` —— ISO 根目录
+   LBA 取决于打包工具（VMware mkisofs=24，xorriso=19），改成只断言
+   `iso9660 lba=` + `iso9660`/`tmpfs`/`ro`/`rw` 的形状。这是测试过严，
+   不是内核回归。
+3. `build_iso.sh`：Linux 侧原来只拷 sh/init/hello/test/ls/mkdir/cat/echo，
+   漏了 `kill sleep rm cp mv wc grep head tail df mount ps`，导致 Linux 上
+   跑 `tools/all_tests.sh` 时 S10.3/S12/S13/tools 必红；现已与
+   `build_iso.ps1` 的清单对齐。
+
+**验收（Windows + xorriso）**
+
+```
+test_s3 PASSED  test_s4 PASSED  test_proc PASSED  test_tty PASSED
+test_s7 PASSED  test_s8 PASSED  test_s9 PASSED    test_s10 PASSED
+test_sig PASSED test_s10_3 PASSED test_s10_4 PASSED test_dev PASSED
+test_tools PASSED test_mount PASSED test_ps PASSED
+---- suites failed: 0
+ALL SUITES PASSED
+```
+
+ISO 4,591,616 字节（与 mkisofs 产物同尺寸），内核 `bsd45.elf` 396,388 字节。
+
+**本会话环境备注（不进仓库）**：DSH 命令沙箱会拒绝
+`Start-Process -RedirectStandardOutput`，所以 `build_kernel.ps1` 里跑
+`genassym` 那一步会报 `Access is denied`。本地用 `build/_bk.ps1`
+（同脚本，改成 `& $ga | Out-File -Encoding ascii`）绕过；
+`tools/run_qemu_test.ps1` 用的是不带重定向的 `Start-Process`，不受影响。
+
+## 0.9 2026-11-15 S14：`/bin/uname`、`/bin/true`、`/bin/false` ✅
+
+**实现**
+
+1. **内核** `syscall_dispatch()` 新增 `case 164`（4.5BSD `uname(2)`）：
+   先 `user_ok(buf, sizeof(struct utsname))`，再直接填
+   `BSD45` / `bsd45` / `1.0` / `4.4BSD-Lite2 i386 ELF kernel` / `i386`。
+   结构体用内核自带的 `kernel/include/sys/utsname.h`（五个 256 字节字段，
+   共 1280 字节；不在内核栈上放副本，直接写用户缓冲）。
+2. **libc** `libc_sys.c`：`#define SYS_uname 164` + `uname()` 薄封装
+   （负 errno → `-1`/`errno`，与其它 stub 一致）。
+3. **工具** `libexec/uname.c`（`-a/-s/-n/-r/-v/-m`，可合并如 `-sn`，默认 `-s`）、
+   `libexec/true.c`、`libexec/false.c`（退出码 0/1）。
+4. **构建**：三个名字加进 `build_sh.ps1` / `build_sh.sh` 的工具表，
+   `build_iso.ps1` / `build_iso.sh` 装成 `BIN/{UNAME,TRUE,FALSE}.ELF`。
+5. **验收**：`tools/test_tools.ps1/.sh` 从 head/tail 扩成
+   head/tail/uname/true/false；退出码用 `true && echo true-ok` /
+   `false || echo false-ok` 验证（`$?` 会被 PowerShell 先展开，别用）。
+
+**验收**（QEMU 串口实录）
+
+```
+# uname
+BSD45
+# uname -a
+BSD45 bsd45 1.0 4.4BSD-Lite2 i386 ELF kernel i386
+# uname -m
+i386
+# uname -s
+BSD45
+# uname -r
+1.0
+# uname -v
+4.4BSD-Lite2 i386 ELF kernel
+# true && echo T-ok
+T-ok
+# false || echo F-ok
+F-ok
+```
+
+`tools/all_tests.sh`：15 套全绿（`test_tools` 已含上述断言）。
+
+## 0.10 2026-11-15 S15：`/dev/ps` 增加 `COMM`（进程名） ✅
+
+**实现**
+
+1. `struct uproc` 增加 `char p_comm[16]`；新增 `proc_setcomm()`，取可执行文件
+   的 basename（`/bin/ps` → `ps`）；`execve` 时更新，`fork`/`vfork` 继承，
+   `start_prog()`（pid 1）也设置，并顺带把 pid 1 的 `p_cwd` 补成 `/`
+   （它绕过 `proc_alloc`，之前 cwd 是空串）。
+2. `/dev/ps` 每行变成 `PID PPID PGRP STAT COMM`；`/bin/ps` 表头同步。
+3. `tools/test_ps.ps1/.sh` 断言 `PID PPID PGRP STAT COMM`、
+   `1 0 1 BLOCK sh`、`2 1 2 RUN ps`。
+
+**验收**
+
+```
+# ps
+PID PPID PGRP STAT COMM
+1 0 1 BLOCK sh
+2 1 2 RUN ps
+```
+
+`tools/all_tests.sh` 15 套全绿。
+
+**已知限制**：内核还没有 per-process 的 tty/session 信息，所以 `ps -a`/`-x`
+的真实过滤语义（BSD：`-a` 看有 tty 的非会话首进程、`-x` 连无 tty 的一起看）
+要等作业控制/会话模型落地后再补；当前 `ps` 列出全部进程。
+
+## 0.11 2026-11-15 S16：真实时间（CMOS RTC）+ `/bin/date` ✅
+
+原状：`gettimeofday()` 是 libc 里写死的 `784000000`（1994-11-04），内核没有
+116 号系统调用，也没有 `date`。
+
+**实现**
+
+1. **内核** `usermode.c`：`rtc_epoch()` 直接读 CMOS RTC（0x70 索引 / 0x71 数据，
+   经 `locore.s` 的 `rtcin()`）——等状态寄存器 A 的 UIP 位清零，按状态寄存器 B
+   判断 BCD/二进制与 12/24 小时，再用 `rtc_days()` 把「1970-01-01 起的天数」
+   换成秒。`gettimeofday(2)`（116）填 `struct timeval`（`tv_usec` 恒 0，
+   没有亚秒时钟源），`timezone` 参数清零。
+2. **libc**：`gettimeofday()` 改走 116 号系统调用，不再返回假时间；
+   `time(3)` 因此也变成真实时间。
+3. **工具** `libexec/date.c`：这个 libc 子集没有 `gmtime/strftime`，所以内置
+   Hinnant 的 days→civil 算法，输出 `Sat Nov 14 17:43:29 UTC 2026`
+   （QEMU/VMware 的 RTC 就是 UTC）。
+4. **构建/验收**：`date` 进工具表与 `BIN/DATE.ELF`；`test_tools` 增加
+   `date` 的正则断言（`Www Mmm dd hh:mm:ss UTC yyyy`）。
+
+**验收**
+
+```
+# date
+Sat Nov 14 17:43:29 UTC 2026
+# echo date-st=$?
+date-st=0
+```
+
+`tools/all_tests.sh` 15 套全绿（ISO 4,595,712 字节）。
+
+**已知限制**：没有时钟中断，`tv_usec` 恒 0；`sleep(1)` 仍是忙等假实现，
+真 sleep 要等时钟中断/超时队列（与 S10.2 的限制同源）。
+
+## 0.12 2026-11-15 Linux（Ubuntu 26.04 + VMware）构建与验收 ✅
+
+环境：Ubuntu 26.04 LTS VM（VMware，用户 `jialiang`，`192.168.209.128`，
+vmnet8 NAT）：`gcc 15.2.0 + gcc-multilib + libc6-dev-i386`、
+`genisoimage 1.1.11`、`qemu-system-i386 10.2.1`（无 KVM，纯 TCG）、
+`bison 3.8.2`、`flex 2.6.4`、`python3 3.14`、`git 2.53`。
+
+送代码用 `git archive HEAD | tar -x`：**不要**直接拷 Windows 工作区，CRLF 会让
+`set -o pipefail` 报 `invalid option name`，全盘皆错。
+
+`bash build_all.sh` 暴露了 4 个只存在于 `.sh` 路径的问题（Windows 一直走
+`build_*.ps1`，这些分支从没被执行过）：
+
+1. **头文件视图**：`build_sh.sh` 拷的是 `kernel/include/{sys,machine}`，而
+   `machine/endian.h` 只在 `libc/arch/bsd/sys/i386/include` 里 → 86 个文件
+   `fatal error: machine/endian.h`。改成与 `build_sh.ps1` 一致：
+   `usr/include`、`usr/sys/sys`、`usr/sys/i386/include → machine/`、
+   `usr/sys/net`，hp300 的 ansi/limits/float 兜底；最后再把项目自己的
+   `ctype.h/stdarg.h/histedit.h` 盖回去（否则 4.5BSD 的 ctype.h 会盖掉
+   4.3-Reno 的 `_ctype_` 表，`_N` 未定义）。
+2. **生成 sh 源码**只拷 `*.c/*.h/*.y/*.l`，漏了 `nodetypes`、`nodes.c.pat`、
+   `builtins.def` → `mknodes: Can't open nodetypes`、`nodes.h` 缺失，14 个文件
+   失败；改成拷全部普通文件。
+3. **libkern 头**：`build_kernel.sh` 把 `libkern.h` 放 `inc/lib/`，而 4.5BSD 的
+   `<sys/systm.h>` 仍 `#include <libkern/libkern.h>` → 内核 10 个文件失败；
+   补 `inc/libkern/libkern.h`。
+4. **可执行位**：仓库里的 `.sh` 都是 100644（Windows 提交、`core.filemode=false`），
+   Linux checkout 后 `tools/run_qemu_test.sh: Permission denied`，15 套全红；
+   现在索引里改成 100755。
+
+**内核真 bug（两端都受影响，Linux 先暴露）**：`load_elf()` 假设每个 PT_LOAD 的
+`p_vaddr` 页对齐。`ld -m elf_i386` 给 `.data` 的 `p_vaddr` 是 `0x080550e0`
+（页内偏移 0xe0），旧代码把 `img + p_offset` 直接拷到页首，整个 `.data`
+错位 0xe0 字节（症状：`/test` 里 `cr2=0x20202028` 的 TRAP 12、
+`arith` 里出现空格）；PE/objcopy 生成的段恰好页对齐，所以 Windows 从没踩到。
+现在按 `p_vaddr & 0xfff` 算页内偏移，从「包含 p_vaddr 的页」开始映射，
+拷贝终点用 `p_offset + p_filesz`（`p_filesz` 是长度，不是文件末偏移——
+第一版这里写错，把多页 text 的尾巴清零，Windows 立刻 `usermode` 就 TRAP 12）。
+
+修完两端都全绿：
+
+| 平台 | 构建 | ISO | 15 套验收 |
+|---|---|---|---|
+| Windows（ucrt64 GCC 16.2 + xorriso） | `build_all.ps1` | 4,595,712 B | **ALL SUITES PASSED** |
+| Ubuntu 26.04（GCC 15.2 + genisoimage，TCG） | `build_all.sh` | 4,257,792 B | **ALL SUITES PASSED** |
+
+## 0.13 2026-11-15 S100.1 / S100.2：边界契约与微内核设计（文档落地）
+
+原则：**“晚分叉”不等于“晚设计”**——先在单基线里把边界固定成可检查的契约，
+再谈分叉。
+
+**新增文档（仓库根 `docs/`）**
+
+- 当时产出两份设计文档（`docs/kernel-boundary.md`、
+  `docs/microkernel-design.md`）以及 `tools/check-boundary.sh` 边界检查脚本。
+  **两份文档已随微内核方向删除**；`check-boundary.sh` 保留——它校验的是
+  "FS/驱动不许直接碰进程表/调度器/页分配器"，对宏内核同样有意义。
+
+**新增工具**
+
+- `bsd45/tools/check-boundary.sh`：把边界变成可执行检查。
+  硬规则（`cur/procs/proc_*/P_BLOCKED/page_alloc/page_free/zero_page/user_map/
+  pmap_enter/pmap_remove` 出现在 `kernel/fs/*.c`、`kernel/driver/*.c`）有 1 处
+  就 exit 1；层次债（`atapi_*`、`pmap_map`）只打印不阻断。
+  当前输出：`hard rules: OK (0 violations)`、`known layering debt: 8`。
+
+**下一步（S100.2a）**：把 tmpfs 从 `kernel/fs/vfs.c` 原样搬到
+`kernel/fs/tmpfs.c`（纯搬移、`vnodeops` 不变），跑 15 套确认 0 行为变化，
+之后再加 `-Variant` 开关。
+
+## 0.14 2026-11-15 S100.2a：tmpfs 从 `vfs.c` 拆出（纯搬移）✅
+
+**改动**
+
+1. 新增 `kernel/fs/tmpfs.c`（352 行）：tmpfs 节点表、数据页惰性分配 /
+   `pmap_map` 内核窗口、11 个 vnodeops 实现，全部从 `vfs.c` 原样搬出；对外只
+   暴露 `tmpfs_init()` / `tmpfs_root()` / `tmpfs_is_root()` 和
+   `tmpfs_vnodeops`。
+2. `kernel/fs/vfs.c` 804 → 500 行：只剩 vnode 池、`namei()`、挂载表、
+   `vfs_absolutize/rename/mount_list` 和 ISO9660 vnodeops（ISO 后端计划在
+   S100.4 再搬）；顺手删掉已经没人用的 `extern int user_ok()` 声明。
+3. `vn_alloc()` 由 `static` 改为公开（backend 需要为 lookup 结果分配 vnode），
+   在 `vfs.h` 声明；`vfs.h` 同时声明 `tmpfs_*` 三个入口。
+4. `vfs_init()` 不再直接初始化 `tmp_root`，改为 `tmpfs_init()` +
+   `mount_add("/tmp", tmpfs_root())`；`namei()` 的 `/tmp` 特例和 `vn_put()`
+   的「挂载根不回收」判断都改走 `tmpfs_is_root()`，`vfs.c` 里不再出现
+   `tmp_root`。
+5. 构建：`build_kernel.ps1/.sh` 的源文件表加 `tmpfs.c`。
+
+**验收**：Windows 15 套全绿（按用户要求本轮只验 Windows，不跑 Ubuntu）。
+`tools/check-boundary.sh`：硬规则 0 违规，层次债 7 条
+（isofs 5 + tmpfs 的 `pmap_map` 1 + vfs 的 `atapi_read` 1）。
+
+**下一步**：加 `-Variant mono|micro` 构建开关（先只认 `mono`，零行为变化），
+然后 S100.3 落 KP-4/6/7 + `fs_server`。
+
+## 0.15 2026-11-15 4.5BSD VFS/VM 缓存层盘点与路线（「真正的 cache」前置调查）
+
+> 2026-11-16 更新：本节的**路线 B 已全部落地**，实现与验收见 **0.16**；
+> 设计细节见 [`docs/cache-mmap.md`](../docs/cache-mmap.md)。原来的仓库根
+> `恢复.md` 已合并进 `RESUME-TASK.md`（本文件 + 仓库根入口），不再单独维护。
+
+结论：你列的 VFS/VM 文件**大多存在，但不能直接“加进构建”**。
+
+**现状**
+
+| 文件 | 真实状态 |
+|---|---|
+| `kernel/sys/vfs_bio.c` | **函数体被删空**：`bread()` 只剩 `/* Body deleted. */ return (EIO);`（vfs_bio.c:142-154），`bwrite/getblk/brelse/biodone` 同样；只有 `bufinit` 和 hash/队列管理是真的 |
+| `kernel/sys/vfs_cache.c` | 完整 4.5BSD 实现，但用 `(dvp)->v_id`（:75）——我们的 `struct vnode` 没有 `v_id` |
+| `vfs_subr.c`(1782) / `vfs_lookup.c`(645) / `vfs_vnops.c`(449) / `vfs_syscalls.c`(2417) / `vfs_cluster.c`(756) | 4.5BSD 完整源码，但编译不了：依赖 `ucred`/`mount`/`uio`/`VOP_*`/`vnode_if.h`/`sleep-wakeup`/`M_*` malloc/`bdevsw->d_strategy` |
+| `vm_page.c`(710) / `vm_object.c`(1449) / `vm_fault.c`(1037) / `vm_pageout.c`(571) / `vnode_pager.c`(582) | 完整 4.5BSD 源码，依赖 4.5BSD 的 `vm_map`/`proc`/pager 注册/`vm_page` 队列；我们的内核只有 `pmap`，没有 VM 对象层 |
+| `kernel/fs/ufs/ufs/`、`kernel/fs/ufs/ffs/` | **只有 `config.mk`，没有任何 .c/.h** |
+| `kernel/sys/config.mk` | 这些文件名只是注释里的 “sources in this directory”，`obj-y` 全空，构建从未编译它们 |
+
+当前构建只编 19 个目标（locore/pmap/machdep/cons/lib/usermode/embed/pccon/stubs/
+glue/mon/atapi/isofs/tmpfs/vfs），4.5BSD 的 VFS/VM 一个都没进。
+
+**为什么不能“加进构建就行”**：这些文件冲着 4.5BSD 内核核心写（`struct buf`、
+带 `v_id` 的 `vnode`、`mount`、`ucred`、`uio`、`VOP_*`、`vnode_if.h`、`sleep/wakeup`、
+`M_*` malloc、`bdevsw/strategy`）；我们的端口有意重写成了最小核心（自定义
+`struct uproc`、协作式调度、`vfs.c` + `vnodeops`、同步 `atapi_read`）。
+
+**两条路线**
+
+- **路线 A：真·移植 4.5BSD 内核核心**——恢复 `vfs_bio.c` 删除体、生成 `vnode_if`、
+  带起 `init_main/kern_synch/kern_malloc/kern_descrip/kern_exec/fork/sig`、
+  `vfs_init/vfs_conf`、`bdevsw/strategy`、`ucred/mount`，替换 `usermode.c` 的自定义
+  syscall 层；还要补 ATA 硬盘驱动（现在只有只读 CD），否则 FFS 无设备可挂。
+  代价：长期不可启动，15 套暂时用不上。
+- **路线 B：按 4.5BSD 职责划分，把真正的缓存算法写进当前端口**（推荐先做）：
+  B1 `vfs_bio.c` buffer cache（hash + LRU + 脏页 + hit/miss）+ `vfs_cluster.c` 预读；
+  B2 `vfs_cache.c` name cache（给 vnode 加 `v_id`）；B3 `vm_object/vm_page/vnode_pager`
+  文件页缓存；B4 UFS/FFS 暂缓（缺驱动、缺源码）。
+
+**建议**：先做 B1——让 ISO9660 的 `read`/`readdir` 走真正的 buffer cache，
+验收为 17 套全绿 + `cat` 同一文件第二遍的 `atapi_read` 次数显著下降；
+之后再 B2、B3。算法以后可原样搬进路线 A 的 4.5BSD 结构，不会白做。
+

@@ -69,6 +69,16 @@ static int pc_inited;
 static unsigned pc_hits, pc_misses, pc_fills, pc_evicts;
 
 /*
+ * S7.8.5 probe (temporary): aiotest's "data mismatch" shows an all-zero
+ * read-back.  If this fires while tmpfs's own readraw probe does NOT,
+ * the zeros came from the cache layer (a cached page served stale/zero
+ * content), not from the backend.  Silent when data is nonzero.
+ * 探针（临时）：若本探针打印而 tmpfs 的 readraw 探针不打印，说明零来自
+ * 缓存层（缓存页提供了过期/零内容）而不是后端。数据非零时静默。
+ */
+static int	pc_probe_zero;
+
+/*
  * P2: page-cache table lock.  It covers the hash buckets, the LRU, refs
  * and the hit/miss counters.  The fill path drops it around
  * ops->readraw(), which is synchronous ATAPI PIO: holding a spinlock
@@ -396,6 +406,19 @@ pagecache_read(struct vnode *vp, unsigned off, void *buf, unsigned len)
 		if (pa == 0)
 			return (done > 0 ? (int)done : -ENOMEM);
 		bcopy(va + poff, p + done, n);
+		{
+			unsigned k, zi = 1;
+			const unsigned char *q = (const unsigned char *)va;
+
+			for (k = 0; k < n; k++)
+				if (q[poff + k] != 0) {
+					zi = 0;
+					break;
+				}
+			if (zi && n > 0 && pc_probe_zero++ < 8)
+				printf("pagecache: served zeros key %x pindex %u off %u len %u\n",
+				    key, pindex, off, len);
+		}
 		pagecache_unref_key(key, pindex);
 		done += n;
 	}
