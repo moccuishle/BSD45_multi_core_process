@@ -2871,7 +2871,7 @@ SCRATCH_PAGE 后 `bcopy`，**本核不离开自己的地址空间，`cur_pd` 不
 | `pipe_copy()`（pipe/IPC 数据，5 个调用点） | ✅ 走 SCRATCH |
 | `aio_complete_kiocb()`（异步读回填用户缓冲） | ✅ 走 SCRATCH |
 | `sig_stop()`（写父进程 4 字节停止状态） | ✅ 走 SCRATCH |
-| `proc_exit()`（写父进程 4 字节退出状态） | ✅ 走 SCRATCH（本轮提交起） |
+| `proc_exit()`（写父进程 4 字节退出状态） | ✅ 走 SCRATCH（`b36e963` 起） |
 
 **两道关键机制（少任何一道都会静默写坏页）**
 
@@ -2916,7 +2916,7 @@ SCRATCH_PAGE 后 `bcopy`，**本核不离开自己的地址空间，`cur_pd` 不
 A/B 实测**基线本身**也 2/4 次报 16000000、其中一次直接 `EXIT=1`，与本次改动无关；
 遇到 `pthpre` 超时先看 `calibrated` 数值，不要当成回归。
 
-**验证（最终配置，本轮提交）**：16 核构建 0，无 warning；8 核回归全 PASS；
+**验证（最终配置，`b36e963`）**：16 核构建 0，无 warning；8 核回归全 PASS；
 26 套 24 PASS + 2 既有失效（`test_subsys`/`test_ipl`）；
 200 轮 soak ×2：`pthread` 200/200、**`aiotest` 200/200**、`pthpre` 8/8 PASS、
 0 TRAP/fault/triple/STACK OVERFLOW/no-prompt（每 30 秒巡检）；
