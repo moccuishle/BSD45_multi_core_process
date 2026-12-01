@@ -408,22 +408,47 @@ pmap_init(phys_start, phys_end)
 /* EN: Maps the [start,end) physical range into kernel virtual space page by page via pmap_enter on kernel_pmap and returns the address just past the range. */
 /* 中文：把物理区间 [start,end) 逐页通过 pmap_enter 映射到 kernel_pmap 的 virt 处，返回该区间之后的下一个虚拟地址。 */
 vm_offset_t
-pmap_map(virt, start, end, prot)
+pmap_map_internal(virt, start, end, prot, nopv)
 	vm_offset_t	virt;
 	vm_offset_t	start;
 	vm_offset_t	end;
 	int		prot;
+	int		nopv;
 {
 #ifdef DEBUG
 	if (pmapdebug & PDB_FOLLOW)
 		printf("pmap_map(%x, %x, %x, %x)\n", virt, start, end, prot);
 #endif
 	while (start < end) {
-		pmap_enter(kernel_pmap, virt, start, prot, FALSE);
+		if (nopv)
+			pmap_enter_nopv(kernel_pmap, virt, start, prot, FALSE);
+		else
+			pmap_enter(kernel_pmap, virt, start, prot, FALSE);
 		virt += PAGE_SIZE;
 		start += PAGE_SIZE;
 	}
 	return(virt);
+}
+
+vm_offset_t
+pmap_map(virt, start, end, prot)
+	vm_offset_t	virt;
+	vm_offset_t	start;
+	vm_offset_t	end;
+	int		prot;
+{
+	return (pmap_map_internal(virt, start, end, prot, 0));
+}
+
+/* S7.8.1: reverse-mapping-free variant for the per-CPU SCRATCH windows. */
+vm_offset_t
+pmap_map_nopv(virt, start, end, prot)
+	vm_offset_t	virt;
+	vm_offset_t	start;
+	vm_offset_t	end;
+	int		prot;
+{
+	return (pmap_map_internal(virt, start, end, prot, 1));
 }
 
 /*
@@ -702,10 +727,14 @@ reduce wiring count on page table pages as references drop
 					break;
 				pv = npv;
 			}
-#ifdef DEBUG
+			/*
+			 * S7.8.1: a nopv SCRATCH mapping has no pv entry.
+			 * The PTE was already cleared and counts adjusted above,
+			 * so a missing pv entry is harmless here - skip the
+			 * unlink instead of dereferencing npv == NULL.
+			 */
 			if (npv == NULL)
-				panic("pmap_remove: PA not in pv_tab");
-#endif
+				goto no_pv_entry;
 			pv->pv_next = npv->pv_next;
 			free((caddr_t)npv, M_VMPVENT);
 			pv = pa_to_pvh(pa);
@@ -714,6 +743,7 @@ reduce wiring count on page table pages as references drop
 #ifdef notdef
 [tally number of pagetable pages, if sharing of ptpages adjust here]
 #endif
+no_pv_entry:
 		/*
 		 * Update saved attributes for managed page
 		 */
@@ -869,13 +899,23 @@ out:
  */
 /* EN: Installs pa at va in pmap: removes the old mapping, links a pv_table entry under splimp, updates resident/wired counts, writes the PTE run with pte_prot|PG_V and calls tlbflush(). */
 /* 中文：在 pmap 的 va 处装入物理页 pa：先删除旧映射，在 splimp 下挂入 pv_table 表项，更新 resident/wired 计数，写入 pte_prot|PG_V 组成的 PTE 串并调用 tlbflush()。 */
+/*
+ * S7.8.1: pmap_enter_internal() is pmap_enter() with one extra flag.
+ * nopv=1 skips the pv_table insertion (and its malloc) for mappings that
+ * never need reverse mapping - the per-CPU SCRATCH windows rewritten by
+ * map_page().  Those pages are transient kernel aliases: no pmap_remove or
+ * pmap_protect is ever aimed at a SCRATCH VA, so omitting the pv entry is
+ * safe, and it keeps page_alloc() completely out of malloc().
+ * The public pmap_enter() stays nopv=0, so every other caller is untouched.
+ */
 void
-pmap_enter(pmap, va, pa, prot, wired)
+pmap_enter_internal(pmap, va, pa, prot, wired, nopv)
 	register pmap_t pmap;
 	vm_offset_t va;
 	register vm_offset_t pa;
 	vm_prot_t prot;
 	boolean_t wired;
+	int nopv;
 {
 	register pt_entry_t *pte;
 	register int npte, ix;
@@ -965,7 +1005,7 @@ pmap_enter(pmap, va, pa, prot, wired)
 	 * Note that we raise IPL while manipulating pv_table
 	 * since pmap_enter can be called at interrupt time.
 	 */
-	if (pa >= vm_first_phys && pa < vm_last_phys) {
+	if (!nopv && pa >= vm_first_phys && pa < vm_last_phys) {
 		register pv_entry_t pv, npv;
 		int s;
 
@@ -1065,6 +1105,28 @@ cache, tlb flushes
 /*pads(pmap);*/
 	/*load_cr3(((struct pcb *)curproc->p_addr)->pcb_ptd);*/
 	tlbflush();
+}
+
+void
+pmap_enter(pmap, va, pa, prot, wired)
+	pmap_t pmap;
+	vm_offset_t va;
+	vm_offset_t pa;
+	vm_prot_t prot;
+	boolean_t wired;
+{
+	pmap_enter_internal(pmap, va, pa, prot, wired, 0);
+}
+
+void
+pmap_enter_nopv(pmap, va, pa, prot, wired)
+	pmap_t pmap;
+	vm_offset_t va;
+	vm_offset_t pa;
+	vm_prot_t prot;
+	boolean_t wired;
+{
+	pmap_enter_internal(pmap, va, pa, prot, wired, 1);
 }
 
 /*

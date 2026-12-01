@@ -99,11 +99,16 @@ pmap_t		 pmap_create __P((vm_size_t));
 void		 pmap_destroy __P((pmap_t));
 void		 pmap_enter __P((pmap_t,
 		    vm_offset_t, vm_offset_t, vm_prot_t, boolean_t));
+/* S7.8.1: no-pv variant - skips pv_table (no malloc) for SCRATCH windows. */
+void		 pmap_enter_nopv __P((pmap_t,
+		    vm_offset_t, vm_offset_t, vm_prot_t, boolean_t));
 vm_offset_t	 pmap_extract __P((pmap_t, vm_offset_t));
 void		 pmap_init __P((vm_offset_t, vm_offset_t));
 boolean_t	 pmap_is_modified __P((vm_offset_t pa));
 boolean_t	 pmap_is_referenced __P((vm_offset_t pa));
 vm_offset_t	 pmap_map __P((vm_offset_t, vm_offset_t, vm_offset_t, int));
+/* S7.8.1: no-pv variant for per-CPU SCRATCH windows (no malloc, no pv entry). */
+vm_offset_t	 pmap_map_nopv __P((vm_offset_t, vm_offset_t, vm_offset_t, int));
 void		 pmap_page_protect __P((vm_offset_t, vm_prot_t));
 void		 pmap_pageable __P((pmap_t,
 		    vm_offset_t, vm_offset_t, boolean_t));

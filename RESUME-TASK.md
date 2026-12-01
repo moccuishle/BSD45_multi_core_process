@@ -1,6 +1,6 @@
 # BSD45-ELF-x86 任务恢复文本（入口 + 缓存系统 S17）
 
-更新时间：2026-12-01（Asia/Shanghai）
+更新时间：2026-12-02（Asia/Shanghai）
 状态：**S0–S17 全部落地**；P0（aio 应答丢失）已收口；P1（8 核 soak +
 `smp_user_dispatch` 默认 1）已收口；P2（BKL 拆分）已收口；
 S433（15 把表锁换排队锁）已上库；**S434（§7.8.0 空闲核唤醒/工作窃取）
@@ -17,16 +17,22 @@ S433（15 把表锁换排队锁）已上库；**S434（§7.8.0 空闲核唤醒/�
 解锁）、vnode 引用改无锁原子、panic/trap 走无锁控制台，同时去掉了
 `sched_trace` 的 `tid<100` 盲区**；`qspin` 取锁次数减半，`fdbench` 8 进程
 5925→7272 cycles/s。
-26 套验收 24 PASS + 2 套既有失效；默认路径 200 轮 soak 这次**没过**——第 125 轮
-卡在 `pthpre` 上，A/B 已确认该 bug 在 S438 基线上同样复现（§7.8.0.5 末尾）。
+**S439c（§7.8.0.6）用 `t_last_*` 迁移快照把幽灵线程与卡死线程分开**；
+**S439d/e（§7.8.0.7，`ec0d8bf`）根治两类幽灵**（`t_oncpu` 只做 claim、栈保护
+交 `t_reap_cpu`；`sched_rq_sweep` 补所有脱队 RUNNABLE）。修复后 26 套验收 ×3
+为 24 PASS + 2 套既有失效；默认路径 200 轮 soak ×2 全绿（0 TRAP / 0 fault /
+0 STACK OVERFLOW / 0 no-prompt / 0 幽灵）。`pthpre` 的卡死已被此根治，不再是主线。
 微内核路线已放弃并删除实现（§6.2.18）；`kernel/` 下的 x86 汇编（含内联）
 已全部收进 `kernel/arch/i386/`（§6.2.19）。
 
-**当前唯一主线**：`pthpre` 的既有调度/生命周期 bug（§7.8.0.5 末尾有现场与
-1–6 次必中的复现命令）——它是 `smpbal` 打默认的最后一道坎，也挡住了 200 轮
-soak。现场已经指向 TCB 生命周期（`cur 1032 currun 0`：state 0 的 TCB 仍是
-某核的 cur）与"地址空间/TCB 过早回收"，按 §7.8.0 第 1–2 条查。
-其余任务卡状态见 [§7 开头的看板](#7-下次开工清单2026-11-25按优先级排好可直接动手)。
+**§7.8.1 已完成（2026-12-02）**：给 `pmap_enter` 加 `nopv` 通道
+（`pmap_enter_internal`/`pmap_enter_nopv`/`pmap_map_nopv`），`map_page()` 的 SCRATCH
+窗口不再建 pv 项、不进 `malloc()`；`pmap_remove` 对无 pv 项安全跳过。实际编译文件是
+`arch/i386/isa/pmap.c`（不是旧文档写的 `i386/i386/pmap.c`）。门禁：16 核构建 0、
+8 核回归全 PASS、26 套 24 PASS + 2 既有失效、200 轮 soak ×2 全绿（每 30 秒巡检）。
+**当前唯一主线**：§7.8.2 fork/exec/exit 事务原子性；§7.3 的 P3 缺页快路径重开
+需另起一次提交（判据与坑见 §7.8.1）。其余任务卡状态见
+[§7 开头的看板](#7-下次开工清单2026-11-25按优先级排好可直接动手)。
 仓库：https://github.com/moccuishle/BSD45_multi_core_process （5 仓同步，见 §0.4）
 
 > **新机器请直接跳到 [§0.4 新机器快速恢复](#04-新机器快速恢复2026-11-26)**：
@@ -1259,10 +1265,11 @@ CPU 时间不涨），改用 `-serial file:` 手工起 QEMU 只证明了 8 核�
 | §7.8.0.2 S436 默认路径丢唤醒 | ✅ **已收口（2026-12-01）** | BSP 在调度器眼里始终在线；`smp_bal=0` 时禁止 AP 偷 BSP 队列。修 `tid 3 oncpu 0 rq 5` 的永久隐身；200 轮默认路径 soak 全绿 |
 | §7.8.0.3 S437 smpbal 跑通 | 🟡 **功能跑通、性能未达标（默认仍关）** | 修 qspin 解锁顺序、picker 原子 claim、pthread mutex、用户 write 串口锁；`fdbench 8 20000` PASS、pthread 4000、20 轮 soak 绿；吞吐 5517/s 仍低于单核 8000/s，待 §7.8.4 分锁 |
 | §7.8.0.4 S438 stdio 流锁 + 让出者恢复寄存器 | ✅ **已收口（2026-12-01）** | 每 `FILE` 可重入流锁（`_lock/_lockown/_lockdepth` + `_flockfile`），`vfprintf`/`__sfvwrite`/`__swbuf`/`fflush` 加锁；修 `proc_sched()` 回落分支用 `&me->uk_regs` 恢复次级线程导致的 `eip 0`；`idle >2s` 转储改由 `schedtrace` 门控 |
-| §7.8.0.5 S439 per-fd 锁 + 原子引用 + panic 控制台 | 🟡 **三项落地验证通过；同时钉死一个既有调度 bug** | fd 锁改每进程一把并修掉 `fd_alloc_vnode` 满表漏解锁；`vn_ref` 无锁原子（`qspin acquire` 7.45M→3.37M，fdbench 8 进程 5925→7272 cycles/s）；`panictest` 验证持 `console_lock` 仍能 panic；`sched_trace` 去掉 `tid<100` 盲区。`pthpre` 卡死经 A/B 确认在 S438 基线上同样复现，见 §7.8.0.5 末尾 |
+| §7.8.0.5 S439 per-fd 锁 + 原子引用 + panic 控制台 | ✅ **已收口（2026-12-02）** | fd 锁改每进程一把并修掉 `fd_alloc_vnode` 满表漏解锁；`vn_ref` 无锁原子（`qspin acquire` 7.45M→3.37M，fdbench 8 进程 5925→7272 cycles/s）；`panictest` 验证持 `console_lock` 仍能 panic；`sched_trace` 去掉 `tid<100` 盲区。当时钉死的 `pthpre` 卡死（A/B 确认在 S438 基线同样复现）已由 §7.8.0.7 的 S439c/d/e 根治 |
 | §7.8.0.6 S439c 迁移快照 | ✅ **已收口（2026-12-01）** | `sched_note()` + `t_last_*` 常开，看门狗/转储打印；判定 `tid 695` 非幽灵、真幽灵是 `state 0/pid -1/oncpu N` |
 | §7.8.0.7 S439d/e 两类幽灵根治 | ✅ **已收口（2026-12-01，`ec0d8bf`）** | `t_oncpu` 只做 claim、栈保护交 `t_reap_cpu`；free 先存 owner 再清 claim；`sched_release_prev` 短路只对活线程；`sched_rq_sweep` 补所有脱队 RUNNABLE 到 home。26 套验收 ×3、200 轮 soak ×2 全绿（0 fault/0 幽灵/0 no-prompt） |
-| §7.8.1–§7.8.4 | ⬜ **未开工，下一步从这里开始**（§7.8.4 的 fd 表项已随 S439 做完） | 见 §7.8 路线顶部的"下一步续接段" |
+| §7.8.1 缺页路径分配器互斥 | ✅ **已落地（2026-12-02，工作树未提交）** | `pmap_enter_internal`/`pmap_enter_nopv`/`pmap_map_nopv` 在 `arch/i386/isa/pmap.c`；`map_page()` 走 nopv 不进 malloc；`pmap_remove` 无 pv 项安全跳过。16 核构建 0、8 核回归全 PASS、26 套 24 PASS+2 失效、200 轮 soak ×2 全绿。P3 快路径重开未做 |
+| §7.8.2–§7.8.4 | ⬜ **未开工，下一步从这里开始**（§7.8.4 的 fd 表项已随 S439 做完） | 见 §7.8 路线顶部的"下一步续接段" |
 | AIFS 小文件系统 | ⬜ **仅设计分析，未实现**（`os_aifs.md`） | 阶段 1 在 host/QEMU 应用层验证批量化，不动内核；见 §7.8.6 |
 
 ### 7.0 每次开工的固定动作
@@ -2002,36 +2009,35 @@ qspin: acquire 225117 contended 0 handoff 0 waitsucc 0 spins 0 nofree 0 migrated
 3. `qspininfo` 的 `contended` 与核数同阶（真有并行争抢），且 `fdbench 8 N`
    吞吐 ≥ 4× 单核。今天 15 把锁仍几乎不排队，说明活没铺开（§7.7）。
 
-### 7.8.★ 下一步续接段（2026-12-01，新机器从这里动手）
+### 7.8.★ 下一步续接段（2026-12-02，新机器从这里动手）
 
-**当前基线**：HEAD `ec0d8bf`，8 核 3 GB 默认路径 200 轮 soak ×2 全绿
-（`pthread`/`aiotest` 200/200，0 TRAP/fault/STACK OVERFLOW/no-prompt/幽灵），
-26 套验收 ×3 为 24 PASS + 2 既有失效。**`smpbal` 默认关**：§7.8.0.3 功能跑通
-但 `fdbench 8` 吞吐 5517/s < 单核 8000/s，要等锁 per-对象化才达标。
+**当前基线**：§7.8.1 落地后（工作树，尚未提交）。16 核构建 0、8 核 3 GB 默认路径
+200 轮 soak ×2 全绿（`pthread`/`aiotest` 200/200，0 TRAP/fault/STACK OVERFLOW/
+no-prompt/幽灵，每 30 秒巡检），26 套验收 24 PASS + 2 既有失效。**`smpbal` 默认关**：
+§7.8.0.3 功能跑通但 `fdbench 8` 吞吐 5517/s < 单核 8000/s，要等锁 per-对象化才达标。
 
 **已完成（不要重做）**：§7.8.0 全系列 S434–S439d/e（空闲核唤醒、TCB 状态拆分、
-BSP 在线、pick 原子 claim、stdio 流锁、per-fd 锁、两类幽灵根治）。判据就用上面的
-200 轮 ×2 + 26 套验收；这一层已封板，后续任何改动都要保住它。
+BSP 在线、pick 原子 claim、stdio 流锁、per-fd 锁、两类幽灵根治），以及 **§7.8.1
+缺页路径分配器互斥**（SCRATCH 窗口不建 pv 项、`page_alloc` 不进 `malloc`）。
+判据就用上面的 200 轮 ×2 + 26 套验收；这一层已封板，后续任何改动都要保住它。
 
 **接下来的任务卡（按此顺序，逐张做、逐张提交、逐张 soak）**：
 
-1. **§7.8.1 缺页路径的分配器互斥** ← **下一张卡，直接动手**。
-   代码起点 `pmap_enter()`（`arch/i386/i386/pmap.c:403` 的 pv 项 `kmem_malloc`）、
-   `page_alloc()`、`map_page()` 的 SCRATCH 窗口。做法：给 scratch 窗口开"不建 pv 项"
-   的通道，让 `page_alloc()` 完全不进 `malloc()`；保证 scratch 永不
-   `pmap_remove`/`pmap_protect`，无 pv 项时 remove 安全跳过。然后才重开 P3
-   （判据顺序和"PTE present≠已处理、本端口无 TLB shootdown"的坑见 §7.8.1）。
-   验收：定向 9/9 + 200/400 轮 soak ×2 + `pf: N without BKL`。
-2. **§7.8.2 fork/exec/exit 事务原子性**：不切 CR3，改经 SCRATCH 按物理地址访问
-   （`usermode.c` 的 CR3 切换点已列在 §7.8.2）；验收并发 fork/exec/exit + mmap
-   混跑 200 轮、`smp_tlb_flushes` 不随核数线性增长。
-3. **§7.8.3 console panic 无锁旁路**：加 `console_emergency()` 直写 UART LSR 的
+1. **§7.8.2 fork/exec/exit 事务原子性** ← **下一张卡，直接动手**。
+   （原第 1 项 §7.8.1 已于 2026-12-02 完成：实际编译文件是
+   `arch/i386/isa/pmap.c`，加 `pmap_enter_internal`/`pmap_enter_nopv`/
+   `pmap_map_nopv`，`map_page()` 走 nopv；`pmap_remove` 无 pv 项时安全跳过。
+   P3 快路径重开仍未做，需另起一次提交，判据与坑见 §7.8.1。）
+   fork/exec/exit 不切 CR3，改经 SCRATCH 按物理地址访问（`usermode.c` 的 CR3
+   切换点已列在 §7.8.2）；验收并发 fork/exec/exit + mmap 混跑 200 轮、
+   `smp_tlb_flushes` 不随核数线性增长。
+2. **§7.8.3 console panic 无锁旁路**：加 `console_emergency()` 直写 UART LSR 的
    THRE，`panic()`/trap 改走它；一核狂打 printf 另一核 panic 能拿到完整文本。
-4. **§7.8.4 锁 per-对象化 + 内核线程按核队列 + 每核 LAPIC timer**：fd 表项已随
+3. **§7.8.4 锁 per-对象化 + 内核线程按核队列 + 每核 LAPIC timer**：fd 表项已随
    S439 做完；剩下 vnode hash 分桶、pmap per-space、`rq_lock` 每核队列、
    LAPIC timer 解 mask（`smp.c` 写 `0x10000`）。每子项独立提交独立 soak，验收
    加 `qspintest` + `fdbench 8 N` 吞吐对比。
-5. **§7.8.6 AIFS（可选，独立路线）**：`os_aifs.md` 是设计分析、**未实现**。
+4. **§7.8.6 AIFS（可选，独立路线）**：`os_aifs.md` 是设计分析、**未实现**。
    阶段 1 只在 host/QEMU 应用层验证"批量顺序写 + 聚合"，不动 BSD45 内核；
    SSD/ZNS 分支只在 host 原型验证。介质定位（HDD 主目标、SSD 兼顾）见该文第 1 节。
 
@@ -2688,7 +2694,17 @@ tid 5465  pid -1 user state 0 oncpu 0 rq -1 last unrun/7  st 3 oc 0 rqc -1
 结论：不再从锁上找——锁计数 `qspin: contended 0 spins 0` 一直干净。
 根因是 TCB 生命周期状态机，不是锁竞争。
 
-### 7.8.1 P3：缺页路径的分配器互斥（**推荐先做"不经过 malloc"**）
+### 7.8.1 P3：缺页路径的分配器互斥（**不经过 malloc 的通道已落地 2026-12-02**）
+
+> **已完成（2026-12-02，工作树未提交）**：给 `pmap_enter` 加 `nopv` 通道
+> （`pmap_enter_internal`/`pmap_enter_nopv`/`pmap_map_nopv`，在实际编译文件
+> `arch/i386/isa/pmap.c`，不是旧文档写的 `i386/i386/pmap.c`）；`map_page()` 的
+> SCRATCH 窗口改走 `pmap_map_nopv`，不建 pv 项、不进 `malloc()`；`pmap_remove`
+> 对无 pv 项安全跳过（`npv==NULL` 时 `goto no_pv_entry`，统计/attributes 照常更新）。
+> 其他 `pmap_enter`/`pmap_map` 调用点保持 nopv=0，行为不变。门禁：16 核构建 0
+> （显式 `$env:BSD45_JOBS=16`，日志 "16 at a time"）、8 核回归全 PASS、
+> 26 套 24 PASS + 2 既有失效、200 轮 soak ×2 全绿（每 30 秒巡检，0 TRAP/fault/
+> STACK OVERFLOW/no-prompt）。**P3 快路径重开仍未做**，见下文与 §7.3。
 
 - **卡点**：`page_alloc()` → `map_page()` → `pmap_enter()` → `malloc()`。
   `malloc()`（`kernel/sys/kern_malloc.c`）把 `splimp()` 当锁用，SMP 上那只是
