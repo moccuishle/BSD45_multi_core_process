@@ -452,6 +452,38 @@ pmap_map_nopv(virt, start, end, prot)
 }
 
 /*
+ * S7.8.2.1: single-page remap for a window the caller already owns.
+ *
+ * The SCRATCH windows are rewritten on every physical-page access and are
+ * private to one CPU, so routing each rewrite through pmap_enter() is both
+ * needless and harmful: pmap_enter() brackets itself with splimp()/splx(),
+ * and on this port spl writes the 8259A PIC mask (icu.s), which is global -
+ * a rewrite made inside a caller's critical section unmasks IRQs for every
+ * CPU and corrupts the machine (see RESUME-TASK.md 7.8.2).
+ *
+ * Write the PTE in place and invalidate just that page: no pv entry, no
+ * malloc, no statistics, no full CR3 reload, no PIC access.  The VA is
+ * private to this CPU, so no cross-CPU shootdown is required.  Returns -1
+ * when the covering page table does not exist (window never installed), so
+ * the caller can fall back to pmap_map_nopv().
+ */
+/* 中文：S7.8.2.1：调用方已私有的窗口的单页重映射。SCRATCH 窗口每次访问物理页都要重写，且每 CPU 独占；走 pmap_enter 不仅多余而且有害——它用 splimp/splx 包住自己，本端口的 spl 写全局 8259 PIC 掩码，会在调用方的临界区里替所有核开中断（见 §7.8.2）。这里直接改 PTE 后只 invlpg 该页：不建 pv 项、不进 malloc、不动统计、不全刷 CR3、不碰 PIC。该 VA 为单核私有，无需跨核 shootdown。页表不存在时返回 -1，调用方回退 pmap_map_nopv()。 */
+int
+pmap_kmap_fast(va, pa)
+	vm_offset_t	va;
+	vm_offset_t	pa;
+{
+	struct pte *pte;
+
+	pte = pmap_pte(kernel_pmap, va);
+	if (pte == 0)
+		return (-1);
+	*(int *)pte = (pa & PG_FRAME) | PG_V | PG_RW;
+	__asm __volatile("invlpg (%0)" : : "r" (va) : "memory");
+	return (0);
+}
+
+/*
  *	Create and return a physical map.
  *
  *	If the size specified for the map

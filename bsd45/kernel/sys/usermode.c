@@ -2158,11 +2158,21 @@ map_page(unsigned va, unsigned pa)
 {
 
 	/*
-	 * S7.8.1: SCRATCH windows are per-CPU transient aliases that are
-	 * rewritten on every page access.  Map them without a pv_table entry,
-	 * so page_alloc()/page_free() never reach malloc() (whose splimp()
-	 * is only a local interrupt mask, not an SMP lock).  They are never
-	 * the target of pmap_remove/pmap_protect from other code.
+	 * S7.8.2.1: rewrite the window PTE in place and invalidate that one
+	 * page.  The window belongs to this CPU alone, so this needs no pv
+	 * entry, no malloc, no statistics and no cross-CPU shootdown; above
+	 * all it needs no pmap_enter(), whose splimp()/splx() bracket writes
+	 * the global 8259A mask and would unbalance a caller's critical
+	 * section (that is what broke proc_exit in 7.8.2).
+	 */
+	if (pmap_kmap_fast((vm_offset_t)va, (vm_offset_t)pa) == 0)
+		return ((void *)va);
+
+	/*
+	 * S7.8.1: the covering page table was never installed (only possible
+	 * before the boot-time window setup).  Fall back to the no-pv entry
+	 * path, which reports the missing page table instead of faulting at
+	 * address 0 (S410).
 	 */
 	pmap_map_nopv((vm_offset_t)va, (vm_offset_t)pa,
 	    (vm_offset_t)pa + PAGE_SIZE, VM_PROT_READ | VM_PROT_WRITE);
@@ -2292,6 +2302,7 @@ user_copy_noswitch(unsigned pdpa, unsigned va, void *kbuf, unsigned n,
 {
 	unsigned off, chunk, pti, *pt;
 	char *kv = (char *)kbuf;
+	int rv = 0;
 
 	/*
 	 * Never walk a bogus page directory.  uk_pd is cleared to 0 when a
@@ -2319,12 +2330,30 @@ user_copy_noswitch(unsigned pdpa, unsigned va, void *kbuf, unsigned n,
 			bcopy((const void *)va, kv, n);
 		return (0);
 	}
+
+	/*
+	 * S7.8.2.1: the SCRATCH windows are per-CPU scratch space, not
+	 * per-thread.  If another thread on this CPU ran between the
+	 * map_page() and the bcopy below, it would repoint the window and
+	 * this copy would land in whatever page that thread had mapped -
+	 * silent corruption of an unrelated page.  Shrink that window to a
+	 * single copy (each iteration maps and copies immediately) and hold
+	 * the preemption count across the whole loop so no thread switch can
+	 * happen inside it.  This is the local, per-CPU count that
+	 * qspin_lock() also uses; it does not touch the PIC, so unlike
+	 * splhigh() it cannot stop the clock on other CPUs.
+	 */
+	preempt_disable();
 	while (n > 0) {
 		pti = user_pte_ptr(pdpa, va, &pt);
-		if (pt == 0 || (pt[pti] & PG_V) == 0)
-			return (-EFAULT);
-		if ((pt[pti] & PG_COW) != 0)
-			return (-EAGAIN);
+		if (pt == 0 || (pt[pti] & PG_V) == 0) {
+			rv = -EFAULT;
+			break;
+		}
+		if ((pt[pti] & PG_COW) != 0) {
+			rv = -EAGAIN;
+			break;
+		}
 		off = va & (PAGE_SIZE - 1);
 		chunk = PAGE_SIZE - off;
 		if (chunk > n)
@@ -2342,7 +2371,8 @@ user_copy_noswitch(unsigned pdpa, unsigned va, void *kbuf, unsigned n,
 		kv += chunk;
 		n -= chunk;
 	}
-	return (0);
+	preempt_enable();
+	return (rv);
 }
 
 /* 中文：在指定页目录中把 va 映射到 pa 并按 prot 设置写权限，供 mmap 使用（区别于始终可写的 user_map） */
@@ -6143,30 +6173,34 @@ proc_exit(int code)
 		if (p->uk_wait_pid != 0 && p->uk_wait_pid != cur->uk_pid)
 			continue;
 		/*
-		 * S7.8.2: this one keeps the CR3 switch.  Routing the
-		 * 4-byte status through the SCRATCH window was measured to
-		 * corrupt the machine (pid 1 dies with sig 11, eip == va ==
-		 * 0x7200720, reproducible in ~120 soak rounds) even though
-		 * the write itself landed correctly and never fell back.
-		 * The window rewrite goes through pmap_enter_internal(),
-		 * which brackets its work with splimp()/splx(); spl on this
-		 * port writes the 8259 PIC mask, and the PIC is global, so a
-		 * critical section that proc_exit() depends on can be
-		 * disturbed.  Pinning with splhigh() is worse, not better:
-		 * it masks every IRQ on every CPU, which stops the clock and
-		 * wedges pthpre.  Doing this properly needs a single-page
-		 * invlpg primitive and a per-CPU cached scratch PTE, i.e. a
-		 * separate change; until then the switch stays.
+		 * S7.8.2.1: the 4-byte status goes through the SCRATCH
+		 * windows.  7.8.2 could not do this: map_page() then went
+		 * through pmap_enter_internal(), whose splimp()/splx()
+		 * bracket writes the global 8259A PIC mask and ends with
+		 * sti, unbalancing proc_exit()'s critical section (pid 1
+		 * died with sig 11 every ~120 soak rounds).  map_page() now
+		 * rewrites the window PTE in place (pmap_kmap_fast) and
+		 * touches neither the PIC nor CR3, and user_copy_noswitch()
+		 * holds the per-CPU preemption count across map+copy so no
+		 * thread can steal the window in between.
+		 * A COW page still falls back to the old switch: it has to
+		 * be privatised for the parent, which only user_page_fault()
+		 * does, and only for cur.
 		 */
-		/* 中文：S7.8.2：这一处保留切 CR3。把 4 字节状态改经 SCRATCH 窗口写入后实测会损坏机器（pid 1 收 sig 11，eip == va == 0x7200720，约 120 轮 soak 稳定复现），尽管写入位置本身正确、也从未回退。窗口重写走 pmap_enter_internal()，它用 splimp()/splx() 包住自己；本端口的 spl 写 8259 PIC 掩码，而 PIC 是全局的，因此 proc_exit() 依赖的临界区会被扰动。用 splhigh() 钉住更糟：它在所有核上屏蔽全部 IRQ，时钟停摆，pthpre 卡死。要正确做需要单页 invlpg 原语 + 每 CPU 缓存的 scratch PTE，属于另一处改动；在那之前保留切换。 */
+		/* 中文：S7.8.2.1：4 字节退出状态改经 SCRATCH 窗口写入。7.8.2 做不到是因为 map_page() 走 pmap_enter_internal()，后者用 splimp()/splx() 写全局 8259 PIC 掩码并以 sti 结束，打乱了 proc_exit() 的临界区（约 120 轮 soak 必崩，pid 1 收 sig 11）。现在 map_page() 直接改窗口 PTE（pmap_kmap_fast），既不碰 PIC 也不动 CR3；user_copy_noswitch() 在 map+拷贝全程持有每核抢占计数，别的线程无法中途抢走窗口。COW 页仍回退老路径：它必须替父进程私有化，而只有 user_page_fault() 会做、且只对 cur 做。 */
 		if (p->uk_wait_status != 0 && user_ok(p->uk_wait_status, 4)) {
-			unsigned save = hal_address_space_current();
-
-			hal_address_space_activate(p->uk_pd);
-			*(int *)p->uk_wait_status = cur->uk_p_termsig ?
+			int st = cur->uk_p_termsig ?
 			    (cur->uk_p_termsig & 0x7f) : ((code & 0xff) << 8);
-			hal_address_space_activate(save);
-			cur_pd = save;
+
+			if (user_copy_noswitch(p->uk_pd, p->uk_wait_status,
+			    &st, 4, 1) != 0) {
+				unsigned save = hal_address_space_current();
+
+				hal_address_space_activate(p->uk_pd);
+				*(int *)p->uk_wait_status = st;
+				hal_address_space_activate(save);
+				cur_pd = save;
+			}
 		}
 		p->uk_regs.eax = cur->uk_pid;
 		proc_wake(p);
