@@ -2696,7 +2696,7 @@ tid 5465  pid -1 user state 0 oncpu 0 rq -1 last unrun/7  st 3 oc 0 rqc -1
 
 ### 7.8.1 P3：缺页路径的分配器互斥（**不经过 malloc 的通道已落地 2026-12-02**）
 
-> **已完成（2026-12-02，工作树未提交）**：给 `pmap_enter` 加 `nopv` 通道
+> **已完成（2026-12-02，已上库 `c106703`）**：给 `pmap_enter` 加 `nopv` 通道
 > （`pmap_enter_internal`/`pmap_enter_nopv`/`pmap_map_nopv`，在实际编译文件
 > `arch/i386/isa/pmap.c`，不是旧文档写的 `i386/i386/pmap.c`）；`map_page()` 的
 > SCRATCH 窗口改走 `pmap_map_nopv`，不建 pv 项、不进 `malloc()`；`pmap_remove`
@@ -2705,6 +2705,30 @@ tid 5465  pid -1 user state 0 oncpu 0 rq -1 last unrun/7  st 3 oc 0 rqc -1
 > （显式 `$env:BSD45_JOBS=16`，日志 "16 at a time"）、8 核回归全 PASS、
 > 26 套 24 PASS + 2 既有失效、200 轮 soak ×2 全绿（每 30 秒巡检，0 TRAP/fault/
 > STACK OVERFLOW/no-prompt）。**P3 快路径重开仍未做**，见下文与 §7.3。
+
+#### 7.8.1.1 重复的 pmap.c 已清理（2026-12-02）
+
+树里曾有两份 `pmap.c`，构建只编译 **`arch/i386/isa/pmap.c`**
+（`build_kernel.ps1:252` / `build_kernel.sh:247` / `isa/config.mk:15`），
+`arch/i386/i386/pmap.c` 从 2026-11-16（S17）起就没有任何构建引用。
+两份函数清单完全一致（33 个），差异只有三类：
+
+1. **注释措辞**（绝大多数 8 行改 8 行的 diff，两者都是中英双语，仅换行不同）；
+2. **S410 的三处修复只在 `i386` 版**：`firstaddr` 只向上钳制、
+   `virtual_avail` 加 `KERNBASE+firstaddr` 下限、`pmap_enter` 的 `pte==0` panic。
+   因为构建一直用 `isa` 版，这三处**从未生效**——属于改错文件的漏同步；
+3. **`isa` 版是活文件**：§7.8.1 的 nopv 通道、`static pmap_testbit` 都在它里面。
+
+处理：把**纯防御性**的 `pte == 0` panic 合并进 `isa` 版（正常路径行为不变，
+只把"静默 TRAP 12 cr2=0"变成明确 panic），然后 `git rm` 掉 `i386/pmap.c`。
+`firstaddr`/`virtual_avail` 两处会改变已验收的内存边界行为，**未合并**——
+记录在此，日后若要统一内存规划再单独评估（isa 版当前 `firstaddr=0x100000`，
+`avail_start` 因此固定为 1 MB，`vm_first_phys` 从 1 MB 起；实测 200 轮 soak ×2
+与 26 套验收均无异常）。
+
+删除后验证：16 核构建 0、8 核回归 3 次（2 次全 PASS，1 次因 TCG 把
+`pthpre` 的校准循环数从 800 万翻到 1600 万而在 `+35` 超时内没跑完，属环境抖动、
+非回归）、26 套 24 PASS + 2 既有失效。
 
 - **卡点**：`page_alloc()` → `map_page()` → `pmap_enter()` → `malloc()`。
   `malloc()`（`kernel/sys/kern_malloc.c`）把 `splimp()` 当锁用，SMP 上那只是
