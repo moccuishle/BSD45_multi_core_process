@@ -19,6 +19,10 @@
 #include "fs/vfs.h"
 #include "thread/kthread.h"
 
+/* S7.8.5 probe (temporary): usermode.c verifies the slot buffer survived
+ * the queue trip before we hand it to the write backend. */
+extern void	aio_kbuf_probe(struct kiocb *ki);
+
 static struct kiocb	*aio_head, *aio_tail;
 static struct kthread	*aio_worker_thread;
 static unsigned		aio_queued, aio_done, aio_pending;
@@ -78,6 +82,8 @@ aio_worker(void *arg)
 		cb = ki->ki_complete;
 		ki->ki_complete = 0;
 		ki->ki_flags = KI_SYNC;
+		if (ki->ki_op == KI_WRITE)
+			aio_kbuf_probe(ki);
 		r = (ki->ki_op == KI_READ) ?
 		    vfs_read_sync(ki->ki_vp, ki->ki_off, ki->ki_buf,
 		    ki->ki_len) :

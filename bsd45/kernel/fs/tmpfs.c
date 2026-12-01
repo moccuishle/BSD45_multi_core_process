@@ -78,6 +78,29 @@ static struct vnode tmpfs_rootv;
 static struct qspinlock tmpfs_lock;
 
 /*
+ * S7.8.5 probe (temporary): aiotest's "data mismatch" shows an all-zero
+ * read-back.  These two probes say whether the zeros were already there
+ * when the write happened (caller-side corruption) or the node data
+ * turned to zero between the write and the read (page recycled under
+ * us).  Silent when the data is nonzero.
+ * 探针（临时）：aiotest 的 mismatch 读回全零。这两个探针区分：写入那一刻
+ * 就是零（调用侧已坏），还是写入之后、读出之前数据页变成了零（页被中途
+ * 回收）。数据非零时完全静默。
+ */
+static int	tmpfs_probe_zero_w, tmpfs_probe_zero_r;
+
+static int
+tmpfs_allzero(const unsigned char *p, unsigned n)
+{
+	unsigned k;
+
+	for (k = 0; k < n; k++)
+		if (p[k] != 0)
+			return (0);
+	return (1);
+}
+
+/*
  * tmpfs data pages are allocated lazily on the first write and handed back
  * by truncate/remove/rmdir, so "echo x > /tmp/f" in a loop reuses one page
  * instead of eating the whole pool.
@@ -313,6 +336,10 @@ tmpfs_readraw_op(struct vnode *vp, unsigned off, void *buf, unsigned len)
 	if (len > n->size - off)
 		len = n->size - off;
 	bcopy(n->data + off, buf, len);
+	if (len > 0 && tmpfs_allzero(n->data + off, len) &&
+	    tmpfs_probe_zero_r++ < 8)
+		printf("tmpfs: readraw zeros off %u len %u size %u\n",
+		    off, len, n->size);
 	qspin_unlock(&tmpfs_lock);
 	return ((int)len);
 }
@@ -373,6 +400,9 @@ tmpfs_write_op(struct vnode *vp, unsigned off, const void *buf, unsigned len)
 		return (-ENOSPC);
 	}
 	bcopy(buf, n->data + off, len);
+	if (len > 0 && tmpfs_allzero(n->data + off, len) &&
+	    tmpfs_probe_zero_w++ < 8)
+		printf("tmpfs: write wrote zeros off %u len %u\n", off, len);
 	if (off + len > n->size)
 		n->size = off + len;
 	qspin_unlock(&tmpfs_lock);
