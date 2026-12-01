@@ -31,13 +31,15 @@ S433（15 把表锁换排队锁）已上库；**S434（§7.8.0 空闲核唤醒/�
 `arch/i386/isa/pmap.c`（不是旧文档写的 `i386/i386/pmap.c`）。门禁：16 核构建 0、
 8 核回归全 PASS、26 套 24 PASS + 2 既有失效、200 轮 soak ×2 全绿（每 30 秒巡检）。
 
-**§7.8.2 已落地 3/4 个数据访问点（2026-12-02）**：`user_copy_noswitch()` 经 SCRATCH
-窗口按物理地址读写别的地址空间，不切 CR3，已用于 `pipe_copy`、uring 完成回调、
-`sig_stop`。`proc_exit` 写父进程 `uk_wait_status` **保留切 CR3**——改经 SCRATCH 会
-稳定损坏机器，根因是本端口 `spl` 写**全局 PIC 掩码**（详见 §7.8.2 记录）。
-**当前唯一主线**：§7.8.2 的 `proc_exit` 收尾（需要单页 `invlpg` 原语 + 每 CPU 缓存
-scratch PTE），然后 §7.8.3/§7.8.4；§7.3 的 P3 缺页快路径重开需另起一次提交
-（判据与坑见 §7.8.1）。其余任务卡状态见
+**§7.8.2 已完成（2026-12-02）：4/4 个数据访问点摘掉 CR3**。`user_copy_noswitch()`
+经 SCRATCH 窗口按物理地址读写别的地址空间，不切 CR3，已用于 `pipe_copy`、uring
+完成回调、`sig_stop`、`proc_exit`。两道配套机制缺一不可：`pmap_kmap_fast()`
+（`arch/i386/isa/pmap.c`：改窗口 PTE + `invlpg` 单页，绕开 `pmap_enter` 的
+`splimp/splx`——本端口 spl 写全局 8259 PIC 掩码且以 `sti` 收尾）和全程
+`preempt_disable()`（SCRATCH 是**每核**暂存区，map 与 copy 之间若被抢占，
+窗口会被别的线程改指，4 字节就写到无关物理页——这才是前两次失败的真因）。
+**当前唯一主线**：§7.8.3 console panic 无锁旁路；§7.3 的 P3 缺页快路径重开需另起
+一次提交（判据与坑见 §7.8.1）。其余任务卡状态见
 [§7 开头的看板](#7-下次开工清单2026-11-25按优先级排好可直接动手)。
 仓库：https://github.com/moccuishle/BSD45_multi_core_process （5 仓同步，见 §0.4）
 
@@ -1318,8 +1320,8 @@ CPU 时间不涨），改用 `-serial file:` 手工起 QEMU 只证明了 8 核�
 | §7.8.0.6 S439c 迁移快照 | ✅ **已收口（2026-12-01）** | `sched_note()` + `t_last_*` 常开，看门狗/转储打印；判定 `tid 695` 非幽灵、真幽灵是 `state 0/pid -1/oncpu N` |
 | §7.8.0.7 S439d/e 两类幽灵根治 | ✅ **已收口（2026-12-01，`ec0d8bf`）** | `t_oncpu` 只做 claim、栈保护交 `t_reap_cpu`；free 先存 owner 再清 claim；`sched_release_prev` 短路只对活线程；`sched_rq_sweep` 补所有脱队 RUNNABLE 到 home。26 套验收 ×3、200 轮 soak ×2 全绿（0 fault/0 幽灵/0 no-prompt） |
 | §7.8.1 缺页路径分配器互斥 | ✅ **已落地（2026-12-02，`c106703`）** | `pmap_enter_internal`/`pmap_enter_nopv`/`pmap_map_nopv` 在 `arch/i386/isa/pmap.c`；`map_page()` 走 nopv 不进 malloc；`pmap_remove` 无 pv 项安全跳过。16 核构建 0、8 核回归全 PASS、26 套 24 PASS+2 失效、200 轮 soak ×2 全绿。P3 快路径重开未做 |
-| §7.8.2 fork/exec/exit 事务原子性 | 🟡 **3/4 数据点已摘 CR3（2026-12-02）** | 新增 `user_copy_noswitch()`（SCRATCH 按物理地址读写，不切 CR3），用于 `pipe_copy`/uring 完成/`sig_stop`。`proc_exit` 写父状态仍切 CR3：改 SCRATCH 实测稳定损坏（`pid 1 sig 11 eip==va==0x7200720`），根因是 `spl` 写**全局 PIC 掩码**，`splhigh` 更糟（屏蔽全部 IRQ→时钟停→`pthpre` 卡死）。16 核构建 0、8 核回归全 PASS、26 套 24 PASS+2 失效、200 轮 soak + 200 轮 fork/exec/mmap/读 混跑全绿（`tlb_flushes=0`） |
-| §7.8.3–§7.8.4 | ⬜ **未开工，下一步从这里开始**（§7.8.4 的 fd 表项已随 S439 做完） | 见 §7.8 路线顶部的"下一步续接段" |
+| §7.8.2 fork/exec/exit 事务原子性 | ✅ **4/4 数据点已摘 CR3（2026-12-02）** | `user_copy_noswitch()`（SCRATCH 按物理地址读写，不切 CR3）已用于 `pipe_copy`/uring 完成/`sig_stop`/`proc_exit`。配套两道机制：`pmap_kmap_fast()`（`arch/i386/isa/pmap.c`，改窗口 PTE + `invlpg` 单页，不碰 `pmap_enter` 的 spl/PIC、不建 pv、不进 malloc）+ `user_copy_noswitch()` 全程 `preempt_disable()`（SCRATCH 窗口是每核暂存区，防止 map 与 copy 之间窗口被别的线程抢走——这正是前两次失败的真因）。验证：200 轮 soak ×2 `pthread`/`aiotest` 均 200/200、`pthpre` 8/8、0 异常；26 套 24 PASS+2 失效；混跑 200 轮 `tlb_flushes=0` |
+| §7.8.3–§7.8.4 | ⬜ **未开工，下一步从 §7.8.3 开始**（§7.8.4 的 fd 表项已随 S439 做完） | 见 §7.8 路线顶部的"下一步续接段" |
 | AIFS 小文件系统 | ⬜ **仅设计分析，未实现**（`os_aifs.md`） | 阶段 1 在 host/QEMU 应用层验证批量化，不动内核；见 §7.8.6 |
 
 ### 7.0 每次开工的固定动作
@@ -2061,40 +2063,32 @@ qspin: acquire 225117 contended 0 handoff 0 waitsucc 0 spins 0 nofree 0 migrated
 
 ### 7.8.★ 下一步续接段（2026-12-02，新机器从这里动手）
 
-**当前基线**：§7.8.1 落地后（工作树，尚未提交）。16 核构建 0、8 核 3 GB 默认路径
-200 轮 soak ×2 全绿（`pthread`/`aiotest` 200/200，0 TRAP/fault/STACK OVERFLOW/
-no-prompt/幽灵，每 30 秒巡检），26 套验收 24 PASS + 2 既有失效。**`smpbal` 默认关**：
-§7.8.0.3 功能跑通但 `fdbench 8` 吞吐 5517/s < 单核 8000/s，要等锁 per-对象化才达标。
+**当前基线**：§7.8.2 完成后（2026-12-02 提交）。16 核构建 0、8 核 3 GB 默认路径
+200 轮 soak ×2 全绿（`pthread`/`aiotest` 200/200、`pthpre` 8/8，0 TRAP/fault/
+STACK OVERFLOW/no-prompt/幽灵，每 30 秒巡检），26 套验收 24 PASS + 2 既有失效。
+**`smpbal` 默认关**：§7.8.0.3 功能跑通但 `fdbench 8` 吞吐 5517/s < 单核 8000/s，
+要等锁 per-对象化才达标。
 
 **已完成（不要重做）**：§7.8.0 全系列 S434–S439d/e（空闲核唤醒、TCB 状态拆分、
-BSP 在线、pick 原子 claim、stdio 流锁、per-fd 锁、两类幽灵根治），以及 **§7.8.1
-缺页路径分配器互斥**（SCRATCH 窗口不建 pv 项、`page_alloc` 不进 `malloc`）。
+BSP 在线、pick 原子 claim、stdio 流锁、per-fd 锁、两类幽灵根治）、**§7.8.1
+缺页路径分配器互斥**（SCRATCH 窗口不建 pv 项、`page_alloc` 不进 `malloc`）、
+**§7.8.2 fork/exec/exit 事务原子性**（4/4 数据访问点不再切 CR3）。
 判据就用上面的 200 轮 ×2 + 26 套验收；这一层已封板，后续任何改动都要保住它。
 
 **接下来的任务卡（按此顺序，逐张做、逐张提交、逐张 soak）**：
 
-1. **§7.8.2 收尾：`proc_exit` 的最后一处数据切换** ← **下一张卡，直接动手**。
-   （§7.8.1 已于 2026-12-02 完成：实际编译文件是 `arch/i386/isa/pmap.c`，
-   加 `pmap_enter_internal`/`pmap_enter_nopv`/`pmap_map_nopv`，`map_page()`
-   走 nopv；`pmap_remove` 无 pv 项时安全跳过。P3 快路径重开仍未做，
-   需另起一次提交，判据与坑见 §7.8.1。
-   §7.8.2 的 4 个数据访问点已摘掉 3 个：`pipe_copy`/uring 完成/`sig_stop`，
-   都走新的 `user_copy_noswitch()`；200 轮 soak 与 200 轮 fork/exec/mmap/读
-   混跑全绿、`tlb_flushes=0`，详见 §7.8.2.1。）
-   **剩下只有 `proc_exit` 写父进程 `uk_wait_status`**。直接改 SCRATCH 会崩
-   （`pid 1 sig 11 eip==va==0x7200720`），因为窗口重写进 `pmap_enter_internal()`
-   用了 `splimp()/splx()`，而本端口 `spl` 写的是**全局 PIC 掩码**。做法：
-   ① 在 `arch/i386/ctx.c` 加 `hal_tlb_flush_page(va)`（单条 `invlpg`）；
-   ② 每 CPU 缓存 SCRATCH_PAGE 的 PTE 指针（首次用 `pmap_map` 建立后取出）；
-   ③ 之后只改 PTE + `invlpg` 单页，绝不重进 `pmap_enter`、不碰 PIC、不做全刷。
-   验收：200 轮 soak + 200 轮混跑全绿，且复现不了 `eip 7200720`。
-2. **§7.8.3 console panic 无锁旁路**：加 `console_emergency()` 直写 UART LSR 的
-   THRE，`panic()`/trap 改走它；一核狂打 printf 另一核 panic 能拿到完整文本。
-3. **§7.8.4 锁 per-对象化 + 内核线程按核队列 + 每核 LAPIC timer**：fd 表项已随
+1. **§7.8.3 console panic 无锁旁路** ← **下一张卡，直接动手**。
+   （§7.8.2 已于 2026-12-02 完成：4/4 数据访问点用 `user_copy_noswitch()` 走
+   SCRATCH，`pmap_kmap_fast()` 免掉 `pmap_enter` 的 spl/PIC，`preempt_disable()`
+   保证窗口不被抢占；详见 §7.8.2.1。§7.3 的 P3 快路径重开仍未做，需另起一次
+   提交，判据与坑见 §7.8.1。）
+   加 `console_emergency()` 直写 UART LSR 的 THRE，`panic()`/trap 改走它；
+   一核狂打 printf 另一核 panic 能拿到完整文本。
+2. **§7.8.4 锁 per-对象化 + 内核线程按核队列 + 每核 LAPIC timer**：fd 表项已随
    S439 做完；剩下 vnode hash 分桶、pmap per-space、`rq_lock` 每核队列、
    LAPIC timer 解 mask（`smp.c` 写 `0x10000`）。每子项独立提交独立 soak，验收
    加 `qspintest` + `fdbench 8 N` 吞吐对比。
-4. **§7.8.6 AIFS（可选，独立路线）**：`os_aifs.md` 是设计分析、**未实现**。
+3. **§7.8.6 AIFS（可选，独立路线）**：`os_aifs.md` 是设计分析、**未实现**。
    阶段 1 只在 host/QEMU 应用层验证"批量顺序写 + 聚合"，不动 BSD45 内核；
    SSD/ZNS 分支只在 host 原型验证。介质定位（HDD 主目标、SSD 兼顾）见该文第 1 节。
 
@@ -2854,7 +2848,7 @@ tid 5465  pid -1 user state 0 oncpu 0 rq -1 last unrun/7  st 3 oc 0 rqc -1
 - **验收**：并发 fork/exec/exit + mmap + 文件读混跑 200 轮；`smp_tlb_flushes`
   不随核数线性增长。
 
-#### 7.8.2.1 已实施（2026-12-02）：3/4 个数据访问点摘掉 CR3
+#### 7.8.2.1 已实施（2026-12-02）：4/4 个数据访问点摘掉 CR3
 
 `usermode.c` 里 25 处 `hal_address_space_activate()`，逐个分类后只有 **4 处**是
 "只为访问目标地址空间的数据"，其余 21 处是必需的（要跑用户代码、要离开/释放
@@ -2877,25 +2871,58 @@ SCRATCH_PAGE 后 `bcopy`，**本核不离开自己的地址空间，`cur_pd` 不
 | `pipe_copy()`（pipe/IPC 数据，5 个调用点） | ✅ 走 SCRATCH |
 | `aio_complete_kiocb()`（异步读回填用户缓冲） | ✅ 走 SCRATCH |
 | `sig_stop()`（写父进程 4 字节停止状态） | ✅ 走 SCRATCH |
-| `proc_exit()`（写父进程 4 字节退出状态） | ❌ **保留切 CR3**，原因见下 |
+| `proc_exit()`（写父进程 4 字节退出状态） | ✅ 走 SCRATCH（本轮提交起） |
 
-**`proc_exit` 为什么没做成（重要，别再踩）**：改经 SCRATCH 后，写入位置实测
-**完全正确**（`back == wrote`，且从未回退），但系统约 120 轮 soak 稳定崩：
-`user fault: pid 1 tid 1 sig 11 eip 7200720 va 7200720`，`ps` 退出瞬间触发。
-唯一差异是窗口重写会进 `pmap_enter_internal()`，它用 `splimp()/splx()` 包住
-自己；而**本端口的 `spl` 系列写的是 8259A PIC 掩码（`icu.s:200`），PIC 是全局的、
-不按 CPU 隔离**，`proc_exit()` 依赖的临界区因此被扰动。试着用 `splhigh()` 钉住
-更糟：它 `outb` 0xffff 屏蔽**所有核**的全部 IRQ，时钟停摆，`pthpre` 直接卡死
-在 `main prio 10`。
+**两道关键机制（少任何一道都会静默写坏页）**
 
-正确做法（下一步）：在 `arch/i386/ctx.c` 加单页 `invlpg` 原语，配上**每 CPU
-缓存**的 SCRATCH_PAGE 的 PTE 指针，改 PTE 后只 `invlpg` 单页——不碰 PIC、
-不做全刷、不重进 `pmap_enter`。这属于独立改动，先记录不在此处顺手改。
+1. **`pmap_kmap_fast()`：窗口重写不再经过 `pmap_enter()`**
+   （`arch/i386/isa/pmap.c`）。`pmap_enter()` 用 `splimp()/splx()` 包住自己，
+   而本端口的 `spl` 系列写 8259A PIC 掩码（`icu.s:198`），**PIC 是全局的、
+   不按 CPU 隔离，且每个 spl 函数结尾都有 `sti`**——在 `proc_exit()` 这类
+   依赖"中断保持关闭"的临界区里调用它，等于替所有核开中断。
+   `pmap_kmap_fast()` 只做：`pmap_pte()` 取 PTE → 写入 `PG_V|PG_RW` →
+   `invlpg` 单页。不建 pv 项、不进 `malloc`、不动统计、不全刷 CR3、不碰 PIC。
+   `map_page()` 先试它，只有在窗口页表尚未建立（开机早期）时才回退
+   `pmap_map_nopv()`。窗口 VA 是每 CPU 私有，**不需要跨核 shootdown**。
+2. **`user_copy_noswitch()` 全程持有每核抢占计数**（`preempt_disable()/
+   preempt_enable()`，与 `qspin_lock()` 同一套）。SCRATCH 窗口是**每 CPU 的
+   暂存区，不是每线程的**：`map_page()` 与随后的 `bcopy` 之间若发生线程切换，
+   另一个线程会把窗口改指到别的页，这次拷贝就落到无关的物理页上。
 
-**验证（最终配置）**：16 核构建 0；8 核回归全 PASS（`calibrated 8000000`）；
-26 套 24 PASS + 2 既有失效；200 轮 soak 200/200、0 TRAP/fault/STACK OVERFLOW/
-no-prompt；200 轮 `fork/exec/exit + mmap + 文件读` 混跑 `EXIT=0`、
-`mmap: ok` ×66、`smp: tlb_flushes=0`（不随核数增长）。
+**`proc_exit` 三个回合的排查记录（别再走回头路）**
+
+- **第 1 次（§7.8.2）：失败。** 只有上面第 1 道机制缺失时，窗口重写进
+  `pmap_enter_internal()`，`splimp/splx` 扰乱了 `proc_exit()` 的临界区，
+  约 120 轮 soak 稳定崩 `pid 1 sig 11 eip 7200720`。
+- **第 2 次：用 `splhigh()` 钉住，更糟。** 它 `outb 0xffff` 屏蔽**所有核**的
+  全部 IRQ，时钟停摆，`pthpre` 卡死在 `main prio 10`。
+- **第 3 次（本轮）：`pmap_kmap_fast` 已就位，仍然坏。** 表现变了：不再崩，
+  而是**数据被写坏**——200 轮 soak 里 34 次 `aiotest: FAIL`（`data mismatch []`，
+  即 `/tmp/aio` 读回全零）。用 A/B 二分定位：
+  - 基线 ISO：200/200 `aiotest` PASS，0 FAIL；
+  - 保留 `map_page` 快路径、只回退 `proc_exit`：200/200 PASS，0 FAIL
+    → **问题就在 `proc_exit` 这一处，不在 `map_page`**；
+  - 恢复 `proc_exit`、并给 `user_copy_noswitch()` 加 `preempt_disable()`：
+    200/200 PASS、0 FAIL（连跑两遍）。
+  结论：第 1 次"写入位置实测完全正确"的结论是被误导的——回读用的是**同一个
+  窗口**，所以看到的永远是刚写的那一页；真正发生的是窗口被抢占后改指，
+  4 字节落到了别的物理页（那一轮里正好落成代码/数据页损坏，于是 wild jump）。
+- **补充**：`soak_p1.sh` 的固定判据里**没有**统计 `aiotest: FAIL`，
+  所以只跑脚本会"绿着"通过。查这类回归必须额外
+  `grep -c 'aiotest: FAIL'`。
+
+**验收参数的一个坑**：`pthpre` 的校准循环数在 TCG 下会在 8000000 与 16000000
+之间跳（`calibrate()` 以"2M 次自旋是否跨过 3 个 PIT tick"为判据，翻倍到跨过为止）。
+A/B 实测**基线本身**也 2/4 次报 16000000、其中一次直接 `EXIT=1`，与本次改动无关；
+遇到 `pthpre` 超时先看 `calibrated` 数值，不要当成回归。
+
+**验证（最终配置，本轮提交）**：16 核构建 0，无 warning；8 核回归全 PASS；
+26 套 24 PASS + 2 既有失效（`test_subsys`/`test_ipl`）；
+200 轮 soak ×2：`pthread` 200/200、**`aiotest` 200/200**、`pthpre` 8/8 PASS、
+0 TRAP/fault/triple/STACK OVERFLOW/no-prompt（每 30 秒巡检）；
+200 轮 `fork/exec/exit + mmap + 文件读` 混跑 `EXIT=0`、`mmap: ok` ×66、
+`smp: ipi_tlb=0 ipi_resched=0 tlb_flushes=0`（不随核数增长）、0 异常；
+`qspin acquire` 736615，与基线 738436 同阶（无锁开销回归）。
 
 ### 7.8.3 console 写的 panic 无锁旁路
 
