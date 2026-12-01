@@ -1328,7 +1328,7 @@ CPU 时间不涨），改用 `-serial file:` 手工起 QEMU 只证明了 8 核�
 | §7.8.1 缺页路径分配器互斥 | ✅ **已落地（2026-12-02，`c106703`）** | `pmap_enter_internal`/`pmap_enter_nopv`/`pmap_map_nopv` 在 `arch/i386/isa/pmap.c`；`map_page()` 走 nopv 不进 malloc；`pmap_remove` 无 pv 项安全跳过。16 核构建 0、8 核回归全 PASS、26 套 24 PASS+2 失效、200 轮 soak ×2 全绿。P3 快路径重开未做 |
 | §7.8.2 fork/exec/exit 事务原子性 | ✅ **4/4 数据点已摘 CR3（2026-12-02）** | `user_copy_noswitch()`（SCRATCH 按物理地址读写，不切 CR3）已用于 `pipe_copy`/uring 完成/`sig_stop`/`proc_exit`。配套两道机制：`pmap_kmap_fast()`（`arch/i386/isa/pmap.c`，改窗口 PTE + `invlpg` 单页，不碰 `pmap_enter` 的 spl/PIC、不建 pv、不进 malloc）+ `user_copy_noswitch()` 全程 `preempt_disable()`（SCRATCH 窗口是每核暂存区，防止 map 与 copy 之间窗口被别的线程抢走——这正是前两次失败的真因）。验证：200 轮 soak ×2 `pthread`/`aiotest` 均 200/200、`pthpre` 8/8、0 异常；26 套 24 PASS+2 失效；混跑 200 轮 `tlb_flushes=0` |
 | §7.8.3 console panic 无锁旁路 | ✅ **已落地（2026-12-02）** | `console_emergency()` 改为原子认主：紧急态下只有属主核能输出，其它核沉默，转储不再被撕碎。新增 `panicsmp`（3 个满速打行的内核线程 + 本核 panic），实测 panic 文本完整一行、无插字；`panictest` 回归通过。"有界获取锁"试过并撤销（64/200 aiotest 失败），原因记在 §7.8.3.1 |
-| §7.8.5 `aiotest` 间歇性数据损坏 | ⬜ **未闭合，下一张卡** | 同构建既能 200/200 也能 25/200；已修 `vfs_page_unmap()` 的 pv 泄漏；候选机理与判据见 §7.8.5。**闸门未闭合，别据此宣布全绿** |
+| §7.8.5 `aiotest` 间歇性数据损坏 | ⬜ **未闭合，下一张卡** | 同构建既能 200/200 也能 105/153 失败；`vfs_page_unmap()` 的 pv 泄漏修复实测更差、已撤回；候选机理与判据见 §7.8.5。**闸门未闭合，别据此宣布全绿** |
 | §7.8.4 锁 per-对象化 + 每核队列/LAPIC timer | ⬜ **未开工**（fd 表项已随 S439 做完） | 见 §7.8 路线顶部的"下一步续接段" |
 | AIFS 小文件系统 | ⬜ **仅设计分析，未实现**（`os_aifs.md`） | 阶段 1 在 host/QEMU 应用层验证批量化，不动内核；见 §7.8.6 |
 
@@ -2986,7 +2986,7 @@ S439 已经做了"panic 时绕过控制台锁"，但绕过之后**两个核都�
 | `b36e963`（7.8.2.1） | 200/200 ×2 | 0 |
 | 7.8.3（带 5000 万次有界锁） | 166/200、200/200 | 2、0 |
 | 7.8.3（改回 spin_lock） | 200/200、175/200 | 0、2 |
-| 7.8.3 + `vfs_page_unmap` 修复 | 200/200、129 轮时崩 | 0、2 |
+| 7.8.3 + `vfs_page_unmap` 改 `pmap_remove`（已撤回） | 200/200、129 轮时崩、105/153 失败 | 0、2、0 |
 
 同一份代码既能 200/200 全绿也能 25/200 失败，所以**不能靠单次 soak 判定**；
 `soak_p1.sh` 本身不统计 `aiotest: FAIL`，必须额外 `grep -c 'aiotest: FAIL'`。
@@ -2994,9 +2994,11 @@ S439 已经做了"panic 时绕过控制台锁"，但绕过之后**两个核都�
 **已排除/已修**
 - `proc_exit` 的 SCRATCH 写法：`preempt_disable()` 之后仍偶发，但 7.8.2 那种
   稳定崩溃（每 120 轮必现）确实消失了。
-- **`vfs_page_unmap()` 的 pv 泄漏（已修）**：原来直接清 PTE，不摘 pv 表项；
-  同一 VA 每轮 truncate/重写就多一条"该 VA 仍映射旧页"的 pv 项，之后任何遍历
-  该页 pv 链的操作都会去改一个存活节点的数据页 PTE。改成走 `pmap_remove()`。
+- **`vfs_page_unmap()` 的 pv 泄漏（分析成立，但修复已撤回）**：原来直接清 PTE，
+  不摘 pv 表项；同一 VA 每轮 truncate/重写就多一条"该 VA 仍映射旧页"的 pv 项。
+  改成走 `pmap_remove()` 后**实测更差**：同一负载下 aiotest 失败率从约 17–30%
+  升到约 69%（105/153），因此已撤回，只在 `vfs_page_unmap()` 处留下注释与这段
+  结论。要动它之前先把下面的机理钉死。
 
 **下一步的候选机理（按可验证性排序，别直接动代码）**
 1. **同核重入**：`preempt_disable()` 只挡线程切换（`sched_tick` 在

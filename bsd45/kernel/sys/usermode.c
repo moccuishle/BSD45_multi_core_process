@@ -1904,29 +1904,31 @@ vfs_page_free(unsigned pa)
 /*
  * Drop a kernel-window mapping (TMPFS_VA style).
  *
- * S7.8.3: this must go through pmap_remove(), not a raw PTE store.  The
- * window was created by pmap_map(), which registers a pv_table entry for
- * (kernel_pmap, va) -> pa; clearing only the PTE leaves that entry behind.
- * The next pmap_map() at the same VA sees an empty PTE (opa == 0), so it
- * does not call pmap_remove() either, and installs a second entry for the
- * same VA.  Every truncate/rewrite cycle therefore leaks one pv entry that
- * still claims the VA maps the *old* page; anything walking that page's pv
- * chain (pmap_page_protect, pmap_remove_all) then edits the PTE of a live
- * node's data page and the mapping silently points at the wrong page -
- * which is exactly how a tmpfs file reads back as zeroes.
- * 中文：这里必须走 pmap_remove()，不能直接写 PTE。窗口是 pmap_map() 建的，它会
- * 为 (kernel_pmap, va) -> pa 登记一条 pv 项；只清 PTE 会把那条留下。下次在同一
- * VA 上 pmap_map() 看到 PTE 为空（opa == 0），也不会调 pmap_remove()，于是又插
- * 一条同 VA 的项。每次 truncate/重写就漏一条"该 VA 仍映射旧页"的 pv 项；之后
- * 任何遍历该页 pv 链的操作（pmap_page_protect、pmap_remove_all）都会去改一个
- * 存活节点的数据页 PTE，映射悄悄指向错误的页——tmpfs 文件读回全零就是这么来的。
+ * S7.8.5 NOTE: this clears the PTE directly, which leaves the pv_table entry
+ * that pmap_map() registered for (kernel_pmap, va) in place.  The next
+ * pmap_map() at the same VA then sees opa == 0 (no pmap_remove()) and adds a
+ * second entry for that VA, so every tmpfs truncate/rewrite cycle leaks one
+ * entry that still claims the VA maps the old page.  Routing this through
+ * pmap_remove() fixes the accounting, and it was tried: the aiotest failure
+ * rate in a 200-round soak went from ~17-30% to ~69%, so it is reverted
+ * until the underlying corruption is understood (see RESUME-TASK.md 7.8.5).
+ * Do not "fix" this silently again - measure first.
+ * 中文：这里直接清 PTE，会把 pmap_map() 为 (kernel_pmap, va) 登记的 pv 项留下。
+ * 下次在同一 VA 上 pmap_map() 看到 opa == 0（不会调 pmap_remove），于是又插一条
+ * 同 VA 的项，因此每次 tmpfs truncate/重写都会漏一条"该 VA 仍映射旧页"的项。
+ * 改走 pmap_remove() 能修正记账，也确实试过：200 轮 soak 里 aiotest 的失败率
+ * 从约 17–30% 变成约 69%，所以在搞清底层损坏原因之前先撤回（见 RESUME-TASK.md
+ * §7.8.5）。不要再悄悄"顺手修"这里——先测。
  */
 void
 vfs_page_unmap(unsigned va)
 {
+	struct pte *pte;
 
-	pmap_remove(kernel_pmap, (vm_offset_t)va,
-	    (vm_offset_t)va + PAGE_SIZE);
+	pte = pmap_pte(kernel_pmap, (vm_offset_t)va);
+	if (pte != 0)
+		*(int *)pte = 0;
+	tlbflush();
 }
 
 /* 中文：返回页分配器的统计：已分配、已释放与当前在用页数 */
