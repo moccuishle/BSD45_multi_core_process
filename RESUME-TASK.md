@@ -2773,6 +2773,35 @@ tid 5465  pid -1 user state 0 oncpu 0 rq -1 last unrun/7  st 3 oc 0 rqc -1
 `pthpre` 的校准循环数从 800 万翻到 1600 万而在 `+35` 超时内没跑完，属环境抖动、
 非回归）、26 套 24 PASS + 2 既有失效。
 
+#### 7.8.1.2 重复的 machdep.c 已清理（2026-12-02）
+
+同样的模式：构建只编译 **`arch/i386/isa/machdep.c`**（`build_kernel.ps1:253`、
+`build_kernel.sh:248`、`isa/config.mk:15`），`arch/i386/i386/machdep.c`
+无任何构建/脚本/头文件引用。两版函数清单 23 个相同，`isa` 版**多一个
+`smp_gdt_set_tss()`**（S413 per-CPU TSS）。
+
+差异全部是 `isa` 版的新实现，`i386` 版是它的旧子集，**没有任何独有修复**，
+因此无需移植，直接 `git rm`：
+
+| 项 | `i386` 版（旧，已删） | `isa` 版（活） |
+|---|---|---|
+| GDT 槽位 | `NGDT = GPROC0_SEL+1`、`gdt[GPROC0_SEL+1]` | `NGDT = GPROC0_SEL + MAXCPU`、`gdt[NGDT]`，并显式清零 TSS 槽 |
+| 每核 TSS | 无 | `smp_gdt_set_tss(id, t)`，被 `arch/i386/smp.c:168` 调用 |
+| IDT 大小 | `idt[32+16]`（48 项） | `idt[256]` |
+| 加载 | `lgdt(gdt, sizeof(gdt)-1)` / `lidt(idt, ...)` | `lgdt(&r_gdt)` / `lidt(&r_idt)` |
+| 内存探测 | 只用 BIOS `biosbasemem/biosextmem` | 先读 e801 暂存区魔数 `0x4D454D31`（`KERNBASE+0x9000`），失败再退回 BIOS |
+| 其他 | `unsigned code`、`char *panicstr` | `u_long code`、`const char *panicstr`、`MTRACE` 调试宏 |
+
+删除后验证：16 核构建 0、8 核回归全 PASS（`calibrated 8000000`）、
+26 套 24 PASS + 2 既有失效。`smp_gdt_set_tss` 的定义仍唯一存在于
+`isa/machdep.c:906`，唯一调用方 `smp.c:168` 不受影响。
+
+> **同目录剩余死文件**：`arch/i386/i386/` 下只有 `cons.c`、`genassym.c`
+> 参与构建，其余 13 个（`locore.s`、`trap.c`、`mem.c`、`vm_machdep.c`、
+> `autoconf.c`、`conf.c`、`dkbad.c`、`in_cksum.c`、`kgdb_glue.c`、
+> `kgdb_stub.c`、`swapgeneric.c`、`sys_machdep.c` 等）都不编译——构建用的
+> `locore.s` 是 `arch/i386/isa/locore.s`。本次只处理用户点名的 `machdep.c`。
+
 - **卡点**：`page_alloc()` → `map_page()` → `pmap_enter()` → `malloc()`。
   `malloc()`（`kernel/sys/kern_malloc.c`）把 `splimp()` 当锁用，SMP 上那只是
   本核关中断，两个核照样同时改 `bucket[]` / `kmemstats`——一直是 BKL 在替它
