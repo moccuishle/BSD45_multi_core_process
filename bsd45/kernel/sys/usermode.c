@@ -2266,6 +2266,85 @@ user_pte_ptr(unsigned pdpa, unsigned va, unsigned **ptp)
 	return (pti);
 }
 
+/*
+ * S7.8.2: copy to/from another address space's user memory WITHOUT
+ * switching CR3.  fork/exec/exit used to load the target page directory --
+ * a per-CPU register -- just to touch a few bytes, which is why those paths
+ * had to stay under the BKL: a second CPU still cached the old mapping
+ * while we edited PTEs in someone else's space.
+ *
+ * The walk reuses the SCRATCH windows user_pte_ptr() already uses, and maps
+ * the data page into SCRATCH_PAGE for the copy, so this CPU never leaves
+ * its own address space and cur_pd never changes.
+ *
+ * Returns 0 on success; -EFAULT when a page in the range is missing; -EAGAIN
+ * when a page carries PG_COW.  A COW page has to be privatised for the
+ * *owner* process, and user_page_fault() only does that for cur, so the
+ * caller must fall back to the CR3-switching path rather than write a page
+ * that other processes still share.
+ */
+/* 中文：S7.8.2：不切 CR3 读写另一个地址空间的用户内存。fork/exec/exit 原来只为碰几个字节就加载目标页目录（每核寄存器），这正是那些路径必须留在 BKL 下的原因：另一个核的 TLB 还缓存着旧映射，而我们正在改别人地址空间的 PTE。
+ * 遍历复用 user_pte_ptr() 已用的 SCRATCH 窗口，数据页映射进 SCRATCH_PAGE 后拷贝，本核始终不离开自己的地址空间，cur_pd 也不变。
+ * 成功返回 0；范围内有页未映射返回 -EFAULT；页带 PG_COW 返回 -EAGAIN——COW 页必须为属主进程私有化，而 user_page_fault() 只对 cur 做这件事，所以调用方应回退到切 CR3 的老路径，而不是去写一个还被别的进程共享的页。 */
+static int
+user_copy_noswitch(unsigned pdpa, unsigned va, void *kbuf, unsigned n,
+    int touser)
+{
+	unsigned off, chunk, pti, *pt;
+	char *kv = (char *)kbuf;
+
+	/*
+	 * Never walk a bogus page directory.  uk_pd is cleared to 0 when a
+	 * process gives its address space back (proc_exit), and the old CR3
+	 * path at least faulted loudly on that; a PTE walk would instead read
+	 * the real-mode IVT at physical 0 and "find" a plausible garbage
+	 * mapping, then scribble on whatever page it points at.
+	 */
+	if (pdpa == 0 || (pdpa & (PAGE_SIZE - 1)) != 0)
+		return (-EFAULT);
+	if (va < USER_LOAD || va >= 0xC0000000u || n > 0xC0000000u - va)
+		return (-EFAULT);
+
+	/*
+	 * Same address space already loaded on this CPU: the VA is directly
+	 * addressable.  Compare against the live CR3, not cur->uk_pd: a
+	 * caller may have pointed cur at the owner without switching (see
+	 * aio_complete_kiocb), and demand_page() may have switched behind
+	 * its back.  I386_CR3PAT is 0, so the raw register is comparable.
+	 */
+	if (pdpa == hal_address_space_current()) {
+		if (touser)
+			bcopy(kv, (void *)va, n);
+		else
+			bcopy((const void *)va, kv, n);
+		return (0);
+	}
+	while (n > 0) {
+		pti = user_pte_ptr(pdpa, va, &pt);
+		if (pt == 0 || (pt[pti] & PG_V) == 0)
+			return (-EFAULT);
+		if ((pt[pti] & PG_COW) != 0)
+			return (-EAGAIN);
+		off = va & (PAGE_SIZE - 1);
+		chunk = PAGE_SIZE - off;
+		if (chunk > n)
+			chunk = n;
+		{
+			char *w = (char *)map_page(SCRATCH_PAGE,
+			    pt[pti] & PG_FRAME) + off;
+
+			if (touser)
+				bcopy(kv, w, chunk);
+			else
+				bcopy(w, kv, chunk);
+		}
+		va += chunk;
+		kv += chunk;
+		n -= chunk;
+	}
+	return (0);
+}
+
 /* 中文：在指定页目录中把 va 映射到 pa 并按 prot 设置写权限，供 mmap 使用（区别于始终可写的 user_map） */
 /* EN: Map va to pa in a specific page directory with write permission per prot, used by mmap (unlike the always-writable user_map) */
 static void
@@ -2772,15 +2851,31 @@ aio_complete_kiocb(struct kiocb *ki, int r)
 	s->a_result = r;
 	s->a_done = 1;
 	if (s->a_op == KI_READ && r > 0) {
-		cur = s->a_proc;
-		if (cur != 0) {
-			hal_address_space_activate(cur->uk_pd);
-			if (user_ok_w(s->a_ubuf, (unsigned)r))
-				bcopy(s->a_kbuf, (void *)s->a_ubuf,
-				    (unsigned)r);
+		struct process *ap = s->a_proc;
+
+		if (ap != 0) {
+			/*
+			 * S7.8.2: no CR3 switch for the copy itself.  user_ok_w()
+			 * validates against cur, so point cur at the owner; it may
+			 * still switch CR3 internally when it has to fault a page
+			 * in, and user_copy_noswitch() then sees the live CR3 and
+			 * takes its direct path.
+			 */
+			/* 中文：S7.8.2：拷贝本身不再切 CR3。user_ok_w() 按 cur 校验，所以先把 cur 指向属主；它内部若因缺页而切了 CR3，user_copy_noswitch() 会看到真实 CR3 并走直写分支。 */
+			cur = ap;
+			if (user_ok_w(s->a_ubuf, (unsigned)r)) {
+				if (user_copy_noswitch(ap->uk_pd, s->a_ubuf,
+				    s->a_kbuf, (unsigned)r, 1) != 0) {
+					hal_address_space_activate(ap->uk_pd);
+					bcopy(s->a_kbuf, (void *)s->a_ubuf,
+					    (unsigned)r);
+					hal_address_space_activate(savepd);
+				}
+			}
+			cur = save;
+			if (hal_address_space_current() != savepd)
+				hal_address_space_activate(savepd);
 		}
-		cur = save;
-		hal_address_space_activate(savepd);
 	}
 	if (s->a_ring != 0) {
 		struct uring_ring *rg = (struct uring_ring *)s->a_ring;
@@ -4016,13 +4111,15 @@ pipe_addref(struct pipe *pp, int rw)
 	qspin_unlock(&pipe_lock);
 }
 
-/* 中文：在指定进程页目录下在内核缓冲与用户地址 va 之间拷贝 n 字节，临时切换 CR3 后恢复 */
-/* EN: Copy n bytes between a kernel buffer and user address va under a given page directory, temporarily switching CR3 then restoring */
+/* 中文：在指定进程页目录下在内核缓冲与用户地址 va 之间拷贝 n 字节。S7.8.2 起先走不切 CR3 的 SCRATCH 直写；仅当目标页是 COW（需要为属主私有化）时才回退到临时切 CR3 的老路径。 */
+/* EN: Copy n bytes between a kernel buffer and user address va under a given page directory.  Since S7.8.2 this goes through the CR3-free SCRATCH path first and only falls back to the old temporary-CR3 switch when a target page is COW (it must be privatised for its owner). */
 static void
 pipe_copy(unsigned pd, unsigned va, const void *kbuf, unsigned n, int touser)
 {
 	unsigned save;
 
+	if (user_copy_noswitch(pd, va, (void *)kbuf, n, touser) == 0)
+		return;
 	save = hal_address_space_current();
 	hal_address_space_activate(pd);
 	if (touser)
@@ -6045,6 +6142,23 @@ proc_exit(int code)
 		}
 		if (p->uk_wait_pid != 0 && p->uk_wait_pid != cur->uk_pid)
 			continue;
+		/*
+		 * S7.8.2: this one keeps the CR3 switch.  Routing the
+		 * 4-byte status through the SCRATCH window was measured to
+		 * corrupt the machine (pid 1 dies with sig 11, eip == va ==
+		 * 0x7200720, reproducible in ~120 soak rounds) even though
+		 * the write itself landed correctly and never fell back.
+		 * The window rewrite goes through pmap_enter_internal(),
+		 * which brackets its work with splimp()/splx(); spl on this
+		 * port writes the 8259 PIC mask, and the PIC is global, so a
+		 * critical section that proc_exit() depends on can be
+		 * disturbed.  Pinning with splhigh() is worse, not better:
+		 * it masks every IRQ on every CPU, which stops the clock and
+		 * wedges pthpre.  Doing this properly needs a single-page
+		 * invlpg primitive and a per-CPU cached scratch PTE, i.e. a
+		 * separate change; until then the switch stays.
+		 */
+		/* 中文：S7.8.2：这一处保留切 CR3。把 4 字节状态改经 SCRATCH 窗口写入后实测会损坏机器（pid 1 收 sig 11，eip == va == 0x7200720，约 120 轮 soak 稳定复现），尽管写入位置本身正确、也从未回退。窗口重写走 pmap_enter_internal()，它用 splimp()/splx() 包住自己；本端口的 spl 写 8259 PIC 掩码，而 PIC 是全局的，因此 proc_exit() 依赖的临界区会被扰动。用 splhigh() 钉住更糟：它在所有核上屏蔽全部 IRQ，时钟停摆，pthpre 卡死。要正确做需要单页 invlpg 原语 + 每 CPU 缓存的 scratch PTE，属于另一处改动；在那之前保留切换。 */
 		if (p->uk_wait_status != 0 && user_ok(p->uk_wait_status, 4)) {
 			unsigned save = hal_address_space_current();
 
@@ -6394,9 +6508,20 @@ sig_stop(struct process *p, int sig)
 	    (pp->uk_wait_options & WUNTRACED) &&
 	    (pp->uk_wait_pid == 0 || pp->uk_wait_pid == p->uk_pid) &&
 	    user_ok(pp->uk_wait_status, 4)) {
-		hal_address_space_activate(pp->uk_pd);
-		*(int *)pp->uk_wait_status = ((sig & 0xff) << 8) | 0x7f;
-		hal_address_space_activate(cur->uk_pd);
+		int st = ((sig & 0xff) << 8) | 0x7f;
+
+		/*
+		 * S7.8.2: same treatment as the exit path -- write the 4-byte
+		 * stop status through the SCRATCH windows, and only fall back
+		 * to the CR3 switch for a COW page.
+		 */
+		/* 中文：S7.8.2：与退出路径同理——停止状态这 4 字节经 SCRATCH 窗口写入，仅 COW 页回退到切 CR3。 */
+		if (user_copy_noswitch(pp->uk_pd, pp->uk_wait_status,
+		    &st, 4, 1) != 0) {
+			hal_address_space_activate(pp->uk_pd);
+			*(int *)pp->uk_wait_status = st;
+			hal_address_space_activate(cur->uk_pd);
+		}
 		pp->uk_regs.eax = p->uk_pid;
 		proc_wake(pp);
 	}
