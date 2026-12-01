@@ -218,6 +218,11 @@ bash tools/all_tests.sh        # 17 套，预期最后两行：suites failed: 0 
   得到几百个 unknown struct / undefined reference。
 - `kernel/fs/ufs/ufs/`、`kernel/fs/ufs/ffs/` **只有 `config.mk`，没有实现**；
   当前只有 ATAPI CD（只读）驱动，没有 ATA 硬盘驱动，FFS 即使有源码也无设备可挂。
+
+> **2026-12-02 注记**：本节是 2026-11-16 的原始盘点存档。其中
+> `kernel/sys/vfs_bio.c`（函数体删空）与 `kernel/sys/vfs_cache.c`（完整但未编译）
+> 已从工作树删除，其唯一独有能力（负缓存）已并入 `kernel/fs/vfs_cache.c`；
+> 详见 §3.5.1。
 - `kernel/sys/config.mk` 里列的 `vfs_bio.c`、`vfs_cache.c` 等只是注释里的
   “sources in this directory”，`obj-y` 全空，构建从未编译它们。
 
@@ -225,8 +230,8 @@ bash tools/all_tests.sh        # 17 套，预期最后两行：suites failed: 0 
 
 | 文件 | 真实状态 |
 |---|---|
-| `kernel/sys/vfs_bio.c` | **函数体被删空**：`bread()` 只剩 `/* Body deleted. */ return (EIO);`（vfs_bio.c:142-154），`bwrite/getblk/brelse/biodone` 同样；只有 `bufinit` 和 hash/队列管理是真的 |
-| `kernel/sys/vfs_cache.c` | 完整 4.5BSD 实现，但用 `(dvp)->v_id`（vfs_cache.c:75）——我们的 `struct vnode` 原本没有 `v_id` |
+| `kernel/sys/vfs_bio.c` | **已删除（2026-12-02）**。原为 4.5BSD 原版：19 个函数里 15 个是 `/* Body deleted. */`，`bread()` 直接 `return (EIO)`，只剩 `bremfree/bufinit/vn_bwrite/vfs_bufstats` 有代码，且这 4 个在 `fs/vfs_bio.c` 都有等价物（`bio_lru_remove`/`bio_init`/`bio_stats`）。从未参与构建，已从工作树移除 |
+| `kernel/sys/vfs_cache.c` | **已删除（2026-12-02）**。原为完整 4.5BSD 实现（`cache_lookup`/`cache_enter`/`nchinit`/`cache_purge`/`cache_purgevfs`，自包含定义 `doingcache`/`NCHHASH`/`nchstats`）。它唯一比 `fs` 版多的是**负缓存**（`NC_NEGATIVE`/`ncs_neghits`），该能力已移植进 `fs/vfs_cache.c`（见 §3.5.1），随后删除原文件 |
 | `vfs_subr.c`(1782) / `vfs_lookup.c`(645) / `vfs_vnops.c`(449) / `vfs_syscalls.c`(2417) / `vfs_cluster.c`(756) | 4.5BSD 完整源码，但编译不了：依赖 `struct ucred`、`struct mount`、`struct uio`、`VOP_*`、`vnode_if.h`、`sleep/wakeup`、`M_*` malloc、`bdevsw/strategy` |
 | `kernel/vm/vm_page.c`(710) / `vm_object.c`(1449) / `vm_fault.c`(1037) / `vm_pageout.c`(571) / `vnode_pager.c`(582) | 完整 4.5BSD 源码，依赖 `vm_map`/`proc`/pager 注册/`vm_page` 队列——我们的内核只用了 `pmap`，没有 VM 对象层 |
 | `kernel/fs/ufs/ufs/`、`kernel/fs/ufs/ffs/` | **只有 `config.mk`，没有任何 .c/.h 实现** |
@@ -311,6 +316,44 @@ ALL SUITES PASSED
 
 关键判据：第二次 `cat /readme.txt` 期间 **`buf reads` 不变（182→182）、
 `page fills` 不变（89→89）、`page hits` +43** —— 第二次完全由内存服务。
+
+### 3.5.1 2026-12-02：清掉 `kernel/sys/` 下的两代重复实现
+
+`kernel/fs/` 与 `kernel/sys/` 各有一份 `vfs_bio.c` / `vfs_cache.c`。**它们不是同一
+文件的两份拷贝，而是两代实现**，因此不能机械合并：
+
+| | `fs/`（在用） | `sys/`（参考，已删） |
+|---|---|---|
+| `vfs_bio.c` | 521 行完整实现：`bio_find`/`bread`/`breada`/`brelse`/`bwrite`/`bdwrite`/`buf_data`/`bio_stats`，qspinlock + `pmap_map` 窗口 + 同步 `atapi_read` | 375 行，19 个函数里 **15 个 `/* Body deleted. */`**，`bread()` 直接 `return (EIO)` |
+| `vfs_cache.c` | 400 行 `namecache_*`，S-§7.2.1 原子 find-or-insert，`nc_lock` | 330 行 `cache_lookup`/`cache_enter`/`nchinit`/`cache_purge`/`cache_purgevfs`，完整 4.5BSD，**有负缓存** |
+
+**为什么不能直接 append 合并**：`fs/vfs_bio.c` 在文件内自定义了 `struct buf`
+（`b_dev/b_blkno/b_refcnt/b_data/b_pa/b_hnext`），而 `sys/vfs_bio.c` include 的
+`kernel/include/sys/buf.h` 是 BSD 完整版（`b_bufsize/b_bcount/b_vnbufs`）。同一
+翻译单元只能有一个 `struct buf`，两个文件物理上无法共处。`vfs_cache` 同理：
+`fs` 用自制 `struct ncent nc[64]`，`sys` 用 `nchashtbl` 链表。
+
+**做法**：把 `sys` 版唯一独有的能力——负缓存——用 `fs` 版的术语实现进活文件，
+再删掉两份 `sys` 文件。
+
+- `struct ncent` 增加 `neg` 标志，`nc_drop()` 一并清零。
+- 新增 `namecache_lookup_ex(dv, name, *negp)`：**同一临界区内**给出三态
+  （命中 vnode / 负命中 / 无信息）。两种"零结果"用同一把锁区分，`namei()`
+  才不会与并发 `create` 竞态。`namecache_lookup()` 保留为传 `NULL` 的包装。
+- 新增 `namecache_enter_negative(dv, name)`：绝不覆盖有效正表项（与失败查找
+  并发的 create 胜出）；表满时**只回收负项**，不挤占正项。
+- `vfs_namei()` 的 miss 分支：`neg` 为真直接返回 `-ENOENT`，不进后端；后端
+  返回 `-ENOENT` 时记负项。`vfs_create/remove/rename` 原有的 `namecache_purge()`
+  会同时清掉负项。
+- `namecache_purge_vp()` 不会误删负项（负项 `vp==0`、`v_id==0`，两个匹配条件都不成立）。
+
+**验证**
+- 16 核构建 `BUILD_EXIT=0`，无 warnings。
+- 8 核回归 ×3：2 次全 PASS；1 次 `calibrated 16000000`（LAPIC `period 144225`
+  vs 正常 462813/591831，TCG 计时抖动使校准循环翻倍，`+35` 内跑不完），0 TRAP。
+- 26 套验收：24 PASS + 2 既有失效（`test_subsys`/`test_ipl`），与基线一致。
+- 负缓存实测（连续 3 次 `cat /zz_neg_9`，中间夹 `vmstat`）：
+  `hits 4→7→10`、`misses 9→11→13`、`used` 恒为 3——负项建一次、复用两次。
 
 ### 3.6 B4（UFS/FFS）继续暂缓
 

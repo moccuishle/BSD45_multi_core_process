@@ -718,7 +718,7 @@ vfs_namei(const char *path, struct vnode **vpp)
 	for (;;) {
 		char name[48];
 		const char *slash = p;
-		int n;
+		int n, neg;
 		struct vnode *next, *canon;
 
 		while (*slash && *slash != '/')
@@ -743,11 +743,18 @@ vfs_namei(const char *path, struct vnode **vpp)
 			 * backend, we adopt its vnode and drop the extra one
 			 * we just allocated.
 			 */
-			/* 中文：先查名字缓存，未命中才调后端并记住结果。命中时已带回引用，与 lookup 相同。回填用"查到就复用"的形式：若在我们进后端期间别的核已经发布了这个名字，就沿用它的 vnode 并丢弃自己多分配的那个。 */
-			next = namecache_lookup(vp, name);
+			/* 中文：先查名字缓存，未命中才调后端并记住结果。命中时已带回引用，与 lookup 相同。回填用"查到就复用"的形式：若在我们进后端期间别的核已经发布了这个名字，就沿用它的 vnode 并丢弃自己多分配的那个。负表项（后端曾答 ENOENT）由同一次查找给出，直接返回 ENOENT，不必再进后端。 */
+			next = namecache_lookup_ex(vp, name, &neg);
 			if (next == 0) {
+				if (neg) {
+					/* negative entry: the backend already said ENOENT */
+					namei_put(vp);
+					return (-ENOENT);
+				}
 				rv = vp->ops->lookup(vp, name, &next);
 				if (rv < 0) {
+					if (rv == -ENOENT)
+						namecache_enter_negative(vp, name);
 					namei_put(vp);
 					return (rv);
 				}

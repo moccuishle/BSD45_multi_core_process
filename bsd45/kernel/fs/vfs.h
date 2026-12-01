@@ -209,6 +209,16 @@ void	bio_stats(unsigned *total, unsigned *used, unsigned *hits,
 void	namecache_init(void);
 struct vnode *namecache_lookup(struct vnode *dv, const char *name);
 /*
+ * Three-state lookup in one critical section: returns the referenced vnode,
+ * or 0 with *negp set to 1 when a negative entry says the name is absent,
+ * or 0 with *negp 0 when nothing is known.  Answering both zero cases under
+ * the same lock is what keeps namei() from racing a concurrent create.
+ */
+/* 中文：同一临界区内的三态查询：返回已加引用的 vnode；返回 0 且 *negp=1 表示负表项已确认该名字不存在；返回 0 且 *negp=0 表示无任何信息。两种"零结果"在同一把锁内区分，namei() 才不会与并发 create 竞态。 */
+struct vnode *namecache_lookup_ex(struct vnode *dv, const char *name,
+	    int *negp);
+void	namecache_enter_negative(struct vnode *dv, const char *name);
+/*
  * Find-or-insert in one critical section, so only one vnode can own a
  * (directory, name) pair.  Returns a referenced vnode; when that is not vp
  * the caller must vn_put(vp).  This is what lets namei() run without the
