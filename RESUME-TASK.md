@@ -38,8 +38,14 @@ S433（15 把表锁换排队锁）已上库；**S434（§7.8.0 空闲核唤醒/�
 `splimp/splx`——本端口 spl 写全局 8259 PIC 掩码且以 `sti` 收尾）和全程
 `preempt_disable()`（SCRATCH 是**每核**暂存区，map 与 copy 之间若被抢占，
 窗口会被别的线程改指，4 字节就写到无关物理页——这才是前两次失败的真因）。
-**当前唯一主线**：§7.8.3 console panic 无锁旁路；§7.3 的 P3 缺页快路径重开需另起
-一次提交（判据与坑见 §7.8.1）。其余任务卡状态见
+**§7.8.3 已完成（2026-12-02）**：`console_emergency()` 改为**原子认主**——紧急态下
+只有属主核能输出，其它核沉默，panic 文本完整送达（`panicsmp`：3 个满速打行的内核
+线程 + 本核 panic，实测无插字）。"有界获取 `console_lock`"试过并撤销（把 soak 从
+0 次 aiotest 失败变成 64/200），原因与数据记在 §7.8.3.1。
+**当前唯一主线**：§7.8.5 `aiotest` 的间歇性数据损坏（同构建既能 200/200 也能
+25/200；已修 `vfs_page_unmap()` 的 pv 泄漏，候选机理见该节）。**在这条闭合之前，
+soak 闸门不算绿**。之后是 §7.8.4；§7.3 的 P3 缺页快路径重开需另起一次提交
+（判据与坑见 §7.8.1）。其余任务卡状态见
 [§7 开头的看板](#7-下次开工清单2026-11-25按优先级排好可直接动手)。
 仓库：https://github.com/moccuishle/BSD45_multi_core_process （5 仓同步，见 §0.4）
 
@@ -1321,7 +1327,9 @@ CPU 时间不涨），改用 `-serial file:` 手工起 QEMU 只证明了 8 核�
 | §7.8.0.7 S439d/e 两类幽灵根治 | ✅ **已收口（2026-12-01，`ec0d8bf`）** | `t_oncpu` 只做 claim、栈保护交 `t_reap_cpu`；free 先存 owner 再清 claim；`sched_release_prev` 短路只对活线程；`sched_rq_sweep` 补所有脱队 RUNNABLE 到 home。26 套验收 ×3、200 轮 soak ×2 全绿（0 fault/0 幽灵/0 no-prompt） |
 | §7.8.1 缺页路径分配器互斥 | ✅ **已落地（2026-12-02，`c106703`）** | `pmap_enter_internal`/`pmap_enter_nopv`/`pmap_map_nopv` 在 `arch/i386/isa/pmap.c`；`map_page()` 走 nopv 不进 malloc；`pmap_remove` 无 pv 项安全跳过。16 核构建 0、8 核回归全 PASS、26 套 24 PASS+2 失效、200 轮 soak ×2 全绿。P3 快路径重开未做 |
 | §7.8.2 fork/exec/exit 事务原子性 | ✅ **4/4 数据点已摘 CR3（2026-12-02）** | `user_copy_noswitch()`（SCRATCH 按物理地址读写，不切 CR3）已用于 `pipe_copy`/uring 完成/`sig_stop`/`proc_exit`。配套两道机制：`pmap_kmap_fast()`（`arch/i386/isa/pmap.c`，改窗口 PTE + `invlpg` 单页，不碰 `pmap_enter` 的 spl/PIC、不建 pv、不进 malloc）+ `user_copy_noswitch()` 全程 `preempt_disable()`（SCRATCH 窗口是每核暂存区，防止 map 与 copy 之间窗口被别的线程抢走——这正是前两次失败的真因）。验证：200 轮 soak ×2 `pthread`/`aiotest` 均 200/200、`pthpre` 8/8、0 异常；26 套 24 PASS+2 失效；混跑 200 轮 `tlb_flushes=0` |
-| §7.8.3–§7.8.4 | ⬜ **未开工，下一步从 §7.8.3 开始**（§7.8.4 的 fd 表项已随 S439 做完） | 见 §7.8 路线顶部的"下一步续接段" |
+| §7.8.3 console panic 无锁旁路 | ✅ **已落地（2026-12-02）** | `console_emergency()` 改为原子认主：紧急态下只有属主核能输出，其它核沉默，转储不再被撕碎。新增 `panicsmp`（3 个满速打行的内核线程 + 本核 panic），实测 panic 文本完整一行、无插字；`panictest` 回归通过。"有界获取锁"试过并撤销（64/200 aiotest 失败），原因记在 §7.8.3.1 |
+| §7.8.5 `aiotest` 间歇性数据损坏 | ⬜ **未闭合，下一张卡** | 同构建既能 200/200 也能 25/200；已修 `vfs_page_unmap()` 的 pv 泄漏；候选机理与判据见 §7.8.5。**闸门未闭合，别据此宣布全绿** |
+| §7.8.4 锁 per-对象化 + 每核队列/LAPIC timer | ⬜ **未开工**（fd 表项已随 S439 做完） | 见 §7.8 路线顶部的"下一步续接段" |
 | AIFS 小文件系统 | ⬜ **仅设计分析，未实现**（`os_aifs.md`） | 阶段 1 在 host/QEMU 应用层验证批量化，不动内核；见 §7.8.6 |
 
 ### 7.0 每次开工的固定动作
@@ -2077,13 +2085,14 @@ BSP 在线、pick 原子 claim、stdio 流锁、per-fd 锁、两类幽灵根治�
 
 **接下来的任务卡（按此顺序，逐张做、逐张提交、逐张 soak）**：
 
-1. **§7.8.3 console panic 无锁旁路** ← **下一张卡，直接动手**。
-   （§7.8.2 已于 2026-12-02 完成：4/4 数据访问点用 `user_copy_noswitch()` 走
-   SCRATCH，`pmap_kmap_fast()` 免掉 `pmap_enter` 的 spl/PIC，`preempt_disable()`
-   保证窗口不被抢占；详见 §7.8.2.1。§7.3 的 P3 快路径重开仍未做，需另起一次
-   提交，判据与坑见 §7.8.1。）
-   加 `console_emergency()` 直写 UART LSR 的 THRE，`panic()`/trap 改走它；
-   一核狂打 printf 另一核 panic 能拿到完整文本。
+1. **§7.8.5 `aiotest` 间歇性数据损坏** ← **下一张卡，直接动手**。
+   （§7.8.3 已于 2026-12-02 完成：临终核独占控制台 + `panicsmp` 自检；"有界获取
+   控制台锁"试过并撤销，见 §7.8.3.1。）
+   先把机理钉死再动代码：① 确认 `aio_complete_kiocb`/`pipe_copy` 是否可能在中断
+   上下文被调用（若会，SCRATCH 窗口需要 `cli/popf` 级别的本核中断屏蔽，不能用
+   `splhigh()`）；② 用"一次启动内多轮 truncate/重写 `/tmp/aio`"把 pv 陈旧项的影响
+   分离出来；③ 给 `pmap_enter` 的重复 (pmap,va) 插入加断言式调试计数。
+   判据：连续 3 次 200 轮 soak 的 `aiotest` 都 200/200 且 `user fault` 为 0。
 2. **§7.8.4 锁 per-对象化 + 内核线程按核队列 + 每核 LAPIC timer**：fd 表项已随
    S439 做完；剩下 vnode hash 分桶、pmap per-space、`rq_lock` 每核队列、
    LAPIC timer 解 mask（`smp.c` 写 `0x10000`）。每子项独立提交独立 soak，验收
@@ -2935,6 +2944,74 @@ A/B 实测**基线本身**也 2/4 次报 16000000、其中一次直接 `EXIT=1`�
 - **验收**：一核狂打 `printf`、另一核 panic，串口能拿到完整 panic 文本；
   正常路径输出不乱序、不丢字符。
 - **注意**：`console_lock` 永远不换 MCS（中断/panic 上下文）。
+
+#### 7.8.3.1 已实施（2026-12-02）：临终核独占控制台
+
+S439 已经做了"panic 时绕过控制台锁"，但绕过之后**两个核都直写 UART**，转储会
+被正在打行的核撕碎。本轮补的是"独占"：
+
+1. `console_emergency()` 改成**原子认主**：第一个进来的核用 `xchgl` 把
+   `console_emerg` 置 1 并记下 `console_owner = cpu_id()`；之后
+   `printf`/`kprintf`/`console_write` 在紧急态下**只允许属主输出**，别的核直接
+   返回。转储因此是完整的，而不是"乱掉的转储"。
+2. 新增监视器命令 `panicsmp`：起 3 个内核线程满速打行，然后本核 panic。
+   `panictest` 只覆盖"本核持锁然后死"，覆盖不到"别的核正在输出"。
+3. **有界获取锁试过，已撤销**（重要，别再试）：给 `console_lock` 加"5000 万次
+   自旋后放弃并直写"，200 轮 soak 的 `aiotest` 从 0 次失败变成 **64/200**
+   （第一轮还丢了两个用户进程，SIGSEGV）。改回普通 `spin_lock()` 后同一构建
+   又能跑出 200/200。无论确切机理如何，全核输出时对控制台那一行做 5000 万次
+   `xchg` 风暴，这个端口的调度器承受不了；临终路径本来也不需要它——panic 与
+   trap 直接接管控制台。代码里留了注释说明这段历史。
+
+**验证（这两条是干淨的）**
+- `panicsmp`（`smpon`+`smpuser`+`smpbal`）：3 个打行线程已打出 12 行后 panic，
+  串口拿到 `panic: S7.8.3 panic while other CPUs print` **完整一行、前后无
+  插字**，属主接管后其它核立即沉默。
+- `panictest` 回归：仍能打出 `panic: S439 emergency console path`。
+- 16 核构建 0、8 核回归全 PASS、26 套 24 PASS + 2 既有失效。
+
+**闸门未闭合**：本轮 soak 暴露出一个**间歇性**的 aio/tmpfs 数据损坏（与本节
+改动无关，见 §7.8.5），因此不能宣布本卡"全绿"。
+
+### 7.8.5 未闭合：`aiotest` 间歇性数据损坏（下一张卡）
+
+**现象**：`/bin/aiotest` 偶发 `data mismatch []`（`/tmp/aio` 读回全零），
+严重时同一轮里用户进程直接 `sig 11`（`eip 0 va 0` 或 `eip 7200720`，
+都是"返回地址被写坏"的样子），随后 shell 也死。
+
+**实测速率（同一构建、同一负载，波动极大，说明与机器时序强相关）**
+
+| 构建 | 200 轮 soak 里 aiotest | 用户 fault |
+|---|---|---|
+| `b36e963`（7.8.2.1） | 200/200 ×2 | 0 |
+| 7.8.3（带 5000 万次有界锁） | 166/200、200/200 | 2、0 |
+| 7.8.3（改回 spin_lock） | 200/200、175/200 | 0、2 |
+| 7.8.3 + `vfs_page_unmap` 修复 | 200/200、129 轮时崩 | 0、2 |
+
+同一份代码既能 200/200 全绿也能 25/200 失败，所以**不能靠单次 soak 判定**；
+`soak_p1.sh` 本身不统计 `aiotest: FAIL`，必须额外 `grep -c 'aiotest: FAIL'`。
+
+**已排除/已修**
+- `proc_exit` 的 SCRATCH 写法：`preempt_disable()` 之后仍偶发，但 7.8.2 那种
+  稳定崩溃（每 120 轮必现）确实消失了。
+- **`vfs_page_unmap()` 的 pv 泄漏（已修）**：原来直接清 PTE，不摘 pv 表项；
+  同一 VA 每轮 truncate/重写就多一条"该 VA 仍映射旧页"的 pv 项，之后任何遍历
+  该页 pv 链的操作都会去改一个存活节点的数据页 PTE。改成走 `pmap_remove()`。
+
+**下一步的候选机理（按可验证性排序，别直接动代码）**
+1. **同核重入**：`preempt_disable()` 只挡线程切换（`sched_tick` 在
+   `t_preempt_cnt > 0` 时推迟，`usermode.c:5806`），挡不住**在中断/软中断上下文
+   里再次使用同一组 SCRATCH 窗口**的路径。要确认 `aio_complete_kiocb` /
+   `pipe_copy` 是否有可能在中断上下文被调用（`vfs_read_async` 对 tmpfs 是同步
+   完成还是丢给块完成中断）。若是，窗口需要 `cli/popf` 级别的本核中断屏蔽，
+   而不是 `splhigh()`（那是全局 PIC）。
+2. **pv 链上的陈旧项**：`vfs_page_unmap` 修好之前留下的项不会自己消失（同一
+   次启动内累积），需要一次启动内多次 truncate 的实验来分离。
+3. **`pmap_enter` 对同一 (pmap,va) 重复插入**：`vfs_page_unmap` 改成
+   `pmap_remove` 后应当不再发生，值得加一个断言式的调试计数验证。
+
+**判据**：连续 3 次 200 轮 soak 的 `aiotest` 都是 200/200 且 `user fault` 为 0
+（单次不算数）。
 
 ### 7.8.4 锁 per-对象化 + 内核线程按核队列 + 每核 LAPIC timer
 

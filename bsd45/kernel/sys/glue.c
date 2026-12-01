@@ -204,21 +204,68 @@ static struct spinlock	console_lock;
  * 两个核的文本可能交错，这个时刻这是正确的取舍：乱掉的转储也好过没有转储。
  * 这个标志是普通变量，唯一的写者是即将停机的核。
  */
-static volatile int console_emerg;
+static volatile int console_emerg;	/* 1 = the dying CPU owns the console */
+static volatile int console_owner = -1;	/* which CPU took it */
 
-/* EN: Switch the console to lock-free output; called by panic() and the kernel-trap dump. */
-/* 中文：把控制台切到无锁输出；由 panic() 与内核 trap 转储调用。 */
+/* EN: Switch the console to lock-free output owned by this CPU; called by panic() and the kernel-trap dump. */
+/* 中文：把控制台切到无锁输出，并记下归哪个核所有；由 panic() 与内核 trap 转储调用。 */
 static void
 console_emergency(void)
 {
 
-	console_emerg = 1;
+	/*
+	 * S7.8.3: only the first CPU to arrive becomes the owner.  Everyone
+	 * else keeps running (APs are not halted here), so without an owner
+	 * a second CPU's printf would keep interleaving into the dump and the
+	 * "complete panic text" this whole path exists for would be shredded.
+	 * The swap is atomic so two simultaneous panics agree on one owner.
+	 * 中文：先到者成为属主。这里不会停住其它核，所以若不定属主，第二个核的
+	 * printf 会一直插进转储里，把这条路径存在的意义（完整的 panic 文本）撕碎。
+	 * 用原子交换，两个核同时 panic 时也能选出一个属主。
+	 */
+	{
+		int prev = 0;
+
+		__asm __volatile("xchgl %0,%1"
+		    : "=r" (prev) : "m" (console_emerg), "0" (1) : "memory");
+		if (prev == 0)
+			console_owner = cpu_id();
+	}
 }
+
+/* EN: True when this CPU is the one that took the console for a dump. */
+/* 中文：本核是否就是接管控制台做转储的那个核。 */
+static int
+console_is_owner(void)
+{
+
+	return (console_emerg != 0 && console_owner == cpu_id());
+}
+
+/*
+ * S7.8.3: why this is not a bounded acquire.
+ *
+ * An obvious next step is "give up after a long spin and take the console
+ * over".  It was measured, not assumed: with a 50M-iteration give-up budget
+ * the 200-round soak went from 0 aiotest failures to 64/200 (the first run
+ * also lost two user processes to SIGSEGV).  So the hot path keeps plain
+ * spin_lock().  Whatever the exact mechanism, a 50M-iteration xchg storm on
+ * the console cache line while every CPU is printing is not something this
+ * port's scheduler tolerates, and the dying path does not need it: panic()
+ * and the kernel trap dump take the console over outright.
+ * 中文：这里不用有界获取。看起来显然的下一步是"长自旋后放弃并接管控制台"，这是
+ * 实测而非推测的结论：给 5000 万次自旋的放弃预算后，200 轮 soak 从 0 次 aiotest
+ * 失败变成 64/200（第一轮还丢了两个用户进程，SIGSEGV）。所以热路径保留普通
+ * spin_lock()。不论确切机理如何，全核输出时对控制台那一行做 5000 万次 xchg 风暴，
+ * 这个端口的调度器承受不了；而临终路径本来也不需要——panic() 与内核 trap 转储
+ * 直接接管控制台。
+ */
 
 void
 printf(const char *fmt, ...)
 {
 	va_list ap;
+	int locked = 0;
 
 	/*
 	 * S413: one line at a time.  With more than one CPU running user
@@ -227,17 +274,25 @@ printf(const char *fmt, ...)
 	 * mixed with monitor output from the BSP.  The lock is a plain
 	 * spinlock, so it is safe in interrupt context too.
 	 */
-	if (!console_emerg) {
-		spin_lock(&console_lock);
-		va_start(ap, fmt);
-		vprintf(fmt, ap);
-		va_end(ap);
-		spin_unlock(&console_lock);
+	if (console_emerg) {
+		/*
+		 * S7.8.3: the console belongs to the dying CPU.  Anyone else
+		 * printing now would cut into the dump, so stay quiet - the
+		 * whole point is that the dump arrives in one piece.
+		 * 中文：控制台已归临终的核所有。此时别的核再输出只会切碎转储，
+		 * 所以保持沉默——完整送达才是这条路径存在的意义。
+		 */
+		if (!console_is_owner())
+			return;
 	} else {
-		va_start(ap, fmt);
-		vprintf(fmt, ap);
-		va_end(ap);
+		spin_lock(&console_lock);
+		locked = 1;
 	}
+	va_start(ap, fmt);
+	vprintf(fmt, ap);
+	va_end(ap);
+	if (locked)
+		spin_unlock(&console_lock);
 }
 
 /*
@@ -256,18 +311,21 @@ void
 console_write(const char *buf, unsigned len)
 {
 	unsigned i;
+	int locked = 0;
 
 	if (buf == 0)
 		return;
 	if (console_emerg) {
-		for (i = 0; i < len; i++)
-			cnputc(buf[i]);
-		return;
+		if (!console_is_owner())
+			return;
+	} else {
+		spin_lock(&console_lock);
+		locked = 1;
 	}
-	spin_lock(&console_lock);
 	for (i = 0; i < len; i++)
 		cnputc(buf[i]);
-	spin_unlock(&console_lock);
+	if (locked)
+		spin_unlock(&console_lock);
 }
 
 /* 中文：内核 printf 别名，与 printf 同样经 vprintf 格式化输出 */
@@ -276,18 +334,20 @@ void
 kprintf(const char *fmt, ...)
 {
 	va_list ap;
+	int locked = 0;
 
 	if (console_emerg) {
-		va_start(ap, fmt);
-		vprintf(fmt, ap);
-		va_end(ap);
-		return;
+		if (!console_is_owner())
+			return;
+	} else {
+		spin_lock(&console_lock);
+		locked = 1;
 	}
-	spin_lock(&console_lock);
 	va_start(ap, fmt);
 	vprintf(fmt, ap);
 	va_end(ap);
-	spin_unlock(&console_lock);
+	if (locked)
+		spin_unlock(&console_lock);
 }
 
 /* 中文：内核致命错误处理：打印 panic 前缀与消息后进入无限循环停机 */
@@ -340,6 +400,63 @@ console_panic_test(void)
 	    "panictest: expect the panic text below; before S439 this hung\n");
 	spin_lock(&console_lock);
 	panic("S439 emergency console path");
+}
+
+/*
+ * S7.8.3 self-test (monitor: `panicsmp`).
+ *
+ * panictest only covers "this CPU holds the lock and dies".  The other half
+ * of the problem is a *different* CPU printing at full speed while we panic:
+ * with the old lock-free bypass both CPUs wrote straight to the UART, so the
+ * dump came out shredded.  Here three kernel threads print lines as fast as
+ * they can, and then this CPU panics - the panic text must arrive in one
+ * piece because the dying CPU takes the console over and the others go
+ * quiet (see console_emergency()).
+ *
+ * The spammers only leave the BSP when work stealing is on, so run this with
+ * `smpbal` for the cross-CPU case; without it the line count printed below
+ * will be 0 and the test only covers the same-CPU case.
+ * 中文：S7.8.3 的自检（监视器命令 `panicsmp`）。`panictest` 只覆盖"本核持锁然后死"；
+ * 问题的另一半是别的核正在满速输出时本核 panic——旧的旁路会让两个核都直写 UART，
+ * 转储被撕碎。这里起三个内核线程尽量快地打行，然后本核 panic；panic 文本必须
+ * 完整送达，因为临终的核接管控制台、其它核转入沉默（见 console_emergency()）。
+ * 打行线程只有在工作窃取打开时才会离开 BSP，所以跨核场景要带 `smpbal` 跑；
+ * 不带时下面打印的行数是 0，那就只覆盖了同核场景。
+ */
+static volatile int cpl_run;
+static volatile int cpl_lines;
+
+static void
+console_spammer(void *arg)
+{
+	int ch = (int)(long)arg;
+
+	while (cpl_run) {
+		printf("%c%c%c%c%c%c%c%c\n", ch, ch, ch, ch, ch, ch, ch, ch);
+		cpl_lines++;
+	}
+}
+
+void
+console_panic_load(void)
+{
+	unsigned i;
+
+	cpl_lines = 0;
+	cpl_run = 1;
+	(void)kthread_spawn("spam0", console_spammer, (void *)(long)'0');
+	(void)kthread_spawn("spam1", console_spammer, (void *)(long)'1');
+	(void)kthread_spawn("spam2", console_spammer, (void *)(long)'2');
+	/*
+	 * Bounded wait for the load to become real.  A plain spin: this CPU is
+	 * in kernel mode, so it is not preempted and the spammers can only run
+	 * once work stealing moves them to an AP.
+	 */
+	for (i = 0; i < 200000000u && cpl_lines < 12; i++)
+		__asm __volatile("pause");
+	printf("panicsmp: spammers printed %d lines, panicking now\n",
+	    cpl_lines);
+	panic("S7.8.3 panic while other CPUs print");
 }
 
 /*

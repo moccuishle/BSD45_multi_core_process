@@ -1902,20 +1902,31 @@ vfs_page_free(unsigned pa)
 }
 
 /*
- * Drop a kernel-window mapping (TMPFS_VA / scratch style).  The PTE lives in
- * kernel_pmap, so clearing it and flushing the TLB is enough.
+ * Drop a kernel-window mapping (TMPFS_VA style).
+ *
+ * S7.8.3: this must go through pmap_remove(), not a raw PTE store.  The
+ * window was created by pmap_map(), which registers a pv_table entry for
+ * (kernel_pmap, va) -> pa; clearing only the PTE leaves that entry behind.
+ * The next pmap_map() at the same VA sees an empty PTE (opa == 0), so it
+ * does not call pmap_remove() either, and installs a second entry for the
+ * same VA.  Every truncate/rewrite cycle therefore leaks one pv entry that
+ * still claims the VA maps the *old* page; anything walking that page's pv
+ * chain (pmap_page_protect, pmap_remove_all) then edits the PTE of a live
+ * node's data page and the mapping silently points at the wrong page -
+ * which is exactly how a tmpfs file reads back as zeroes.
+ * 中文：这里必须走 pmap_remove()，不能直接写 PTE。窗口是 pmap_map() 建的，它会
+ * 为 (kernel_pmap, va) -> pa 登记一条 pv 项；只清 PTE 会把那条留下。下次在同一
+ * VA 上 pmap_map() 看到 PTE 为空（opa == 0），也不会调 pmap_remove()，于是又插
+ * 一条同 VA 的项。每次 truncate/重写就漏一条"该 VA 仍映射旧页"的 pv 项；之后
+ * 任何遍历该页 pv 链的操作（pmap_page_protect、pmap_remove_all）都会去改一个
+ * 存活节点的数据页 PTE，映射悄悄指向错误的页——tmpfs 文件读回全零就是这么来的。
  */
-/* 中文：解除一个内核虚拟地址处的页映射：清 PTE 并刷新 TLB */
-/* EN: Unmap the page at a kernel virtual address: clear its PTE and flush the TLB */
 void
 vfs_page_unmap(unsigned va)
 {
-	struct pte *pte;
 
-	pte = pmap_pte(kernel_pmap, (vm_offset_t)va);
-	if (pte != 0)
-		*(int *)pte = 0;
-	tlbflush();
+	pmap_remove(kernel_pmap, (vm_offset_t)va,
+	    (vm_offset_t)va + PAGE_SIZE);
 }
 
 /* 中文：返回页分配器的统计：已分配、已释放与当前在用页数 */
