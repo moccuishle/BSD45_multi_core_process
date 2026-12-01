@@ -2157,7 +2157,14 @@ static void *
 map_page(unsigned va, unsigned pa)
 {
 
-	pmap_map((vm_offset_t)va, (vm_offset_t)pa,
+	/*
+	 * S7.8.1: SCRATCH windows are per-CPU transient aliases that are
+	 * rewritten on every page access.  Map them without a pv_table entry,
+	 * so page_alloc()/page_free() never reach malloc() (whose splimp()
+	 * is only a local interrupt mask, not an SMP lock).  They are never
+	 * the target of pmap_remove/pmap_protect from other code.
+	 */
+	pmap_map_nopv((vm_offset_t)va, (vm_offset_t)pa,
 	    (vm_offset_t)pa + PAGE_SIZE, VM_PROT_READ | VM_PROT_WRITE);
 	return ((void *)va);
 }
