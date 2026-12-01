@@ -35,6 +35,7 @@ extern unsigned strlen(const char *);
 
 struct ncent {
 	int		used;
+	int		neg;		/* 1 = negative entry (name not here) */
 	unsigned	dv_id;
 	unsigned	v_id;
 	char		name[NC_NAMELEN];
@@ -174,6 +175,7 @@ nc_drop(int i)
 	nc_lru_remove(i);
 	nc_hash_remove(i);
 	e->used = 0;
+	e->neg = 0;
 	e->vp = 0;
 	e->dv_id = e->v_id = 0;
 	e->name[0] = 0;
@@ -211,15 +213,23 @@ namecache_init(void)
 /*
  * Return a referenced vnode for (dv, name), or 0 on a miss.  A stale entry
  * (vnode slot freed/reused) is dropped on the spot.
+ *
+ * *negp distinguishes the two kinds of zero result inside the same critical
+ * section that answers the question, so namei() never has to re-check and
+ * cannot race with a concurrent create: 0 = nothing known, 1 = a negative
+ * entry says the name does not exist here.  This is the 4.5BSD negative
+ * cache (NC_NEGATIVE), carried over from kernel/sys/vfs_cache.c.
  */
-/* EN: Returns a referenced vnode for (dv, name): validates the cached v_id, moves the entry to the LRU tail and bumps vp->ref; stale or missing entries are dropped and 0 returned. */
-/* 中文：按 (dv, name) 返回已加引用的 vnode：校验缓存中的 v_id，把表项移到 LRU 尾并递增 vp->ref；表项过期或不存在则删除并返回 0。 */
+/* EN: Returns a referenced vnode for (dv, name), or 0 on a miss; a stale entry is dropped. *negp tells the two zero cases apart in the same critical section (0 = unknown, 1 = negative entry), so namei() cannot race with a concurrent create. */
+/* 中文：按 (dv, name) 返回已加引用的 vnode，未命中返回 0；过期表项就地删除。*negp 在同一临界区内区分两种"零结果"（0 = 不知道，1 = 负表项说这里没有该名字），因此 namei() 无需二次查询、也不会与并发 create 竞态。 */
 struct vnode *
-namecache_lookup(struct vnode *dv, const char *name)
+namecache_lookup_ex(struct vnode *dv, const char *name, int *negp)
 {
 	int i;
 	struct vnode *vp;
 
+	if (negp != 0)
+		*negp = 0;
 	if (!nc_inited || dv == 0 || name == 0 || name[0] == 0 ||
 	    strlen(name) >= NC_NAMELEN)
 		return (0);
@@ -235,6 +245,17 @@ namecache_lookup(struct vnode *dv, const char *name)
 	i = nc_find(dv->v_id, name);
 	if (i < 0) {
 		nc_misses++;
+		qspin_unlock(&nc_lock);
+		vfs_pool_unlock();
+		return (0);
+	}
+	if (nc[i].neg) {
+		/* negative hit: the backend already said ENOENT */
+		nc_hits++;
+		nc_lru_remove(i);
+		nc_lru_append(i);
+		if (negp != 0)
+			*negp = 1;
 		qspin_unlock(&nc_lock);
 		vfs_pool_unlock();
 		return (0);
@@ -255,6 +276,77 @@ namecache_lookup(struct vnode *dv, const char *name)
 	qspin_unlock(&nc_lock);
 	vfs_pool_unlock();
 	return (vp);
+}
+
+/* EN: Compatibility wrapper around namecache_lookup_ex that ignores the negative state. */
+/* 中文：namecache_lookup_ex 的兼容包装，忽略负表项状态。 */
+struct vnode *
+namecache_lookup(struct vnode *dv, const char *name)
+{
+	return (namecache_lookup_ex(dv, name, 0));
+}
+
+/*
+ * Record that (dv, name) does not exist.  Never clobbers a valid positive
+ * entry: if one appeared while the backend was running, it wins (that is
+ * the create/lookup race, and the positive answer is the newer truth).
+ * A backend is responsible for purging the name when it later creates or
+ * removes it; vfs_create()/vfs_remove() already call namecache_purge().
+ */
+/* EN: Records that (dv, name) does not exist; never clobbers a valid positive entry, so a create that raced with the failing lookup wins. */
+/* 中文：记录 (dv, name) 不存在；绝不覆盖有效正表项，因此与失败查找并发的 create 会胜出。 */
+void
+namecache_enter_negative(struct vnode *dv, const char *name)
+{
+	int i, n, len;
+	struct vnode *have;
+
+	if (dv == 0 || name == 0 || name[0] == 0)
+		return;
+	len = strlen(name);
+	if (!nc_inited || len >= NC_NAMELEN)
+		return;
+	vfs_pool_lock();
+	qspin_lock(&nc_lock);
+	if ((i = nc_find(dv->v_id, name)) >= 0) {
+		have = nc[i].vp;
+		if (!nc[i].neg && have != 0 && have->v_id != 0 &&
+		    have->v_id == nc[i].v_id) {
+			/* a real vnode is already known: keep it */
+			qspin_unlock(&nc_lock);
+			vfs_pool_unlock();
+			return;
+		}
+		nc_drop(i);
+	}
+	for (i = 0; i < NCACHE; i++)
+		if (!nc[i].used)
+			break;
+	if (i == NCACHE) {
+		i = nc_lru_head;
+		if (i < 0 || nc[i].neg == 0) {
+			/*
+			 * Only recycle a negative entry here: a live positive
+			 * one is more valuable than another negative hint.
+			 */
+			qspin_unlock(&nc_lock);
+			vfs_pool_unlock();
+			return;
+		}
+		nc_drop(i);
+	}
+	n = i;
+	nc[n].used = 1;
+	nc[n].neg = 1;
+	nc[n].dv_id = dv->v_id;
+	nc[n].v_id = 0;
+	nc[n].vp = 0;
+	bcopy(name, nc[n].name, len);
+	nc[n].name[len] = 0;
+	nc_hash_insert(n);
+	nc_lru_append(n);
+	qspin_unlock(&nc_lock);
+	vfs_pool_unlock();
 }
 
 /*
