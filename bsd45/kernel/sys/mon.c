@@ -387,7 +387,8 @@ monitor(void)
 			    "      wtest\n"
 			    "      memplan            (128MB..24GB memory policy table)\n"
 			    "      install  disk      (ISO -> virtual disk install)\n"
-			    "      panictest          (S439: panic with console_lock held)\n");
+			    "      panictest          (S439: panic with console_lock held)\n"
+			    "      panicsmp           (S7.8.3: panic while other CPUs print)\n");
 		else if (!strcmp(line, "mem"))
 			cmd_mem();
 		else if (!strcmp(line, "memplan"))
@@ -425,6 +426,21 @@ monitor(void)
 			extern void console_panic_test(void);
 
 			console_panic_test();
+		}
+		else if (!strcmp(line, "panicsmp")) {
+			/*
+			 * S7.8.3: three kernel threads print lines as fast as
+			 * they can and this CPU panics on top of them.  The
+			 * panic text must come out complete: the dying CPU
+			 * owns the console, everyone else goes quiet.
+			 * Run with `smpbal` to get the spammers onto APs.
+			 * 中文：三个内核线程满速打行，本核在它们中间 panic。
+			 * panic 文本必须完整：临终的核独占控制台，其它核沉默。
+			 * 想覆盖跨核场景要先 `smpbal`。
+			 */
+			extern void console_panic_load(void);
+
+			console_panic_load();
 		}
 		else if (!strcmp(line, "smpuser")) {
 			/*
