@@ -11,12 +11,16 @@
  * refcount shows up as a short read or a mismatched buffer.
  *
  * §7.2.1 item 7 adds open(2): the path walk now runs without the BKL too, so
- * every slurp() below is a concurrent vfs_namei() on the ISO9660 root, and
- * every child also pounds one shared tmpfs name with
- * open(O_CREAT|O_TRUNC)/write/close/unlink.  That second loop is the one that
- * would surface a duplicated vnode for a single file (two CPUs missing the
- * same name at once), a name cache that kept a recycled entry, or a tmpfs
- * lookup that raced with remove and handed out a reused node slot.
+ * every slurp() below is a concurrent vfs_namei() on the ISO9660 root.  There
+ * are two tmpfs parts, because they check different things and only one of them
+ * is race-free in its sizes: the shared name (tmpcycle) has four CPUs
+ * create/truncate/unlink the same node at once - a peer's O_TRUNC may land
+ * between this child's write and its fstat, so all it may assert is "my write
+ * was accepted" - while owncycle uses a pid-keyed name, where the file is
+ * private and st_size/lseek are meaningful again.  Splitting them was
+ * necessary: the single shared-name version failed on 8 CPUs with
+ * `check 'z' a=0`, a legitimate interleaving that looked exactly like the
+ * duplicate-vnode bug it was written to find.
  *
  * §6.2.10 also took lseek(2) and fstat(2) off the BKL, and §7.2.1 requires
  * every such path to be covered here before the next one is touched, so each
@@ -50,37 +54,110 @@
 #define	BUFSZ	2048
 #define	TMPNAME	"/tmp/rdstress.tmp"	/* shared on purpose: one name, 4 CPUs */
 
-/* EN: One tmpfs create/write/close/unlink cycle on the shared name; a concurrent peer may win the race for the name or the unlink, which is fine, but a successful open must accept its write. */
-/* 中文：对共享名字做一次 tmpfs 建/写/关/删循环；并发的同伴可能抢先占到名字或抢先删掉它，这没问题，但 open 成功就必须能写进去。 */
+/* EN: Report which check failed and with what values, then return a unique negative code. */
+/* 中文：报告是哪一项检查失败、值是多少，再返回一个唯一的负值。 */
+static int
+rc_diag(int tag, int what, int a, int b, int c)
+{
+	printf("rdstress: tag %d check '%c' a=%d b=%d c=%d\n",
+	    tag, what, a, b, c);
+	return (-2);
+}
+
+/*
+ * §7.2.1 item 7, the *shared* name part.  Four CPUs hit one name with
+ * O_CREAT|O_TRUNC, write, close and unlink at the same time.  What this is
+ * allowed to check is only "a successful open accepts its write": every peer
+ * is free to truncate the file the instant after another peer wrote it, so the
+ * size is not a property of this descriptor.  An earlier version of this
+ * function asserted st_size == 1 here and failed on 8 CPUs with
+ * `check 'z' a=0` - a legitimate interleaving, i.e. a test that could not tell
+ * a real duplicate-vnode bug from a peer's truncate.  The size/offset checks
+ * moved to owncycle() below, where nobody else can touch the file.
+ * 共享名字这一部分：四个核同时对同一个名字做 O_CREAT|O_TRUNC/写/关/删。它能
+ * 检查的只有"open 成功就必须能写进去"——每个同伴都有权在别人写完的下一秒把它
+ * 截断，所以"长度"不是这个描述符的属性。上一版在这里断言 st_size==1，8 核上
+ * 报 `check 'z' a=0`：那是合法交错，等于让测试无法区分"真的重复 vnode"和
+ * "同伴截断"。长度/偏移的校验挪到下面的 owncycle()，那里没人能碰这个文件。
+ */
 static int
 tmpcycle(int tag)
 {
-	struct stat st;
 	char c = 'a' + tag % 26;
-	int fd;
+	int fd, n;
 
 	fd = open(TMPNAME, O_CREAT | O_TRUNC | O_WRONLY, 0644);
 	if (fd < 0)
 		return (0);		/* lost the race for the slot: not an error */
-	if (write(fd, &c, 1) != 1) {
-		close(fd);
-		return (-1);
-	}
-	/*
-	 * §6.2.10: fstat/lseek on the same just-written tmpfs fd.  A shared
-	 * size field, or a seek that lands on another process's file, shows
-	 * up here immediately.
-	 * 同一个刚写完的 tmpfs fd 上做 fstat/lseek：共享的长度字段、或者定位
-	 * 落到别人文件上，这里立刻可见。
-	 */
-	if (fstat(fd, &st) < 0 || (int)st.st_size != 1 ||
-	    (int)lseek(fd, 0, SEEK_END) != 1 ||
-	    (int)lseek(fd, 0, SEEK_SET) != 0) {
-		close(fd);
-		return (-2);
-	}
+	n = write(fd, &c, 1);
 	close(fd);
 	unlink(TMPNAME);		/* may already be gone: that is fine */
+	if (n != 1)
+		return (rc_diag(tag, 'w', n, -1, -1));
+	return (0);
+}
+
+/*
+ * The *private* name part.  Nobody else in the machine opens this name, so
+ * size and offset are now a property of this descriptor and every check below
+ * is meaningful:
+ *   - st_size != 1            a per-file size field that is shared/recycled
+ *   - SEEK_END != 1           SEEK_END not derived from the file size
+ *   - SEEK_SET/CUR != expect  an offset kept in the vnode instead of the fd
+ * The name is keyed on the pid so that a leaked node from a killed child can
+ * never be inherited by another one (a same-name reuse would make the "before"
+ * state ambiguous).
+ * 私有名字这一部分：机器上没有别人打开这个名字，所以长度与偏移是这个描述符的
+ * 属性，下面每一项检查都有意义：长度被共享/复用、SEEK_END 不是由文件长度算的、
+ * 偏移被放在 vnode 而不是 fd 上。名字带 pid，避免被杀掉的子进程遗留的节点被
+ * 另一个子进程继承（同名复用会让"初始状态"有歧义）。
+ */
+static int
+owncycle(int tag, int pid)
+{
+	char name[64], c = 'A' + tag % 26;
+	struct stat st;
+	int fd, e, s, n;
+
+	snprintf(name, sizeof(name), "/tmp/rdstress.%d.%d.tmp", pid, tag);
+	fd = open(name, O_CREAT | O_TRUNC | O_RDWR, 0644);
+	if (fd < 0)
+		return (rc_diag(tag, 'o', -1, -1, -1));
+	n = write(fd, &c, 1);
+	if (n != 1) {
+		close(fd);
+		unlink(name);
+		return (rc_diag(tag, 'w', n, -1, -1));
+	}
+	if (fstat(fd, &st) < 0) {
+		close(fd);
+		unlink(name);
+		return (rc_diag(tag, 'S', -1, -1, -1));
+	}
+	if ((int)st.st_size != 1) {
+		close(fd);
+		unlink(name);
+		return (rc_diag(tag, 'z', (int)st.st_size, -1, -1));
+	}
+	e = (int)lseek(fd, 0, SEEK_END);
+	s = (int)lseek(fd, 0, SEEK_CUR);
+	if (e != 1 || s != 1) {
+		close(fd);
+		unlink(name);
+		return (rc_diag(tag, 'l', e, s, (int)st.st_size));
+	}
+	/* the byte that comes back must be the byte this descriptor wrote */
+	n = (int)lseek(fd, 0, SEEK_SET);
+	if (n != 0) {
+		close(fd);
+		unlink(name);
+		return (rc_diag(tag, 's', n, -1, -1));
+	}
+	n = read(fd, &c, 1);
+	close(fd);
+	unlink(name);
+	if (n != 1 || c != (char)('A' + tag % 26))
+		return (rc_diag(tag, 'r', n, (int)(unsigned char)c, -1));
 	return (0);
 }
 
@@ -163,6 +240,14 @@ main(void)
 					_exit(1);
 				if (tmpcycle(i) < 0)
 					_exit(2);
+				/*
+				 * Own name: size/offset must be exactly this
+				 * descriptor's, and no peer can truncate it.
+				 * 私有名字：长度/偏移必须恰好属于这个描述符，
+				 * 也没有同伴能截断它。
+				 */
+				if (owncycle(i, getpid()) < 0)
+					_exit(5);
 				/* §6.2.10: lseek/fstat on a second descriptor */
 				fd = open("/readme.txt", O_RDONLY);
 				if (fd < 0)

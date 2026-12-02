@@ -253,6 +253,13 @@ void	smp_tlb_shootdown_all(void);	/* S7.9.5: whole address space */
 void	smp_reschedule(void);
 void	smp_handle_ipi(int vector);
 void	smp_print(void);
+/* S441: kernel-mode parallelism evidence (see sys/usermode.c) */
+int	kern_concurrent_now(void);
+int	kern_concurrent_peak(void);
+void	kern_concurrency_print(void);
+/* S441a: mark this CPU as inside/outside a kernel entry (idempotent) */
+void	kern_enter(void);
+void	kern_leave(void);
 int	ipi_selftest(void);
 #endif /* !ASSEMBLER */
 

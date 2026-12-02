@@ -555,9 +555,22 @@ trap(struct trapframe *frame)
 		unsigned va = rcr2();
 		int sig = SIGSEGV;
 
+		/*
+		 * S441a: a user fault is a kernel entry on behalf of a user
+		 * thread - the second (and only other) place where a CPU can
+		 * legitimately be inside the kernel while another CPU is too.
+		 * A COW fault on CPU 3 is exactly the kind of kernel work that
+		 * must be able to overlap with a syscall on CPU 5.
+		 * 中文：用户态异常也是"替用户线程进内核"的一个入口——除了系统调用之外
+		 * 唯一能让 CPU 合法地身处内核的路径。cpu3 上的 COW 缺页正是那种
+		 * 必须能和 cpu5 上的系统调用重叠的内核工作。
+		 */
+		kern_enter();
 		if (frame->tf_trapno == T_PAGEFLT &&
-		    user_page_fault(va, frame->tf_err))
+		    user_page_fault(va, frame->tf_err)) {
+			kern_leave();
 			return;
+		}
 		switch (frame->tf_trapno) {
 		case T_DIVIDE:
 		case T_OFLOW:

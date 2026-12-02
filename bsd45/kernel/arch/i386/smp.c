@@ -1762,6 +1762,14 @@ smp_print(void)
 			    clock_source_name() : "pit");
 	ipi_print();
 	/*
+	 * S441: how many cores were inside the kernel at the same time.  This
+	 * is the number the BKL split has to move; userticks alone only proves
+	 * that user code runs in parallel.
+	 * 中文：同时在内核里的核数。拆 BKL 要推动的就是这个数字；userticks 只
+	 * 证明用户态在并行。
+	 */
+	kern_concurrency_print();
+	/*
 	 * S413: per-CPU scheduling view - switch counts plus the thread each
 	 * CPU is running right now.  Different non-negative tids on different
 	 * CPUs is the proof that user threads really run in parallel.

@@ -5430,6 +5430,20 @@ proc_sched(void)
 		 * 把其它核全卡在 smp_bkl_enter 里，这正是第一版 SMP 的死锁
 		 * （BSP 在 wait4 里等，AP 拿着刚派发的 ls 子进程在 BKL 上自旋）。
 		 */
+		/*
+		 * S441a: the caller's "kernel entry" ends at exactly the same
+		 * point the BKL epoch does, and for the same reason - from here
+		 * on this CPU is no longer executing that thread's kernel code,
+		 * it is choosing the next one.  Clearing the mark here is what
+		 * makes the kernel-concurrency counter leak-proof: every
+		 * blocking syscall ends up in this loop, and none of them ever
+		 * returns to the decrement on the syscall exit path.
+		 * 中文：调用者的"内核进入"和 BKL 临界区在同一点结束，理由也一样——从此
+		 * 这颗核不再执行那个线程的内核代码，而是在挑下一个线程。在这里清标记
+		 * 正是内核并发计数不会泄漏的原因：每个阻塞型系统调用都会走到这个循环，
+		 * 而它们没有一个会返回到系统调用出口的减计数上。
+		 */
+		kern_leave();
 		smp_bkl_drop();
 		/*
 		 * S424: drop the ownership of the TCB this CPU left last time
@@ -5972,6 +5986,212 @@ sched_cpu_userticks(int id)
  */
 
 /* ------------------------------------------------------------------ */
+/* ------------------------------------------------------------------ */
+/* S441: how much of the kernel is really running in parallel           */
+/* ------------------------------------------------------------------ */
+
+/*
+ * The point of splitting the BKL is not "remove a lock", it is "let two cores
+ * be inside the kernel at the same time".  Without a counter that statement
+ * cannot be checked: `userticks` proves user code runs in parallel, and says
+ * nothing about kernel code.  These three numbers are the evidence:
+ *
+ *   kern_depth[cpu]  this CPU is inside a kernel entry (syscall or fault)
+ *   kern_overlap     entries that began while another CPU was inside too
+ *   kern_peak        high-water mark of the number of CPUs inside at once
+ *   kern_nobkl       entries that did not take the BKL at all
+ *
+ * They also make the *risk* visible: every unit of kern_peak above 1 is a pair
+ * of kernel bodies that must not share unlocked state.
+ * 中文：拆 BKL 的目的不是"去掉一把锁"，而是"让两个核同时在内核里"。没有计数器
+ * 这句话就无法验证：userticks 只能证明用户态并行，对内核态一无所知。三个数字
+ * 就是证据：当前在核内的 CPU 数、历史峰值、以及完全不取 BKL 的进入次数。
+ * 它们同时把风险量化：峰值每多 1，就多一对"不能共享无锁状态"的内核执行体。
+ */
+/*
+ * S441a: the first version of this counter was a single global in-flight
+ * integer, incremented on entry and decremented on the syscall return path.
+ * It read "in-flight 20023 peak 20023" after one run - it never went down.
+ *
+ * The reason is structural, not a missed branch: proc_sched() never returns.
+ * A blocking syscall (sleep, wait, read on an empty pipe, exit) calls
+ * proc_sched(), which loops forever and returns to user mode by iret from
+ * resume_user().  The abandoned syscall frame - and the code that was going to
+ * decrement - is dead.  The resumed thread does not climb back up the old
+ * stack either; it is resumed through its own saved trapframe.  So *every*
+ * voluntary context switch leaked one unit, and the number that was supposed
+ * to prove parallelism would have grown monotonically until it read
+ * "everything runs in parallel" - the most misleading possible failure mode
+ * for this particular measurement.
+ *
+ * The fix is to make the state per-CPU and idempotent instead of a tally:
+ *
+ *   kern_depth[cpu]  non-zero while this CPU is running kernel code on behalf
+ *                    of an entry that has not blocked yet.  Written only by
+ *                    its own CPU, so there is nothing to race on.
+ *
+ *   kern_enter()     at every kernel entry (syscall, user fault)
+ *   kern_leave()     at every return to user mode, and at the top of the
+ *                    scheduler loop - which is *precisely* the point where a
+ *                    thread stops being "running in the kernel" and becomes
+ *                    "parked", so a blocked entry can never leave a bit set.
+ *
+ * Leaving twice is harmless (it just clears an already-clear slot); entering
+ * while already non-zero is the nested case and is not counted twice.  That
+ * makes the counter impossible to leak, which is what makes it usable as
+ * evidence: `overlap` (entries that started while another CPU was already
+ * inside the kernel) and `peak` can only be observed, never accumulated by
+ * accident.
+ * 中文：第一版是"全局在飞计数"，进入加一、系统调用返回路径减一，一轮跑完读出
+ * in-flight 20023 peak 20023——它从来没减下去。原因是结构性的，不是漏了一个分支：
+ * proc_sched() 永不返回。阻塞型系统调用（sleep/wait/读空管道/exit）都会调它，
+ * 它自己死循环、最后从 resume_user() iret 回用户态，那个被丢下的系统调用栈帧
+ * 连同"减一"的代码一起作废；被恢复的线程也不是沿旧栈返回，而是走自己保存的
+ * trapframe。于是每次自愿切换都漏一个单位，"证明并行"的数字会一路涨到"所有
+ * 东西都在并行"——对这个测量来说是最误导的失效方式。
+ *
+ * 修法是把它从"全局计数"改成"每核状态 + 幂等"：
+ *   kern_depth[cpu]  非零 = 本核正在替一个"尚未阻塞"的入口执行内核代码；
+ *                    只有本核会写，没有竞争。
+ *   kern_enter()     每个内核入口（系统调用、用户态异常）
+ *   kern_leave()     每次回用户态，以及调度循环顶部——后者正是线程从"在内核里
+ *                    跑"变成"停住"的那一刻，所以阻塞的入口不可能留下置位。
+ * 重复 leave 无害（只清一个已经清的槽），嵌套 enter 只算一次。这让计数不可能
+ * 泄漏，也才使它成为证据：`overlap`（进入时另一个核已经在内核里）和 `peak`
+ * 只能是观测出来的，不可能被意外累加。
+ */
+#define	KERN_CPU_MAX	8
+
+static volatile unsigned	kern_depth[KERN_CPU_MAX];
+static volatile int	kern_peak;
+static unsigned		kern_nobkl;
+static unsigned		kern_entries;
+static unsigned		kern_overlap;	/* entries that started while another CPU was in */
+static unsigned		kern_level_hist[KERN_CPU_MAX];	/* entries per level */
+
+/*
+ * How many *other* CPUs are inside the kernel right now.  Only reads other
+ * CPUs' slots.  A read of another CPU's half-updated slot can only make the
+ * answer smaller, never larger, so the number is a lower bound - which is the
+ * safe direction for evidence of parallelism.
+ * 中文：有多少"别的"核正在内核里。只读别人的槽；读到对方正在半更新的值只会
+ * 让结果偏小、不会偏大，所以这个数是下界——对"并行证据"来说是安全的方向。
+ */
+static int
+kern_others(int self, int *level)
+{
+	int i, n = 0;
+
+	for (i = 0; i < KERN_CPU_MAX; i++)
+		if (i != self && kern_depth[i] != 0)
+			n++;
+	if (level != 0)
+		*level = n + 1;
+	return (n);
+}
+
+void
+kern_enter(void)
+{
+	int cid = cpu_id();
+	int others, level;
+
+	if (cid < 0 || cid >= KERN_CPU_MAX)
+		return;
+	if (kern_depth[cid]++ != 0)
+		return;			/* nested entry: counted once */
+	kern_entries++;
+	others = kern_others(cid, &level);
+	if (level >= 1 && level <= KERN_CPU_MAX)
+		kern_level_hist[level - 1]++;
+	if (others > 0) {
+		kern_overlap++;
+		if (level > kern_peak)
+			kern_peak = level;
+	}
+}
+
+void
+kern_leave(void)
+{
+	int cid = cpu_id();
+
+	if (cid < 0 || cid >= KERN_CPU_MAX)
+		return;
+	/*
+	 * No "leaving twice" counter: leaving is deliberately idempotent, and
+	 * it happens twice on the normal path (syscall exit, then the
+	 * scheduler loop).  Counting that as an error would be counting the
+	 * design.
+	 * 中文：不统计"重复离场"：离场本来就是幂等的，正常路径上本来就会发生两次
+	 * （系统调用出口 + 调度循环）。把它算成错误等于把设计当成错误。
+	 */
+	kern_depth[cid] = 0;
+}
+
+int
+kern_concurrent_now(void)
+{
+
+	return (kern_others(cpu_id(), 0) + 1);
+}
+
+int
+kern_concurrent_peak(void)
+{
+
+	return (kern_peak);
+}
+
+void
+kern_concurrency_print(void)
+{
+	int i;
+
+	printf("kern: entries %u bkl-free %u now %d peak %d overlap %u\n",
+	    kern_entries, kern_nobkl, kern_concurrent_now(), kern_peak,
+	    kern_overlap);
+	printf("kern: level histogram");
+	for (i = 0; i < KERN_CPU_MAX; i++)
+		printf(" %d:%u", i + 1, kern_level_hist[i]);
+	printf("\n");
+}
+
+/*
+ * Syscalls that touch nothing shared and write only this thread's return
+ * register.  Each one is a *claim* that it is safe without the BKL, so the
+ * list is deliberately short and each entry is justified:
+ *
+ *   20 getpid    reads cur->uk_pid          (per-process, this CPU's `cur`)
+ *   39 getppid   reads cur->uk_ppid         (same)
+ *   24/25/43/47  uid/gid -> constant 0      (no state at all)
+ *   81 getpgrp   reads cur->p_pgrp          (per-process)
+ *   430 getticks reads a 32-bit counter     (monotonic, no invariant)
+ *
+ * Deliberately absent: gettimeofday (talks to the CMOS chip through ports -
+ * two cores reading the RTC at once can latch a half-updated time), brk
+ * (changes the process map), and anything that can sleep.
+ * 中文：不碰共享状态、只写本线程返回寄存器的系统调用。每一条都是"无 BKL 也
+ * 安全"的**声明**，所以清单刻意很短且逐条给出理由。刻意不在里面的：
+ * gettimeofday（走端口读 CMOS，两个核同时读会锁存到半更新的时间）、brk（改
+ * 进程映射）、以及任何可能睡眠的调用。
+ */
+static int
+syscall_bkl_free(unsigned n)
+{
+
+	switch (n) {
+	case 20:		/* getpid */
+	case 39:		/* getppid */
+	case 24: case 25: case 43: case 47:	/* uid/gid */
+	case 81:		/* getpgrp */
+	case 430:		/* getticks */
+		return (1);
+	default:
+		return (0);
+	}
+}
+
 /* S413: big kernel lock                                              */
 /* ------------------------------------------------------------------ */
 
@@ -9923,6 +10143,40 @@ syscall_dispatch(struct sysregs *r)
 	 * 不带锁，并行度就来自这里。
 	 */
 	SCHED_WHERE(1);			/* S438: kernel entry, no lock yet */
+	/*
+	 * S441: count the entry first, then decide about the BKL.  The counter
+	 * is what turns "内核态真并行" from a claim into a measurement, and the
+	 * BKL-free path is the first place two cores can legitimately overlap
+	 * inside the kernel.
+	 * 中文：先记进入，再决定要不要 BKL。这个计数器把"内核态真并行"从一句
+	 * 声明变成一次测量，而免 BKL 路径正是两个核第一次可以合法地在内核里重叠
+	 * 的地方。
+	 */
+	{
+		/*
+		 * S441a: per-CPU, not a global tally.  kern_enter() marks this
+		 * CPU as "inside the kernel"; the scheduler loop clears it when
+		 * this entry blocks, so the value cannot drift upwards.
+		 * 中文：每核标记而不是全局累加。kern_enter() 把本核标成"在内核里"，
+		 * 入口一旦阻塞就由调度循环清掉，所以这个值不会一路漂高。
+		 */
+		kern_enter();
+	}
+	if (syscall_bkl_free(r->eax)) {
+		kern_nobkl++;
+		(void)bsd45_syscall(r);
+		/*
+		 * No softirq_dispatch() here: deferred work (AIO completions)
+		 * is not audited for "runs while another core is in the
+		 * kernel", and a getpid does not need it.  The next syscall
+		 * that does take the BKL drains it; nothing is lost.
+		 * 中文：这里不调 softirq_dispatch()：延迟工作（AIO 完成）还没有做过
+		 * "另一个核也在内核里"的审计，而 getpid 也不需要它。下一个取 BKL 的
+		 * 系统调用会排空，不会丢东西。
+		 */
+		kern_leave();
+		return;
+	}
 	smp_bkl_enter();
 	(void)bsd45_syscall(r);		/* writes the result into r->eax itself */
 	/*
@@ -9931,6 +10185,16 @@ syscall_dispatch(struct sysregs *r)
 	 * 系统调用出口是安全点：先排空延迟工作，再决定是否切换线程。
 	 */
 	softirq_dispatch();
+	/*
+	 * S441a: leave before the preemption block below.  proc_sched() never
+	 * returns, so this is the last chance to clear the mark on the normal
+	 * path; the scheduler loop also clears it, which is what covers every
+	 * blocking syscall that never reaches this line.
+	 * 中文：在下面的抢占块之前离场。proc_sched() 永不返回，所以正常路径上
+	 * 这里是最后一次清标记的机会；调度循环也会清，那才是"永远走不到这一行"
+	 * 的阻塞型系统调用的兜底。
+	 */
+	kern_leave();
 	/*
 	 * Kernel-mode safe-point preemption: the syscall is complete, so the
 	 * current user context can be saved and another thread scheduled.
