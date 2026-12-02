@@ -181,7 +181,74 @@ vprintf(const char *fmt, va_list ap)
 /* 中文：可变参数格式化输出到控制台，封装 vprintf */
 /* EN: Variadic formatted output to the console, wrapping vprintf */
 /* S413: serialises whole lines from different CPUs onto the UART. */
-static struct spinlock	console_lock;
+static struct qspinlock	console_lock;
+
+/*
+ * S7.9.3: console output runs with the local CPU's interrupts off, and the
+ * lock is recursive for its owner.
+ *
+ * Two CPUs printing at once was only half of the problem.  printf() holds
+ * this lock across vprintf(), which formats into a static buffer; if a timer
+ * or IPI lands on the *same* CPU during that window and its handler prints
+ * (the scheduler and fault probes all do), spin_lock() sees the lock held by
+ * itself and spins for ever - with interrupts enabled, so the machine keeps
+ * ticking and simply stops printing, which is exactly how S7.9.1's hang
+ * looked: output truncated at an arbitrary byte, timers still running.
+ *
+ * Interrupts off closes that path; the recursive flag keeps the *last
+ * resort* path working, where a fault handler on the owning CPU must still
+ * be able to speak instead of deadlocking on its own lock.
+ * 中文：控制台输出期间关掉本核中断，并让锁对属主可重入。两个核同时打印只是
+ * 问题的一半：printf 跨 vprintf 持锁，而 vprintf 往静态缓冲里格式化；如果这
+ * 期间定时器/IPI 打到**同一个核**、且其处理程序也要打印（调度器与故障探针都
+ * 会），spin_lock 会看到锁被自己持有而无限自旋——而且中断是开的，于是机器还在
+ * 跑、只是不再输出，这正是 S7.9.1 挂死的形状：输出在任意字节处截断，定时器仍在
+ * 运行。关中断堵住这条路；可重入标志则保住"临终路径"——属主核上的故障处理必须
+ * 还能说话，而不是死在自己的锁上。
+ */
+static int		console_lock_inited;
+
+static unsigned
+console_intr_save(void)
+{
+	unsigned f;
+
+	__asm__ __volatile__("pushfl; popl %0; cli" : "=r" (f) : : "memory");
+	return (f);
+}
+
+static void
+console_intr_restore(unsigned f)
+{
+
+	__asm__ __volatile__("pushl %0; popfl" : : "r" (f) : "memory", "cc");
+}
+
+static unsigned
+console_enter(void)
+{
+	unsigned f = console_intr_save();
+
+	/*
+	 * Initialised on the first print, which happens on the BSP long before
+	 * any AP exists, so the lazy form cannot race here.
+	 * 第一次打印在 BSP 上、任何 AP 出现之前完成，所以懒初始化不会竞态。
+	 */
+	if (!console_lock_inited) {
+		qspin_init_rec(&console_lock);
+		console_lock_inited = 1;
+	}
+	qspin_lock(&console_lock);
+	return (f);
+}
+
+static void
+console_leave(unsigned f)
+{
+
+	qspin_unlock(&console_lock);
+	console_intr_restore(f);
+}
 
 /*
  * S439: the last-resort path must not wait for that lock.
@@ -265,14 +332,16 @@ void
 printf(const char *fmt, ...)
 {
 	va_list ap;
+	unsigned f = 0;
 	int locked = 0;
 
 	/*
 	 * S413: one line at a time.  With more than one CPU running user
 	 * threads, two printf() calls can reach the UART at once and the
 	 * characters interleave into unreadable text - a trap dump from an AP
-	 * mixed with monitor output from the BSP.  The lock is a plain
-	 * spinlock, so it is safe in interrupt context too.
+	 * mixed with monitor output from the BSP.  S7.9.3 closes the same-CPU
+	 * half of that window by turning interrupts off while the lock is
+	 * held (see console_enter()).
 	 */
 	if (console_emerg) {
 		/*
@@ -285,14 +354,14 @@ printf(const char *fmt, ...)
 		if (!console_is_owner())
 			return;
 	} else {
-		spin_lock(&console_lock);
+		f = console_enter();
 		locked = 1;
 	}
 	va_start(ap, fmt);
 	vprintf(fmt, ap);
 	va_end(ap);
 	if (locked)
-		spin_unlock(&console_lock);
+		console_leave(f);
 }
 
 /*
@@ -311,6 +380,7 @@ void
 console_write(const char *buf, unsigned len)
 {
 	unsigned i;
+	unsigned f = 0;
 	int locked = 0;
 
 	if (buf == 0)
@@ -319,13 +389,13 @@ console_write(const char *buf, unsigned len)
 		if (!console_is_owner())
 			return;
 	} else {
-		spin_lock(&console_lock);
+		f = console_enter();
 		locked = 1;
 	}
 	for (i = 0; i < len; i++)
 		cnputc(buf[i]);
 	if (locked)
-		spin_unlock(&console_lock);
+		console_leave(f);
 }
 
 /* 中文：内核 printf 别名，与 printf 同样经 vprintf 格式化输出 */
@@ -334,20 +404,21 @@ void
 kprintf(const char *fmt, ...)
 {
 	va_list ap;
+	unsigned f = 0;
 	int locked = 0;
 
 	if (console_emerg) {
 		if (!console_is_owner())
 			return;
 	} else {
-		spin_lock(&console_lock);
+		f = console_enter();
 		locked = 1;
 	}
 	va_start(ap, fmt);
 	vprintf(fmt, ap);
 	va_end(ap);
 	if (locked)
-		spin_unlock(&console_lock);
+		console_leave(f);
 }
 
 /* 中文：内核致命错误处理：打印 panic 前缀与消息后进入无限循环停机 */
@@ -398,7 +469,7 @@ console_panic_test(void)
 
 	printf("panictest: holding console_lock, then panicking\n"
 	    "panictest: expect the panic text below; before S439 this hung\n");
-	spin_lock(&console_lock);
+	(void)console_enter();		/* S7.9.3: recursive, so this still holds */
 	panic("S439 emergency console path");
 }
 
@@ -611,17 +682,27 @@ main(vm_offset_t firstaddr)
 	page_ref_init();
 
 	/*
-	 * Layout guard: the scratch mapping pages (0xFE200000..0xFE202FFF,
-	 * see SCRATCH_PD in usermode.c) are rewritten by map_page() on every
-	 * page access, so the kernel image must stay below them.  A silent
-	 * overlap corrupts kernel variables instead of faulting, which is very
+	 * Layout guard: the scratch mapping pages (0xFE300000.., see
+	 * SCRATCH_PD in usermode.c) are rewritten by map_page() on every page
+	 * access, so the kernel image must stay below them.  A silent overlap
+	 * corrupts kernel variables instead of faulting, which is very
 	 * expensive to debug - fail loudly instead.
 	 * locore passes firstaddr = page_rounded(_end) + 7 bootstrap pages.
+	 *
+	 * S7.9.3: the base moved from 0xFE200000 to 0xFE300000.  The old base
+	 * was inside the device window (atdevbase 0xFE1F0000, 1 MB wide), which
+	 * put cpu1's SCRATCH_PAGE on top of the VGA text page at 0xFE208000.
+	 * (0xFEC00000 was tried first and is equally wrong - that is the COW
+	 * refcount table.)
+	 * See the long note at SCRATCH_GRP in sys/usermode.c.
 	 * 布局护栏：临时映射页（见 usermode.c 的 SCRATCH_PD）每次访问物理页都会
 	 * 被重写，镜像必须留在它们下面；重叠只会静默踩坏内核变量，所以显式 panic。
+	 * S7.9.3：基址由 0xFE200000 移到 0xFE300000——旧基址落在设备窗口
+	 * （atdevbase 0xFE1F0000，宽 1MB）里，使 cpu1 的 SCRATCH_PAGE 正好压在
+	 * 0xFE208000 的 VGA 文本页上。详见 sys/usermode.c 中 SCRATCH_GRP 的说明。
 	 */
-	if (((unsigned)firstaddr - 7 * NBPG) >= 0xFE200000)
-		panic("kernel image ends %x, overlaps scratch window 0xFE200000",
+	if (((unsigned)firstaddr - 7 * NBPG) >= 0xFE300000)
+		panic("kernel image ends %x, overlaps scratch window 0xFE300000",
 		    (unsigned)firstaddr - 7 * NBPG);
 
 printf("\n");

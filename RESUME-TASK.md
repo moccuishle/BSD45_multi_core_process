@@ -3329,7 +3329,55 @@ tmpfs `0xFE600000`）的页表。这一带在 `PPDROFF` 之上，页表由所有
 `qspinlock`）。两个核同时打印时字节会在**行内**交错，soak 的同步锚点凑不成完整
 一串，会把健康机器判成挂死。
 
-**7.9.3 下一步（按顺序做，每步一次 soak）**
+**7.9.3 根因已找到并修复（2026-12-03 凌晨，重要）**
+
+AP 用户投放之后的所有异常（野跳、栈里出现控制台文本、页缓存读到零、整机静默）
+是**同一个 bug**：每核 scratch 窗口的基址压在了设备窗口里。
+
+- 设备窗口由 locore 放在 `atdevbase = 0xFE1F0000`，宽 1MB，即
+  `0xFE1F0000..0xFE2F0000`；VGA 文本页在 `atdevbase + 0x18000 = 0xFE208000`。
+- S420 把 scratch 窗口定义为 `0xFE200000 + 6*cpu_id*0x1000`，于是
+  **cpu1 的 `SCRATCH_PAGE` 正好是 `0xFE208000`**，与 VGA 文本页重合。
+- `map_page()` 每次访问物理页都重写该 PTE：AP 一用 scratch，控制台那页就指向
+  任意帧；控制台每写一个字符，就写进 AP 刚映射的那张帧。
+
+日志里两类现场都是这一个机理的两种视角：
+
+```
+console: VGA PTE clobbered pte 06f3063 frame 6f3000 crt 0xfe208000
+         （0x6f3000 = /bin/spin 的页目录，被当成普通页映射到 VGA 窗口）
+user fault: pid 3 tid 3 sig 11 eip 7200720 va 7200720
+         （0x07200720 = 两个 VGA 单元：字符 0x20 + 属性 0x07）
+```
+
+修复：scratch 基址移到 `0xFE300000`（设备窗口之后、CD 窗口 `0xFE400000` 之前，
+16 核 x 6 页止于 `0xFE360000`），布局守卫同步改为 `0xFE300000`。
+中间曾误选 `0xFEC00000`，那是 COW 引用计数表，开机会直接死——已回退并在注释里
+写明，避免下次再踩。
+
+顺带修掉两个观测层缺陷：
+
+1. `printf` 的锁现在**连同本核中断一起关**（`pushfl; cli` / `popfl`），并且对
+   属主核可重入。此前只持有跨核自旋锁，同核定时器/IPI 重入会踩 `vprintf` 的
+   静态格式缓冲，表现为"输出在任意字节处截断、定时器仍在跑"。
+2. 新增**绕过控制台锁的心跳线**（`sched_heartbeat`，BSP 每 100 tick 检查一次）：
+   当某个核在 `pccnputc` 里停留超过 2 秒时，用不取锁的裸串口通路打出一行，
+   含各核 `sched_where`、tid、state——控制台死了它还能说话。
+
+修复后最小实验（`smpon` / `smpuser 1` / `smpbal` / `/bin/spin` / `ps` / `date`）：
+
+```
+smp: sched cpu0 switches 3 userticks 3 running tid 1
+smp: sched cpu1 switches 2 userticks 4 running tid 2
+smp: sched cpu2 switches 1 userticks 8 running tid 3
+smp: sched cpu3 switches 1 userticks 1 running tid 4
+smp: sched cpu4 switches 1 userticks 1 running tid 5
+```
+
+**5 个核同时有 userticks，0 次 user fault**，`spin: PASS`、`ps`、`date` 全部正常。
+这是本机历史上第一次真正的内核态多核 + 用户态多线程并行。
+
+**7.9.4 下一步（按顺序做，每步一次 soak）**
 
 1. 用 `schedtrace` + 修好的开关抓 AP 停机前最后几条状态迁移，确认是
    "TCB 在 AP 上被释放后又被 resume" 还是 "AP resume 了别人的 TCB/栈"；

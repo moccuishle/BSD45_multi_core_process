@@ -63,6 +63,9 @@ clock_get_ticks(void)
 	return (clock_ticks);
 }
 
+/* S7.9.2: console watchdog, defined in sys/usermode.c. */
+extern void	sched_heartbeat(void);
+
 /* EN: Return the scheduling quantum in ticks (default 2). */
 unsigned
 clock_quantum_get(void)
@@ -104,6 +107,9 @@ clock_irq(struct sysregs *r)
 
 	if (cid == 0) {
 		clock_ticks++;
+		/* S7.9.2: once a second, report a console that stopped moving */
+		if ((clock_ticks % 100) == 0)
+			sched_heartbeat();
 		{
 			unsigned now = hal_rdtsc();
 

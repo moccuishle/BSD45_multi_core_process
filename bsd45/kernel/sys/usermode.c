@@ -94,14 +94,56 @@
  * map_page() on every physical-page access; with one shared set, an AP's
  * map_page() silently repointed the BSP's window mid-use (467 BKL-free
  * maps out of 54k in a proctest run), scribbling page tables and TCBs.
- * Each CPU now gets its own group of 6 pages in PDE 0x3F8 (16 CPUs x 6
- * pages = 384 KB, ending at 0xFE260000, below the process table at
- * 0xFE340000).  The PTEs are installed on demand by pmap_map().
+ * Each CPU now gets its own group of 6 pages (16 CPUs x 6 pages = 384 KB,
+ * 0xFE300000..0xFE360000).  The PTEs are installed on demand by pmap_map().
+ * See S7.9.3 below for why the base is not 0xFE200000: that region belongs to
+ * the device window, and cpu1's page landed exactly on the VGA text page.
+ */
+/*
+ * S7.9.3: the base moved from 0xFE200000 to 0xFEC00000, and that is a
+ * correctness fix, not cosmetics.
+ *
+ * The device window does not start where this macro assumed.  locore places
+ * atdevbase at 0xFE1F0000 and the window is 1 MB wide, so it covers
+ * 0xFE1F0000..0xFE2F0000; the VGA text page is at atdevbase+0x18000, i.e.
+ * 0xFE208000 - exactly SCRATCH_PAGE of cpu 1 (0xFE200000 + 6*1*0x1000).
+ * Every map_page() on an AP therefore pointed the console's page at some
+ * arbitrary frame, and the console's own characters were written into that
+ * frame instead.  The recorded symptoms are that one mechanism:
+ *
+ *   console: VGA PTE clobbered pte 06f3063 frame 6f3000 crt 0xfe208000
+ *            (0x6f3000 = the page directory of /bin/spin)
+ *   user fault: pid 3 tid 3 sig 11 eip 7200720 va 7200720
+ *            (0x07200720 = two VGA cells: character 0x20 + attribute 0x07)
+ *
+ * I.e. the console painted text into a user stack, and the process returned
+ * into it.
+ *
+ * The new base is 0xFE300000: just past the device window
+ * (0xFE1F0000..0xFE2F0000) and safely below the CD image window at
+ * 0xFE400000, which is the next thing in the layout.  96 pages (16 CPUs x 6)
+ * end at 0xFE360000, so the range 0xFE300000..0xFE3FFFFF is left untouched by
+ * every other window (COW table 0xFEC00000, TCB pool 0xFEF00000, tmpfs
+ * 0xFE600000, buf 0xFE800000, page cache 0xFE900000, LAPIC 0xFEA00000, AP
+ * trampoline 0xFEB00000).
+ * 中文：基址从 0xFE200000 移到 0xFEC00000 是修正确性，不是美化。设备窗口
+ * 实际从 atdevbase=0xFE1F0000 开始、宽 1MB，覆盖 0xFE1F0000..0xFE2F0000；
+ * VGA 文本页在 atdevbase+0x18000 = 0xFE208000，正好是 cpu1 的 SCRATCH_PAGE
+ * （0xFE200000 + 6*1*0x1000）。于是 AP 上每次 map_page() 都把控制台那一页
+ * 指向别的帧，控制台的字反而写进那张帧。日志里两个症状都是这一个机理：
+ * VGA PTE 被改成 0x6f3063（/bin/spin 的页目录），以及用户进程跳进 0x07200720
+ * （两个 VGA 单元：字符 0x20 + 属性 0x07）。
+ *
+ * 新基址 0xFE300000：紧接设备窗口（0xFE1F0000..0xFE2F0000）之后，且安全地低于
+ * 下一个窗口 CD 镜像（0xFE400000）。16 核 x 6 页 = 96 页，止于 0xFE360000，
+ * 所以 0xFE300000..0xFE3FFFFF 与其它窗口（COW 表 0xFEC00000、TCB 池
+ * 0xFEF00000、tmpfs 0xFE600000、buf 0xFE800000、页缓存 0xFE900000、
+ * LAPIC 0xFEA00000、AP 跳板 0xFEB00000）都不相交。
  */
 #define	SCRATCH_GRP	(6 * cpu_id())
-#define	SCRATCH_PD	(0xFE200000u + SCRATCH_GRP * 0x1000u)
-#define	SCRATCH_PT	(0xFE201000u + SCRATCH_GRP * 0x1000u)
-#define	SCRATCH_PAGE	(0xFE202000u + SCRATCH_GRP * 0x1000u)
+#define	SCRATCH_PD	(0xFE300000u + SCRATCH_GRP * 0x1000u)
+#define	SCRATCH_PT	(0xFE301000u + SCRATCH_GRP * 0x1000u)
+#define	SCRATCH_PAGE	(0xFE302000u + SCRATCH_GRP * 0x1000u)
 
 #define	NFD		16
 #define	WNOHANG		1
@@ -2082,7 +2124,7 @@ static int page_low_warn;
 /*
  * S7.8.5.7: is this frame somebody's page table?
  *
- * The kernel windows (console 0xFE0B8000, scratch 0xFE200000, tmpfs
+ * The kernel windows (console atdevbase+0x18000, scratch 0xFEC00000, tmpfs
  * 0xFE600000, page cache 0xFE900000) all live above PPDROFF, so their page
  * tables are shared by every address space and are supposed to live until
  * reboot.  Both surviving symptoms are explained by one of them being
@@ -2093,7 +2135,7 @@ static int page_low_warn;
  *     window read back zeros microseconds later.
  * Naming the frame at free time turns that from inference into a log line.
  * 中文：这块帧是不是某人的页表？内核窗口（控制台 0xFE0B8000、scratch
- * 0xFE200000、tmpfs 0xFE600000、页缓存 0xFE900000）都在 PPDROFF 之上，页表由
+ * 0xFEC00000、tmpfs 0xFE600000、页缓存 0xFE900000）都在 PPDROFF 之上，页表由
  * 所有地址空间共享，本该活到重启。现存两个症状都能由"其中一个被回收"解释：
  * 控制台 PTE 读回来是*用户栈*的 PTE（0x0700067），于是控制台把文本写进进程栈，
  * 下一次 ret 就跳到 0x07200720；页缓存填充 readraw() 明确返回 11 字节，微秒后
@@ -5737,6 +5779,85 @@ unsigned sched_switches;
  * 7 正在恢复用户态。
  */
 int	sched_where[MAXCPU];
+
+/*
+ * S7.9.2: console watchdog.  Called from the BSP tick once per second.
+ *
+ * Everything that explains a wedge normally goes through printf(), and
+ * printf() goes through the console lock.  A CPU that dies or spins in the
+ * middle of a print therefore holds the lock forever, and the machine goes
+ * silent while its timers keep running - the exact shape of S7.9.1's hang:
+ * output stops at an arbitrary byte, interrupts are still being taken.
+ *
+ * So the watchdog prints only when it has something to report - one CPU has
+ * been inside pccnputc for more than 2 seconds - and it prints through the
+ * lock-free serial path, so it can report on a console that is already dead.
+ * 中文：控制台看门狗，由 BSP 的时钟每 100 tick（1 秒）调用一次。正常情况下不
+ * 输出；只有某个核在 pccnputc 里停留超过 2 秒时才打印，而且走不取锁的串口通路，
+ * 因此控制台已经死了它也能说话。
+ */
+extern void	con_raw_puts(const char *);
+extern void	con_raw_num(unsigned, int);
+extern int	console_holder(void);
+
+void
+sched_heartbeat(void)
+{
+	static int	hb_prev_holder = -1;
+	static unsigned	hb_since;
+	static unsigned	hb_last_print;
+	unsigned t = clock_get_ticks();
+	int i, h;
+
+	h = console_holder();
+	if (h != hb_prev_holder) {		/* changed hands: restart the clock */
+		hb_prev_holder = h;
+		hb_since = t;
+		return;
+	}
+	if (h < 0 || (unsigned)(t - hb_since) < 200)
+		return;				/* nobody stuck: stay quiet */
+	if (hb_last_print != 0 && (unsigned)(t - hb_last_print) < 100)
+		return;
+	hb_last_print = t;
+
+	con_raw_puts("\n!!HB t=");
+	con_raw_num(t, 10);
+	con_raw_puts(" console-held-by-cpu ");
+	con_raw_num((unsigned)h, 10);
+	con_raw_puts(" for ");
+	con_raw_num((unsigned)(t - hb_since), 10);
+	con_raw_puts(" ticks, bkl owner ");
+	con_raw_num((unsigned)smp_bkl_owner_dbg(), 10);
+	for (i = 0; i < MAXCPU; i++) {
+		struct kthread *ct;
+
+		if (!sched_cpu[i].sc_online)
+			continue;
+		/*
+		 * A dead CPU's sc_curthread can be a wild pointer, so it is
+		 * range-checked exactly like the scheduler's own S414 guard.
+		 * 死掉的核 sc_curthread 可能是野指针，像 S414 那样做范围校验。
+		 */
+		ct = sched_cpu[i].sc_curthread;
+		if (ct != 0 && (ct < kthreads || ct >= kthreads + nkthread) &&
+		    (ct < per_cpu_idle || ct >= per_cpu_idle + MAXCPU))
+			ct = 0;
+		con_raw_puts(" |c");
+		con_raw_num((unsigned)i, 10);
+		con_raw_puts(" w");
+		con_raw_num((unsigned)sched_where[i], 10);
+		con_raw_puts(" t");
+		con_raw_num(ct != 0 ? (unsigned)ct->t_tid : 999u, 10);
+		con_raw_puts(" s");
+		con_raw_num(ct != 0 ? (unsigned)ct->t_state : 999u, 10);
+		con_raw_puts(" p");
+		con_raw_num(ct != 0 ? (unsigned)ct->t_preempt_cnt : 999u, 10);
+	}
+	con_raw_puts("\n");
+}
+
+/* Forward declaration: declared with the scheduler switches further down. */
 
 /*
  * S413: runtime switch for AP user-thread dispatch (monitor `smpuser`).

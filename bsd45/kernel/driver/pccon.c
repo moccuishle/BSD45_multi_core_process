@@ -46,8 +46,12 @@ static int	com_present;	/* COM1 really exists (not an unassigned port) */
  * *inside* a line: the soak harness then never sees its prompt anchor
  * ("# " / "bsd45>") in one piece and declares a healthy guest wedged.  Serial
  * output also has a framing constraint of its own - a byte cannot be split.
- * The lock is taken with interrupts off on the local CPU, so a timer/IPI
- * handler that prints cannot deadlock against the CPU it interrupted.
+ * The lock is taken with interrupts *off* on the local CPU.  That is not a
+ * latency tweak: kprintf() formats into a static buffer, so a timer/IPI that
+ * printed in the middle of an interrupted printf would overwrite the outer
+ * format state and the outer call would then walk a corrupted buffer - the
+ * machine going silent at an arbitrary byte while its timers keep running,
+ * which is exactly what S7.9.1's first multi-core run did.
  * 中文：一次只让一个字符出去（整机范围）。AP 用户投放打开后两个核会同时打印，
  * 字节在**行内**交错：soak 的同步锚点（"# " / "bsd45>"）凑不出完整一串，于是
  * 把一台健康的机器判成挂死；串口输出本身也不允许把一个字节劈开。取锁时关掉本核
@@ -55,6 +59,81 @@ static int	com_present;	/* COM1 really exists (not an unassigned port) */
  */
 static struct qspinlock	con_lock;
 static int		con_lock_inited;
+
+/* S7.9.2: whose CPU is inside pccnputc right now (-1 = nobody). */
+int
+console_holder(void)
+{
+
+	return (con_lock.ql_owner);
+}
+
+/*
+ * S7.9.2: interrupt save/disable.  Used around the console critical section
+ * so that printf()'s static format buffer cannot be re-entered by a timer or
+ * IPI handler on the same CPU.  pushfl/popl is the only way to get the
+ * previous IF back accurately - splhigh() is not visible in this file and
+ * blindly re-enabling would turn a print made inside an interrupt into a
+ * re-entrant mess.
+ * 中文：控制台临界区前后保存/关闭本核中断，保证 printf 的静态格式缓冲不会被
+ * 本核的定时器/IPI 处理重入覆盖。用 pushfl/popl 才能准确恢复原来的 IF——本
+ * 文件看不到 splhigh，而盲目开中断会让"在中断里打印"变成可重入的灾难。
+ */
+static __inline__ unsigned
+con_intr_save(void)
+{
+	unsigned f;
+
+	__asm__ __volatile__("pushfl; popl %0; cli" : "=r" (f) : : "memory");
+	return (f);
+}
+
+static __inline__ void
+con_intr_restore(unsigned f)
+{
+
+	__asm__ __volatile__("pushl %0; popfl" : : "r" (f) : "memory", "cc");
+}
+
+/*
+ * S7.9.2: forensic output that bypasses the console lock and the kprintf
+ * buffer entirely.  A CPU that dies or spins inside printf() leaves the lock
+ * held, so every normal print - including the ones meant to explain the
+ * hang - blocks on it.  The heartbeat watchdog needs a path that still works
+ * in that state; interleaved bytes are acceptable, silence is not.
+ * 中文：取证输出，完全绕过控制台锁与 kprintf 缓冲。某个核死在 printf 里会一直
+ * 占着锁，所有正常打印（包括本该解释挂死的那些）都会堵在锁上；心跳看门狗需要
+ * 一条在这种状态下仍然能用的通路。字节交错可以接受，静默不行。
+ */
+static void	com_putc(int c);	/* defined below, used by the raw path */
+
+void
+con_raw_puts(const char *s)
+{
+
+	while (*s != 0)
+		com_putc(*s++);
+}
+
+void
+con_raw_num(unsigned v, int base)
+{
+	char b[16];
+	int i = 0;
+
+	if (base != 16 && base != 10)
+		base = 10;
+	if (v == 0) {
+		com_putc('0');
+		return;
+	}
+	while (v != 0 && i < (int)sizeof(b)) {
+		b[i++] = "0123456789abcdef"[v % (unsigned)base];
+		v /= (unsigned)base;
+	}
+	while (i > 0)
+		com_putc(b[--i]);
+}
 
 /*
  * RAM copy of the console log.  VMware's snapshot (.vmem) does not contain
@@ -236,33 +315,70 @@ pccninit(struct consdev *cp)
 	 */
 	com_init();
 	com_present = com_probe();
+	/*
+	 * S7.9.2: initialise the console lock here instead of lazily on the
+	 * first character.  The lazy form was itself a race: two CPUs could
+	 * both see con_lock_inited == 0 and the second qspin_init_rec() would
+	 * reset a lock the first one already held.
+	 * 中文：控制台锁在这里初始化，而不是在第一个字符时懒初始化。懒初始化本身
+	 * 就是竞态：两个核可能同时看到 inited==0，后一个 qspin_init_rec 会把前一个
+	 * 已经持有的锁重置掉。
+	 */
+	if (!con_lock_inited) {
+		qspin_init_rec(&con_lock);
+		con_lock_inited = 1;
+	}
 	kbd_init();
 	return (0);
 }
 
 /* EN: Writes c to the COM1 mirror and to VGA text memory; handles CR, LF, backspace and tab, wraps at column 80, scrolls up past row 25, refreshes the cursor, returns 0. */
 /* 中文：把字符 c 同时输出到 COM1 和 VGA 文本显存；处理回车、换行、退格与制表符，满 80 列换行，超过第 25 行整屏上滚，刷新硬件光标，返回 0。 */
+static int	pccnputc_locked(dev_t dev, int c);
+
 int
 pccnputc(dev_t dev, int c)
 {
+	unsigned f;
+
 	if (!con_lock_inited) {
 		/*
-		 * Recursive on the owning CPU: a timer or IPI handler that
-		 * prints while this CPU is in the middle of a line must not
-		 * deadlock against itself (spl high is not available in this
-		 * file, and qspin_lock already disables preemption).
-		 * 本核可重入：本核正在打一行时被定时器/IPI 打断、处理程序也要打印，
-		 * 不能跟自己死锁（本文件拿不到 splhigh，而 qspin_lock 已关抢占）。
+		 * Still recursive: a fault or panic that prints while this
+		 * CPU already owns the lock must be able to speak instead of
+		 * hanging.  Interrupts are off in here, so the *normal*
+		 * re-entry path (timer/IPI) is closed by the flags, not by
+		 * the recursion.
+		 * 仍然可递归：本核已持锁时若发生故障/panic，要能说话而不是挂住。
+		 * 临界区内已关中断，所以正常的重入路径（定时器/IPI）是被标志位挡住
+		 * 的，不靠递归来挡。
 		 */
 		qspin_init_rec(&con_lock);
 		con_lock_inited = 1;
 	}
+	f = con_intr_save();
 	qspin_lock(&con_lock);
-	com_putc(c);
-	klog_putc(c);
+	pccnputc_locked(dev, c);
 	qspin_unlock(&con_lock);
+	con_intr_restore(f);
 	/* S7.8.5.6: watch the console's own PTE (see usermode.c) */
 	console_pte_check();
+	return (0);
+}
+
+/*
+ * S7.9.2: the whole character path - serial mirror, log, VGA cell and
+ * cursor - now runs inside one critical section.  Before this the VGA cell
+ * and crt_col/crt_row were updated *outside* the lock, so two CPUs could
+ * interleave there even while the serial byte stream was serialised.
+ * 中文：整条字符路径（串口镜像、日志、显存单元、光标）现在都在同一个临界区里。
+ * 此前显存单元与 crt_col/crt_row 是在锁外更新的，即使串口字节被串行化了，两个核
+ * 仍能在这一层交错。
+ */
+static int
+pccnputc_locked(dev_t dev, int c)
+{
+	com_putc(c);
+	klog_putc(c);
 	if (c == '\r') {
 		crt_col = 0;
 		vga_cursor();
