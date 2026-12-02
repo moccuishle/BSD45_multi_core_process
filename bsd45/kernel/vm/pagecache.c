@@ -53,6 +53,7 @@ struct pcent {
 	int		used;
 	int		refs;		/* mappings / in-flight reads */
 	int		onlru;		/* linked on the eviction list */
+	int		stale;		/* S7.8.5: invalidated while refs != 0 */
 	unsigned	key;		/* pagecache_key() of the vnode */
 	unsigned	pindex;
 	unsigned	pa;
@@ -170,10 +171,42 @@ pc_find(unsigned key, unsigned pindex)
 	int i;
 
 	for (i = pc_hash[pc_hashfn(key, pindex)]; i >= 0; i = pcs[i].hnext)
-		if (pcs[i].used && pcs[i].key == key &&
+		if (pcs[i].used && !pcs[i].stale && pcs[i].key == key &&
 		    pcs[i].pindex == pindex)
 			return (i);
 	return (-1);
+}
+
+/*
+ * S7.8.5: find an entry for (key, pindex) even when it is stale or off the
+ * hash.  pagecache_purge_vp() no longer drops a referenced page on the
+ * spot - it marks it stale so the holder's copy is not freed under it - and
+ * the release therefore has to happen when that last reference goes away.
+ * The unref path cannot rely on pc_find() for that: a stale entry is
+ * deliberately invisible to lookups, and an in-flight fill was never hashed
+ * at all.  Non-stale entries win: a page that was refilled after the purge
+ * is the one the reader meant to release.
+ * 中文：S7.8.5：即使条目已失效或根本不在哈希链上，也要按 (key, pindex) 找到它。
+ * purge 不再当场回收被引用的页（否则使用者手里的副本会被抽走），而是标记失效，
+ * 由最后一个引用释放时再回收；unref 因此不能用 pc_find()（失效条目对查找不可见，
+ * 填充中的条目从未入链）。优先匹配未失效的条目：purge 之后重新填充的那张才是
+ * 读者要释放的。
+ */
+static int
+pc_find_any(unsigned key, unsigned pindex)
+{
+	int i, stale = -1;
+
+	for (i = 0; i < NPCACHE; i++) {
+		if (!pcs[i].used || pcs[i].key != key ||
+		    pcs[i].pindex != pindex)
+			continue;
+		if (!pcs[i].stale)
+			return (i);
+		if (stale < 0)
+			stale = i;
+	}
+	return (stale);
 }
 
 /* EN: Unlinks entry i from its hash bucket by chasing the chain pointers, so later pc_find() calls for that key and pindex no longer see it. */
@@ -217,6 +250,7 @@ pc_release(int i)
 	pc_hash_remove(i);
 	e->used = 0;
 	e->refs = 0;
+	e->stale = 0;
 	e->key = e->pindex = 0;
 	pc_lru_add(i);
 }
@@ -356,12 +390,27 @@ pagecache_get(struct vnode *vp, unsigned pindex, unsigned char **vap)
 	if (rv < 0) {
 		e->used = 0;
 		e->refs = 0;
+		e->stale = 0;
 		e->key = e->pindex = 0;
 		pc_lru_add(i);
 		qspin_unlock(&pc_lock);
 		return (0);
 	}
-	pc_hash_insert(i);
+	/*
+	 * S7.8.5: a write may have purged this file while the fill above was
+	 * reading the backend (the entry is off-hash then, so purge can only
+	 * find it by key and can only mark it).  Hashing it now would put the
+	 * pre-write contents back in the cache under the very key the write
+	 * just invalidated - which is exactly how aiotest's read-back became
+	 * all zeros.  Keep the page for this caller only; pagecache_unref_key()
+	 * sees the stale flag and releases it instead of LRU-linking.
+	 * 中文：上面读后端期间，一次写可能已经 purge 了本文件（此时条目不在哈希链上，
+	 * purge 只能按键扫描并标记）。此刻入链就等于把写前的旧内容重新挂回刚被作废的
+	 * key 上——aiotest 回读全零正是这么来的。此页只留给本次调用者；
+	 * unref 看到 stale 会直接回收而不挂 LRU。
+	 */
+	if (!e->stale)
+		pc_hash_insert(i);
 	pc_misses++;
 	pc_fills++;
 	*vap = e->va;
@@ -435,15 +484,20 @@ pagecache_unref_key(unsigned key, unsigned pindex)
 	if (!pc_inited || key == 0)
 		return (0);
 	qspin_lock(&pc_lock);
-	i = pc_find(key, pindex);
+	i = pc_find_any(key, pindex);
 	if (i < 0) {
 		qspin_unlock(&pc_lock);
 		return (0);
 	}
 	if (pcs[i].refs > 0) {
 		pcs[i].refs--;
-		if (pcs[i].refs == 0)
-			pc_lru_add(i);
+		if (pcs[i].refs == 0) {
+			/* S7.8.5: purge marked it while we held the last ref */
+			if (pcs[i].stale)
+				pc_release(i);
+			else
+				pc_lru_add(i);
+		}
 	}
 	qspin_unlock(&pc_lock);
 	return (1);
@@ -459,12 +513,36 @@ pagecache_unref(struct vnode *vp, unsigned pindex)
 }
 
 /*
- * Drop all unreferenced pages of a vnode.  Referenced pages (an active
- * mmap) stay: munmap()/exit drops the reference later.  Only called for
- * mutable (tmpfs) vnodes; ISO9660 pages are immutable and keyed by LBA.
+ * Invalidate every cached page of a vnode.  Only called for mutable (tmpfs)
+ * vnodes; ISO9660 pages are immutable and keyed by LBA.
+ *
+ * S7.8.5: this used to skip every entry with refs != 0 and leave it cached,
+ * and nothing ever invalidated it afterwards.  A write() that purged while a
+ * read of the same file held a reference therefore left the pre-write page
+ * in the cache for good, so later reads returned stale data (aiotest read
+ * back zeros right after a successful write - 200/200 in a bad boot).  The
+ * skip also missed in-flight fills: they sit off the hash with refs == 1, so
+ * the purge could not see them and the fill hashed its stale page right
+ * after the purge had run.
+ *
+ * Now purge always invalidates: an unreferenced entry is released at once, a
+ * referenced one is unhashed and flagged stale (lookups already miss it) and
+ * its last pagecache_unref_key() releases it.  A fill in flight sees the
+ * flag and does not hash the pre-write contents.
+ * 中文：本函数作废某 vnode 的全部缓存页，只对可变（tmpfs）vnode 调用；
+ * ISO9660 的页不可变、按 LBA 作键。
+ *
+ * S7.8.5：旧实现对 refs != 0 的条目直接跳过并留在缓存里，事后没有任何路径
+ * 再作废它——"写在读持有引用时 purge"会把写前的页永久留在缓存，之后每次读都
+ * 拿到旧数据（aiotest 写成功后回读全零，坏启动里 200/200 全中）；它同样漏掉
+ * 填充中的条目：那种条目不在哈希链上、refs == 1，purge 看不见，填充随后把旧页
+ * 挂回刚被作废的键。
+ *
+ * 现在 purge 一律作废：无引用者立即回收；有引用者摘链并标记 stale（查找已不再
+ * 命中），由最后一次 unref 回收；正在填充的条目看到标记就不入链。
  */
-/* EN: Releases every used, unreferenced page whose key equals vp->v_id; returns early for a null vnode or an immutable vnode with v_key set, and leaves referenced (mapped) pages alone. */
-/* 中文：释放 key 等于 vp->v_id 的所有 used 且引用计数为 0 的页；vp 为空或 v_key 非 0（不可变）时直接返回，仍被映射引用的页保持不动。 */
+/* EN: Invalidates every page of a mutable vnode: unreferenced entries are released now, referenced ones are unhashed and marked stale for the last unref, and off-hash fills are flagged so they do not cache pre-write data. */
+/* 中文：作废可变 vnode 的全部页：无引用条目立即回收，有引用的摘链标记 stale 交给最后一次 unref，填充中的条目只作标记以免缓存写前数据。 */
 void
 pagecache_purge_vp(struct vnode *vp)
 {
@@ -479,9 +557,18 @@ pagecache_purge_vp(struct vnode *vp)
 	if (key == 0)
 		return;
 	qspin_lock(&pc_lock);
-	for (i = 0; i < NPCACHE; i++)
-		if (pcs[i].used && pcs[i].key == key && pcs[i].refs == 0)
+	for (i = 0; i < NPCACHE; i++) {
+		if (!pcs[i].used || pcs[i].key != key)
+			continue;
+		if (pcs[i].refs == 0) {
 			pc_release(i);
+			continue;
+		}
+		/* in use: hide it from lookups now, free on the last unref */
+		pc_hash_remove(i);
+		pcs[i].stale = 1;
+		pc_lru_del(i);
+	}
 	qspin_unlock(&pc_lock);
 }
 

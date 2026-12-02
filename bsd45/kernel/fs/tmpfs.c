@@ -32,6 +32,47 @@ extern void bzero(void *, unsigned);
 extern int strcmp(const char *, const char *);
 extern unsigned strlen(const char *);
 
+/*
+ * S7.8.5 probe (temporary): the zero probes above say the 11 bytes aiotest
+ * wrote turn into zeros between the write and the read, with
+ * `write wrote zeros` silent.  Two mechanics produce that and they need
+ * different fixes: (a) the kernel VA window still maps n->pa but the page
+ * content was zeroed/recycled under us, (b) the window now maps a different
+ * frame (node index reused, or vfs_page_unmap remapped it).  This probe
+ * reads the live PTE behind n->data and compares its frame with n->pa, so
+ * the answer comes from the hardware tables, not from a guess.
+ * 探针（临时）：上面的检零探针说明 aiotest 写的 11 字节在写入与读出之间变成
+ * 零，而 `write wrote zeros` 沉默。能造成这个的机理只有两种，修法不同：
+ * (a) 内核窗口仍指向 n->pa，但页内容被清零/被回收；(b) 窗口已经改指别的物理页
+ * （节点下标被复用，或 vfs_page_unmap 重映射过）。本探针直接读 n->data 背后的
+ * 活 PTE 与 n->pa 比对——结论取自硬件页表，不靠猜。
+ */
+struct pte;
+extern struct pte *pmap_pte();
+extern struct pmap	kernel_pmap_store;
+
+static int	tmpfs_map_probe_hits;
+
+struct tmpfs_map_snap {
+	int	node;
+	unsigned pa;
+	unsigned va;
+	unsigned pte;
+	unsigned size;
+};
+
+/* Defined after struct tmpfs_node below; these two only touch snapshots. */
+static void
+tmpfs_map_print(const char *tag, struct tmpfs_map_snap *s)
+{
+	if (tmpfs_map_probe_hits >= 16)
+		return;
+	tmpfs_map_probe_hits++;
+	printf("tmpfs: %s node %d pa %x va %x pteframe %x size %u %s\n",
+	    tag, s->node, s->pa, s->va, s->pte, s->size,
+	    s->pte == s->pa ? "same-page" : "REPOINTED");
+}
+
 #define	TMPFS_MAXNODES	32
 #define	TMPFS_NAMELEN	32
 #define	TMPFS_DATASZ	4096
@@ -48,6 +89,20 @@ struct tmpfs_node {
 
 static struct tmpfs_node tmpfs_nodes[TMPFS_MAXNODES];
 static struct vnode tmpfs_rootv;
+
+/* Caller holds tmpfs_lock: fill the snapshot only, never print. */
+static void
+tmpfs_map_snap(struct tmpfs_map_snap *s, struct tmpfs_node *n)
+{
+	struct pte *pte;
+
+	s->node = (int)(n - tmpfs_nodes);
+	s->pa = n->pa;
+	s->va = (unsigned)n->data;
+	s->size = n->size;
+	pte = n->data != 0 ? pmap_pte(&kernel_pmap_store, (vm_offset_t)n->data) : 0;
+	s->pte = pte != 0 ? (*(unsigned *)pte & 0xfffff000) : 0;
+}
 
 /*
  * §7.2.1 item 4: the tmpfs node lock.
@@ -310,6 +365,7 @@ static int
 tmpfs_readraw_op(struct vnode *vp, unsigned off, void *buf, unsigned len)
 {
 	struct tmpfs_node *n;
+	struct tmpfs_map_snap msnap;
 
 	if (vp->node < 0)
 		return (-EISDIR);
@@ -336,11 +392,10 @@ tmpfs_readraw_op(struct vnode *vp, unsigned off, void *buf, unsigned len)
 	if (len > n->size - off)
 		len = n->size - off;
 	bcopy(n->data + off, buf, len);
-	if (len > 0 && tmpfs_allzero(n->data + off, len) &&
-	    tmpfs_probe_zero_r++ < 8)
-		printf("tmpfs: readraw zeros off %u len %u size %u\n",
-		    off, len, n->size);
+	tmpfs_map_snap(&msnap, n);
 	qspin_unlock(&tmpfs_lock);
+	if (len > 0 && tmpfs_allzero(buf, len))
+		tmpfs_map_print("read-zero", &msnap);
 	return ((int)len);
 }
 
@@ -369,6 +424,7 @@ static int
 tmpfs_write_op(struct vnode *vp, unsigned off, const void *buf, unsigned len)
 {
 	struct tmpfs_node *n;
+	struct tmpfs_map_snap wsnap;
 
 	if (vp->node < 0)
 		return (-EISDIR);
@@ -400,12 +456,11 @@ tmpfs_write_op(struct vnode *vp, unsigned off, const void *buf, unsigned len)
 		return (-ENOSPC);
 	}
 	bcopy(buf, n->data + off, len);
-	if (len > 0 && tmpfs_allzero(n->data + off, len) &&
-	    tmpfs_probe_zero_w++ < 8)
-		printf("tmpfs: write wrote zeros off %u len %u\n", off, len);
+	tmpfs_map_snap(&wsnap, n);
 	if (off + len > n->size)
 		n->size = off + len;
 	qspin_unlock(&tmpfs_lock);
+	tmpfs_map_print("write", &wsnap);
 	pagecache_purge_vp(vp);
 	return ((int)len);
 }

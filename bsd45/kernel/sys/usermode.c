@@ -177,8 +177,6 @@ static struct file ramfs[] = {
 #define	FD_FILE	0
 #define	FD_DIR	1
 #define	FD_PIPE	2
-#define	FD_TMPFILE	3
-#define	FD_TMPDIR	4
 #define	FD_CONSOLE	5
 #define	FD_NULL		6	/* /dev/null */
 #define	FD_ZERO		7	/* /dev/zero */
@@ -2137,10 +2135,23 @@ mem_report(void)
 /* 中文：释放整个用户地址空间：逐个释放用户页、压缩页槽、页表与页目录，内核映射区不碰；调用前须已切换 CR3 */
 /* EN: Release a whole user address space: free every user page, compressed-page slot, page table and the directory; kernel mappings untouched; caller must have switched CR3 away first */
 static void
-free_address_space(unsigned pdpa)
+free_address_space(unsigned pdpa, const char *tag)
 {
 	unsigned *pd = map_page(SCRATCH_PD, pdpa);
 	int i, j;
+
+	/*
+	 * S7.8.5 probe: the shell (pid 1) once died with its own page
+	 * directory reduced to the 3 kernel PDEs - i.e. its address space was
+	 * freed while it was still running.  Name the caller and the victim so
+	 * the next soak says who did it instead of leaving it to inference.
+	 * 中文：探针：shell（pid 1）曾带着"只剩 3 个内核 PDE"的页目录死去，
+	 * 也就是它还在跑时地址空间就被释放了。这里打印调用者与受害者，
+	 * 下次 soak 直接给出凶手，不必再靠推断。
+	 */
+	printf("free_address_space %x tag %s cur pd %x pid %d\n",
+	    pdpa, tag, cur != 0 ? cur->uk_pd : 0,
+	    cur != 0 ? cur->uk_pid : -1);
 
 	pmap_lock_enter();
 	for (i = 0; i < USER_PDE_LIMIT; i++) {
@@ -2271,6 +2282,14 @@ user_map(unsigned pdpa, unsigned va, unsigned pa)
  * inspect an existing PTE.  These are used by mmap()/munmap(); user_map()
  * above stays the "always writable" helper used by exec/brk/stack.
  */
+/* S7.8.5: the _pa variant is defined below and used by user_pte_ptr(), so it
+ * needs a prototype here.  GCC 14+ rejects the implicit 'int()' declaration
+ * that gnu89 used to invent, which is why the kernel stopped building. */
+/* 中文：_pa 版本定义在下面、却被上面的 user_pte_ptr() 调用，必须在此前置声明；
+ * GCC 14+ 不再接受 gnu89 的隐式 int() 声明，否则内核直接编译失败。 */
+static unsigned user_pte_ptr_pa(unsigned pdpa, unsigned va, unsigned **ptp,
+    unsigned *ptpa_out);
+
 /* 中文：查出用户地址 va 对应页表项指针，通过 ptp 回传；无有效页表返回 0 并把 *ptp 置空 */
 /* EN: Look up the page-table entry pointer for user address va via ptp; returns 0 and sets *ptp to NULL when no page table exists */
 static unsigned
@@ -4024,181 +4043,6 @@ fd_alloc_dir(unsigned lba, unsigned size)
 }
 
 
-
-/* ---------------------------------------------------------------- tmpfs */
-
-#define	NTMPFS		32
-#define	TMPFS_NAMELEN	32
-#define	TMPFS_DATASZ	4096
-#define	TMPFS_VA	0xFE600000	/* kernel window, one page per node */
-
-static int	tmpfs_mapped[NTMPFS];
-
-struct tmpfs_node {
-	int		used;
-	int		isdir;
-	char		name[TMPFS_NAMELEN];
-	unsigned char	*data;		/* one page per file */
-	unsigned	size;
-};
-
-static struct tmpfs_node tmpfs[NTMPFS];
-
-/* 中文：按名字查找 tmpfs 节点，找到返回节点指针，否则 0 */
-/* EN: Find a tmpfs node by name, returning its pointer or 0 */
-static struct tmpfs_node *
-tmpfs_find(const char *name)
-{
-	int i;
-
-	for (i = 0; i < NTMPFS; i++)
-		if (tmpfs[i].used && strcmp(tmpfs[i].name, name) == 0)
-			return (&tmpfs[i]);
-	return (0);
-}
-
-/* 中文：按名字创建 tmpfs 文件/目录节点：已存在同名同类则返回它，否则分配槽位，文件则映射一页数据并清零 */
-/* EN: Create a tmpfs file/directory node by name: return an existing matching node, else allocate a slot and, for files, map and zero a data page */
-static struct tmpfs_node *
-tmpfs_create(const char *name, int isdir)
-{
-	struct tmpfs_node *n;
-	int i, len;
-
-	len = strlen(name);
-	if (len == 0 || len >= TMPFS_NAMELEN)
-		return (0);
-	if ((n = tmpfs_find(name)) != 0)
-		return (n->isdir == isdir ? n : 0);
-	for (i = 0; i < NTMPFS; i++) {
-		if (!tmpfs[i].used) {
-			n = &tmpfs[i];
-			bzero(n, sizeof(*n));
-			n->used = 1;
-			n->isdir = isdir;
-			bcopy(name, n->name, len + 1);
-			if (!isdir) {
-				unsigned off = i * PAGE_SIZE;
-
-				n->data = (unsigned char *)(TMPFS_VA + off);
-				if (!tmpfs_mapped[i]) {
-					unsigned pa = page_alloc();
-
-					pmap_map((vm_offset_t)n->data,
-					    (vm_offset_t)pa,
-					    (vm_offset_t)pa + PAGE_SIZE,
-					    VM_PROT_READ | VM_PROT_WRITE);
-					tmpfs_mapped[i] = 1;
-				}
-				bzero(n->data, TMPFS_DATASZ);
-			}
-			return (n);
-		}
-	}
-	return (0);
-}
-
-/* 中文：删除 tmpfs 节点：清 used 标志、大小与数据指针 */
-/* EN: Remove a tmpfs node: clear its used flag, size and data pointer */
-static void
-tmpfs_remove(struct tmpfs_node *n)
-{
-
-	n->used = 0;
-	n->size = 0;
-	n->data = 0;
-}
-
-/*
- * "/tmp" is the tmpfs root; "/tmp/name" is a node.  Anything deeper is not
- * supported (one flat level is enough for redirection and scratch files).
- */
-/* 中文：解析 /tmp 或 /tmp/name 路径：根路径返回 isdir=1、np=0，单层节点返回对应节点及类型，非法路径返回 -1 */
-/* EN: Parse a /tmp or /tmp/name path: the root yields isdir=1 and np=0, a single-level node returns its pointer and type, invalid paths return -1 */
-static int
-tmpfs_lookup(const char *path, struct tmpfs_node **np, int *isdir)
-{
-	const char *name;
-
-	if (strcmp(path, "/tmp") == 0 || strcmp(path, "/tmp/") == 0) {
-		*np = 0;
-		*isdir = 1;
-		return (0);
-	}
-	if (strncmp(path, "/tmp/", 5) != 0)
-		return (-1);
-	name = path + 5;
-	if (strchr(name, '/') != 0)
-		return (-1);
-	if ((*np = tmpfs_find(name)) == 0)
-		return (-1);
-	*isdir = (*np)->isdir;
-	return (0);
-}
-
-/* 中文：判断路径是否位于 tmpfs（/tmp、/tmp/ 或 /tmp/...），是则返回 1 */
-/* EN: Check whether a path is under tmpfs (/tmp, /tmp/ or /tmp/...), returning 1 if so */
-static int
-tmpfs_is_tmp(const char *path)
-{
-
-	return (strcmp(path, "/tmp") == 0 || strcmp(path, "/tmp/") == 0 ||
-	    strncmp(path, "/tmp/", 5) == 0);
-}
-
-/* 中文：为 tmpfs 节点 n 分配 FD_TMPFILE 描述符，设置读写方式、偏移和长度，返回 fd 号或 -1 */
-/* EN: Allocate an FD_TMPFILE descriptor for tmpfs node n, set access mode, offset and length, returning the fd or -1 */
-static int
-fd_alloc_tmpfile(struct tmpfs_node *n, int rw, unsigned off)
-{
-	int i;
-
-	/* §7.2.1 item 7: claim under fd_lock (see fd_alloc()). */
-	/* 中文：§7.2.1 第 7 条：在 fd_lock 内认领（见 fd_alloc()）。 */
-	qspin_lock(fd_lock_of(cur));
-	for (i = 3; i < NFD; i++) {
-		if (!cur->uk_fds[i].used) {
-			bzero(&cur->uk_fds[i], sizeof(cur->uk_fds[i]));
-			cur->uk_fds[i].used = 1;
-			cur->uk_fds[i].type = FD_TMPFILE;
-			cur->uk_fds[i].node = n - tmpfs;
-			cur->uk_fds[i].rw = rw;
-			cur->uk_fds[i].off = off;
-			cur->uk_fds[i].len = n->size;
-			cur->uk_fds[i].pipeidx = -1;
-			qspin_unlock(fd_lock_of(cur));
-			return (i);
-		}
-	}
-	qspin_unlock(fd_lock_of(cur));
-	return (-1);
-}
-
-/* 中文：分配一个 FD_TMPDIR 描述符用于读取 tmpfs 根目录，返回 fd 号或 -1 */
-/* EN: Allocate an FD_TMPDIR descriptor for reading the tmpfs directory, returning the fd or -1 */
-static int
-fd_alloc_tmpdir(void)
-{
-	int i;
-
-	/* §7.2.1 item 7: claim under fd_lock (see fd_alloc()). */
-	/* 中文：§7.2.1 第 7 条：在 fd_lock 内认领（见 fd_alloc()）。 */
-	qspin_lock(fd_lock_of(cur));
-	for (i = 3; i < NFD; i++) {
-		if (!cur->uk_fds[i].used) {
-			bzero(&cur->uk_fds[i], sizeof(cur->uk_fds[i]));
-			cur->uk_fds[i].used = 1;
-			cur->uk_fds[i].type = FD_TMPDIR;
-			cur->uk_fds[i].dpos = 0;
-			cur->uk_fds[i].node = -1;
-			cur->uk_fds[i].pipeidx = -1;
-			qspin_unlock(fd_lock_of(cur));
-			return (i);
-		}
-	}
-	qspin_unlock(fd_lock_of(cur));
-	return (-1);
-}
 
 /* ---------------------------------------------------------------- pipes */
 
@@ -6382,7 +6226,7 @@ proc_exit(int code)
 		hal_address_space_activate((unsigned)IdlePTD);
 		cur_pd = (unsigned)IdlePTD;
 		if (!cur->uk_pd_pinned)
-			free_address_space(save);
+			free_address_space(save, "proc_exit");
 		cur->uk_pd = 0;
 	}
 	/*
@@ -6467,6 +6311,76 @@ proc_exit(int code)
  */
 /* 中文：用户态异常（SIGSEGV 等）处理：记录 p_termsig、终止该进程所有线程并调用 proc_exit，保证应用死而内核存活 */
 /* EN: Handle a user-mode exception: record p_termsig, terminate all threads and call proc_exit so the app dies but the kernel survives */
+/*
+ * S7.8.5: defined with the user_ok() walkers further down; the fault dump
+ * below needs it and sits above them in the file.
+ * 中文：与下面的 user_ok() 遍历器定义在一起；故障转储在文件中位置更靠上，故前置声明。
+ */
+static int user_pte_val(unsigned pdpa, unsigned va, unsigned *valp,
+    const char *who);
+
+/*
+ * S7.8.5: fault-site dump.  "sig 11 eip 7200720" alone cannot say whether the
+ * user page was replaced, never mapped, or mapped to the wrong frame, and the
+ * difference decides where to look next.  Print the live PTE and the page
+ * reference count for the three addresses that matter: the faulting va, the
+ * faulting eip and the top of the user stack.
+ * 中文：故障现场转储。只看到 "sig 11 eip 7200720" 无法判断用户页是被替换、从未
+ * 映射，还是映射到了错误的物理帧，而这三者的下一步完全不同。这里打印三个地址
+ * 的活 PTE 与页引用计数：出错的 va、出错的 eip、用户栈顶。
+ */
+static void
+user_fault_dump(unsigned eip, unsigned va)
+{
+	static const char *what[3] = { "va", "eip", "stack" };
+	unsigned addr[3];
+	unsigned val;
+	unsigned *pd, pdi;
+	int i, present = 0;
+
+	/*
+	 * S7.8.5: which directory are we even looking at?  "no page table"
+	 * for the *stack top* means the directory lost its user entries (or
+	 * cur->uk_pd points somewhere else).  Print the directory frame, how
+	 * many user PDEs are present, and the two entries that matter.
+	 * 中文：先确认看的是哪个页目录。连*用户栈顶*都没有页表，意味着目录里的用户项
+	 * 没了（或者 cur->uk_pd 指到了别处）。打印目录物理帧、现有用户 PDE 个数，
+	 * 以及两个关键项。
+	 */
+	pdi = 0xbfffff00 >> 22;
+	preempt_disable();
+	pd = map_page(SCRATCH_PD, cur->uk_pd);
+	for (i = 0; i < USER_PDE_LIMIT; i++)
+		if ((pd[i] & PG_V) != 0)
+			present++;
+	printf("  fault dump pd %08x present-pde %d pde[0] %08x pde[%x] %08x\n",
+	    cur->uk_pd, present, pd[0], pdi, pd[pdi]);
+	preempt_enable();
+
+	addr[0] = va;
+	addr[1] = eip;
+	addr[2] = 0xbfffff00;
+	for (i = 0; i < 3; i++) {
+		unsigned a = addr[i] & ~(PAGE_SIZE - 1);
+
+		if (!user_pte_val(cur->uk_pd, a, &val, "faultdump")) {
+			printf("  fault dump %-5s %08x: no page table\n",
+			    what[i], addr[i]);
+			continue;
+		}
+		if ((val & PG_V) == 0) {
+			printf("  fault dump %-5s %08x: PTE %08x not present\n",
+			    what[i], addr[i], val);
+			continue;
+		}
+		printf("  fault dump %-5s %08x: PTE %08x frame %x ref %d%s%s\n",
+		    what[i], addr[i], val, val & PG_FRAME,
+		    page_ref_get(val & PG_FRAME),
+		    (val & PG_RW) ? " rw" : " ro",
+		    (val & PG_COW) ? " cow" : "");
+	}
+}
+
 void
 user_fault(int sig, unsigned eip, unsigned va)
 {
@@ -6497,6 +6411,7 @@ user_fault(int sig, unsigned eip, unsigned va)
 	    cur_thread != 0 ? cur_thread->t_oncpu : -1,
 	    cur_thread != 0 ? cur_thread->t_runq_cpu : -1);
 	kthread_dump_all("user fault");
+	user_fault_dump(eip, va);
 	cur->uk_p_termsig = sig;
 	/* a thread-fatal signal ends the whole process (os.md 9.2/9.4) */
 	for (i = 0; i < nkthread; i++) {
@@ -6930,6 +6845,49 @@ path_arg(unsigned uptr, char *buf, unsigned len)
 
 
 
+/*
+ * S7.8.5: read ONE user PTE and return its value, never the pointer.
+ *
+ * user_pte_ptr_pa() maps the page table that holds `va` into SCRATCH_PT and
+ * returns a pointer into that window.  SCRATCH_PT is per-CPU scratch space,
+ * not per-thread: if a clock tick preempts the walker between the map and the
+ * dereference, the next thread on this CPU repoints the window and the
+ * resumed walker reads a PTE out of an unrelated page table.  A misread
+ * "not present" is not harmless - user_ok() then calls demand_page(), which
+ * installs a fresh zero page over a live user page: argv strings turn into
+ * zeros (`ls /bin` exec'd with argc 0) and a later return through that page
+ * jumps into whatever the page now holds (the shell died at eip 7200720, a
+ * page-free-list pointer).  So the window is entered with preemption off and
+ * only a VALUE leaves it.
+ * 中文：S7.8.5：只读取一个用户 PTE 的值，绝不把指针带出窗口。
+ *
+ * user_pte_ptr_pa() 把 va 所在页表映射进 SCRATCH_PT 并返回窗口内指针。
+ * SCRATCH_PT 是每 CPU 的暂存区而非每线程：时钟中断在"映射"与"解引用"之间
+ * 切走遍历者，下一个线程就会把窗口改指，恢复执行的遍历者读到的是别的页表
+ * 里的 PTE。误判成"不存在"并非无害——user_ok() 随后调用 demand_page()，
+ * 在活着的用户页上装一张新的零页：argv 字符串变成 0（`ls /bin` 以 argc 0
+ * 执行），之后从该页返回就跳到页里现在的内容（shell 死在 eip 7200720，
+ * 一个页空闲链指针）。因此进窗口前关抢占，只把"值"带出来。
+ */
+static int
+user_pte_val(unsigned pdpa, unsigned va, unsigned *valp, const char *who)
+{
+	unsigned *pt;
+	unsigned pti, ptpa, val = 0;
+	int ok = 0;
+
+	preempt_disable();
+	pti = user_pte_ptr_pa(pdpa, va, &pt, &ptpa);
+	if (pt != 0) {
+		scratch_probe(ptpa, who);
+		val = pt[pti];
+		ok = 1;
+	}
+	preempt_enable();
+	*valp = val;
+	return (ok);
+}
+
 /* 中文：校验用户缓冲 [p,p+len) 可读：逐页检查映射，必要时补页/COW 私有化，全部有效返回 1，否则 0 */
 /* EN: Validate that user buffer [p,p+len) is readable: check each page's mapping, demand-fault/COW as needed, return 1 if all valid else 0 */
 static int
@@ -6949,14 +6907,10 @@ user_ok(unsigned p, unsigned len)
 	 * kernel (os.md mechanism 1, access_ok + copy_from_user).
 	 */
 	for (a = p; a < p + len; a = (a + PAGE_SIZE) & ~(PAGE_SIZE - 1)) {
-		unsigned *pt;
-		unsigned pti;
-		unsigned ptpa;
+		unsigned val;
 
-		pti = user_pte_ptr_pa(cur->uk_pd, a, &pt, &ptpa);
-		if (pt != 0)
-			scratch_probe(ptpa, "user_ok");
-		if (pt == 0 || (pt[pti] & PG_V) == 0) {
+		if (!user_pte_val(cur->uk_pd, a, &val, "user_ok") ||
+		    (val & PG_V) == 0) {
 			/*
 			 * A legal heap address below brk is demand-paged here,
 			 * so syscall buffers on untouched heap work without a
@@ -6967,20 +6921,16 @@ user_ok(unsigned p, unsigned len)
 			if (!zcomp_refault(a) && !demand_page(a) &&
 			    !mmap_fault(a & ~(PAGE_SIZE - 1)))
 				return (0);
-			pti = user_pte_ptr_pa(cur->uk_pd, a, &pt, &ptpa);
-			if (pt != 0)
-				scratch_probe(ptpa, "user_ok.demand");
-			if (pt == 0 || (pt[pti] & PG_V) == 0)
+			if (!user_pte_val(cur->uk_pd, a, &val, "user_ok.demand") ||
+			    (val & PG_V) == 0)
 				return (0);
 		}
-		if ((pt[pti] & PG_COW) != 0) {
+		if ((val & PG_COW) != 0) {
 			/* output paths write here: give the page a private copy */
 			if (!user_page_fault(a, 7))
 				return (0);
-			pti = user_pte_ptr_pa(cur->uk_pd, a, &pt, &ptpa);
-			if (pt != 0)
-				scratch_probe(ptpa, "user_ok.cow");
-			if (pt == 0 || (pt[pti] & PG_V) == 0)
+			if (!user_pte_val(cur->uk_pd, a, &val, "user_ok.cow") ||
+			    (val & PG_V) == 0)
 				return (0);
 		}
 	}
@@ -6998,15 +6948,10 @@ user_ok_w(unsigned p, unsigned len)
 	if (!user_ok(p, len))
 		return (0);
 	for (a = p; a < p + len; a = (a + PAGE_SIZE) & ~(PAGE_SIZE - 1)) {
-		unsigned *pt;
-		unsigned pti;
-		unsigned ptpa;
+		unsigned val;
 
-		pti = user_pte_ptr_pa(cur->uk_pd, a, &pt, &ptpa);
-		if (pt != 0)
-			scratch_probe(ptpa, "user_ok_w");
-
-		if (pt == 0 || (pt[pti] & PG_RW) == 0)
+		if (!user_pte_val(cur->uk_pd, a, &val, "user_ok_w") ||
+		    (val & PG_RW) == 0)
 			return (0);
 	}
 	return (1);
@@ -7252,7 +7197,7 @@ exec_image(const char *path, unsigned uargv, unsigned uenvp, struct sysregs *r)
 	 */
 	if (oldpd != 0 && oldpd != pd && oldpd != (unsigned)IdlePTD &&
 	    !cur->uk_pd_pinned && !pd_shared_with_other(oldpd, cur))
-		free_address_space(oldpd);
+		free_address_space(oldpd, "execve");
 	r->eip = entry;
 	r->uesp = esp;
 	r->eax = 0;
@@ -7870,24 +7815,6 @@ bsd45_syscall(struct sysregs *r)
 			r->eax = (unsigned)n2;
 			break;
 		}
-		if (cur->uk_fds[fd].used && cur->uk_fds[fd].type == FD_TMPFILE) {
-			struct tmpfs_node *n = &tmpfs[cur->uk_fds[fd].node];
-			unsigned off = cur->uk_fds[fd].off, n2 = len;
-
-			if (off >= TMPFS_DATASZ) {
-				r->eax = (unsigned)-ENOSPC;
-				break;
-			}
-			if (n2 > TMPFS_DATASZ - off)
-				n2 = TMPFS_DATASZ - off;
-			bcopy((char *)buf, n->data + off, n2);
-			cur->uk_fds[fd].off = off + n2;
-			if (cur->uk_fds[fd].off > n->size)
-				n->size = cur->uk_fds[fd].off;
-			cur->uk_fds[fd].len = n->size;
-			r->eax = n2;
-			break;
-		}
 		if (cur->uk_fds[fd].used && cur->uk_fds[fd].type == FD_PIPE) {
 			struct pipe *pp;
 			unsigned space, n, first;
@@ -8149,28 +8076,6 @@ bsd45_syscall(struct sysregs *r)
 			qspin_unlock(fd_lock_of(cur));
 			vn_put(vp2);
 			r->eax = (unsigned)n2;
-			break;
-		}
-		if (cur->uk_fds[fd].type == FD_TMPFILE) {
-			struct tmpfs_node *n = &tmpfs[cur->uk_fds[fd].node];
-			unsigned off = cur->uk_fds[fd].off, n2 = 0;
-
-			if (cur->uk_fds[fd].rw != 1 && cur->uk_fds[fd].rw != 2) {
-				r->eax = (unsigned)-EBADF;
-				break;
-			}
-			if (off < n->size) {
-				n2 = n->size - off;
-				if (n2 > len)
-					n2 = len;
-				bcopy(n->data + off, (char *)buf, n2);
-				cur->uk_fds[fd].off = off + n2;
-			}
-			r->eax = n2;
-			break;
-		}
-		if (cur->uk_fds[fd].type == FD_TMPDIR) {
-			r->eax = (unsigned)-EISDIR;
 			break;
 		}
 		if (cur->uk_fds[fd].type == FD_PIPE) {
@@ -8654,7 +8559,7 @@ bsd45_syscall(struct sysregs *r)
 	}
 	case 188: {			/* fstat(fd, sb) */
 		struct vnode *fvp;
-		unsigned ftype, fnode, flen;
+		unsigned ftype, flen;
 
 		if (!user_ok(r->ecx, STAT_SIZE)) {
 			r->eax = (unsigned)-EFAULT;
@@ -8699,17 +8604,11 @@ bsd45_syscall(struct sysregs *r)
 
 		qspin_lock(fd_lock_of(cur));
 		ftype = cur->uk_fds[r->ebx].type;
-		fnode = cur->uk_fds[r->ebx].node;
 		flen = cur->uk_fds[r->ebx].len;
 		qspin_unlock(fd_lock_of(cur));
 
-		if (ftype == FD_TMPFILE)
-			fill_stat(0100644, tmpfs[fnode].size, (unsigned *)r->ecx);
-		else if (ftype == FD_TMPDIR)
-			fill_stat(0040755, 4096, (unsigned *)r->ecx);
-		else
-			fill_stat(ftype == FD_DIR ? 0040755 : 0100755, flen,
-			    (unsigned *)r->ecx);
+		fill_stat(ftype == FD_DIR ? 0040755 : 0100755, flen,
+		    (unsigned *)r->ecx);
 		r->eax = 0;
 		break;
 	}
@@ -8721,8 +8620,7 @@ bsd45_syscall(struct sysregs *r)
 		int eflags, rv, namlen, reclen;
 
 		if (fd >= NFD || !cur->uk_fds[fd].used ||
-		    (cur->uk_fds[fd].type != FD_DIR &&
-		     cur->uk_fds[fd].type != FD_TMPDIR)) {
+		    cur->uk_fds[fd].type != FD_DIR) {
 			r->eax = (unsigned)-EBADF;
 			break;
 		}
@@ -8759,34 +8657,6 @@ bsd45_syscall(struct sysregs *r)
 			((char *)buf)[7] = namlen2;
 			bcopy(name, (char *)buf + 8, namlen2 + 1);
 			r->eax = reclen2;
-			break;
-		}
-		if (fp->type == FD_TMPDIR) {
-			int i;
-
-			for (i = fp->dpos; i < NTMPFS && !tmpfs[i].used; i++)
-				;
-			if (basep != 0 && user_ok(basep, 4))
-				*(unsigned *)basep = 0;
-			if (i >= NTMPFS) {
-				fp->dpos = NTMPFS;
-				r->eax = 0;
-				break;
-			}
-			fp->dpos = i + 1;
-			namlen = strlen(tmpfs[i].name);
-			reclen = (8 + namlen + 1 + 3) & ~3;
-			if ((unsigned)reclen > nb) {
-				r->eax = (unsigned)-EINVAL;
-				break;
-			}
-			bzero((char *)buf, reclen);
-			*(unsigned *)(buf + 0) = i + 1;
-			*(unsigned short *)(buf + 4) = reclen;
-			((char *)buf)[6] = tmpfs[i].isdir ? 4 : 8;
-			((char *)buf)[7] = namlen;
-			bcopy(tmpfs[i].name, (char *)buf + 8, namlen + 1);
-			r->eax = reclen;
 			break;
 		}
 		pos = fp->dpos;
@@ -8870,19 +8740,7 @@ bsd45_syscall(struct sysregs *r)
 		}
 
 		qspin_lock(fd_lock_of(cur));
-		if (cur->uk_fds[fd].type == FD_TMPFILE) {
-			if (wh == 0)
-				cur->uk_fds[fd].off = off;
-			else if (wh == 1)
-				cur->uk_fds[fd].off += off;
-			else
-				cur->uk_fds[fd].off = tmpfs[cur->uk_fds[fd].node].size;
-			r->eax = cur->uk_fds[fd].off;
-		} else if (cur->uk_fds[fd].type == FD_TMPDIR) {
-			cur->uk_fds[fd].dpos = (wh == 1) ? cur->uk_fds[fd].dpos + off
-			    : 0;
-			r->eax = cur->uk_fds[fd].dpos;
-		} else if (cur->uk_fds[fd].type == FD_DIR) {
+		if (cur->uk_fds[fd].type == FD_DIR) {
 			if (wh == 0)
 				cur->uk_fds[fd].dpos = off;
 			else if (wh == 1)

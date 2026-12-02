@@ -42,13 +42,14 @@ S433（15 把表锁换排队锁）已上库；**S434（§7.8.0 空闲核唤醒/�
 只有属主核能输出，其它核沉默，panic 文本完整送达（`panicsmp`：3 个满速打行的内核
 线程 + 本核 panic，实测无插字）。"有界获取 `console_lock`"试过并撤销（把 soak 从
 0 次 aiotest 失败变成 64/200），原因与数据记在 §7.8.3.1。
-**当前唯一主线**：§7.8.5 `aiotest` 间歇性数据损坏 / 用户栈被写坏（同构建既能
-200/200 也能 36 轮崩）。**2026-12-02 进展**：6 个数据链探针两次 soak 全沉默，
-排除 aio 上下文/tmpfs 窗口/v_id 复用/zcomp 触发四条机理；抓到新现场
-（aiotest `eip 0`、shell `eip 7200720` = 用户页被内核踩）；锁定最高嫌疑
-`user_ok`/`user_ok_w` 的 SCRATCH 遍历无抢占保护，并已装 `scratch_probe()`
-现行抓捕工具。**下一步：编译 + 连跑 3 次 200 轮 soak，看 `scratch:` 打印哪个
-`who`**（详见 §7.8.5）。**在这条闭合之前，soak 闸门不算绿**。
+**当前主线**：§7.8.5。**2026-12-03 已闭合一半**：`aiotest` 回读全零的真因是
+`pagecache_purge_vp()` 跳过 `refs != 0` 的条目（写前零页永久留在缓存），已用
+`stale` 标记 + "purge 一律作废"修掉，修后 2×200 轮 soak 全绿（详见 §7.8.5.1）；
+`usermode.c` 里那份与 `fs/tmpfs.c` 抢同一 VA 的遗留 tmpfs 已整块删除（§7.8.5.2）。
+**剩下未闭合**：shell `eip 7200720` —— 页目录帧被回收后重新分配，现场已抓到
+"`present-pde 3`、用户 PDE 全无"，且证明不是 `free_address_space()` 主动释放的
+（§7.8.5.3）。**下一步：在 `page_free()` 里对"落在某个 `uk_pd` 上的页"打点**，
+一次定案。**在这条闭合之前，soak 闸门不算绿**。
 之后是 §7.8.4；§7.3 的 P3 缺页快路径重开需另起一次提交（判据与坑见 §7.8.1）。
 其余任务卡状态见
 [§7 开头的看板](#7-下次开工清单2026-11-25按优先级排好可直接动手)。
@@ -3000,9 +3001,20 @@ S439 已经做了"panic 时绕过控制台锁"，但绕过之后**两个核都�
 
 ### 7.8.5 进行中：`aiotest` 间歇性数据损坏 / 用户栈被写坏（下一张卡）
 
-**状态（2026-12-02 收工）**：⬜ **未闭合**，但"坏在哪一段"已钉掉大半。
+**状态（2026-12-03 更新）**：aio 数据链**已闭合**（§7.8.5.1，根因在页缓存作废，
+不在 aio）；两份 tmpfs **已合并**（§7.8.5.2）；剩下"用户页目录被回收后仍在用"
+（§7.8.5.3，`shell eip 7200720`）**未闭合**。
 
-**今天的核心结论（重要，别推翻重来）**
+> **2026-12-03 结论摘要（先看这段）**
+> 1. `aiotest: data mismatch []` 的真因是 `pagecache_purge_vp()` 跳过 `refs != 0`
+>    的条目：写回后那张"写前零页"永远留在缓存里，回读命中它。已修（stale 标记）。
+>    证据：坏启动里 `pagecache: served zeros` 8 次、`tmpfs: read-zero` **0** 次、
+>    PTE 探针（`n->data` 活 PTE vs `n->pa`）**0** 次 REPOINTED。
+> 2. 修后 `soak_p1.sh 200 8 3072 1 0` 连续两轮 200/200 PASS、0 user fault。
+> 3. 另一条独立缺陷（`shell eip 7200720`）已把范围压到"页目录帧被回收后重新
+>    分配"，见 §7.8.5.3 的现场数据与下一步。
+
+**上一轮（2026-12-02）的核心结论（保留，别推翻）**
 
 1. **数据链本身没有坏**。今天在 aio/tmpfs/pagecache 三层的 6 个探针（见下）
    在两次 200 轮 soak 中**全部沉默**：submit 拷入 `a_kbuf` 的内容、worker 真正
@@ -3108,6 +3120,110 @@ libzstd` 等 DLL 直接死掉。构建一律用 PowerShell（`powershell -File
 build_kernel.ps1`），或在 bash 里先 `export PATH=/c/msys64/mingw32/bin:$PATH`。
 另：`build_kernel.ps1` 失败时只回显前 40 行日志，真错误可能被截断——用
 `-Only <file>` 或手动复现完整输出（注意 `cmd | grep` 会让 `$?` 变成 grep 的）。
+**2026-12-03 补充**：`-Only` 参数要写**目标名**（`-Only usermode.o`），写源文件名
+（`-Only usermode.c`）会一个文件都不编、然后链接报一堆 undefined reference，
+看起来像"漏符号"，实际是没编。另外本机 `git bash` 里 `gcc` 静默 rc=1 时，
+PowerShell 会话同样会中招（没有 `C:\msys64\mingw32\bin` 时 `cc1.exe` 起来就死）。
+
+#### 7.8.5.1 已闭合（2026-12-03）：`aiotest` 回读全零 = 页缓存没作废
+
+**根因（一行代码）**：`kernel/vm/pagecache.c` 的 `pagecache_purge_vp()`
+
+```c
+if (pcs[i].used && pcs[i].key == key && pcs[i].refs == 0)
+        pc_release(i);          /* refs != 0 的整页被跳过，事后无人再作废 */
+```
+
+写回后 purge 时，若同一文件的某页正被别人拷出（`refs != 0`，`aiotest` 的
+异步读正好持有它），这张**写前的零页**就被跳过并永久留在缓存；另外"填充中"
+的条目根本不在哈希链上（`refs == 1`），purge 连看都看不到，填充随后把旧页
+挂回刚被作废的键上。于是之后每次 `read()` 都命中旧零页 → `data mismatch []`。
+
+**为什么以前看着像"aio 丢数据"**：`aiotest` 的读回走 `pagecache_read()`，命中即
+返回，根本不调后端，所以 tmpfs 侧 6 个探针全沉默；而 `7200720` 那一半是另一个
+bug（§7.8.5.3），两者只是常在同一批坏启动里一起出现。
+
+**修法**（`kernel/vm/pagecache.c`）：
+
+- `struct pcent` 加 `stale`；
+- `pagecache_purge_vp()` 一律作废：`refs == 0` 立即 `pc_release()`；
+  `refs != 0` 则 `pc_hash_remove()` + `stale = 1`（查找立刻不再命中），
+  由最后一次 `pagecache_unref_key()` 回收；
+- `pagecache_get()` 填充结束若发现 `e->stale`（说明读后端期间有人写过），
+  **不入链**，只把这张页借给本次调用者；
+- `pagecache_unref_key()` 改用 `pc_find_any()`（线性扫、优先非 stale），
+  `refs` 归零时 stale 的条目直接 `pc_release()` 而不是挂 LRU；
+- `pc_find()` 跳过 stale（防御性）；`pc_release()` 清 `stale`。
+
+**证据链（同一份 ELF，坏启动 vs 修后）**
+
+| 观测 | 修复前（坏启动） | 修复后 |
+|---|---|---|
+| `aiotest` 200 轮 | 200/200 **FAIL**（另一次 117 PASS/62 FAIL） | **200/200 PASS** ×2 |
+| `pagecache: served zeros` | 8 次（探针上限） | 0 |
+| `tmpfs: read-zero`（后端取到零） | 0 | 0 |
+| PTE 探针 `REPOINTED`（`n->data` 帧 != `n->pa`） | 0（新增，专门证伪"窗口改指"） | 0 |
+| `scratch:`（SCRATCH_PT 被重指） | 0 | 0 |
+| `mem: pages in use` | 1232 | 1232（无泄漏） |
+
+**关键判读**：坏启动里 `served zeros` 有、`read-zero` 没有，说明零**只可能**来自
+缓存命中——这是定位的分水岭，别再往 aio/tmpfs 数据链上找。
+
+#### 7.8.5.2 已合并（2026-12-03）：两份 tmpfs 只留 `kernel/fs/tmpfs.c`
+
+`kernel/sys/usermode.c` 里有一份**遗留 tmpfs**：自己的 `tmpfs[32]` 表、
+`struct tmpfs_node`、`tmpfs_create/remove/lookup/is_tmp`、`FD_TMPFILE`/`FD_TMPDIR`
+两种 fd 类型，以及 `read/write/fstat/getdents/lseek` 里对应的 5 个分支；它和
+`fs/tmpfs.c` **抢同一个内核窗口** `TMPFS_VA = 0xFE600000`。
+
+排查结论：`FD_TMPFILE`/`FD_TMPDIR` 只由 `fd_alloc_tmpfile()`/`fd_alloc_tmpdir()`
+设置，而这两个函数**全内核无调用者**，所以那 5 个分支不可达，整块是死代码。
+已全部删除（约 270 行），`/tmp` 只走 VFS 后端 + 页缓存。删后 26 套验收与
+2×200 soak 均无回归。
+
+> 顺带记录同类历史坑：`PAGE_REF_VA` 曾经也是 `0xFE900000`（与 `PCACHE_VA` 同址），
+> 已被 S411 改成 `0xFEC00000`。**新增内核窗口前先 grep `_VA` 常量**。
+
+#### 7.8.5.3 未闭合：用户页目录被回收后仍在用（`shell eip 7200720`）
+
+**现场（2026-12-03，`user_fault_dump()` 打印）**
+
+```
+user fault: pid 1 tid 1 sig 11 eip 7200720 va 7200720 (cpu 0 ...)
+  fault dump pd 06be000 present-pde 3 pde[0] 00000 pde[2ff] 00000
+  fault dump va 07200720: no page table
+  fault dump eip 07200720: no page table
+  fault dump stack bfffff00: no page table      ← 连用户栈顶都没有页表
+```
+
+`present-pde 3` 正好是内核给每个页目录装的 3 个窗口 PDE（0x3f8..0x3fa）；
+**用户 PDE 全没了**。所以不是 PTE 写错，是 shell 的页目录帧（`06be000`）已经
+变成了"空目录"。同一现象的另一半表现：坏启动里 `ls /bin` 出现 `argc 0`/`argc 1`
+（参数丢失、列的是根目录），下一两条命令后 shell 死在同一地址。
+
+**已排除**（都有打印为证，不是推断）
+
+1. **不是 `free_address_space()` 主动释放的**：给两处调用点加了
+   `free_address_space <pd> tag <proc_exit|execve> cur pd <pd> pid <pid>` 打点，
+   全程 1086 次调用里，`6be000` 只在**故障发生之后**出现过一次（tag `proc_exit`，
+   即 `user_fault → proc_exit` 的收尾）。即崩溃前没人调过它。
+2. **不是 SCRATCH_PT 被重指**：`scratch:` 探针 0 次；PTE 探针 0 次。
+3. **不是 aio 数据链**：`tmpfs: read-zero` 0 次（详见 §7.8.5.1）。
+
+**当前最佳解释（待证）**：`06be000` 这一帧被 `page_free()` 回收（某条用户页
+释放路径重复释放/释放了仍被映射的页），随后被重新分配成新页目录并清零，
+于是 shell 的 `uk_pd` 指向一张空目录。**下一步取证**（照这个顺序）：
+
+1. 在 `page_free(pa)` 里加一次性打点：`pa` 落在任何进程 `uk_pd` 上、或
+   `page_ref_get(pa) != 1` 时打印 `pa + caller tag + cur pid`；直接抓"谁释放了
+   页目录帧"。这一条能一次定案。
+2. 若 1 沉默，则在时钟中断里加轻量不变量检查：`cur` 是用户进程且
+   `pd[0x20]`/`pd[0x2ff]` 同时不 present → 打印 pid 与最近一次 `free_address_space`。
+3. 抓到时优先审 `page_put`/`page_free` 的引用计数配对，以及 `proc_exit` 里
+   `addrspace_quiesce()` 的返回（同一 CR3 上有别的 CPU 时不能释放）。
+
+**判据（不变）**：连续 3 次 200 轮 soak 的 `aiotest` 都 200/200 且
+`user fault` 为 0。目前 aio 这半已达到（2 次），`user fault` 这半未达。
 
 ### 7.8.4 锁 per-对象化 + 内核线程按核队列 + 每核 LAPIC timer
 
