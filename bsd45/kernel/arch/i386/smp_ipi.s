@@ -52,3 +52,45 @@ _smp_ipi_resched:
 	.align	4
 _smp_ipi_stop:
 	IPI_PROLOGUE(0x42)
+
+	.globl	_smp_ipi_wakeup
+	.align	4
+_smp_ipi_wakeup:
+	IPI_PROLOGUE(0x43)
+
+	.globl	_smp_ipi_cache
+	.align	4
+_smp_ipi_cache:
+	IPI_PROLOGUE(0x44)
+
+/*
+ * S440: entry stub for the interrupt-routing probe vector.
+ *
+ * A routed GSI is delivered by the IOAPIC straight to a LAPIC, so it needs no
+ * 8259 ack and no spl bookkeeping - only the usual register save, a C call
+ * and an EOI.  Keeping it separate from the IPI stubs is deliberate: an IPI
+ * is a *software* request whose arguments live in the action table, while
+ * this is a plain device interrupt that only has to be counted.
+ * 中文：中断路由探测向量的入口。被路由的 GSI 由 IOAPIC 直接投到 LAPIC，不需要
+ * 8259 应答，也不需要 spl 记账，只要保存寄存器、调 C、发 EOI。刻意与 IPI 桩分开：
+ * IPI 是软件请求、参数在动作表里，这里只是一个需要被计数的普通设备中断。
+ */
+#define	PROBE_PROLOGUE(vec)		\
+	pushl	%ds;			\
+	pushl	%es;			\
+	pushal;				\
+	movw	$0x10, %ax;		\
+	movw	%ax, %ds;		\
+	movw	%ax, %es;		\
+	pushl	$(vec);			\
+	call	_intr_route_probe;	\
+	addl	$4, %esp;		\
+	popal;				\
+	popl	%es;			\
+	popl	%ds;			\
+	iret
+
+	.globl	_intr_route_probe_stub
+	.align	4
+_intr_route_probe_stub:
+	PROBE_PROLOGUE(0x30)

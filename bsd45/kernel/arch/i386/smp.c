@@ -11,6 +11,11 @@
 #include <machine/pcb.h>	/* S413: struct i386tss for the per-CPU TSS */
 
 #include "sys/smp.h"
+#include "sys/intr.h"		/* S440: per-CPU interrupt context */
+#include "sys/ipi.h"		/* S440: request/ack layer */
+#include "sys/acpi.h"		/* S440: MADT facts */
+#include "sys/intr_route.h"	/* S440: routing layer */
+extern const char *clock_source_name(void);
 #include "sys/platform.h"
 #include "thread/kthread.h"
 #include "arch/i386/io.h"
@@ -57,7 +62,49 @@ cpu_id(void)
 /* S412: IPI gates.  setidt() lives in machdep.c (K&R definition). */
 extern void setidt(int idx, void *func, int typ, int dpl);
 extern void smp_ipi_tlb(void), smp_ipi_resched(void), smp_ipi_stop(void);
+extern void smp_ipi_wakeup(void), smp_ipi_cache(void);
+extern void intr_route_probe_stub(void);	/* S440: routed-GSI probe */
 static int smp_idt_done;
+
+/*
+ * S440: local interrupt masking, the arch half of sys/intr.h.
+ *
+ * `cli' masks this CPU only.  Everything in the tree that used to be
+ * protected by "splhigh()" reasoning has to be re-read as "my core will not
+ * be interrupted"; other cores keep running the same code.  Naming the
+ * helpers `intr_local_*' is the cheapest way to keep that distinction in
+ * front of the reader at every call site.
+ * 中文：本核关中断。`cli` 只屏蔽本核，过去靠 splhigh() 推理保护的东西现在只能
+ * 读成"我这个核不会被打断"，别的核照跑。用 intr_local_* 命名就是为了让每个
+ * 调用点都看见这个区别。
+ */
+unsigned
+intr_local_disable(void)
+{
+	unsigned flags;
+
+	__asm __volatile("pushfl; popl %0; cli" : "=r" (flags) : : "memory");
+	intr_ctx[cpu_id()].ic_cli++;
+	return (flags);
+}
+
+void
+intr_local_restore(unsigned flags)
+{
+
+	if (flags & 0x200)
+		__asm __volatile("sti" : : : "memory");
+}
+
+/* EN: ESP of the caller - the stack an interrupt entry landed on (S440). */
+unsigned
+intr_local_sp(void)
+{
+	unsigned sp;
+
+	__asm __volatile("movl %%esp, %0" : "=r" (sp));
+	return (sp);
+}
 
 static void
 smp_idt_init(void)
@@ -68,6 +115,10 @@ smp_idt_init(void)
 	setidt(IPI_TLB_SHOOTDOWN, (void *)smp_ipi_tlb, 14, 0);
 	setidt(IPI_RESCHEDULE, (void *)smp_ipi_resched, 14, 0);
 	setidt(IPI_STOP, (void *)smp_ipi_stop, 14, 0);
+	setidt(IPI_WAKEUP, (void *)smp_ipi_wakeup, 14, 0);
+	setidt(IPI_CACHE, (void *)smp_ipi_cache, 14, 0);
+	/* S440: the vector a routed GSI is delivered on (see intr_route.c). */
+	setidt(INTR_PROBE_VECTOR, (void *)intr_route_probe_stub, 14, 0);
 	smp_idt_done = 1;
 }
 
@@ -387,6 +438,7 @@ int smp_enabled = SMP_ENABLE;
 unsigned ipi_tlb_shootdowns;
 unsigned ipi_reschedules;
 unsigned smp_tlb_flushes;
+unsigned ipi_unknown;		/* S440: IPI vectors with no action bound */
 
 /* Local APIC default MMIO physical base; remapped via MSR if needed. */
 #define	LAPIC_PA	0xFEE00000u
@@ -917,6 +969,109 @@ lapic_eoi(void)
 	lapic_write(LAPIC_EOI, 0);
 }
 
+/*
+ * S440: is `vec' currently in service in this CPU's LAPIC?
+ *
+ * The in-service register is 256 bits at 0x100, one bit per vector.  The
+ * clock handler uses this to tell a LAPIC-timer tick from a stray 8259 PIT
+ * interrupt on the same vector: both arrive as vector 0x20, and only the
+ * LAPIC one has its ISR bit set.
+ * 中文：vec 是否正在本核 LAPIC 的 in-service 寄存器里。ISR 是 0x100 起的
+ * 256 位、每向量一位。时钟处理程序靠它区分"LAPIC 定时器 tick"与"同一向量上
+ * 被 spl 重新放开的 8259 PIT 中断"：两者都以 0x20 到达，只有前者 ISR 位被置。
+ */
+int
+lapic_in_service(int vec)
+{
+	unsigned reg;
+
+	if (lapic_va == 0 || vec < 0 || vec > 255)
+		return (0);
+	reg = lapic_read(0x100 + (unsigned)(vec / 32) * 0x10);
+	return ((reg >> (vec % 32)) & 1);
+}
+
+/* EN: Period measured by lapic_timer_calibrate(), 0 when uncalibrated. */
+unsigned
+lapic_timer_period_get(void)
+{
+
+	return (lapic_timer_period);
+}
+
+/*
+ * S440: the arch half of the IPI abstraction.  The action space is generic
+ * (sys/ipi.h); this is where an action becomes a vector, and where a vector
+ * becomes an action.  Keeping the two directions next to each other makes it
+ * impossible to add a vector and forget one of them.
+ * 中文：IPI 抽象的架构半边。动作空间是通用的（sys/ipi.h），这里是"动作变向量"
+ * 与"向量变动作"的唯一对应表；两个方向写在一起，就没人能加一个向量却忘了另一
+ * 个方向。
+ */
+static const struct {
+	int act;
+	int vec;
+} ipi_map[] = {
+	{ IPI_ACT_RESCHED,	IPI_RESCHEDULE },
+	{ IPI_ACT_TLB,		IPI_TLB_SHOOTDOWN },
+	{ IPI_ACT_STOP,		IPI_STOP },
+	{ IPI_ACT_WAKEUP,	IPI_WAKEUP },
+	{ IPI_ACT_CACHE,	IPI_CACHE },
+};
+
+int
+ipi_vector_of(int act)
+{
+	unsigned i;
+
+	if (lapic_va == 0)
+		return (-1);		/* no controller to deliver through */
+	for (i = 0; i < sizeof(ipi_map) / sizeof(ipi_map[0]); i++)
+		if (ipi_map[i].act == act)
+			return (ipi_map[i].vec);
+	return (-1);
+}
+
+int
+ipi_action_of_vector(int vec)
+{
+	unsigned i;
+
+	for (i = 0; i < sizeof(ipi_map) / sizeof(ipi_map[0]); i++)
+		if (ipi_map[i].vec == vec)
+			return (ipi_map[i].act);
+	return (-1);
+}
+
+void
+ipi_notify(int cpu, int act)
+{
+	int vec = ipi_vector_of(act);
+
+	if (vec < 0)
+		return;
+	lapic_send_ipi(cpu, vec);
+}
+
+/*
+ * S440: TSC ticks per millisecond, measured once against the PIT while the
+ * LAPIC timer is calibrated.  The IPI timeout needs a time base that works
+ * with interrupts disabled (the PIT counter does, the 100 Hz tick does not:
+ * the monitor prompt runs with IF=0 and never takes a tick).
+ * 中文：每毫秒的 TSC 数，在 LAPIC 定时器校准的同时对照 PIT 测一次。IPI 超时
+ * 需要一个关中断也能用的时基：PIT 计数器可以，100Hz tick 不行（监控提示符
+ * 下 IF=0，根本不会进 tick）。
+ */
+static unsigned tsc_per_ms;
+unsigned
+ipi_tsc_per_ms(void)
+{
+
+	return (tsc_per_ms);
+}
+
+
+
 /* EN: Program the timer for a short delay used between IPIs. */
 static void
 ap_delay(void)
@@ -988,7 +1143,8 @@ lapic_map(void)
 	volatile unsigned int *pte;
 
 	pte = &PTmap[LAPIC_VA >> PGSHIFT];
-	*pte = ((LAPIC_PA >> PGSHIFT) << 12) |
+	*pte = (((madt.valid && madt.lapic_pa ? madt.lapic_pa : LAPIC_PA)
+	    >> PGSHIFT) << 12) |
 	    S200_PTE_P | S200_PTE_RW | S200_PTE_PCD;
 	/* invalidate the TLB entry for this VA */
 	__asm __volatile("invlpg (%0)" : : "r" (LAPIC_VA) : "memory");
@@ -1012,15 +1168,18 @@ smp_init(void)
 		cpus[i].ci_ticks = 0;
 	}
 	ncpu = 1;
+	ipi_init();
 	/* S200: only map/enable the APIC when SMP is explicitly requested.
 	 * Default builds stay single-CPU with zero behavioural change. */
 	if (!smp_enabled) {
 		printf("smp: per-CPU ready, 1 CPU (SMP disabled)\n");
 		return;
 	}
+	acpi_probe();
 	lapic_map();
 	smp_idt_init();
 	detected = mp_detect();
+	intr_route_init();
 	printf("smp: per-CPU ready, %d CPU(s) detected, lapic %s\n",
 	    detected, lapic_va ? "mapped" : "absent");
 	if (detected > 1)
@@ -1165,8 +1324,25 @@ mp_detect(void)
 		    MAXCPU);
 		n = MAXCPU;
 	}
-	for (i = 0; i < n; i++)
-		cpus[i].ci_apicid = (unsigned)i;
+	/*
+	 * S440: real APIC ids when the platform states them.  "index == id"
+	 * held on QEMU and VMware so far, but it is an assumption, and the
+	 * IOAPIC redirection entry names a destination APIC id - a wrong id
+	 * there delivers a device interrupt to the wrong core, or to none.
+	 * The AP trampoline reports its own id on arrival, so a mismatch
+	 * shows up as "AP n did not respond" instead of as silent
+	 * mis-delivery.
+	 * 中文：平台给出真实 APIC id 时就用真的。"下标即 id"在 QEMU/VMware 上
+	 * 一直成立，但那是假设，而 IOAPIC 重定向表项写的就是目标 APIC id——那里
+	 * 写错就会把设备中断投到别的核、或投给没人。AP 跳板会报告自己的 id，所以
+	 * 不一致会表现为 "AP n did not respond"，而不是悄悄错投。
+	 */
+	for (i = 0; i < n; i++) {
+		if (madt.valid && i < madt.n_cpu)
+			cpus[i].ci_apicid = madt.apic_id[i];
+		else
+			cpus[i].ci_apicid = (unsigned)i;
+	}
 	return (n > 1 ? n : 1);
 }
 
@@ -1281,10 +1457,23 @@ lapic_timer_calibrate(void)
 		;
 	prev = cur;
 	c0 = lapic_read(LAPIC_TIMER_CUR);
-	for (acc = 0; acc < div;) {
-		cur = pit_counter();
-		acc += (prev - cur) & 0xffff;	/* mode 2 counts down and wraps */
-		prev = cur;
+	{
+		unsigned t0 = hal_rdtsc();
+
+		for (acc = 0; acc < div;) {
+			cur = pit_counter();
+			acc += (prev - cur) & 0xffff;	/* mode 2 counts down and wraps */
+			prev = cur;
+		}
+		/*
+		 * S440: the same 10 ms of PIT time gives the TSC rate the IPI
+		 * timeout needs.  Measured here because this is the only place
+		 * that has a trusted wall-clock reference and runs with
+		 * interrupts off.
+		 * 中文：同样这 10ms PIT 时间顺带量出 TSC 速率，供 IPI 超时用。
+		 * 选在这里是因为全树只有这里既有可信的墙钟参考、又关着中断。
+		 */
+		tsc_per_ms = (hal_rdtsc() - t0) / 10u;
 	}
 	c1 = lapic_read(LAPIC_TIMER_CUR);
 
@@ -1330,71 +1519,99 @@ smp_balance(void)
 /* ------------------------------------------------------------------ */
 
 /*
- * smp_tlb_shootdown - invalidate a virtual address on all other CPUs.
+ * S440: TLB invalidation is a *request*, not a register write.
  *
- * On x86 each CPU has its own TLB, so a pmap change made on one CPU must be
- * invalidated on the others.  We broadcast IPI_TLB_SHOOTDOWN; each receiver
- * reloads CR3 (a full inclusive flush - simple and correct for this port).
- * In a uniprocessor build this is a single local invlpg, zero IPI traffic.
+ * The design separates "a mapping changed, everyone must drop it" from "how
+ * the other core is told".  smp_tlb_shootdown*() is the request side: it
+ * flushes locally, asks the IPI layer to tell the other CPUs, and (when
+ * smp_tlb_wait is on) waits for their acknowledgement.  Waiting matters:
+ * a COW demotion is only safe once no sibling thread can still write through
+ * a stale writable entry - "I sent an IPI" is not that guarantee.
+ * 中文：TLB 失效是一个*请求*，不是寄存器写。smp_tlb_shootdown*() 是请求侧：
+ * 本地先失效，再让 IPI 层通知其它核；（smp_tlb_wait 打开时）等它们的应答。
+ * 等待是必要的：COW 降权只有在"没有兄弟线程还能通过旧的可写表项写"之后才安全，
+ * "我把 IPI 发出去了"不构成这个保证。
  */
+/*
+ * Off by default: the callers (cow_fault, free_address_space, zcomp) hold
+ * locks across the shootdown, so blocking for acks turns a lock handoff into
+ * a 1-5 ms stall and, under TCG, changes the timing of everything else.  The
+ * handshake is implemented and demonstrated by `ipitest`/`ipiwake`; turning
+ * it on for the TLB path needs the per-lock hold-time analysis of step 6.
+ * 中文：默认关闭。调用方（cow_fault、free_address_space、zcomp）在 shootdown
+ * 期间持锁，阻塞等应答会把一次锁交接变成 1-5ms 的停顿，在 TCG 下还会改变全局
+ * 时序。握手本身已实现并由 `ipitest`/`ipiwake` 证明；要在 TLB 路径上打开它，
+ * 需要先做第六步的"每把锁持有多久"分析。
+ */
+int smp_tlb_wait = 0;		/* wait for acks (monitor: tlbsync) */
+#define	TLB_ACK_TIMEOUT_MS	5
+
+static unsigned
+smp_online_mask(void)
+{
+	unsigned mask = 0;
+	int i;
+
+	for (i = 0; i < MAXCPU; i++)
+		if (cpus[i].ci_active)
+			mask |= 1u << i;
+	return (mask);
+}
+
 void
 smp_tlb_shootdown_all(void)
 {
-	int me, i;
+	unsigned mask;
+	int me;
 
 	if (ncpu <= 1 || lapic_va == 0)
 		return;
-	me = cpu_id();			/* S413: TSS selector, not the APIC id */
-	for (i = 0; i < MAXCPU; i++) {
-		if (i == me || !cpus[i].ci_active)
-			continue;
-		ipi_tlb_shootdowns++;
-		lapic_send_ipi(i, IPI_TLB_SHOOTDOWN);
-	}
+	me = cpu_id();
+	mask = smp_online_mask() & ~(1u << me);
+	if (mask == 0)
+		return;
+	ipi_tlb_shootdowns++;
+	ipi_broadcast(IPI_ACT_TLB, mask);
+	if (smp_tlb_wait)
+		(void)ipi_wait_ack(IPI_ACT_TLB, mask, TLB_ACK_TIMEOUT_MS);
 }
 
 /*
- * S7.9.5: whole-address-space invalidation, for the paths that rewrite many
- * PTEs at once (fork's write-protect sweep, zcomp's reclaim pass).  The
- * remote handler reloads CR3, so one broadcast covers every page they
- * touched; doing it per page would send an IPI per PTE.
- * 中文：整地址空间失效，用于一次改很多 PTE 的路径（fork 的降权扫、zcomp 的
- * 回收扫）。对端处理是重载 CR3，一次广播覆盖它们改过的所有页；逐页发就是
- * 每个 PTE 一个 IPI。
+ * Whole-address-space invalidation for the paths that rewrite many PTEs at
+ * once (fork's write-protect sweep, zcomp's reclaim pass).  The remote
+ * handler reloads CR3, so one broadcast covers every page they touched.
+ * 中文：整地址空间失效，用于一次改很多 PTE 的路径（fork 降权扫、zcomp 回收扫）。
+ * 对端重载 CR3，一次广播覆盖它们改过的所有页。
  */
+void
 smp_tlb_shootdown(unsigned va)
 {
-	int me;
 
 	__asm __volatile("invlpg (%0)" : : "r" (va) : "memory");
 	smp_tlb_flushes++;		/* local flush happened regardless of CPU count */
 	if (ncpu <= 1 || lapic_va == 0)
 		return;
-	me = cpu_id();
 	smp_tlb_shootdown_all();
-	(void)me;
 }
 
-/*
- * smp_reschedule - nudge other CPUs to re-run the scheduler after a wakeup.
- */
+/* EN: Nudge every other CPU to re-run the scheduler after a wakeup. */
 void
 smp_reschedule(void)
 {
-	int me, i;
+	unsigned mask;
+	int me;
 
 	if (ncpu <= 1 || lapic_va == 0)
 		return;
 	me = cpu_id();
-	for (i = 0; i < MAXCPU; i++) {
-		if (i == me || !cpus[i].ci_active)
-			continue;
-		ipi_reschedules++;
-		lapic_send_ipi(i, IPI_RESCHEDULE);
-	}
+	mask = smp_online_mask() & ~(1u << me);
+	if (mask == 0)
+		return;
+	ipi_reschedules++;
+	ipi_broadcast(IPI_ACT_RESCHED, mask);
 }
 
-/* EN: S413: wake one CPU (likely owner of a freshly runnable thread). */
+/* EN: Wake one CPU (likely owner of a freshly runnable thread). */
 void
 smp_resched_cpu(int id)
 {
@@ -1404,7 +1621,17 @@ smp_resched_cpu(int id)
 	if (id == cpu_id() || lapic_va == 0)
 		return;
 	ipi_reschedules++;
-	lapic_send_ipi(id, IPI_RESCHEDULE);
+	ipi_send(id, IPI_ACT_RESCHED);
+}
+
+/* EN: Leave hlt on `id' without asking for a schedule (S440 wakeup action). */
+void
+smp_wake_cpu(int id)
+{
+
+	if (id < 0 || id >= MAXCPU || !cpus[id].ci_active)
+		return;
+	ipi_send(id, IPI_ACT_WAKEUP);
 }
 
 /*
@@ -1428,7 +1655,7 @@ smp_clock_tick(int cid)
 void
 smp_handle_ipi(int vector)
 {
-	unsigned cr3;
+	int act;
 	int me = smp_cpu_by_apicid(lapic_id());
 
 	if (me < 0)
@@ -1436,27 +1663,30 @@ smp_handle_ipi(int vector)
 	if (me >= 0 && me < MAXCPU)
 		cpus[me].ci_ticks++;
 
-	switch (vector) {
-	case IPI_TLB_SHOOTDOWN:
-		cr3 = cpu_read_cr3();
-		cpu_load_cr3(cr3);	/* flush all non-global TLB entries */
-		break;
-	case IPI_RESCHEDULE:
-		/*
-		 * S413: another CPU made a thread runnable (or wants this CPU
-		 * to look again).  Set this CPU's reschedule flag; the flag is
-		 * consumed at the next safe point, never inside this handler -
-		 * switching stacks from an IPI frame would strand the frame.
-		 */
-		smp_need_resched();
-		break;
-	case IPI_STOP:
-		cpus[(me >= 0 && me < MAXCPU) ? me : 0].ci_active = 0;
-		break;
-	default:
-		break;
-	}
+	intr_enter(vector, 0);
+	act = ipi_action_of_vector(vector);
+	if (act >= 0)
+		(void)ipi_dispatch(act);
+	else
+		(void)atomic_fetch_add((volatile int *)&ipi_unknown, 1);
 	lapic_eoi();
+	intr_exit(vector);
+	/*
+	 * IPI_ACT_STOP: the request has been acknowledged, now park.  This is
+	 * the halt half of the "stop" handshake - the sender knows the CPU is
+	 * finished because the ack arrived before this loop was entered.
+	 * IPI_ACT_STOP：请求已经应答，现在停机。这就是 stop 握手的"停"那一半——
+	 * 发送方之所以知道这个核已经停下，是因为 ack 在进入此循环之前就发出了。
+	 */
+	if (act >= 0 && ipi_is_stop(act)) {
+		if (me > 0) {
+			cpus[me].ci_active = 0;
+			if (ncpu > 1)
+				ncpu--;
+		}
+		for (;;)
+			__asm __volatile("cli; hlt");
+	}
 }
 
 /*
@@ -1471,9 +1701,12 @@ smp_enable(void)
 	if (smp_enabled)
 		return (ncpu);
 	smp_enabled = 1;
+	acpi_probe();
 	lapic_map();
 	smp_idt_init();
+	ipi_init();
 	detected = mp_detect();
+	intr_route_init();
 	printf("smp: enabling, %d CPU(s) detected, lapic %s\n",
 	    detected, lapic_va ? "mapped" : "absent");
 	/*
@@ -1487,6 +1720,17 @@ smp_enable(void)
 
 		printf("smp: lapic timer %s (period %u)\n",
 		    per ? "calibrated" : "unavailable", per);
+		/*
+		 * S440 step 4: the BSP joins the APs on the per-core LAPIC
+		 * timer.  If calibration failed, everything stays on the PIT
+		 * and the APs keep their timers masked - a slow machine, but
+		 * a coherent one.
+		 * 中文：BSP 与 AP 一样改用每核 LAPIC 定时器。校准失败则全部留在
+		 * PIT 上、AP 继续屏蔽定时器——慢，但一致。
+		 */
+		extern int clock_lapic_start(void);
+
+		(void)clock_lapic_start();
 	}
 	if (detected > 1)
 		smp_start_aps(detected);
@@ -1506,13 +1750,17 @@ smp_print(void)
 			active++;
 	printf("smp: enabled=%d active=%d ncpu=%d maxcpu=%d lapic=%s\n",
 	    smp_enabled, active, ncpu, MAXCPU, lapic_va ? "mapped" : "absent");
-	printf("smp: ipi_tlb=%u ipi_resched=%u tlb_flushes=%u\n",
-	    ipi_tlb_shootdowns, ipi_reschedules, smp_tlb_flushes);
+	printf("smp: ipi_tlb=%u ipi_resched=%u tlb_flushes=%u unknown=%u "
+	    "wait=%d\n", ipi_tlb_shootdowns, ipi_reschedules,
+	    smp_tlb_flushes, ipi_unknown, smp_tlb_wait);
 	for (i = 0; i < MAXCPU; i++)
 		if (cpus[i].ci_active)
-			printf("smp: cpu%d apic %d ipis %u clocks %u\n", i,
-			    (int)cpus[i].ci_apicid, cpus[i].ci_ticks,
-			    cpus[i].ci_clocks);
+			printf("smp: cpu%d apic %d ipis %u clocks %u "
+			    "timer %s\n", i, (int)cpus[i].ci_apicid,
+			    cpus[i].ci_ticks, cpus[i].ci_clocks,
+			    cpus[i].ci_lapic != 0 ?
+			    clock_source_name() : "pit");
+	ipi_print();
 	/*
 	 * S413: per-CPU scheduling view - switch counts plus the thread each
 	 * CPU is running right now.  Different non-negative tids on different

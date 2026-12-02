@@ -97,10 +97,14 @@ void	lapic_eoi(void);
 void	smp_clock_tick(int cid);	/* S434: per-CPU clock-interrupt counter */
 void	lapic_timer_init(void);
 unsigned lapic_id(void);
+int	lapic_in_service(int vec);	/* S440: ISR bit test */
+unsigned lapic_timer_period_get(void);
 void	lapic_send_ipi(int target, int vector);
 #define	IPI_TLB_SHOOTDOWN	0x40
 #define	IPI_RESCHEDULE		0x41
 #define	IPI_STOP		0x42
+#define	IPI_WAKEUP		0x43	/* S440: wake a parked CPU          */
+#define	IPI_CACHE		0x44	/* S440: cache maintenance          */
 
 /* spinlock (test-and-set) */
 struct spinlock { volatile int locked; volatile int holder; };
@@ -216,6 +220,7 @@ void	ap_sched(void);			/* AP idle/scheduler loop, no return */
 void	smp_need_resched(void);		/* set this CPU's reschedule flag */
 int	smp_resched_pending(void);
 void	smp_resched_cpu(int id);	/* IPI one CPU to re-run the scheduler */
+void	smp_wake_cpu(int id);		/* S440: leave hlt, no reschedule */
 unsigned sched_cpu_switches(int id);	/* diagnostics: switches on CPU id */
 unsigned sched_cpu_userticks(int id);	/* S7.9: ticks taken in user mode */
 

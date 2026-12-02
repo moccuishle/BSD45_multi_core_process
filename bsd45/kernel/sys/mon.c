@@ -28,6 +28,10 @@
 #include "thread/kthread.h"
 #include "sys/sync.h"
 #include "sys/smp.h"
+#include "sys/intr.h"
+#include "sys/ipi.h"
+#include "sys/intr_route.h"
+#include "sys/acpi.h"
 #include "sys/kipc.h"
 #include "vm/zcomp.h"
 #include <vm/mem_plan.h>
@@ -327,6 +331,67 @@ reboot_now(void)
 
 /* 中文：板载监控器主循环，打印提示符读取命令并分派执行内存、VFS、子系统、线程、时钟等测试与操作命令 */
 /* EN: The on-board monitor main loop, printing a prompt, reading commands and dispatching memory, VFS, subsystem, thread and clock tests and operations */
+
+/*
+ * S440: minimal argument scanner for the two-word monitor commands
+ * (irqaff / irqroute).  The kernel has no sscanf, and these two commands
+ * need exactly "<int> <int>" - nothing more.
+ * 中文：给两个双参数监控命令（irqaff/irqroute）用的最小参数扫描。内核里没有
+ * sscanf，而这两条命令只需要接受 "<整数> <整数>"。
+ */
+static int
+mon_args2(const char *p, int *a, int *b)
+{
+	int vals[2], n = 0;
+
+	while (n < 2) {
+		int neg = 0, any = 0;
+
+		while (*p == ' ' || *p == '\t')
+			p++;
+		if (*p == '-') {
+			neg = 1;
+			p++;
+		}
+		vals[n] = 0;
+		if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) {
+			/* hex, for acpidump and friends */
+			p += 2;
+			while (1) {
+				int d;
+
+				if (*p >= '0' && *p <= '9')
+					d = *p - '0';
+				else if (*p >= 'a' && *p <= 'f')
+					d = *p - 'a' + 10;
+				else if (*p >= 'A' && *p <= 'F')
+					d = *p - 'A' + 10;
+				else
+					break;
+				vals[n] = vals[n] * 16 + d;
+				p++;
+				any = 1;
+			}
+		} else {
+			while (*p >= '0' && *p <= '9') {
+				vals[n] = vals[n] * 10 + (*p - '0');
+				p++;
+				any = 1;
+			}
+		}
+		if (!any)
+			break;
+		if (neg)
+			vals[n] = -vals[n];
+		n++;
+	}
+	if (n == 2) {
+		*a = vals[0];
+		*b = vals[1];
+	}
+	return (n);
+}
+
 void
 monitor(void)
 {
@@ -523,6 +588,118 @@ monitor(void)
 			int n = ipi_selftest();
 
 			printf("ipitest: %s\n", n ? "PASS" : "FAIL");
+		}
+		else if (!strcmp(line, "ipistat"))
+			ipi_print();
+		else if (!strcmp(line, "acpi"))
+			acpi_print();
+		else if (!strncmp(line, "acpidump", 8)) {
+			int pa = -1, n = 64;
+
+			if (mon_args2(line + 8, &pa, &n) < 1)
+				printf("usage: acpidump <pa> [len]\n");
+			else if (n <= 0 || n > 256)
+				printf("acpidump: len 1..256\n");
+			else
+				acpi_dump((unsigned)pa, n);
+		}
+		else if (!strcmp(line, "irqinfo"))
+			intr_route_print();
+		else if (!strcmp(line, "irqprobe"))
+			intr_route_probe_print();
+		else if (!strcmp(line, "irqbal")) {
+			intr_route_balance();
+			printf("irqbal: device lines spread over online CPUs\n");
+			intr_route_print();
+		}
+		else if (!strncmp(line, "irqaff", 6)) {
+			/*
+			 * S440 step 5: pin a line to a CPU.  The route table
+			 * records the wish; `irqroute' is what programs the
+			 * IOAPIC.  Splitting them keeps "where it should go"
+			 * separate from "what the controller currently does".
+			 * 中文：把某条线钉在某个核上。路由表只记意愿，真正编程
+			 * IOAPIC 的是 irqroute——"应该去哪"与"控制器现在怎么
+			 * 做"因此分开。
+			 */
+			int irq = -1, cpu = -1;
+
+			if (mon_args2(line + 6, &irq, &cpu) != 2 ||
+			    irq < 0 || irq >= 16 || cpu < 0 || cpu >= 16)
+				printf("usage: irqaff <irq 0-15> <cpu>\n");
+			else if (intr_route_set_cpu(irq, cpu) < 0)
+				printf("irqaff: irq %d -> cpu %d rejected "
+				    "(cascade line or CPU offline)\n", irq,
+				    cpu);
+			else
+				printf("irqaff: irq %d pinned to cpu %d\n",
+				    irq, cpu);
+		}
+		else if (!strncmp(line, "irqroute", 8)) {
+			/*
+			 * S440 step 1: actually move a line.  This is the only
+			 * place a device interrupt changes controller, and it
+			 * prints the resulting entry so the effect is not
+			 * inferred from behaviour alone.
+			 * 中文：真正搬一条线。这是设备中断换控制器的唯一入口，并把
+			 * 写好的表项打出来，效果不必靠行为反推。
+			 */
+			int irq = -1, cpu = -1;
+
+			if (mon_args2(line + 8, &irq, &cpu) != 2 ||
+			    irq < 0 || irq >= 16)
+				printf("usage: irqroute <irq> <cpu>\n");
+			else if (intr_route_activate(irq, cpu) < 0)
+				printf("irqroute: irq %d -> cpu %d failed "
+				    "(no IOAPIC, offline CPU or cascade)\n",
+				    irq, cpu);
+			else {
+				printf("irqroute: irq %d now on cpu %d via "
+				    "ioapic vector %x\n", irq, cpu,
+				    INTR_PROBE_VECTOR);
+				intr_route_print();
+			}
+		}
+		else if (!strcmp(line, "intrctx"))
+			intr_ctx_print();
+		else if (!strncmp(line, "ipiwake", 7)) {
+			/*
+			 * S440: wake one parked CPU through the action layer.
+			 * This is the cheapest end-to-end proof that a softint
+			 * number maps to an action and that the ack arrives.
+			 * 中文：通过动作层唤醒一个停着的核。这是"软中断号→动作"
+			 * 与应答到达的最廉价端到端证明。
+			 */
+			const char *a = line + 7;
+			extern int ncpu;
+			int id = 1, left;
+
+			while (*a == ' ' || *a == '\t')
+				a++;
+			if (*a >= '0' && *a <= '9')
+				id = *a - '0';
+			if (id <= 0 || id >= MAXCPU || id >= ncpu) {
+				printf("ipiwake: cpu %d not online\n", id);
+			} else {
+				smp_wake_cpu(id);
+				left = ipi_wait_ack(IPI_ACT_WAKEUP,
+				    1u << id, 20);
+				printf("ipiwake: cpu %d wakeup ack %s\n", id,
+				    left ? "TIMEOUT" : "ok");
+			}
+		}
+		else if (!strncmp(line, "tlbsync", 7)) {
+			extern int smp_tlb_wait;
+			const char *a = line + 7;
+
+			while (*a == ' ' || *a == '\t')
+				a++;
+			if (*a == '0' || *a == '1')
+				smp_tlb_wait = (*a == '1');
+			else
+				smp_tlb_wait = !smp_tlb_wait;
+			printf("tlbsync: wait for shootdown acks %s\n",
+			    smp_tlb_wait ? "on" : "off");
 		}
 		else if (!strcmp(line, "ipctest")) {
 			int n = ipc_selftest();
