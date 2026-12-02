@@ -1,5 +1,28 @@
 # BSD45-ELF-x86 任务恢复文本（**全项目唯一恢复入口**）
 
+> **★ 新机器 10 行版（2026-12-03，只有这一个文件也要能开工）**
+>
+> 1. 只拉两个仓：`git@github.com:moccuishle/BSD45_multi_core_process.git`（主）
+>    与 `.../BSD45_multiprocess_allocation.git`（镜像）。其余 3 个镜像仓本轮不同步。
+> 2. 最新提交用 `git log -1` 看（本文件每次阶段收尾都随它一起提交，所以
+>    `git log -1 --stat` 一定包含它）；工作区除构建产物外应为干净。
+> 3. 已封板：S0–S17、§7.8.0 全系列、§7.8.1–7.8.3、**§7.10（S440 多核中断六步
+>    中的 1–5，ACPI/IOAPIC 路由层 + IPI 握手 + 8 核 `timer lapic`）**。
+> 4. **唯一进行中的卡：§7.11（S441 任务 1 第一阶段）**。内核侧已验证
+>    （`kern: … peak 5 overlap 493`）；`rdstress` 的新版本**源码已提交但产物未重建、
+>    8 核未验证**。
+> 5. 下一步只有三件事：`build_sh.ps1` → `build_iso.ps1` → 跑 `k1` 用例，
+>    判据与逐命令写在 **§7.11.2**（含 `build_sh.ps1` 的删除钩子坑）。
+> 6. 构建体系：Windows PowerShell（`build_kernel.ps1` / `build_sh.ps1` /
+>    `build_iso.ps1`，或一把梭 `build_all.ps1`）；gcc→PE→COFF→objcopy→ELF。
+> 7. 跑测试：`tools/qdrive.py`（串口驱动，必须 `--sync` 且
+>    `export MSYS_NO_PATHCONV=1`）、`tools/soak_p1.sh <loops> <smp> <mem> <smpuser> <smpbal>`。
+> 8. 每完成一个阶段：更新本文件对应小节 → 提交 → 只推上面两个仓。
+> 9. 本文件之外没有别的"记忆"：**新机器上的一切状态都以这里为准**（会话记忆、
+>    临时日志、`/c/tmp/*.log` 都不会跟过来，所以结论必须落到这里）。
+> 10. 找不到某个细节时按下表跳：任务卡看板 §7 → 中断体系 §7.10 → 当前暂停点 §7.11
+>     → 构建/测试速查 §7.8.7 → 新机器拉代码 §0.4。
+
 更新时间：2026-12-03（Asia/Shanghai）
 状态：**S0–S17 全部落地**；P0（aio 应答丢失）已收口；P1（8 核 soak +
 `smp_user_dispatch` 默认 1）已收口；P2（BKL 拆分）已收口；
@@ -3674,6 +3697,9 @@ bash tools/soak_p1.sh 200 8 3072 0 # 8 核 3GB 混合负载，约 2.5 分钟
   **userland 还没重建成功，8 核上还没验证过** → 见 §7.11.2 的"下次第一件事"。
 
 #### 7.11.2 下次第一件事（逐命令，照抄即可）
+
+**全新机器先跑一次 `.\build_all.ps1`**（用户态 + sh + 内核 + ISO 一次到位，`build/`
+与 `out/` 都不入库，所以新机器没有任何旧产物），之后才用下面的增量序列。
 
 ```
 cd C:\Users\Administrator\Desktop\work\bsd45
