@@ -442,13 +442,34 @@ monitor(void)
 
 			console_panic_load();
 		}
-		else if (!strcmp(line, "smpuser")) {
+		else if (!strncmp(line, "smpuser", 7)) {
 			/*
-			 * S413: toggle AP user-thread dispatch.  `smpon` alone
-			 * brings the APs up; this decides whether they also
-			 * schedule user processes.
+			 * S413: AP user-thread dispatch.  `smpon` alone brings
+			 * the APs up; this decides whether they also schedule
+			 * user processes.
+			 *
+			 * S7.8.5.5: this used to be a bare toggle, and the
+			 * default is already 1, so a script that wanted to turn
+			 * dispatch *on* ("smpuser") actually turned it off - and
+			 * every soak in §7.8.4 "proved" multi-core user
+			 * scheduling while every AP showed switches 0 and
+			 * userticks 0.  An explicit 0/1 argument removes the
+			 * ambiguity; the bare form still toggles.
+			 * 中文：AP 用户线程投放。`smpon` 只把 AP 拉起来，这条决定 AP 是否也调度
+			 * 用户进程。S7.8.5.5：原来是无参取反，而默认值已经是 1——想"打开"的脚本
+			 * 敲 `smpuser` 反而把它关掉了，于是 §7.8.4 的每次 soak 都在"证明"多核
+			 * 用户调度，而所有 AP 都是 switches 0 / userticks 0。现在支持显式 0/1，
+			 * 无参时仍旧取反。
 			 */
-			smp_user_dispatch = !smp_user_dispatch;
+			const char *a = line + 7;
+			extern int smp_user_dispatch;
+
+			while (*a == ' ' || *a == '\t')
+				a++;
+			if (*a == '0' || *a == '1')
+				smp_user_dispatch = (*a == '1');
+			else
+				smp_user_dispatch = !smp_user_dispatch;
 			printf("smpuser: AP user dispatch %s\n",
 			    smp_user_dispatch ? "on" : "off (BSP only)");
 		}

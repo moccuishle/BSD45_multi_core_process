@@ -30,9 +30,23 @@
 #include <sys/errno.h>
 #include <sys/smp.h>
 
-#include <machine/pmap.h>
-
-extern struct pte *pmap_pte();
+/*
+ * S7.8.5.8: the window PTE probe below needs pmap_pte(kernel_pmap, va).
+ * <machine/pmap.h> cannot be included here (it wants vm types such as
+ * boolean_t and simple_lock_data_t that this file does not carry), and the
+ * only thing required is the kernel directory's address, so both are
+ * declared locally - pmap_pte() is unprototyped in this port anyway.
+ * 中文：下面的窗口 PTE 校验需要 pmap_pte(kernel_pmap, va)。<machine/pmap.h>
+ * 在本文件里展不开（它要 boolean_t / simple_lock_data_t 等 vm 类型），而这里
+ * 只需要内核页目录的地址，所以就地声明——本端口的 pmap_pte() 本来也是无原型的。
+ */
+struct pmap;
+extern struct pmap	kernel_pmap_store;
+extern struct pte	*pmap_pte();
+#define	kernel_pmap	(&kernel_pmap_store)
+#ifndef	PG_FRAME
+#define	PG_FRAME	0xfffff000
+#endif
 
 #include "vfs.h"
 #include "thread/kthread.h"

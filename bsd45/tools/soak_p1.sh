@@ -45,8 +45,15 @@ rm -f "$CMDFILE" "$LOG" "$VLOG"
 
 {
 	echo smpon
+	# S7.8.5.5: pass the value explicitly.  `smpuser` used to be a bare
+	# toggle whose default is already 1, so "smpuser" turned AP dispatch
+	# *off* and every soak silently ran on the BSP alone.
+	# 显式传值：`smpuser` 原是无参取反，而默认值已是 1，于是"smpuser"
+	# 反而把 AP 投放关掉，所有 soak 都悄悄只在 BSP 上跑。
 	if [ "$SMPUSER" != "0" ]; then
-		echo smpuser
+		echo "smpuser 1"
+	else
+		echo "smpuser 0"
 	fi
 	if [ "$SMPBAL" != "0" ]; then
 		echo smpbal

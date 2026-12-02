@@ -15,6 +15,7 @@
 #include <sys/systm.h>
 #include <sys/conf.h>
 #include <sys/tty.h>
+#include <sys/smp.h>
 
 #include <i386/i386/cons.h>
 
@@ -37,6 +38,23 @@ static int	crt_row, crt_col;
 static u_short *crt_base;
 
 static int	com_present;	/* COM1 really exists (not an unassigned port) */
+
+/*
+ * S7.9: one character at a time, machine wide.
+ *
+ * With AP user dispatch on, two CPUs print at once and the bytes interleave
+ * *inside* a line: the soak harness then never sees its prompt anchor
+ * ("# " / "bsd45>") in one piece and declares a healthy guest wedged.  Serial
+ * output also has a framing constraint of its own - a byte cannot be split.
+ * The lock is taken with interrupts off on the local CPU, so a timer/IPI
+ * handler that prints cannot deadlock against the CPU it interrupted.
+ * 中文：一次只让一个字符出去（整机范围）。AP 用户投放打开后两个核会同时打印，
+ * 字节在**行内**交错：soak 的同步锚点（"# " / "bsd45>"）凑不出完整一串，于是
+ * 把一台健康的机器判成挂死；串口输出本身也不允许把一个字节劈开。取锁时关掉本核
+ * 中断，所以定时器/IPI 处理里的打印不会和自己打断的那次打印互相死锁。
+ */
+static struct qspinlock	con_lock;
+static int		con_lock_inited;
 
 /*
  * RAM copy of the console log.  VMware's snapshot (.vmem) does not contain
@@ -227,9 +245,22 @@ pccninit(struct consdev *cp)
 int
 pccnputc(dev_t dev, int c)
 {
-
+	if (!con_lock_inited) {
+		/*
+		 * Recursive on the owning CPU: a timer or IPI handler that
+		 * prints while this CPU is in the middle of a line must not
+		 * deadlock against itself (spl high is not available in this
+		 * file, and qspin_lock already disables preemption).
+		 * 本核可重入：本核正在打一行时被定时器/IPI 打断、处理程序也要打印，
+		 * 不能跟自己死锁（本文件拿不到 splhigh，而 qspin_lock 已关抢占）。
+		 */
+		qspin_init_rec(&con_lock);
+		con_lock_inited = 1;
+	}
+	qspin_lock(&con_lock);
 	com_putc(c);
 	klog_putc(c);
+	qspin_unlock(&con_lock);
 	/* S7.8.5.6: watch the console's own PTE (see usermode.c) */
 	console_pte_check();
 	if (c == '\r') {
