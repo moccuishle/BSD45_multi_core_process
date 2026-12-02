@@ -3415,6 +3415,118 @@ smp: sched cpu7 switches 259348 userticks 180
 5. 判据：连续 3×200 轮，8 核 `userticks` 全部增长，`user fault`/`aiotest FAIL`
    为 0，且新增的"内核态并发核数"峰值 ≥ 2。
 
+### 7.10 多核中断体系改造（S440，2026-12-03，六步中的 1–5 已落地）
+
+按"从单核到多核中断系统改造"的通用顺序推进，与具体指令集无关的抽象放在
+`sys/`，x86 的具体实现放在 `arch/i386/`。**这一轮补的正是 §7.9.5 第 3、4 条
+剩下的那一半**：IPI 有函数没握手、每核 timer 有校准没统一。
+
+#### 7.10.1 第 0 步：统一向量空间（`sys/intr.h`, `sys/intr.c`）
+
+一个编号空间、一个解释表：`0x00-0x1f` 异常、`0x20` 时钟、`0x21-0x2f` 设备、
+`0x30-0x3e` MSI、`0x3f` 伪中断、`0x40-0x4f` 核间中断、`0x80` 系统调用。
+`intr_class_of()` / `intr_vec_name()` 让"vector 0x41"这类日志自解释，不再需要
+知道是哪个控制器投来的。
+
+#### 7.10.2 第 1 步：两级投递（ACPI MADT + IOAPIC + 路由表 + 每核本地接口）
+
+| 文件 | 作用 |
+|---|---|
+| `arch/i386/acpi.c`、`sys/acpi.h` | RSDP→RSDT→MADT 解析：真实 APIC id、IOAPIC 地址与 GSI 基、ISA IRQ→GSI 覆盖 |
+| `arch/i386/ioapic.c` | IOAPIC 窗口映射（PCD）、重定向表项编程/屏蔽、读回打印 |
+| `sys/intr_route.c`、`sys/intr_route.h` | 16 条 ISA 线的路由表：GSI、向量、目标核、后端、计数；策略与编程分离 |
+
+判据不再是"有没有代码"，而是**读回的表项 + 目标核上的计数**：
+
+```
+ioapic: id 0 at fec00000 ver 170020, 24 redirection entries, gsi base 0
+acpi: iso irq 0 -> gsi 2 flags 0
+irqroute 0 3 → irq: 0 2 20 ioapic cpu3
+ioapic: gsi 2 vec 30 dest apic 3 edge high
+irqprobe: probe vector 30 deliveries: cpu0=0 cpu1=0 cpu2=0 cpu3=N ...
+```
+
+即 PIT 的真实中断经 IOAPIC 送到 cpu3、在 cpu3 的 LAPIC 上应答（`lapic_eoi`）。
+**本端口所有 ISA 设备驱动都被编译掉了**（`NISA/NCOM=0`，控制台与磁盘都是轮询），
+所以没有第三个真实设备可搬；PIT 是唯一"活的"设备中断源，用它做端到端验证。
+
+#### 7.10.3 第 2 步：每核中断上下文（`struct intr_ctx`）
+
+每核：嵌套深度与高水位、向量栈（8 层）、进入次数、越界次数、进入时 ESP 与
+最低 ESP、以及**"本核进入某向量时全机已有同一向量在服务"的次数**。
+`intr_enter()/intr_exit()` 接在时钟与 IPI 两条真正带寄存器现场的路径上。
+
+第一次跑就给出第六步要的证据：8 核同时在自己的 LAPIC 定时器上跑同一向量
+`0x20`，`overlaps total 54 cross-cpu 54`——同一 ISR 确实同时在多核执行，
+`cli` 只是本核屏蔽。另外把 `intr_local_disable/restore` 显式命名，避免再把
+"关了中断"当成跨核互斥。
+
+关于"每核独立中断栈"：x86 在 ring0 内部中断时不换栈，本端口已经每核独立
+TSS(esp0) + 每线程 16KB 内核栈，因此这里保存的是**每核记账 + 实际栈指针**，
+而不是再造一次栈切换——后者对 8259 老设备桩不可行，收益也小于风险（在
+`sys/intr.h` 里写明）。
+
+#### 7.10.4 第 3 步：IPI = 请求层 + 通知层（`sys/ipi.h`, `sys/ipi.c`）
+
+- 动作表（软中断号→动作）：`resched / tlb / stop / wakeup / cache`，向量
+  `0x40-0x44`，两个方向由同一张 `ipi_map[]` 决定，加向量不会漏掉映射；
+- `ipi_send()` 定向、`ipi_broadcast()` 广播、`ipi_wait_ack(mask, ms)` 带超时
+  等应答；每 (动作, CPU) 记 `sent/ack/timeout/stray`；
+- **请求与通知分层**：`smp_tlb_shootdown*()` 是请求（本地 invlpg + "让 IPI 层
+  去通知"），`ipi_notify()` 是通知（x86 上就是写 ICR；换架构只改这一个函数）；
+- 超时用 TSC（在 LAPIC 校准的同一段 10ms PIT 时间里量出 `tsc_per_ms`），因为
+  监控提示符下 IF=0，100Hz tick 根本不走。
+
+实测：`ipiwake 2 → wakeup ack ok`；`ipitest PASS`；12 轮 soak 中
+`tlb sent 259 ack 256 timeout 0 stray 0`。
+
+**一个实测坑**：`ipi_wait_ack` 打开（`tlbsync 1`）后 15 轮 soak 在
+`cpu7` 上 `TRAP 12`、`esp=1`；关掉即 15/15 全绿。原因是 shootdown 的调用方
+（`cow_fault`/`free_address_space`/`zcomp`）都持锁，阻塞等应答把一次锁交接
+变成 1–5ms 停顿，TCG 下时序全变。所以**默认 `smp_tlb_wait = 0`**，握手本身由
+`ipitest`/`ipiwake` 证明；要在 TLB 路径上默认打开，得先做"每把锁持有多久"的
+分析（第六步）。这条写在 `smp.c` 的变量注释里。
+
+#### 7.10.5 第 4 步：每核本地定时器（BSP 也搬过去）
+
+`clock_lapic_start()`：校准成功后 BSP 改用**自己的** LAPIC 定时器（向量 `0x20`，
+与 AP 完全一致），并在 8259 上屏蔽 IRQ0；PIT 只留作校准基准。
+
+- EOI 按来源分派：`lapic_in_service(0x20)` 为真 → `lapic_eoi()`；否则是 8259
+  投来的"退役中断"，应答后**直接返回、不计数**（否则 guest 时间走快一倍）；
+- 每个核的调度量子改成按核计数（`cpus[cid].ci_clocks % clock_quantum`），
+  不再"AP 每个 tick 都 need_resched"；
+- `smpinfo` 里每核 `timer lapic`，`clock: BSP now on the LAPIC timer`。
+
+至此"全局时钟既是瓶颈又是单点"消失：8 个核各走各的节拍，PIT 可以被搬走
+（`irqroute 0 <cpu>` 就是搬它）。
+
+#### 7.10.6 第 5 步：亲和性与均衡
+
+`irq_route_balance()` 把设备线在在线核上轮转摊开，`irqaff <irq> <cpu>` 钉死，
+钉死的不再被搬；级联线 IRQ2 永远不激活。DMA/NUMA 局部性没有建模——本端口
+既无 NUMA 拓扑也无在乎它的 DMA 引擎，编一个硬件不报告的提示比直说更糟。
+
+#### 7.10.7 第 6 步：并发保护复查（部分）
+
+已做：同向量跨核并发计数（`intr_conc_cross`）、IPI 统计（stray/timeout）、
+`intr_local_*` 命名。未做：逐把锁的"ISR 与线程共享"复查——**这是任务 1 的
+一部分**，和拆 BKL 一起做才有意义。
+
+#### 7.10.8 本轮新增监视命令
+
+`acpi` / `acpidump <pa> [len]` / `ioapic`（含在 `irqinfo`）/ `irqinfo` /
+`irqaff` / `irqbal` / `irqroute` / `irqprobe` / `ipistat` / `intrctx` /
+`ipiwake <cpu>` / `tlbsync [0|1]`。
+
+#### 7.10.9 验证与已知边界
+
+- `bash tools/soak_p1.sh 12 8 3072 1 1`：TRAP 0 / user fault 0 / triple fault 0 /
+  no prompt 0，pthread 12/12，aiotest 12/12，8 核 userticks 全非 0；
+- 未做的部分（诚实标注）：① 真实 ISA 设备中断的路由——本构建里没有设备驱动，
+  `INTR_TAIL` 里的 LAPIC EOI 也就没加（加了无法验证）；② shootdown 等待默认关；
+  ③ MSI/PCI 路由未做；④ 每核中断栈按上面的理由不做栈切换。
+
 ### 7.8.4 锁 per-对象化 + 内核线程按核队列 + 每核 LAPIC timer
 
 这一步是"形状"问题，前面几步做完才轮到它；每个子项独立提交、独立 soak。
