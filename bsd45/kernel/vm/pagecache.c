@@ -30,6 +30,10 @@
 #include <sys/errno.h>
 #include <sys/smp.h>
 
+#include <machine/pmap.h>
+
+extern struct pte *pmap_pte();
+
 #include "vfs.h"
 #include "thread/kthread.h"
 
@@ -78,6 +82,25 @@ static unsigned pc_hits, pc_misses, pc_fills, pc_evicts;
  * 缓存层（缓存页提供了过期/零内容）而不是后端。数据非零时静默。
  */
 static int	pc_probe_zero;
+/*
+ * S7.8.5.5: the zero-serving probe above cannot tell a stale HIT from a
+ * fill whose backend returned nothing.  Record what the last pagecache_get()
+ * did for the *same CPU* and print it with the zeros: a hit means the key was
+ * already cached (so the entry survived the write's purge), a fill with
+ * rv == 0 means the backend had nothing at that offset.
+ * 中文：上面的零页探针分不清"命中了过期缓存"和"填充时后端什么都没返回"。这里
+ * 记下本 CPU 上一次 pagecache_get() 做了什么，并随零页一起打印：命中说明该 key
+ * 早已在缓存里（条目扛过了写的 purge），填充且 rv == 0 说明后端在该偏移没有数据。
+ */
+struct pc_lastget {
+	int	hit;
+	int	rv;
+	int	stale;
+	unsigned size;
+	unsigned off;
+};
+
+static struct pc_lastget	pc_lastget[16];
 
 /*
  * P2: page-cache table lock.  It covers the hash buckets, the LRU, refs
@@ -351,6 +374,15 @@ pagecache_get(struct vnode *vp, unsigned pindex, unsigned char **vap)
 		pc_lru_del(i);
 		e->refs++;
 		*vap = e->va;
+		{
+			struct pc_lastget *g = &pc_lastget[cpu_id() & 15];
+
+			g->hit = 1;
+			g->rv = -1;
+			g->stale = e->stale;
+			g->size = 0;
+			g->off = pindex;
+		}
 		qspin_unlock(&pc_lock);
 		return (e->pa);
 	}
@@ -385,6 +417,15 @@ pagecache_get(struct vnode *vp, unsigned pindex, unsigned char **vap)
 	rv = 0;
 	if (n > 0 && vp->ops->readraw != 0)
 		rv = vp->ops->readraw(vp, start, e->va, n);
+	{
+		struct pc_lastget *g = &pc_lastget[cpu_id() & 15];
+
+		g->hit = 0;
+		g->rv = rv;
+		g->stale = 0;
+		g->size = size;
+		g->off = start;
+	}
 
 	qspin_lock(&pc_lock);
 	if (rv < 0) {
@@ -464,9 +505,39 @@ pagecache_read(struct vnode *vp, unsigned off, void *buf, unsigned len)
 					zi = 0;
 					break;
 				}
-			if (zi && n > 0 && pc_probe_zero++ < 8)
-				printf("pagecache: served zeros key %x pindex %u off %u len %u\n",
-				    key, pindex, off, len);
+			if (zi && n > 0 && pc_probe_zero++ < 16) {
+				struct pc_lastget *g = &pc_lastget[cpu_id() & 15];
+
+				printf("pagecache: served zeros key %x pindex %u "
+				    "off %u len %u hit %d rv %d stale %d "
+				    "fsize %u foff %u\n", key, pindex, off,
+				    len, g->hit, g->rv, g->stale, g->size,
+				    g->off);
+				/*
+				 * S7.8.5.8: is the window still mapped to
+				 * the entry's own page?  If yes, another
+				 * owner really zeroed this frame; if no,
+				 * the window PTE was stolen - the same
+				 * failure as the console's PTE ending up
+				 * pointing at a user stack page.
+				 * 中文：窗口是否还映射着条目自己的页？是，说明
+				 * 这块帧被别的属主真的清零了；否，说明窗口 PTE
+				 * 被改指了——和控制台 PTE 指到用户栈页同一个
+				 * 故障。
+				 */
+				{
+					struct pte *wpte;
+					unsigned f;
+
+					wpte = pmap_pte(kernel_pmap,
+					    (vm_offset_t)va);
+					f = (wpte != 0) ? (*(unsigned *)wpte &
+					    PG_FRAME) : 0;
+					printf("pagecache: window %p: pte "
+					    "frame %x expected %x\n", va, f,
+					    pa);
+				}
+			}
 		}
 		pagecache_unref_key(key, pindex);
 		done += n;

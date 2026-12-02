@@ -61,7 +61,7 @@ extern void	hal_outb(int, int);		/* shared-window proc table (usermode.c) */
 int	pccom_present(void);
 void	reboot_now(void);
 int	user_page_fault(unsigned va, unsigned err);
-void	user_fault(int sig, unsigned eip, unsigned va);
+void	user_fault(int sig, unsigned eip, unsigned va, unsigned usp);
 
 /*
  * Called from pmap/machdep before page-size dependent code runs.
@@ -516,7 +516,7 @@ trap(struct trapframe *frame)
 			sig = SIGSEGV;
 			break;
 		}
-		user_fault(sig, frame->tf_eip, va);
+		user_fault(sig, frame->tf_eip, va, frame->tf_esp);
 	}
 	/*
 	 * S439: a kernel trap is the other "the machine is going down"

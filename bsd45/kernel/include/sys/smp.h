@@ -217,6 +217,7 @@ void	smp_need_resched(void);		/* set this CPU's reschedule flag */
 int	smp_resched_pending(void);
 void	smp_resched_cpu(int id);	/* IPI one CPU to re-run the scheduler */
 unsigned sched_cpu_switches(int id);	/* diagnostics: switches on CPU id */
+unsigned sched_cpu_userticks(int id);	/* S7.9: ticks taken in user mode */
 
 /*
  * S413: big kernel lock.  User code runs on all CPUs in parallel, but the

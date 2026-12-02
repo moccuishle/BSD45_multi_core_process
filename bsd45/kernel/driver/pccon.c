@@ -63,6 +63,8 @@ klog_putc(int c)
 }
 
 static void	vga_cursor(void);
+/* S7.8.5.6: defined in usermode.c, called once per 1024 console characters. */
+extern void	console_pte_check(void);
 
 /*
  * Probe for a 16550-style UART.  On firmware that does not map COM1 (for
@@ -228,6 +230,8 @@ pccnputc(dev_t dev, int c)
 
 	com_putc(c);
 	klog_putc(c);
+	/* S7.8.5.6: watch the console's own PTE (see usermode.c) */
+	console_pte_check();
 	if (c == '\r') {
 		crt_col = 0;
 		vga_cursor();

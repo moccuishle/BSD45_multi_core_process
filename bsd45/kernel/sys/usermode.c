@@ -394,6 +394,20 @@ struct sched_cpu {
 	 */
 	struct kthread	*sc_prev;
 	unsigned	sc_tick;	/* S424: per-CPU tick counter (aging cadence) */
+	/*
+	 * S7.9: ticks that interrupted *user* mode on this CPU.
+	 *
+	 * "User threads run in parallel" needs a criterion that cannot be
+	 * faked by a single CPU round-robining them.  A tick whose frame
+	 * came from CPL3 is the one event that proves this CPU was executing
+	 * user code at that instant, so N CPUs with a growing sc_userticks in
+	 * the same window is direct evidence of N user flows running at once.
+	 * 本核在*用户态*被打断的 tick 数。"用户线程真的并行"需要一个不能靠单核
+	 * 轮流跑伪装出来的判据：来自 CPL3 的 tick 才能证明这一刻本核在跑用户代码，
+	 * 因此同一时间窗口里 N 个核的 sc_userticks 都在增长，就是 N 条用户执行流
+	 * 同时在跑的直接证据。
+	 */
+	unsigned	sc_userticks;
 	int		sc_parked;	/* S424: parked in hlt with nothing to run */
 	/*
 	 * S428: this CPU's own run queue.
@@ -1942,6 +1956,51 @@ vfs_page_stats(unsigned *nalloc, unsigned *nfreed, unsigned *ninuse)
 
 static int zcomp_reclaim(int n);
 static int in_zcomp;
+
+/*
+ * S7.8.5.6: the console must always write physical 0xB8000.
+ *
+ * The wild-jump crash ends with a user *stack* page full of console text -
+ * one byte of text followed by the 0x07 attribute byte (0x07200720 repeated,
+ * and the crash dump's own text).  The stack's PTE was a perfectly normal
+ * frame (0x700000, ref 1), so the page was not stolen: the console was
+ * writing into it, i.e. the kernel PTE behind Crtat (VA 0xFE0B8000) had been
+ * pointed somewhere else.  Watching that PTE is the only way to catch the
+ * moment it changes together with whatever ran just before it, instead of
+ * reasoning backwards from a corpse.
+ * 中文：控制台必须永远写物理 0xB8000。野跳崩溃的现场是用户*栈*页里全是控制台
+ * 文本（一个正文字节 + 0x07 属性字节，即重复的 0x07200720 和转储自身的文本）。
+ * 栈的 PTE 是一个完全正常的帧（0x700000，ref 1），所以不是页被抢走，而是**控制台
+ * 在往这块页里写**——即 Crtat（VA 0xFE0B8000）背后的内核 PTE 被改指了别处。
+ * 盯住这条 PTE 才能在它变化的当口连同前因一起抓到，而不是对着尸体倒推。
+ */
+extern u_short *Crtat;
+static unsigned con_pte_checks;
+static int con_pte_warn;
+
+void
+console_pte_check(void)
+{
+	struct pte *pte;
+	unsigned v, pde;
+
+	if ((++con_pte_checks & 0x3ff) != 0)
+		return;
+	pte = pmap_pte(kernel_pmap, (vm_offset_t)Crtat);
+	if (pte == 0)
+		return;
+	v = *(unsigned *)pte;
+	if ((v & PG_FRAME) == 0xb8000)
+		return;
+	if (con_pte_warn++ >= 8)
+		return;
+	pde = ((unsigned *)kernel_pmap->pm_pdir)[(unsigned)Crtat >> 22];
+	printf("\nconsole: VGA PTE clobbered pte %08x frame %x crt %p "
+	    "pde %08x pid %d tid %d cpu %d\n", v, v & PG_FRAME, Crtat, pde,
+	    cur != 0 ? cur->uk_pid : -1,
+	    cur_thread != 0 ? cur_thread->t_tid : -1, cpu_id());
+}
+
 /*
  * S410: set while a user page fault is being handled.
  *
@@ -1997,10 +2056,96 @@ reclaim_watermark(void)
 
 /* 中文：分配一页物理内存：内存紧张时先尝试压缩回收私有匿名页，否则从空闲链表取或推进 bump 指针 */
 /* EN: Allocate a physical page: under memory pressure first try to reclaim private anonymous pages via compression, then pop the free list or bump the pointer */
+/*
+ * S7.8.5.5: the VGA text buffer is physical 0xB8000 and this kernel writes
+ * every console character into it as (ATTR << 8) | c, i.e. one byte of text
+ * followed by an 0x07 attribute byte.  The wild-jump crash dumps show exactly
+ * that byte pattern *inside a user stack* (0x07200720 repeated, and the text
+ * of the crash dump itself), so a user page was mapped onto the VGA frame -
+ * the console then scribbles over the process's return addresses and the next
+ * `ret` jumps to 0x07200720.
+ *
+ * Nothing below 1 MB may ever be handed out: the bump allocator starts at
+ * >= 0x200000 and BIOS/VGA hold 0xA0000-0xFFFFF.  So a low page can only get
+ * into the free list through a bogus page_free().  Refuse it, loudly, so the
+ * culprit shows up in the log instead of turning into a heap page.
+ * 中文：VGA 文本缓冲是物理 0xB8000，内核把每个字符按 (ATTR << 8) | c 写进去，
+ * 也就是"一个正文字节 + 0x07 属性字节"。野跳崩溃的转储里正好出现这种字节图形
+ * （重复的 0x07200720、以及崩溃转储自身的文本），说明有用户页被映射到了 VGA
+ * 帧上——控制台随后把进程的返回地址写过，下一次 ret 就跳到 0x07200720。
+ * 1MB 以下的页永远不该发出去：bump 指针起于 >= 0x200000，0xA0000-0xFFFFF 是
+ * BIOS/VGA。所以低页只能是通过一次错误的 page_free() 进入空闲链表的。这里拒绝
+ * 并大声报出来，让下一个故障现场直接指出凶手，而不是把它变成堆页。
+ */
+static int page_low_warn;
+
+/*
+ * S7.8.5.7: is this frame somebody's page table?
+ *
+ * The kernel windows (console 0xFE0B8000, scratch 0xFE200000, tmpfs
+ * 0xFE600000, page cache 0xFE900000) all live above PPDROFF, so their page
+ * tables are shared by every address space and are supposed to live until
+ * reboot.  Both surviving symptoms are explained by one of them being
+ * recycled:
+ *   - the console's PTE read back as a *user stack* PTE (0x0700067), so the
+ *     console wrote its text into a process's stack -> wild jump to 0x07200720;
+ *   - a page-cache fill whose readraw() returned 11 bytes, yet the very same
+ *     window read back zeros microseconds later.
+ * Naming the frame at free time turns that from inference into a log line.
+ * 中文：这块帧是不是某人的页表？内核窗口（控制台 0xFE0B8000、scratch
+ * 0xFE200000、tmpfs 0xFE600000、页缓存 0xFE900000）都在 PPDROFF 之上，页表由
+ * 所有地址空间共享，本该活到重启。现存两个症状都能由"其中一个被回收"解释：
+ * 控制台 PTE 读回来是*用户栈*的 PTE（0x0700067），于是控制台把文本写进进程栈，
+ * 下一次 ret 就跳到 0x07200720；页缓存填充 readraw() 明确返回 11 字节，微秒后
+ * 同一窗口读回却是零。在释放点报出帧号，就不必再靠推断。
+ */
+static int page_pt_warn;
+
+static void
+page_pt_report(const char *what, unsigned pa, void *ret)
+{
+	unsigned *pd = (unsigned *)kernel_pmap->pm_pdir;
+	int i, n = 0;
+
+	for (i = USER_PDE_LIMIT; i < 1024; i++) {
+		if ((pd[i] & PG_V) == 0 || (pd[i] & PG_FRAME) != pa)
+			continue;
+		if (page_pt_warn++ < 16)
+			printf("page: %s KERNEL PT %x (pde[%x] %08x) pid %d "
+			    "tid %d cpu %d ret %p\n", what, pa, i, pd[i],
+			    cur != 0 ? cur->uk_pid : -1,
+			    cur_thread != 0 ? cur_thread->t_tid : -1,
+			    cpu_id(), ret);
+		n++;
+	}
+	if (n == 0)
+		return;
+}
+
+static void
+page_low_report(const char *what, unsigned pa, void *ret)
+{
+	unsigned *p;
+
+	if (pa >= 0x100000)
+		return;
+	if (page_low_warn++ >= 16)
+		return;
+	p = 0;
+	if (pa != 0 && (pa & (PAGE_SIZE - 1)) == 0 &&
+	    pmap_kmap_fast((vm_offset_t)SCRATCH_PAGE, (vm_offset_t)pa) == 0)
+		p = (unsigned *)SCRATCH_PAGE;
+	printf("page: %s LOW pa %x pid %d tid %d cpu %d ret %p first %08x\n",
+	    what, pa, cur != 0 ? cur->uk_pid : -1,
+	    cur_thread != 0 ? cur_thread->t_tid : -1, cpu_id(), ret,
+	    p != 0 ? p[0] : 0);
+}
+
 static unsigned
 page_alloc(void)
 {
 	unsigned pa;
+	void *ret = __builtin_return_address(0);
 
 	/*
 	 * S430: pop under page_lock.  The reclaim hook stays *outside* it -
@@ -2008,11 +2153,18 @@ page_alloc(void)
 	 * there would self-deadlock on a non-recursive spinlock.
 	 */
 	qspin_lock(&page_lock);
-	if (page_free_list != 0) {
+	while (page_free_list != 0) {
 		unsigned *p = map_page(SCRATCH_PAGE, page_free_list);
 
 		pa = page_free_list;
 		page_free_list = *p;
+		if (pa < 0x100000) {		/* S7.8.5.5: never */
+			qspin_unlock(&page_lock);
+			page_low_report("alloc", pa, ret);
+			page_low_warn--;
+			qspin_lock(&page_lock);
+			continue;
+		}
 		page_nalloc++;
 		page_ninuse++;
 		page_ref_set(pa, 1);
@@ -2035,11 +2187,18 @@ page_alloc(void)
 		(void)zcomp_reclaim(8);
 
 	qspin_lock(&page_lock);
-	if (page_free_list != 0) {
+	while (page_free_list != 0) {
 		unsigned *p = map_page(SCRATCH_PAGE, page_free_list);
 
 		pa = page_free_list;
 		page_free_list = *p;
+		if (pa < 0x100000) {		/* S7.8.5.5: never */
+			qspin_unlock(&page_lock);
+			page_low_report("alloc", pa, ret);
+			page_low_warn--;
+			qspin_lock(&page_lock);
+			continue;
+		}
 		page_nalloc++;
 		page_ninuse++;
 		page_ref_set(pa, 1);
@@ -2075,6 +2234,19 @@ page_free(unsigned pa)
 
 	if (pa == 0 || (pa & (PAGE_SIZE - 1)) != 0)
 		return;
+	/*
+	 * S7.8.5.5: a page below 1 MB is never ours to give away - refuse it
+	 * and name the caller.  See page_low_report() for why this is the
+	 * 0x07200720 wild jump (VGA text buffer in a user stack).
+	 * 中文：1MB 以下的页从来不属于可分配范围——拒绝，并报出调用者。原因见
+	 * page_low_report()：这正是 0x07200720 野跳（用户栈里出现 VGA 文本缓冲）。
+	 */
+	if (pa < 0x100000) {
+		page_low_report("free", pa, __builtin_return_address(0));
+		return;
+	}
+	/* S7.8.5.7: never give a kernel page table back to the pool */
+	page_pt_report("free", pa & PG_FRAME, __builtin_return_address(0));
 	/*
 	 * S439: a page that reaches the free list with a live reference count
 	 * is the source of every "the process's own text page vanished" crash
@@ -2925,6 +3097,8 @@ struct aio_slot {
 	int		 a_token;
 	int		 a_op;
 	int		 a_pid;
+	unsigned	 a_pd;		/* address space a_ubuf belongs to */
+	int		 a_cancel;	/* owner exited: never touch a_ubuf */
 	int		 a_done;
 	int		 a_woken;
 	int		 a_result;
@@ -3022,37 +3196,97 @@ aio_complete_kiocb(struct kiocb *ki, int r)
 	struct aio_slot *s = (struct aio_slot *)ki->ki_private;
 	struct process *save = cur;
 	unsigned savepd = hal_address_space_current();
+	int token;
 
 	if (s == 0)
 		return;
+	token = s->a_token;		/* S7.8.6: re-checked when freeing */
 	s->a_result = r;
 	s->a_done = 1;
 	if (s->a_op == KI_READ && r > 0) {
 		struct process *ap = s->a_proc;
 
-		if (ap != 0) {
-			/*
-			 * S7.8.2: no CR3 switch for the copy itself.  user_ok_w()
-			 * validates against cur, so point cur at the owner; it may
-			 * still switch CR3 internally when it has to fault a page
-			 * in, and user_copy_noswitch() then sees the live CR3 and
-			 * takes its direct path.
-			 */
-			/* 中文：S7.8.2：拷贝本身不再切 CR3。user_ok_w() 按 cur 校验，所以先把 cur 指向属主；它内部若因缺页而切了 CR3，user_copy_noswitch() 会看到真实 CR3 并走直写分支。 */
+		/*
+		 * S7.8.6: three separate defects lived in the four lines below,
+		 * and together they are "the kernel writes a foreign value into
+		 * another process's memory":
+		 *
+		 *   1. `cur` was overwritten for the whole copy while this CPU
+		 *      was really running the aio worker.  `cur` is
+		 *      sched_cpu[].sc_cur, i.e. "the process this CPU is
+		 *      running"; a timer tick inside that window finds a user
+		 *      process there and a kernel thread in cur_thread, and the
+		 *      scheduler's "put the caller back" branch then resumes
+		 *      the *worker* with a process's address space loaded.
+		 *   2. a_proc is a raw struct process * and a_ubuf a raw user
+		 *      VA.  If the owner exited while the I/O was in flight,
+		 *      proc_alloc() bzeroes the slot and hands it to a
+		 *      different process: the copyout then lands in whatever
+		 *      that process has at a_ubuf.  a_pd/a_pid are compared so
+		 *      a recycled slot is refused, and a_cancel (set by
+		 *      aio_proc_exit) refuses the copy even earlier.
+		 *   3. the fallback switched CR3 and did a blind bcopy.  It was
+		 *      reached on -EFAULT too, i.e. exactly when the page is
+		 *      NOT mapped, so it wrote into an unmapped user address
+		 *      from kernel mode.  A buffer that is gone is now a failed
+		 *      read (-EFAULT), never a write.
+		 *
+		 * The copy itself stays CR3-free (S7.8.2): the owner's pages are
+		 * reached through the SCRATCH window, and `cur` only has to be
+		 * true for user_ok_w()'s own faulting, which is why it is
+		 * restored immediately and why the whole window is non-preemptable.
+		 * 中文：S7.8.6：下面这段原有三个独立缺陷，合起来就是"内核把别人的值写进了
+		 * 另一个进程的内存"：
+		 *   1. 整个拷贝期间改写了 `cur`，而本核真正跑的是 aio worker。`cur` 就是
+		 *      sched_cpu[].sc_cur，意思是"本核正在运行的进程"；窗口里来一次时钟中断，
+		 *      调度器就在那里看到一个用户进程、而 cur_thread 是内核线程，
+		 *      它的"把调用者放回去"分支会用进程的地址空间去恢复 *worker*。
+		 *   2. a_proc 是裸指针、a_ubuf 是裸用户地址。属主在 I/O 在途时退出后，
+		 *      proc_alloc() 会把槽位清零交给另一个进程，拷回就落进那个进程在
+		 *      a_ubuf 处的内容里。所以比较 a_pd/a_pid 拒绝回收过的槽，更早还有
+		 *      aio_proc_exit 设的 a_cancel。
+		 *   3. 回退分支切 CR3 后盲写。它连 -EFAULT（页根本没映射）也会走到，
+		 *      于是从内核态写进一个未映射的用户地址。缓冲没了现在就是读失败
+		 *      （-EFAULT），不再是写。
+		 * 拷贝本身仍然不切 CR3（S7.8.2）：属主的页经 SCRATCH 窗口访问，`cur` 只在
+		 * user_ok_w() 自己缺页时才需要为真——所以它立刻被还原，整个窗口禁抢占。
+		 */
+		if (ap == 0 || s->a_cancel != 0 || ap->uk_pd == 0 ||
+		    ap->uk_pd != s->a_pd || ap->uk_pid != s->a_pid) {
+			s->a_result = -EFAULT;
+		} else {
+			preempt_disable();
 			cur = ap;
-			if (user_ok_w(s->a_ubuf, (unsigned)r)) {
-				if (user_copy_noswitch(ap->uk_pd, s->a_ubuf,
-				    s->a_kbuf, (unsigned)r, 1) != 0) {
-					hal_address_space_activate(ap->uk_pd);
-					bcopy(s->a_kbuf, (void *)s->a_ubuf,
-					    (unsigned)r);
-					hal_address_space_activate(savepd);
-				}
-			}
+			if (!user_ok_w(s->a_ubuf, (unsigned)r) ||
+			    user_copy_noswitch(ap->uk_pd, s->a_ubuf, s->a_kbuf,
+			    (unsigned)r, 1) != 0)
+				s->a_result = -EFAULT;
 			cur = save;
+			preempt_enable();
 			if (hal_address_space_current() != savepd)
 				hal_address_space_activate(savepd);
 		}
+	}
+	/*
+	 * S7.8.6: the owner gave the request up (proc_exit).  Nothing will
+	 * ever claim this token, and the ring (if any) now belongs to nobody,
+	 * so drop the reference and the slot here - the completer is the only
+	 * party left.  Re-check the token: a poller that saw a_done could
+	 * already have freed this slot and a new submit could own it.
+	 * 中文：属主已经放弃了这个请求（proc_exit）。再没有谁会认领这个 token，
+	 * ring（如果有）也已经不属于任何人，所以由完成方——唯一剩下的当事方——
+	 * 放掉 vnode 引用与槽位。复查 token：已经看到 a_done 的轮询方可能已经把槽
+	 * 释放掉、并被新的提交占用了。
+	 */
+	if (s->a_cancel != 0) {
+		qspin_lock(&aio_lock);
+		if (s->a_used && s->a_token == token) {
+			vn_put(s->a_ki.ki_vp);
+			s->a_used = 0;
+			s->a_woken = 1;
+		}
+		qspin_unlock(&aio_lock);
+		return;
 	}
 	if (s->a_ring != 0) {
 		struct uring_ring *rg = (struct uring_ring *)s->a_ring;
@@ -3106,8 +3340,16 @@ aio_soft(void *arg)
 		qspin_unlock(&aio_lock);
 		return;			/* already claimed / ring woke the caller */
 	}
+	/*
+	 * S7.8.6: match the slot's owner by identity, not only by pid.  A pid
+	 * is reused (proc_alloc bzeroes the slot), so the old scan could wake
+	 * and feed a result to a process that merely inherited the number.
+	 * 中文：按身份而不是只按 pid 匹配属主。pid 会被复用（proc_alloc 会清零
+	 * 槽位），只比数字会唤醒一个只是继承了同一个号的进程并把结果喂给它。
+	 */
 	for (i = 0; i < NPROC; i++)
-		if (procs[i].uk_state != P_FREE && procs[i].uk_pid == s->a_pid) {
+		if (procs[i].uk_state != P_FREE && procs[i].uk_pid == s->a_pid &&
+		    &procs[i] == s->a_proc) {
 			p = &procs[i];
 			break;
 		}
@@ -3133,6 +3375,46 @@ aio_soft(void *arg)
 		if (aio_probe++ < 8)
 			printf("aio: token %d done but pid %d state %d, not woken\n",
 			    s->a_token, s->a_pid, p->uk_state);
+	}
+	qspin_unlock(&aio_lock);
+}
+
+/*
+ * S7.8.6: detach the in-flight aio requests of a process that is exiting.
+ *
+ * A slot holds `struct process *a_proc` and a raw user VA `a_ubuf`; both stop
+ * meaning anything the moment the address space is freed, and proc_alloc()
+ * will hand the slot to a completely different process.  A completion that
+ * arrives afterwards would then copy a stale read into whatever lives at that
+ * VA in the new owner - the only mechanism in this kernel that writes into
+ * another process's memory from the aio worker.  Mark, don't wait: the I/O is
+ * already queued on the worker and the user buffer is going away, so the
+ * result is meaningless and the completer frees the slot.
+ * 中文：进程退出时摘掉在途的异步请求。槽里存的是 `struct process *a_proc` 和裸
+ * 用户地址 `a_ubuf`；地址空间一释放，两者都不再有任何含义，而 proc_alloc() 会把
+ * 槽交给一个完全不同的进程。此时到达的完成会把一次过期的读拷进新属主在那个
+ * 地址处的内容——这是本内核里唯一一条"aio worker 写进别人内存"的通道。标记而
+ * 不是等待：I/O 已经排在 worker 上、用户缓冲也即将消失，结果没有意义，由完成方
+ * 释放槽位。
+ */
+static void
+aio_proc_exit(struct process *p)
+{
+	int i;
+
+	qspin_lock(&aio_lock);
+	for (i = 0; i < NAIO; i++) {
+		struct aio_slot *s = &aios[i];
+
+		if (!s->a_used || s->a_proc != p)
+			continue;
+		s->a_cancel = 1;
+		s->a_proc = 0;
+		if (s->a_done) {	/* nobody is left to wait for it */
+			vn_put(s->a_ki.ki_vp);
+			s->a_used = 0;
+			s->a_woken = 1;
+		}
 	}
 	qspin_unlock(&aio_lock);
 }
@@ -3237,6 +3519,8 @@ aio_submit_sys(int fd, int op, unsigned ubuf, unsigned len, unsigned off)
 	s->a_token = token;
 	s->a_op = op;
 	s->a_pid = cur->uk_pid;
+	s->a_pd = cur->uk_pd;		/* S7.8.6: a_ubuf is only valid here */
+	s->a_cancel = 0;
 	s->a_proc = cur;
 	s->a_ubuf = ubuf;
 	s->a_len = len;
@@ -5504,6 +5788,15 @@ sched_cpu_switches(int id)
 	return ((id >= 0 && id < MAXCPU) ? sched_cpu[id].sc_switches : 0);
 }
 
+/* S7.9: per-CPU count of ticks taken in user mode (parallelism evidence) */
+/* 中文：每核在用户态被打断的 tick 数（真并行的证据） */
+unsigned
+sched_cpu_userticks(int id)
+{
+
+	return ((id >= 0 && id < MAXCPU) ? sched_cpu[id].sc_userticks : 0);
+}
+
 /*
  * S413/S434: the old sched_kick_other() lived here.
  *
@@ -5803,6 +6096,9 @@ sched_tick(struct sysregs *r)
 
 	if (cur == 0 || me == 0 || r == 0)
 		return;
+	/* S7.9: proof counter - this CPU was in user mode at this tick */
+	if (hal_intr_from_user(r))
+		sched_cpu[cpu_id()].sc_userticks++;
 	/* S424: the TCB this CPU left on an earlier tick may migrate now */
 	sched_release_prev();
 	/*
@@ -6262,6 +6558,15 @@ proc_exit(int code)
 	/* S300: close this process's IPC ports; wake waiters with EIO */
 	ipc_proc_exit((unsigned)cur->uk_pid);
 	/*
+	 * S7.8.6: before the address space goes away, detach every in-flight
+	 * aio read.  Their destination VAs stop being meaningful here; a
+	 * completion that still tried to copy out would write into whatever
+	 * process gets this slot next.
+	 * 中文：地址空间消失之前先摘掉所有在途的异步读。它们的目标地址从这里开始
+	 * 就没有意义了；仍然去拷回的完成会写进下一个拿到这个槽位的进程。
+	 */
+	aio_proc_exit(cur);
+	/*
 	 * S17: release mmap bookkeeping first.  Shared page-cache pages must
 	 * be unmapped here so free_address_space() does not return them to the
 	 * page pool; private pages are left for it to free.
@@ -6374,6 +6679,54 @@ static int user_pte_val(unsigned pdpa, unsigned va, unsigned *valp,
     const char *who);
 
 /*
+ * S7.8.5.4: read what the user stack actually holds at the fault.
+ *
+ * The wild jump has two very different causes and the fault tuple alone
+ * cannot separate them: either one slot (a saved return address) was
+ * overwritten, or the whole page was replaced by another page's contents
+ * (which is also how `ls /bin` loses its argv in the same boot - the shell
+ * reads its own variables out of a page that now belongs to someone else).
+ * Printing the dwords around the user esp answers that: one bad slot means a
+ * stray store, a page full of one repeated value means the page was reused
+ * underneath.  Reading is safe here because the directory entry was just
+ * checked present, and the window is closed with preemption off so the CR3
+ * cannot change under the read.
+ * 中文：把用户栈在故障时刻的真实内容打出来。野跳有两种完全不同的成因，单看
+ * 故障三元组分不开：要么某个槽（保存的返回地址）被单独写坏，要么整页被换成了
+ * 别人的页内容（同一批坏启动里 `ls /bin` 丢 argv 也是这个形态——shell 从一块已经
+ * 属于别人的页里读自己的变量）。打印用户 esp 附近的若干双字即可分辨：单个坏槽
+ * = 一次野写；整页都是同一个重复值 = 页在脚下被回收复用。因为页目录项刚验过
+ * present，读是安全的；禁用抢占保证读的期间 CR3 不会被换走。
+ */
+static void
+user_stack_dump(unsigned usp)
+{
+	unsigned a, val, base;
+	int i, n = 24, printed = 0;
+
+	if (usp < USER_LOAD || usp >= 0xC0000000)
+		return;
+	base = usp & ~3u;
+	printf("  fault dump user esp %08x:", base);
+	preempt_disable();
+	for (i = 0; i < n; i++) {
+		a = base + i * 4;
+
+		if ((i == 0 || (a & (PAGE_SIZE - 1)) == 0) &&
+		    (!user_pte_val(cur->uk_pd, a, &val, "faultdump.stack") ||
+		    (val & PG_V) == 0)) {
+			printf(" [%08x unmapped]", a);
+			break;
+		}
+		printf(" %08x", *(volatile unsigned *)a);
+		printed++;
+	}
+	preempt_enable();
+	if (printed > 0)
+		printf("\n");
+}
+
+/*
  * S7.8.5: fault-site dump.  "sig 11 eip 7200720" alone cannot say whether the
  * user page was replaced, never mapped, or mapped to the wrong frame, and the
  * difference decides where to look next.  Print the live PTE and the page
@@ -6384,7 +6737,7 @@ static int user_pte_val(unsigned pdpa, unsigned va, unsigned *valp,
  * 的活 PTE 与页引用计数：出错的 va、出错的 eip、用户栈顶。
  */
 static void
-user_fault_dump(unsigned eip, unsigned va)
+user_fault_dump(unsigned eip, unsigned va, unsigned usp)
 {
 	static const char *what[3] = { "va", "eip", "stack" };
 	unsigned addr[3];
@@ -6421,11 +6774,40 @@ user_fault_dump(unsigned eip, unsigned va)
 	    "pde[2ff] %08x pde[eip %x] %08x\n",
 	    cur->uk_pd, hal_address_space_current(), present, pd[0x20],
 	    pd[0x2ff], pdi, pd[pdi]);
+	/*
+	 * S7.8.5.5: which entries does the directory actually still have?  "3
+	 * present" for a running shell is normal (text + data/heap + stack), so
+	 * the count alone cannot say whether the space was freed under it -
+	 * the indexes can: 0x20 is the image, 0x2f8..0x2ff the stack.
+	 * 中文：目录到底还剩哪些项？活着的 shell 有 3 个 present 是正常的（代码 +
+	 * 数据/堆 + 栈），单看个数分不出"地址空间被抽走"，看下标才行：0x20 是映像，
+	 * 0x2f8..0x2ff 是栈。
+	 */
+	printf("  fault dump pde-present:");
+	{
+		int n = 0;
+
+		for (i = 0; i < USER_PDE_LIMIT && n < 12; i++)
+			if ((pd[i] & PG_V) != 0) {
+				printf(" %x=%08x", i, pd[i]);
+				n++;
+			}
+	}
+	printf("\n");
 	preempt_enable();
 
 	addr[0] = va;
 	addr[1] = eip;
-	addr[2] = 0xbfffff00;
+	/*
+	 * The stack page is the one holding usp, NOT 0xbfffff00: the user
+	 * stack grows down from 0xc0000000, so a live usp of 0xbfbffe14 lives
+	 * in PDE 0x2fe while 0x2ff is legitimately absent.  Dumping 0x2ff
+	 * always said "no page table" and hid the real page.
+	 * 中文：要看的是 usp 所在页，不是 0xbfffff00：用户栈从 0xc0000000 向下长，
+	 * 活的 usp（0xbfbffe14）落在 PDE 0x2fe，0x2ff 本来就该缺。一直打 0x2ff
+	 * 只会得到 "no page table"，把真正的页挡住了。
+	 */
+	addr[2] = usp != 0 ? usp : 0xbfffff00;
 	for (i = 0; i < 3; i++) {
 		unsigned a = addr[i] & ~(PAGE_SIZE - 1);
 
@@ -6445,10 +6827,11 @@ user_fault_dump(unsigned eip, unsigned va)
 		    (val & PG_RW) ? " rw" : " ro",
 		    (val & PG_COW) ? " cow" : "");
 	}
+	user_stack_dump(usp);
 }
 
 void
-user_fault(int sig, unsigned eip, unsigned va)
+user_fault(int sig, unsigned eip, unsigned va, unsigned usp)
 {
 	int i;
 
@@ -6477,7 +6860,7 @@ user_fault(int sig, unsigned eip, unsigned va)
 	    cur_thread != 0 ? cur_thread->t_oncpu : -1,
 	    cur_thread != 0 ? cur_thread->t_runq_cpu : -1);
 	kthread_dump_all("user fault");
-	user_fault_dump(eip, va);
+	user_fault_dump(eip, va, usp);
 	cur->uk_p_termsig = sig;
 	/* a thread-fatal signal ends the whole process (os.md 9.2/9.4) */
 	for (i = 0; i < nkthread; i++) {

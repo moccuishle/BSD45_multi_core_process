@@ -1502,8 +1502,8 @@ smp_print(void)
 		if (cpus[i].ci_active) {
 			struct kthread *ct = (struct kthread *)cpus[i].ci_curthread;
 
-			printf("smp: sched cpu%d switches %u running tid %d\n",
-			    i, sched_cpu_switches(i),
+			printf("smp: sched cpu%d switches %u userticks %u running tid %d\n",
+			    i, sched_cpu_switches(i), sched_cpu_userticks(i),
 			    ct != 0 ? ct->t_tid : -1);
 		}
 	/*

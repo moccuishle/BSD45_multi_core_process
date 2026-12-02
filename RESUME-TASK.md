@@ -3236,6 +3236,60 @@ exec 映像在 `0x08048000`（索引 `0x20`），`pde[0]` 本来就该是 0；�
 3. 顺带复查 `demand_page()`/`user_page_fault()` 在"PTE 判定为缺失但实际已映射"
    时会不会重复装页——这是唯一能"把活页换成零页"的路径。
 
+#### 7.8.5.4 2026-12-03 晚：现场数据把范围压到"内核窗口 PTE 被改指"
+
+新转储（`usp` 页 + 目录下标）第一次给出了**栈页自己的 PTE**，结论和之前所有
+推断都不同：
+
+```
+fault dump pde-present: 20=0729027 24=06f5027 2fe=0725027
+fault dump stack bfbff864: PTE 0700067 frame 700000 ref 1 rw
+fault dump user esp bfbff864: 07300730 07200730 07200720 ... （全是 字符+0x07）
+```
+
+- 栈页 PTE 是 `0x0700067` = 帧 `0x700000`、`ref 1`、`rw`——**完全正常**，
+  不是 `0xB8000`，所以"VGA 页被分配出去"这条不成立（低页看门狗也 0 次命中）。
+- 但栈内容是**控制台文本格式**：每个字符后面跟一个 `0x07` 属性字节
+  （`0x07200720` 反复出现，后面还能读出转储自身的文字）。
+- 也就是说：**控制台在往这块用户页里写**，即 `Crtat` 背后的内核 PTE
+  （VA `0xFE018000`/`0xFE0B8000` → PA `0xB8000`）曾被指向了 `0x700000`。
+  控制台每写一行就改掉进程的返回地址，下一次 `ret` 就跳到 `0x07200720`。
+
+同一批坏启动里的另一个形态（数据侧）也指向同一类故障：
+
+```
+pagecache: served zeros key 938 pindex 0 off 0 len 11 hit 0 rv 11 stale 0 fsize 11 foff 0
+```
+
+`hit 0` = 这是**新填充**，`rv 11` = 后端 `readraw()` 明确返回了 11 字节，
+但紧接着从**同一个窗口**读却全是零。要么窗口 PTE 在两次访问之间被改指，
+要么这块帧被另一个属主清零了。
+
+**共同点**：出问题的都是内核窗口区（控制台 `0xFE0xxxxx`、页缓存 `0xFE900000`、
+tmpfs `0xFE600000`）的页表。这一带在 `PPDROFF` 之上，页表由所有地址空间共享，
+本该活到重启；一旦其中某一页被当作普通页回收复用，就会同时造成
+"控制台写进用户栈"和"缓存窗口读到零"两种现象。
+
+**已加的探针（都在本构建里，可长期保留）**
+
+| 探针 | 位置 | 作用 |
+|---|---|---|
+| `page: alloc/free LOW pa` | `page_alloc`/`page_free` | 1MB 以下的物理页**永不发放**；误释放时打印调用者返回地址、pid、cpu |
+| `page: free KERNEL PT <帧> (pde[i])` | `page_free` | 释放的帧若等于任一内核 PDE 的页表帧，立刻报出是哪一条 PDE |
+| `console: VGA PTE clobbered` | `pccnputc` 每 1024 字符 | 控制台 PTE 一旦不再指向 `0xB8000`，打印 PTE/PDE/Crtat/pid/tid/cpu |
+| `pagecache: served zeros ... hit/rv/fsize` | `pagecache_read` | 区分"命中过期页"与"填充后仍是零" |
+| `pagecache: window <va>: pte frame X expected Y` | 同上 | 零页时校验窗口 PTE 是否仍映射条目自己的帧 |
+
+**转储本身的修正（重要，之前一直在看错的页）**
+
+`addr[2]` 原来固定打 `0xbfffff00`（PDE `0x2ff`），而用户栈从 `0xc0000000`
+向下长，`usp=0xbfbffe14` 落在 PDE `0x2fe`；`0x2ff` 本来就该是"no page table"，
+于是真正的栈页一直被遮住。现在打 `usp` 所在页并列出所有 present PDE 的下标。
+
+**下一步**：等 `console: VGA PTE clobbered` 或 `page: free KERNEL PT` 命中一次，
+按打印的 pid/cpu/ret 直接定位写入者；若只命中窗口 PTE 校验，则查
+`pmap_kmap_fast()`/`pmap_map()` 在窗口区的调用者是否用了错的 VA 或帧。
+
 **判据（不变）**：连续 3 次 200 轮 soak 的 `aiotest` 都 200/200 且
 `user fault` 为 0。**aio 这半已达标**（修复后连续 4 次 200 轮、800+ 轮
 `aiotest` 零 FAIL、零 `served zeros`）；**`user fault` 这半未达标**
