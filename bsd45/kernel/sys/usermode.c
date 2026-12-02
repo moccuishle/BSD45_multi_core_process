@@ -3109,7 +3109,19 @@ zcomp_refault(unsigned va)
 	}
 	pt[pti] = pa | PG_V | PG_RW | PG_u;
 	pmap_lock_exit();
-	hal_address_space_activate(cur->uk_pd);
+	/*
+	 * S7.9.5: the slot just became a present page.  A sibling thread that
+	 * still caches "not present" for this address would refault and
+	 * decompress the same slot a second time - allocating and leaking a
+	 * second frame while both CPUs believe they own the page.  Flush the
+	 * other CPUs, not just this one.
+	 * 中文：这个槽刚变成 present 页。仍缓存着"不存在"的兄弟线程会再次缺页、
+	 * 把同一个槽解压第二遍——多分配并泄漏一张帧，而两个核都以为自己拥有这一页。
+	 * 要冲刷别的核，不只是本核。
+	 */
+	smp_tlb_shootdown(va & ~(PAGE_SIZE - 1));
+	if (hal_address_space_current() != cur->uk_pd)
+		hal_address_space_activate(cur->uk_pd);
 	return (1);
 }
 
@@ -3929,6 +3941,18 @@ zcomp_reclaim(int n)
 	}
 	in_zcomp = 0;
 	pmap_lock_exit();
+	/*
+	 * S7.9.5: this pass replaced present writable PTEs with PG_ZCOMP
+	 * entries and freed the frames behind them.  A sibling thread on another
+	 * CPU that still has one of those pages in its TLB will write straight
+	 * into a frame that is now in the compressed pool (and may already have
+	 * been recycled).  One broadcast covers every page the sweep touched.
+	 * 中文：这一趟把 present 可写 PTE 换成了 PG_ZCOMP 项，并释放了背后的帧。
+	 * 另一个核上的兄弟线程若 TLB 里还有这些页，就会直接写进已经进了压缩池
+	 * （甚至已被回收）的帧。改过多少页，一次广播全覆盖。
+	 */
+	if (done > 0)
+		smp_tlb_shootdown_all();
 	return (done);
 }
 
@@ -4969,7 +4993,21 @@ cow_fault(unsigned va)
 		cow_copies++;
 	}
 	pmap_lock_exit();
-	hal_address_space_activate(cur->uk_pd);
+	/*
+	 * S7.9.5: the entry changed from read-only-COW to writable, or to a
+	 * private copy.  A sibling thread of this process may be running this
+	 * very page on another CPU with the old translation cached; without a
+	 * shootdown it keeps writing through the stale read-only entry, which
+	 * either faults forever or - worse - writes into the frame this CPU just
+	 * handed to the child.  Reloading CR3 locally only fixes this CPU.
+	 * 中文：这一项从"只读-COW"变成可写，或换成了私有副本。本进程的兄弟线程
+	 * 可能正在另一个核上跑同一页，TLB 里还是旧翻译；不冲刷它就会一直用过期
+	 * 的只读项，要么反复缺页，要么更糟——写进本核刚交给子进程的那张帧。
+	 * 只在本核重载 CR3 只修了本核。
+	 */
+	smp_tlb_shootdown(va & ~(PAGE_SIZE - 1));
+	if (hal_address_space_current() != cur->uk_pd)
+		hal_address_space_activate(cur->uk_pd);
 	return (1);
 }
 
@@ -6387,6 +6425,18 @@ do_fork(struct sysregs *r)
 		return (-ENOMEM);
 	}
 	hal_address_space_activate(cur->uk_pd);		/* flush the parent's stale writable TLBs */
+	/*
+	 * S7.9.5: copy_address_space_cow() cleared PG_RW on every writable
+	 * parent PTE.  That sweep only flushed *this* CPU; a sibling thread of
+	 * the parent on another CPU would keep its writable translation and
+	 * write through to a page the child now also maps - fork() semantics
+	 * silently broken, and the COW refcount never split.  One broadcast.
+	 * 中文：copy_address_space_cow() 把父进程每个可写 PTE 的 PG_RW 都清掉了。
+	 * 那一趟只冲刷了**本核**；父进程在别的核上的兄弟线程仍持有可写翻译，会
+	 * 直接写进子进程也映射着的页——fork 语义被悄悄破坏，COW 引用计数也不再
+	 * 分裂。一次广播解决。
+	 */
+	smp_tlb_shootdown_all();
 	p->uk_state = P_RUN;
 	p->uk_pid = atomic_fetch_add(&next_pid, 1);
 	p->uk_ppid = cur->uk_pid;

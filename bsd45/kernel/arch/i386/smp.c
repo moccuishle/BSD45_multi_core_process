@@ -1338,12 +1338,10 @@ smp_balance(void)
  * In a uniprocessor build this is a single local invlpg, zero IPI traffic.
  */
 void
-smp_tlb_shootdown(unsigned va)
+smp_tlb_shootdown_all(void)
 {
 	int me, i;
 
-	__asm __volatile("invlpg (%0)" : : "r" (va) : "memory");
-	smp_tlb_flushes++;		/* local flush happened regardless of CPU count */
 	if (ncpu <= 1 || lapic_va == 0)
 		return;
 	me = cpu_id();			/* S413: TSS selector, not the APIC id */
@@ -1353,6 +1351,28 @@ smp_tlb_shootdown(unsigned va)
 		ipi_tlb_shootdowns++;
 		lapic_send_ipi(i, IPI_TLB_SHOOTDOWN);
 	}
+}
+
+/*
+ * S7.9.5: whole-address-space invalidation, for the paths that rewrite many
+ * PTEs at once (fork's write-protect sweep, zcomp's reclaim pass).  The
+ * remote handler reloads CR3, so one broadcast covers every page they
+ * touched; doing it per page would send an IPI per PTE.
+ * 中文：整地址空间失效，用于一次改很多 PTE 的路径（fork 的降权扫、zcomp 的
+ * 回收扫）。对端处理是重载 CR3，一次广播覆盖它们改过的所有页；逐页发就是
+ * 每个 PTE 一个 IPI。
+ */
+smp_tlb_shootdown(unsigned va)
+{
+	int me;
+
+	__asm __volatile("invlpg (%0)" : : "r" (va) : "memory");
+	smp_tlb_flushes++;		/* local flush happened regardless of CPU count */
+	if (ncpu <= 1 || lapic_va == 0)
+		return;
+	me = cpu_id();
+	smp_tlb_shootdown_all();
+	(void)me;
 }
 
 /*

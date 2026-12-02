@@ -244,6 +244,7 @@ extern int smp_enabled;
 extern int smp_user_dispatch;
 int	smp_enable(void);		/* runtime opt-in: map APIC, start APs */
 void	smp_tlb_shootdown(unsigned va);
+void	smp_tlb_shootdown_all(void);	/* S7.9.5: whole address space */
 void	smp_reschedule(void);
 void	smp_handle_ipi(int vector);
 void	smp_print(void);
