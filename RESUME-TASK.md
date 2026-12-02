@@ -49,7 +49,13 @@ S433（15 把表锁换排队锁）已上库；**S434（§7.8.0 空闲核唤醒/�
 **剩下未闭合**：用户态跳野地址（`shell eip 7200720` / `aiotest eip 0`）—— 已用
 打点排除"释放了活页目录"与"SCRATCH 窗口被重指"两种机理，并把故障转储改成
 `pde[20]/pde[2ff]/pde[eip]/cr3`（早先"页目录被清空"的判断已证伪，见 §7.8.5.3）。
-**下一步：抓一次带 `cr3` 的现场**，再决定查页表还是查页内容。
+**2026-12-03 深夜更新（§7.9.1，重要）**：`smpuser` 是无参取反、默认值已是 1，
+soak 脚本里那条"打开"命令其实一直在**关掉** AP 用户投放——此前所有"多核"结论
+只覆盖了 BSP（每核汇总里 `cpu1..7 switches 0 userticks 0` 就是证据）。开关改成
+显式 0/1 后，**AP 第一次真的执行了用户代码**（`cpu1 switches 1 userticks 1`），
+但整机在毫秒级静默停住：这是 §7.8.0 预告的 TCB 生命周期问题，现可稳定复现。
+主线因此改为 **§7.9：让 AP 用户投放真正跑住**（§7.8.5.4 的窗口 PTE 机理留在
+探针里继续观察）。
 之后是 §7.8.4；§7.3 的 P3 缺页快路径重开需另起一次提交（判据与坑见 §7.8.1）。
 其余任务卡状态见
 [§7 开头的看板](#7-下次开工清单2026-11-25按优先级排好可直接动手)。
@@ -3294,6 +3300,46 @@ tmpfs `0xFE600000`）的页表。这一带在 `PPDROFF` 之上，页表由所有
 `user fault` 为 0。**aio 这半已达标**（修复后连续 4 次 200 轮、800+ 轮
 `aiotest` 零 FAIL、零 `served zeros`）；**`user fault` 这半未达标**
 （约 1/3 启动会在 1–120 轮内出一次）。
+
+### 7.9 让用户线程真正跑在多个核上（2026-12-03 起，当前主线）
+
+**7.9.1 已确认的两件事**
+
+1. `smpuser` 原来是无参**取反**命令，而 `smp_user_dispatch` 的默认值就是 1；
+   `tools/soak_p1.sh` 在 `smpuser=1` 时会发一条裸 `smpuser`，即把它**关掉**。
+   所以 §7.8.4 之后所有 soak 的用户线程全部只在 CPU0 上跑，汇总里
+   `cpu1..7 switches 0 userticks 0` 正是这个事实。现已改为 `smpuser [0|1]`，
+   脚本始终显式传值。
+2. 开关修正后，最小实验（`smpon` / `smpuser 1` / `smpbal` / `shell` / `/bin/spin`）
+   第一次出现 AP 执行用户代码的证据：
+
+   ```
+   free_address_space 68a000 tag execve cur pd 6f3000 pid 2
+   smp: sched cpu0 switches 0 userticks 2 running tid 1
+   smp: sched cpu1 switches 1 userticks 1 running tid 2     <-- AP 跑起了用户态
+   smp: sched cpu2 switches 1 userticks 0 running tid 3
+   Bsmp: sched cpu3 switches 0 userticks 0 running tid -1
+   ```
+
+   随后整机静默：控制台在 `smp: sched cpu4 switches 0 u` 处**从行中间截断**，
+   再无输出、无提示符，QEMU CPU 占用为 0（`-no-reboot`，三重启只会停机）。
+   即 §7.8.0 写明的"AP 拿走 BSP 刚释放的 TCB"生命周期问题，现在按需复现。
+
+**7.9.2 顺带修掉的观测问题**：控制台现在整机串行化（`pccnputc` 里一把可重入
+`qspinlock`）。两个核同时打印时字节会在**行内**交错，soak 的同步锚点凑不成完整
+一串，会把健康机器判成挂死。
+
+**7.9.3 下一步（按顺序做，每步一次 soak）**
+
+1. 用 `schedtrace` + 修好的开关抓 AP 停机前最后几条状态迁移，确认是
+   "TCB 在 AP 上被释放后又被 resume" 还是 "AP resume 了别人的 TCB/栈"；
+2. 复核 §7.8.0 的 TCB 生命周期规则在 `sched_leave()`/`kthread_release_cpu()`
+   之外是否还有旁路（`fork`/`execve` 期间 TCB 挂在队列上而进程状态已变）；
+3. COW 与 `free_address_space()` 需要 TLB shootdown 才谈得上跨核正确：
+   `smp_tlb_shootdown()` 已实现（广播 IPI + 各核重载 CR3），但**没有任何调用点**；
+   `cow_fault()` 改 PTE、`fork` 降权父 PTE、`zcomp` 换 PTE 三处必须接上；
+4. 判据不变：soak 汇总里**至少两个核** `userticks` 持续增长，且
+   `user fault`/`aiotest FAIL` 均为 0，连续 3×200 轮。
 
 ### 7.8.4 锁 per-对象化 + 内核线程按核队列 + 每核 LAPIC timer
 
