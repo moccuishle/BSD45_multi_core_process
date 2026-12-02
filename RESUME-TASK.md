@@ -3377,17 +3377,43 @@ smp: sched cpu4 switches 1 userticks 1 running tid 5
 **5 个核同时有 userticks，0 次 user fault**，`spin: PASS`、`ps`、`date` 全部正常。
 这是本机历史上第一次真正的内核态多核 + 用户态多线程并行。
 
-**7.9.4 下一步（按顺序做，每步一次 soak）**
+**7.9.4 多核 soak 首次全绿（2026-12-03 06:18）**
 
-1. 用 `schedtrace` + 修好的开关抓 AP 停机前最后几条状态迁移，确认是
-   "TCB 在 AP 上被释放后又被 resume" 还是 "AP resume 了别人的 TCB/栈"；
-2. 复核 §7.8.0 的 TCB 生命周期规则在 `sched_leave()`/`kthread_release_cpu()`
-   之外是否还有旁路（`fork`/`execve` 期间 TCB 挂在队列上而进程状态已变）；
-3. COW 与 `free_address_space()` 需要 TLB shootdown 才谈得上跨核正确：
-   `smp_tlb_shootdown()` 已实现（广播 IPI + 各核重载 CR3），但**没有任何调用点**；
-   `cow_fault()` 改 PTE、`fork` 降权父 PTE、`zcomp` 换 PTE 三处必须接上；
-4. 判据不变：soak 汇总里**至少两个核** `userticks` 持续增长，且
-   `user fault`/`aiotest FAIL` 均为 0，连续 3×200 轮。
+`bash tools/soak_p1.sh 200 8 3072 1 1`（200 轮，8 vCPU，3GB，`smpuser 1` +
+`smpbal`）：
+
+```
+TRAP 0 | user fault 0 | triple fault 0 | STACK OVERFLOW 0 | no prompt 0
+pthread PASS 200 | aiotest PASS 200
+smp: sched cpu0 switches 103457 userticks 337
+smp: sched cpu1 switches 2564102 userticks 437
+smp: sched cpu2 switches 224751 userticks 263
+smp: sched cpu3 switches 361547 userticks 59
+smp: sched cpu4 switches 346431 userticks 69
+smp: sched cpu5 switches 280477 userticks 168
+smp: sched cpu6 switches 377844 userticks 57
+smp: sched cpu7 switches 259348 userticks 180
+```
+
+**8 个核全部有 userticks**，这是本端口第一次"内核态多核 + 用户态多线程"
+真正并行跑满 200 轮而不出故障。判据里"至少两核 userticks 持续增长"已达成。
+
+**7.9.5 下一步（按顺序做，每步一次 soak）**
+
+1. ~~抓 AP 停机前的状态迁移~~（已由 7.9.3 的根因解决：不是 TCB 生命周期，
+   是 scratch 窗口踩了 VGA 页；停机假象来自 printf 的同核重入）；
+2. ~~复核 §7.8.0 的 TCB 生命周期旁路~~（200 轮无 `running tid X rq Y` 类现场）；
+3. **跨核 TLB shootdown 接入**：`smp_tlb_shootdown()` 已实现（广播 IPI + 各核
+   重载 CR3），但**仍无调用点**；`cow_fault()` 改 PTE、`fork` 降权父 PTE、
+   `zcomp` 换 PTE、`free_address_space()` 三处必须接上——这是多核 COW 的正确性
+   前提，也是 §7.8.4/7.8.5 收口项；
+4. **内核态真并行**（任务 1）：`smp_bkl_enter()` 仍在 syscall 与缺页入口统一
+   持全局大锁；`kt_active` 是全局单票据，同一时刻全机只有一个内核线程体在跑。
+   分阶段：先把纯线程态系统调用（getpid/clock/yield 等）移出 BKL 并加"内核态
+   并发核数"计数器作为证据，再按 VFS / VM / proc-signal 三个域拆锁；
+   `kt_active` 改为每核可取 + 全局内核线程队列加锁；
+5. 判据：连续 3×200 轮，8 核 `userticks` 全部增长，`user fault`/`aiotest FAIL`
+   为 0，且新增的"内核态并发核数"峰值 ≥ 2。
 
 ### 7.8.4 锁 per-对象化 + 内核线程按核队列 + 每核 LAPIC timer
 
