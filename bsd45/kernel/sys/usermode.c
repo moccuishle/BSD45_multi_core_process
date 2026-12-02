@@ -2098,6 +2098,36 @@ page_free(unsigned pa)
 		printf("page: free %x ref %u pid %d tid %d cpu %d\n", pa,
 		    page_ref_get(pa), cur != 0 ? cur->uk_pid : -1,
 		    cur_thread != 0 ? cur_thread->t_tid : -1, cpu_id());
+	/*
+	 * S7.8.5 probe: a page directory has no extra reference of its own -
+	 * page_alloc() hands it out with ref 1 and the owner keeps it until
+	 * free_address_space() - so the "ref > 1" test above can never catch a
+	 * directory that is freed while another process still runs on it.
+	 * That is exactly the shell crash: its PD frame ended up holding three
+	 * kernel PDEs and nothing else.  Ask the process table instead: is this
+	 * frame the live PD of a process other than the one doing the free?
+	 * 中文：页目录帧自己不带额外引用——page_alloc() 给它 ref 1，属主一直用到
+	 * free_address_space()——所以上面的 "ref > 1" 抓不到"别的进程还在用的页目录
+	 * 被释放"。shell 崩溃正是如此：它的页目录帧里只剩 3 个内核 PDE。改成问进程
+	 * 表：这一帧是不是"除施放者之外某个活进程"的页目录？
+	 */
+	{
+		int k;
+
+		for (k = 0; k < NPROC; k++) {
+			struct process *q = &procs[k];
+
+			if (q == cur || q->uk_state == P_FREE ||
+			    q->uk_pd == 0 || q->uk_pd != pa)
+				continue;
+			printf("page: free LIVE PD %x of pid %d by pid %d "
+			    "tid %d cpu %d\n", pa, q->uk_pid,
+			    cur != 0 ? cur->uk_pid : -1,
+			    cur_thread != 0 ? cur_thread->t_tid : -1,
+			    cpu_id());
+			break;
+		}
+	}
 	qspin_lock(&page_lock);
 	p = map_page(SCRATCH_PAGE, pa);
 	*p = page_free_list;
@@ -2134,6 +2164,30 @@ mem_report(void)
  */
 /* 中文：释放整个用户地址空间：逐个释放用户页、压缩页槽、页表与页目录，内核映射区不碰；调用前须已切换 CR3 */
 /* EN: Release a whole user address space: free every user page, compressed-page slot, page table and the directory; kernel mappings untouched; caller must have switched CR3 away first */
+/*
+ * S7.8.5 probe helper: read one PDE of a page directory without keeping the
+ * window pointer.  Used to watch the directory that execve() has just built.
+ * 中文：探针辅助函数：读某个页目录的一项 PDE，不保留窗口指针。用于盯 execve()
+ * 刚建好的那个页目录。
+ */
+static unsigned
+pd_peek(unsigned pdpa, unsigned idx, unsigned *presentp)
+{
+	unsigned *pd;
+	unsigned val = 0, present = 0;
+	int i;
+
+	preempt_disable();
+	pd = map_page(SCRATCH_PD, pdpa);
+	for (i = 0; i < USER_PDE_LIMIT; i++)
+		if ((pd[i] & PG_V) != 0)
+			present++;
+	val = pd[idx & (USER_PDE_LIMIT - 1)];
+	preempt_enable();
+	*presentp = present;
+	return (val);
+}
+
 static void
 free_address_space(unsigned pdpa, const char *tag)
 {
@@ -6347,14 +6401,26 @@ user_fault_dump(unsigned eip, unsigned va)
 	 * 没了（或者 cur->uk_pd 指到了别处）。打印目录物理帧、现有用户 PDE 个数，
 	 * 以及两个关键项。
 	 */
-	pdi = 0xbfffff00 >> 22;
+	pdi = (eip >> 22) & (USER_PDE_LIMIT - 1);
 	preempt_disable();
 	pd = map_page(SCRATCH_PD, cur->uk_pd);
 	for (i = 0; i < USER_PDE_LIMIT; i++)
 		if ((pd[i] & PG_V) != 0)
 			present++;
-	printf("  fault dump pd %08x present-pde %d pde[0] %08x pde[%x] %08x\n",
-	    cur->uk_pd, present, pd[0], pdi, pd[pdi]);
+	/*
+	 * The three that matter: 0x20 is where an exec'd image lives, 0x2ff is
+	 * the user stack.  0 is *normally* absent, so printing pde[0] earlier
+	 * read as "the directory is empty" when it was not - list the text and
+	 * stack entries plus the entry that covers eip, and the CR3 the CPU is
+	 * actually running on.
+	 * 中文：关键的三项：0x20 是 exec 映像所在，0x2ff 是用户栈；0 本来就该缺，
+	 * 早先打印 pde[0] 会被误读成"目录是空的"。这里列出代码项、栈项、覆盖 eip
+	 * 的那一项，以及 CPU 当前真正的 CR3。
+	 */
+	printf("  fault dump pd %08x cr3 %08x present-pde %d pde[20] %08x "
+	    "pde[2ff] %08x pde[eip %x] %08x\n",
+	    cur->uk_pd, hal_address_space_current(), present, pd[0x20],
+	    pd[0x2ff], pdi, pd[pdi]);
 	preempt_enable();
 
 	addr[0] = va;
@@ -7195,9 +7261,25 @@ exec_image(const char *path, unsigned uargv, unsigned uenvp, struct sysregs *r)
 	 * 别人还映射着它时才释放：vfork 的子进程与父进程共用同一个页目录，而
 	 * 父进程正是在下面几行被恢复的。
 	 */
+	{
+		unsigned pr, v20, v2ff;
+
+		v20 = pd_peek(pd, 0x20, &pr);
+		v2ff = pd_peek(pd, 0x2ff, &pr);
+		printf("execve watch pd %x before-free pde20 %x pde2ff %x present %d\n",
+		    pd, v20, v2ff, pr);
+	}
 	if (oldpd != 0 && oldpd != pd && oldpd != (unsigned)IdlePTD &&
 	    !cur->uk_pd_pinned && !pd_shared_with_other(oldpd, cur))
 		free_address_space(oldpd, "execve");
+	{
+		unsigned pr, v20, v2ff;
+
+		v20 = pd_peek(pd, 0x20, &pr);
+		v2ff = pd_peek(pd, 0x2ff, &pr);
+		printf("execve watch pd %x after-free  pde20 %x pde2ff %x present %d\n",
+		    pd, v20, v2ff, pr);
+	}
 	r->eip = entry;
 	r->uesp = esp;
 	r->eax = 0;

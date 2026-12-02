@@ -46,10 +46,10 @@ S433（15 把表锁换排队锁）已上库；**S434（§7.8.0 空闲核唤醒/�
 `pagecache_purge_vp()` 跳过 `refs != 0` 的条目（写前零页永久留在缓存），已用
 `stale` 标记 + "purge 一律作废"修掉，修后 2×200 轮 soak 全绿（详见 §7.8.5.1）；
 `usermode.c` 里那份与 `fs/tmpfs.c` 抢同一 VA 的遗留 tmpfs 已整块删除（§7.8.5.2）。
-**剩下未闭合**：shell `eip 7200720` —— 页目录帧被回收后重新分配，现场已抓到
-"`present-pde 3`、用户 PDE 全无"，且证明不是 `free_address_space()` 主动释放的
-（§7.8.5.3）。**下一步：在 `page_free()` 里对"落在某个 `uk_pd` 上的页"打点**，
-一次定案。**在这条闭合之前，soak 闸门不算绿**。
+**剩下未闭合**：用户态跳野地址（`shell eip 7200720` / `aiotest eip 0`）—— 已用
+打点排除"释放了活页目录"与"SCRATCH 窗口被重指"两种机理，并把故障转储改成
+`pde[20]/pde[2ff]/pde[eip]/cr3`（早先"页目录被清空"的判断已证伪，见 §7.8.5.3）。
+**下一步：抓一次带 `cr3` 的现场**，再决定查页表还是查页内容。
 之后是 §7.8.4；§7.3 的 P3 缺页快路径重开需另起一次提交（判据与坑见 §7.8.1）。
 其余任务卡状态见
 [§7 开头的看板](#7-下次开工清单2026-11-25按优先级排好可直接动手)。
@@ -3184,46 +3184,62 @@ bug（§7.8.5.3），两者只是常在同一批坏启动里一起出现。
 > 顺带记录同类历史坑：`PAGE_REF_VA` 曾经也是 `0xFE900000`（与 `PCACHE_VA` 同址），
 > 已被 S411 改成 `0xFEC00000`。**新增内核窗口前先 grep `_VA` 常量**。
 
-#### 7.8.5.3 未闭合：用户页目录被回收后仍在用（`shell eip 7200720`）
+#### 7.8.5.3 未闭合：用户态跳进野地址（`shell eip 7200720` / `aiotest eip 0`）
 
-**现场（2026-12-03，`user_fault_dump()` 打印）**
+**现场 A（aiotest，刚 exec 就死）**
+
+```
+execve /bin/aiotest: entry 8048000 esp bfbfffcc pd 727000 argc 1
+free_address_space 716000 tag execve cur pd 727000 pid 464
+aiotest: async read token=167 n=32
+user fault: pid 464 tid 464 sig 11 eip 0 va 0 (cpu 0 ...)
+```
+
+**现场 B（shell，`ps` 刚退出就死）**
 
 ```
 user fault: pid 1 tid 1 sig 11 eip 7200720 va 7200720 (cpu 0 ...)
-  fault dump pd 06be000 present-pde 3 pde[0] 00000 pde[2ff] 00000
-  fault dump va 07200720: no page table
-  fault dump eip 07200720: no page table
-  fault dump stack bfffff00: no page table      ← 连用户栈顶都没有页表
 ```
 
-`present-pde 3` 正好是内核给每个页目录装的 3 个窗口 PDE（0x3f8..0x3fa）；
-**用户 PDE 全没了**。所以不是 PTE 写错，是 shell 的页目录帧（`06be000`）已经
-变成了"空目录"。同一现象的另一半表现：坏启动里 `ls /bin` 出现 `argc 0`/`argc 1`
-（参数丢失、列的是根目录），下一两条命令后 shell 死在同一地址。
+两者都是 `eip == va`，即**取指**就落在未映射地址：进程从栈上取回了野返回地址
+（aiotest 是 0，shell 是 `7200720`，页空闲链/页目录指针形态）。同一批坏启动里还有
+"`ls /bin` 变成 `argc 0`/`argc 1` 且列根目录"——同一种"用户内存内容被改写"的表现。
 
-**已排除**（都有打印为证，不是推断）
+**⚠️ 一条被证伪的推断（2026-12-03，别再走这条路）**
 
-1. **不是 `free_address_space()` 主动释放的**：给两处调用点加了
-   `free_address_space <pd> tag <proc_exit|execve> cur pd <pd> pid <pid>` 打点，
-   全程 1086 次调用里，`6be000` 只在**故障发生之后**出现过一次（tag `proc_exit`，
-   即 `user_fault → proc_exit` 的收尾）。即崩溃前没人调过它。
-2. **不是 SCRATCH_PT 被重指**：`scratch:` 探针 0 次；PTE 探针 0 次。
-3. **不是 aio 数据链**：`tmpfs: read-zero` 0 次（详见 §7.8.5.1）。
+第一版 `user_fault_dump()` 打印了 `present-pde`、`pde[0]`、`pde[0x2ff]`，看到
+"present 3 / pde[0]=0 / pde[0x2ff]=0" 就以为"页目录被清空了"。**错的**：
+exec 映像在 `0x08048000`（索引 `0x20`），`pde[0]` 本来就该是 0；用户栈页是
+首次触碰时才 `demand_page()` 补上的，`pde[0x2ff]` 在补页前也是 0。健康样本
+正是 `pde20 722007 pde2ff 0 present 2`。转储已改成打印 `pde[20]` / `pde[2ff]` /
+`pde[eip]` + `cr3`。
 
-**当前最佳解释（待证）**：`06be000` 这一帧被 `page_free()` 回收（某条用户页
-释放路径重复释放/释放了仍被映射的页），随后被重新分配成新页目录并清零，
-于是 shell 的 `uk_pd` 指向一张空目录。**下一步取证**（照这个顺序）：
+**已排除（都有打点计数为证）**
 
-1. 在 `page_free(pa)` 里加一次性打点：`pa` 落在任何进程 `uk_pd` 上、或
-   `page_ref_get(pa) != 1` 时打印 `pa + caller tag + cur pid`；直接抓"谁释放了
-   页目录帧"。这一条能一次定案。
-2. 若 1 沉默，则在时钟中断里加轻量不变量检查：`cur` 是用户进程且
-   `pd[0x20]`/`pd[0x2ff]` 同时不 present → 打印 pid 与最近一次 `free_address_space`。
-3. 抓到时优先审 `page_put`/`page_free` 的引用计数配对，以及 `proc_exit` 里
-   `addrspace_quiesce()` 的返回（同一 CR3 上有别的 CPU 时不能释放）。
+1. **不是 `free_address_space()` 主动释放 shell 的目录**：给两处调用点加了
+   `free_address_space <pd> tag <proc_exit|execve> cur pd <pd> pid <pid>`，
+   全程 1086 次调用中 `6be000` 只在**故障之后**出现一次（`user_fault → proc_exit`
+   的收尾）。
+2. **不是"释放了别人的活页目录"**：`page_free()` 新增 LIVE PD 判定（`pa` 等于
+   除施放者外任一活进程的 `uk_pd` 就打印），实测 **0 次**。
+3. **不是 SCRATCH 窗口被重指**：`scratch:` 0 次；PTE 探针 REPOINTED 0 次。
+4. **不是 aio 数据链**：`tmpfs: read-zero` 0 次（§7.8.5.1 已闭合）。
+
+**下一步（照顺序，别跳）**
+
+1. 用新转储抓一次：若 `cr3 != uk_pd`，说明 CPU 跑在别人的/内核的地址空间上，
+   查 `hal_address_space_activate()` 的调用点与 `cur_pd` 的一致性；
+2. 若 `cr3 == uk_pd` 且 `pde[20]` 正常，则问题在**页内容**而不是页表：在
+   `user_fault_dump()` 里把 `esp` 附近 16 个字（经 `user_copy_noswitch` 读）打出来，
+   看野返回地址是被谁写进栈的（配合 `0x7200720` 这一形态去查 `page_free()` 的
+   链表写入是否越界落到用户页）；
+3. 顺带复查 `demand_page()`/`user_page_fault()` 在"PTE 判定为缺失但实际已映射"
+   时会不会重复装页——这是唯一能"把活页换成零页"的路径。
 
 **判据（不变）**：连续 3 次 200 轮 soak 的 `aiotest` 都 200/200 且
-`user fault` 为 0。目前 aio 这半已达到（2 次），`user fault` 这半未达。
+`user fault` 为 0。**aio 这半已达标**（修复后连续 4 次 200 轮、800+ 轮
+`aiotest` 零 FAIL、零 `served zeros`）；**`user fault` 这半未达标**
+（约 1/3 启动会在 1–120 轮内出一次）。
 
 ### 7.8.4 锁 per-对象化 + 内核线程按核队列 + 每核 LAPIC timer
 
