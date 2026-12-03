@@ -2,8 +2,10 @@
 
 > **★ 新机器 10 行版（2026-12-03，只有这一个文件也要能开工）**
 >
-> 1. 只拉两个仓：`git@github.com:moccuishle/BSD45_multi_core_process.git`（主）
->    与 `.../BSD45_multiprocess_allocation.git`（镜像）。其余 3 个镜像仓本轮不同步。
+> 1. 只拉两个仓：`git@github.com:moccuishle/BSD45_multi_core_process.git`（主，`origin`）
+>    与 `.../BSD45_multiprocess_allocation.git`（镜像，`alloc`）。其余 3 个镜像仓本轮不同步。
+>    **每阶段上库只敲一次 `git push origin main`**：`origin` 挂了两个 pushurl，
+>    会同时推到主仓和镜像仓（见 §7.13.7）。
 > 2. 最新提交用 `git log -1` 看（本文件每次阶段收尾都随它一起提交，所以
 >    `git log -1 --stat` 一定包含它）；工作区除构建产物外应为干净。
 > 3. 已封板：S0–S17、§7.8.0 全系列、§7.8.1–7.8.3、**§7.10（S440 多核中断六步
@@ -152,7 +154,11 @@ IPI 请求层与通知层分离 + 应答超时 / 8 核全部 `timer lapic`、PIT
 | `git@github.com:moccuishle/BSD45_microkernel.git` | 镜像 |
 
 - **2026-11-30 起只推 2 个仓**：`BSD45_multi_core_process`（`origin`）与
-  `BSD45_multiprocess_allocation`（`alloc`）。其余 3 个镜像仓本轮起暂停同步。
+  `BSD45_multiprocess_allocation`（`alloc`，远端名就叫 `alloc`）。其余 3 个镜像仓本轮起
+  暂停同步。
+- **2026-12-04 起改成"一次推送双仓"**：`origin` 配了两个 pushurl（主仓 + 镜像仓），
+  所以 `git push origin main` 一次就把两个仓都更新；`alloc` 保留为独立远端，便于单独
+  核对（`git ls-remote alloc refs/heads/main`）或在 origin 推送失败时补推。详见 §7.13.7。
 - 只开发主仓；恢复镜像同步时用 `commit-tree` 生成同树提交后快进推送（§7.0）。
 - SSH 22 端口在国内常被拒：`~/.ssh/config` 里给 `github.com` 指定
   `HostName ssh.github.com` / `Port 443` 即可。
@@ -3959,14 +3965,49 @@ smp: dump took 50ms
 多核同时在里；`console max 10ms` 说明控制台从来不是瓶颈——之前那 90 秒纯粹是
 "看不见提示符"，不是"慢"。
 
-#### 7.13.6 下一阶段（真并行继续）
+#### 7.13.7 上库：两个仓怎么同时更新（2026-12-04 定）
 
-1. 按 §7.11.3 做 VFS / VM / proc-signal 三域拆锁；每核 `rq_lock`。
-2. 第六步锁审计（把 `smp_bkl_drop/enter` 之外还隐含 BKL 的路径列清）。
-3. 收尾项：`usermode.c` 里 `sched_rq_print()` 那类"多 printf 拼一行"的探针
-   （约 1021 行）也改成一次 `printf`，同一类分帧问题就不会再出现。
+用户要求每阶段把两个仓都更新：主仓 `BSD45_multi_core_process` 与镜像
+`BSD45_multiprocess_allocation`。现状与做法：
+
+```bash
+# 一次性配置（已在本机做好）
+git remote add alloc git@github.com:moccuishle/BSD45_multiprocess_allocation.git
+git remote set-url --add --push origin git@github.com:moccuishle/BSD45_multi_core_process.git
+git remote set-url --add --push origin git@github.com:moccuishle/BSD45_multiprocess_allocation.git
+
+# 每阶段收尾只敲这一条，两个仓一起更新
+git push origin main
+
+# 核对：两边 HEAD 必须都等于本地
+git rev-parse main
+git ls-remote origin refs/heads/main
+git ls-remote alloc  refs/heads/main
+```
+
+要点：
+
+- `origin` 有**两个 pushurl**、只有一个 fetchurl（`git remote -v` 里 origin 会出现
+  两行 `(push)`，这是正常的，不是配错）。
+- 镜像仓落后时是**快进**关系（同树同历史），所以不需要 `commit-tree` 造同树提交；
+  本次就是 `fd46a01..4531963  main -> main` 直接快进。只有在历史被改写时才回头看 §7.0。
+- 若 `origin` 推送在主仓成功、镜像仓失败（网络抖动），单推补上：
+  `git push alloc main`。
+- 2026-12-04 首次接通时的实测：
+
+```
+origin  git@github.com:moccuishle/BSD45_multi_core_process.git (fetch)
+origin  git@github.com:moccuishle/BSD45_multi_core_process.git (push)
+origin  git@github.com:moccuishle/BSD45_multiprocess_allocation.git (push)
+alloc   git@github.com:moccuishle/BSD45_multiprocess_allocation.git (fetch/push)
+
+origin: 45319638d5265f34d659fe0ecfe5d7b477d35ba5  refs/heads/main
+alloc : 45319638d5265f34d659fe0ecfe5d7b477d35ba5  refs/heads/main
+local : 45319638d5265f34d659fe0ecfe5d7b477d35ba5
+```
 
 ---
+
 
 ## 附录 A：S10–S16 历史记录（合并自已删除的 `bsd45/RESUME-TASK.md`）
 
