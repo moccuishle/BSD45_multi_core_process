@@ -5320,6 +5320,25 @@ ap_sched(void)
  * Never returns.
  */
 /* 中文：进程调度器：循环运行内核线程与可运行用户线程（先投递信号再 resume_user），无任务时停机；永不返回 */
+
+/*
+ * S456: is this TCB pointer one of ours?  Mirrors the range checks the
+ * scheduler and the heartbeat already do, collected in one place so the
+ * assertion below cannot drift from them.
+ * 中文：这个 TCB 指针是否合法？把调度器与心跳里已有的范围检查收到一处，
+ * 使下面的断言不会与它们漂移。
+ */
+static int
+tcb_in_range(struct kthread *t)
+{
+
+	if (t >= kthreads && t < kthreads + nkthread)
+		return (1);
+	if (t >= per_cpu_idle && t < per_cpu_idle + MAXCPU)
+		return (1);
+	return (0);
+}
+
 /* EN: Process scheduler: loop running kernel threads and runnable user threads (deliver signals then resume_user), halting when idle; never returns */
 static void
 proc_sched(void)
@@ -5417,6 +5436,28 @@ proc_sched(void)
 		 * the per-CPU copy is not on this stack.
 		 */
 		mt = ps_mt[cid];
+		/*
+		 * S456: catch a wild pointer where it is used, before it is
+		 * dereferenced.  S455's TRAP 12 was `mov (%edi)' with edi equal
+		 * to a user stack address - i.e. ps_mt[] (or a copy) had been
+		 * overwritten.  Printing here names the CPU and the slot while
+		 * the machine can still print.
+		 * 中文：在**使用点**抓野指针，而不是解引用之后。S455 的 TRAP 12
+		 * 是 `mov (%edi)' 而 edi 等于用户栈地址，即 ps_mt[]（或副本）被
+		 * 覆盖。在这里打印能给出核号与槽内容，且机器还能打印。
+		 */
+		if (mt != 0 && !tcb_in_range(mt)) {
+			printf("sched: BAD ps_mt cpu%d=%p where %d caller %p\n",
+			    cid, (void *)mt, sched_where[cid],
+			    __builtin_return_address(0));
+			printf("sched: procs %p..%p threads %p..%p idle %p..%p\n",
+			    (void *)procs, (void *)(procs + NPROC),
+			    (void *)kthreads, (void *)(kthreads + nkthread),
+			    (void *)per_cpu_idle,
+			    (void *)(per_cpu_idle + MAXCPU));
+			for (;;)
+				__asm __volatile("hlt");
+		}
 		SCHED_WHERE(3);		/* S438: in the scheduler loop */
 
 		/*
