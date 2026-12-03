@@ -271,23 +271,39 @@ struct kmembuckets {
 #define FREE(addr, type) free((caddr_t)(addr), type)
 
 #else /* do not collect statistics */
+/*
+ * S445: the fast path touches the same bucket lists malloc()/free() do, so
+ * it shares their lock (kmem_bucket_lock/unlock, defined in kern_malloc.c).
+ * The old `splimp()' wrapper was not protection at all: isa/icu.s ends it
+ * with `sti', so the lists were edited with interrupts ON and no lock - on
+ * two cores that raced, and it also wrote the global 8259 mask per call.
+ * When the bucket is empty we drop the lock before calling malloc(), which
+ * takes it again itself (and may sleep inside kmem_malloc).
+ * 中文：快路径操作的就是 malloc()/free() 操作的同一批桶链表，所以共用它们的
+ * 锁（kmem_bucket_lock/unlock，实现在 kern_malloc.c）。原来的 `splimp()`
+ * 包装根本不是保护：isa/icu.s 里它以 `sti` 结尾，链表是在"中断开着、没有锁"
+ * 的状态下被改的——双核会互踩，而且每次调用还写全局 8259 掩码。桶为空时先
+ * 放锁再调 malloc()，它会自己拿锁（并且可能在 kmem_malloc 里睡眠）。
+ */
 #define	MALLOC(space, cast, size, type, flags) { \
 	register struct kmembuckets *kbp = &bucket[BUCKETINDX(size)]; \
-	long s = splimp(); \
+	kmem_bucket_lock(); \
 	if (kbp->kb_next == NULL) { \
+		kmem_bucket_unlock(); \
 		(space) = (cast)malloc((u_long)(size), type, flags); \
 	} else { \
 		(space) = (cast)kbp->kb_next; \
 		kbp->kb_next = *(caddr_t *)(space); \
+		kmem_bucket_unlock(); \
 	} \
-	splx(s); \
 }
 
 #define FREE(addr, type) { \
 	register struct kmembuckets *kbp; \
 	register struct kmemusage *kup = btokup(addr); \
-	long s = splimp(); \
+	kmem_bucket_lock(); \
 	if (1 << kup->ku_indx > MAXALLOCSAVE) { \
+		kmem_bucket_unlock(); \
 		free((caddr_t)(addr), type); \
 	} else { \
 		kbp = &bucket[kup->ku_indx]; \
@@ -297,10 +313,13 @@ struct kmembuckets {
 			*(caddr_t *)(kbp->kb_last) = (caddr_t)(addr); \
 		*(caddr_t *)(addr) = NULL; \
 		kbp->kb_last = (caddr_t)(addr); \
+		kmem_bucket_unlock(); \
 	} \
-	splx(s); \
 }
 #endif /* do not collect statistics */
+
+void	kmem_bucket_lock(void);		/* S445: see kern_malloc.c */
+void	kmem_bucket_unlock(void);
 
 extern struct kmemstats kmemstats[];
 extern struct kmemusage *kmemusage;

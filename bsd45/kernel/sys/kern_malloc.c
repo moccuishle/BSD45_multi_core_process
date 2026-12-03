@@ -38,6 +38,39 @@
 #include <sys/map.h>
 #include <sys/kernel.h>
 #include <sys/malloc.h>
+#include "sys/smp.h"		/* S445: spin_lock - see the audit below */
+
+/*
+ * S445: the one lock for the bucket free lists.  A zeroed `struct spinlock'
+ * is unlocked, so no explicit init is needed before the first use - but
+ * kmeminit() still initialises it so the invariant holds even if the first
+ * allocation ever happens before BSS is what we think it is.
+ * 中文：桶空闲链表的唯一一把锁。全零的 `struct spinlock` 就是未锁定状态，
+ * 所以首次使用前不需要显式初始化——但 kmeminit() 里仍然初始化一次，让
+ * "第一次分配一定发生在 BSS 就绪之后"这个假设不依赖运气。
+ */
+static struct spinlock kmem_lock;
+
+/*
+ * S445: exported for the MALLOC/FREE macro fast path in sys/malloc.h, which
+ * touches the same lists directly.  Keep the pair trivial so the macro path
+ * stays as cheap as the unlocked one it replaces.
+ * 中文：导出给 sys/malloc.h 的 MALLOC/FREE 宏快路径用，它们直接操作同一批
+ * 链表。这对接口保持极简，让宏路径和它替换掉的无锁版本一样便宜。
+ */
+void
+kmem_bucket_lock(void)
+{
+
+	spin_lock(&kmem_lock);
+}
+
+void
+kmem_bucket_unlock(void)
+{
+
+	spin_unlock(&kmem_lock);
+}
 
 #include <vm/vm.h>
 #include <vm/vm_kern.h>
@@ -98,7 +131,6 @@ malloc(size, type, flags)
 	register struct kmemusage *kup;
 	register struct freelist *freep;
 	long indx, npg, allocsize;
-	int s;
 	caddr_t va, cp, savedlist;
 #ifdef DIAGNOSTIC
 	long *end, *lp;
@@ -116,16 +148,33 @@ malloc(size, type, flags)
 #endif
 	indx = BUCKETINDX(size);
 	kbp = &bucket[indx];
-	s = splimp();
+	/*
+	 * S445: the bucket lists are machine-wide state, so they get a real
+	 * lock.  The old `splimp()' here was worse than useless: it ends with
+	 * `sti' (see isa/icu.s), so the "critical section" ran with interrupts
+	 * ON and no lock - two cores freeing into the same bucket raced on the
+	 * freelist, and it also wrote the global 8259 mask from any core.  The
+	 * lock is dropped around everything that can sleep (tsleep, the
+	 * kmem_malloc page fault), which is exactly what the old code pretended
+	 * splimp did not need.
+	 * 中文：桶链表是全机状态，必须用真锁。这里的 `splimp()` 比没用还糟：它以
+	 * `sti` 结尾（见 isa/icu.s），所谓临界区实际是"中断开着、也没有锁"——两个
+	 * 核往同一个桶 free 会在空闲链表上互踩，它还会从任意核写全局 8259 掩码。
+	 * 锁在所有可能睡眠的地方（tsleep、kmem_malloc 的缺页）都放开——这正是旧
+	 * 代码假装 splimp 不需要做的事。
+	 */
+	kmem_bucket_lock();
 #ifdef KMEMSTATS
 	while (ksp->ks_memuse >= ksp->ks_limit) {
 		if (flags & M_NOWAIT) {
-			splx(s);
+			kmem_bucket_unlock();
 			return ((void *) NULL);
 		}
 		if (ksp->ks_limblocks < 65535)
 			ksp->ks_limblocks++;
+		kmem_bucket_unlock();
 		tsleep((caddr_t)ksp, PSWP+2, memname[type], 0);
+		kmem_bucket_lock();
 	}
 	ksp->ks_size |= 1 << indx;
 #endif
@@ -143,16 +192,27 @@ malloc(size, type, flags)
 		else
 			allocsize = 1 << indx;
 		npg = clrnd(btoc(allocsize));
+		/*
+		 * S445: kmem_malloc can fault pages in, which sleeps - the
+		 * lock must not be held across it.  Re-take it afterwards; the
+		 * `savedlist' dance below already assumed somebody else could
+		 * have filled this bucket in the meantime.
+		 * 中文：kmem_malloc 可能缺页睡眠，不能持锁跨过它。回来后重新
+		 * 拿锁；下面的 `savedlist` 逻辑本来就假设这期间可能有别人填过
+		 * 这个桶。
+		 */
+		kmem_bucket_unlock();
 		va = (caddr_t) kmem_malloc(kmem_map, (vm_size_t)ctob(npg),
 					   !(flags & M_NOWAIT));
 		if (va == NULL) {
-			splx(s);
+			return ((void *) NULL);
 #ifdef DEBUG
 			if (flags & M_NOWAIT)
 				simplelockrecurse--;
 #endif
 			return ((void *) NULL);
 		}
+		kmem_bucket_lock();
 #ifdef KMEMSTATS
 		kbp->kb_total += kbp->kb_elmpercl;
 #endif
@@ -251,7 +311,7 @@ out:
 #else
 out:
 #endif
-	splx(s);
+	kmem_bucket_unlock();
 #ifdef DEBUG
 	if (flags & M_NOWAIT)
 		simplelockrecurse--;
@@ -273,7 +333,7 @@ free(addr, type)
 	register struct kmemusage *kup;
 	register struct freelist *freep;
 	long size;
-	int s;
+	long npg;			/* S445: read before dropping the lock */
 #ifdef DIAGNOSTIC
 	caddr_t cp;
 	long *end, *lp, alloc, copysize;
@@ -285,7 +345,7 @@ free(addr, type)
 	kup = btokup(addr);
 	size = 1 << kup->ku_indx;
 	kbp = &bucket[kup->ku_indx];
-	s = splimp();
+	kmem_bucket_lock();
 #ifdef DIAGNOSTIC
 	/*
 	 * Check for returns of data that do not point to the
@@ -300,19 +360,39 @@ free(addr, type)
 			addr, size, memname[type], alloc);
 #endif /* DIAGNOSTIC */
 	if (size > MAXALLOCSAVE) {
-		kmem_free(kmem_map, (vm_offset_t)addr, ctob(kup->ku_pagecnt));
+		/*
+		 * S445: kmem_free walks the vm map and can take pmap/vm locks,
+		 * so it must run outside kmem_lock - holding it here would be
+		 * the first kmem_lock -> vm_lock edge, and every other path
+		 * (malloc's kmem_malloc, the callers) takes vm locks *without*
+		 * kmem_lock.  Read the page count first, drop the lock, free,
+		 * take it back for the bookkeeping, and do the wakeup at the
+		 * very end - wakeup walks scheduler state, which must never be
+		 * reached with this spinlock held.
+		 * 中文：kmem_free 会走 vm 映射、拿 pmap/vm 锁，所以必须在
+		 * kmem_lock 之外执行——否则就造出第一条 kmem_lock -> vm_lock 的
+		 * 顺序，而其它路径（malloc 的 kmem_malloc、各调用方）都是不持
+		 * kmem_lock 拿 vm 锁的。先读页数、放锁、释放、再拿锁记账；wakeup
+		 * 会走调度器状态，绝不能持这把自旋锁时调用，放到最后。
+		 */
+		npg = kup->ku_pagecnt;
+		kmem_bucket_unlock();
+		kmem_free(kmem_map, (vm_offset_t)addr, ctob(npg));
+		kmem_bucket_lock();
 #ifdef KMEMSTATS
-		size = kup->ku_pagecnt << PGSHIFT;
+		size = npg << PGSHIFT;
 		ksp->ks_memuse -= size;
 		kup->ku_indx = 0;
 		kup->ku_pagecnt = 0;
-		if (ksp->ks_memuse + size >= ksp->ks_limit &&
-		    ksp->ks_memuse < ksp->ks_limit)
-			wakeup((caddr_t)ksp);
 		ksp->ks_inuse--;
 		kbp->kb_total -= 1;
 #endif
-		splx(s);
+		kmem_bucket_unlock();
+#ifdef KMEMSTATS
+		if (ksp->ks_memuse + size >= ksp->ks_limit &&
+		    ksp->ks_memuse < ksp->ks_limit)
+			wakeup((caddr_t)ksp);
+#endif
 		return;
 	}
 	freep = (struct freelist *)addr;
@@ -361,7 +441,7 @@ free(addr, type)
 		((struct freelist *)kbp->kb_last)->next = addr;
 	freep->next = NULL;
 	kbp->kb_last = addr;
-	splx(s);
+	kmem_bucket_unlock();
 }
 
 /*
@@ -384,6 +464,7 @@ kmeminit()
 		ERROR!_kmeminit:_MAXALLOCSAVE_too_small
 #endif
 	npg = VM_KMEM_SIZE/ NBPG;
+	spin_init(&kmem_lock);		/* S445: see the audit above */
 	kmemusage = (struct kmemusage *) kmem_alloc(kernel_map,
 		(vm_size_t)(npg * sizeof(struct kmemusage)));
 	kmem_map = kmem_suballoc(kernel_map, (vm_offset_t *)&kmembase,

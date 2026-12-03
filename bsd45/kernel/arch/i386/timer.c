@@ -141,6 +141,19 @@ clock_irq(struct sysregs *r)
 	 * 应答后直接返回：计进去会让 guest 时间走快一倍。
 	 */
 	if (clock_src_lapic && !lapic_in_service(INTR_VEC_CLOCK)) {
+		/*
+		 * S445: this return used to skip intr_exit(), so the CPU's
+		 * nesting count stayed at 1 forever and intr_in_interrupt()
+		 * reported true for the rest of the machine's life - which
+		 * would have made the step-6 lock audit count every later
+		 * lock acquisition as an interrupt-context take.  Retired or
+		 * not, the context opened above must be closed.
+		 * 中文：这个 return 原来跳过了 intr_exit()，本核嵌套计数会永远
+		 * 停在 1，intr_in_interrupt() 从此一直报真——第 6 步的锁审计会把
+		 * 之后每一次取锁都当成"中断里取锁"。不管是不是已退役的中断，
+		 * 上面打开的上下文都必须关闭。
+		 */
+		intr_exit(INTR_VEC_CLOCK);
 		hal_clock_eoi();
 		return;
 	}

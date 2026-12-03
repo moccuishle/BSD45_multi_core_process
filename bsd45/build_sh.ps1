@@ -354,7 +354,7 @@ if ($Target -eq "sh") {
     # S438: compile them all in one parallel batch first, then link - the link
     # step is a fraction of a second and does not parallelise well.
     # 中文：先把所有小工具并行编译完，再逐个链接——链接只占零头，并行收益不大。
-    $tools = @("echo", "ls", "cat", "mkdir", "kill", "sleep", "rm", "cp", "mv", "wc", "grep", "head", "tail", "df", "mount", "ps", "uname", "true", "false", "date", "vmstat", "mmaptest", "subtest", "pthread", "schedtest", "pthpreempt", "pthmain", "aiotest", "rdstress", "uring", "spin", "cowtest", "crash", "badptr", "ipctest", "proctest", "fdbench")
+    $tools = @("echo", "ls", "cat", "mkdir", "kill", "sleep", "rm", "cp", "mv", "wc", "grep", "head", "tail", "df", "mount", "ps", "uname", "true", "false", "date", "vmstat", "mmaptest", "subtest", "pthread", "schedtest", "pthpreempt", "pthmain", "aiotest", "rdstress", "uring", "spin", "cowtest", "crash", "badptr", "ipctest", "proctest", "fdbench", "cpubench")
     $toolItems = @()
     foreach ($tool in $tools) {
         $toolItems += @{ Src = (Join-Path $ws "libexec\$tool.c"); Out = "$obj\$tool.o"; Extra = @() }

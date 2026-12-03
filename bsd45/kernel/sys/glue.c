@@ -27,6 +27,7 @@
 #include <machine/psl.h>
 #include <machine/pmap.h>
 #include <machine/trap.h>
+#include "sys/intr.h"		/* S444: intr_local_disable/restore */
 
 #include "atapi.h"
 #include "ata.h"
@@ -270,25 +271,19 @@ extern unsigned		hal_rdtsc(void);
 extern unsigned		ipi_tsc_per_ms(void);
 
 static unsigned
-console_intr_save(void)
-{
-	unsigned f;
-
-	__asm__ __volatile__("pushfl; popl %0; cli" : "=r" (f) : : "memory");
-	return (f);
-}
-
-static void
-console_intr_restore(unsigned f)
-{
-
-	__asm__ __volatile__("pushl %0; popfl" : : "r" (f) : "memory", "cc");
-}
-
-static unsigned
 console_enter(void)
 {
-	unsigned f = console_intr_save();
+	/*
+	 * S444 (step 6): cli through the named per-CPU helper instead of a local
+	 * copy of the instruction.  `cli' here means "no handler on *this* CPU
+	 * can print while I am in the middle of a line" - it is not what keeps
+	 * two CPUs from interleaving.  That is the console lock, and the reason
+	 * both are needed is in the header comment of console_enter() below.
+	 * 中文：改走具名的每核助手，而不是本地再抄一遍指令。这里的 `cli` 意思是
+	 * "本核的中断处理程序不能在我写一行的中途打印"，它并不负责两个核之间的
+	 * 互斥——那是控制台锁的事，为什么两者都需要见下面的注释。
+	 */
+	unsigned f = intr_local_disable();
 	unsigned t0, dt, per_ms;
 
 	/*
@@ -330,11 +325,11 @@ console_enter(void)
 }
 
 static void
-console_leave(unsigned f)
+	console_leave(unsigned f)
 {
 
 	qspin_unlock(&console_lock);
-	console_intr_restore(f);
+	intr_local_restore(f);
 }
 
 

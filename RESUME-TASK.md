@@ -11,11 +11,15 @@
 > 3. 已封板：S0–S17、§7.8.0 全系列、§7.8.1–7.8.3、**§7.10（S440 多核中断六步
 >    中的 1–5，ACPI/IOAPIC 路由层 + IPI 握手 + 8 核 `timer lapic`）**、§7.11（S441）、
 >    §7.12（S442 tmpfs 节点 vnode 钉住 + unlinked 延迟回收）、
->    **§7.13（S443 每核内核线程票据 + 第三条免 BKL 通路 + `no prompt` 真因）**。
-> 4. **唯一进行中的卡：§7.13.6（内核态真并行继续）**：VFS/VM/proc-signal 三域
->    拆锁、每核 `rq_lock`、第六步锁审计。S443 后 200 轮 soak 全绿：
->    `no prompt 0`、`kern entries 4542914 bkl-free 45789 peak 5`、
->    `kthread peak 4`、0 TRAP/fault。
+>    **§7.13（S443 每核内核线程票据 + 第三条免 BKL 通路 + `no prompt` 真因）**、
+>    **§7.14（S444 第 6 步落地：锁审计 + ISR 关中断时长 + 首份多核吞吐对照表）**。
+> 4. **唯一进行中的卡：§7.14.5（按表 2 排序）**：VFS/VM/proc-signal 三域拆锁 +
+>    每核 `rq_lock`（验收基线：`fdbench t 8` 从 0.07× 回到 >2×）、时钟上半部
+>    13ms 收口。真并行已成立：8 线程纯计算 6.6×，`kern peak 8`，
+>    `intr overlaps cross-cpu 245413`，`lock isr-takes 0`。
+>    S445 已修：malloc 桶链表在 SMP 上裸奔（splimp 以 sti 结尾、还写全局 PIC），
+>    现在是 `kmem_lock` 真锁；`clock_irq` retired-PIT 路径漏 `intr_exit` 的
+>    嵌套泄漏也修了。验收：200 轮 soak 两轮全绿。
 > 5. 下一步：`build_kernel.ps1` → `build_iso.ps1` → `k1` →
 >    `bash tools/soak_p1.sh 200 8 3072 1 1`；判据与逐命令见 **§7.13.5**（旧的中断/构建速查仍看 §7.12.3）。
 > 6. 构建体系：Windows PowerShell（`build_kernel.ps1` / `build_sh.ps1` /
@@ -3964,6 +3968,143 @@ smp: dump took 50ms
 `bkl-free 45789`（S442 阶段是 5722）、`peak 5`、`kthread peak 4` 说明内核态确有
 多核同时在里；`console max 10ms` 说明控制台从来不是瓶颈——之前那 90 秒纯粹是
 "看不见提示符"，不是"慢"。
+
+### 7.14 S444 第 6 步落地：锁审计 + ISR 关中断时长 + 首份多核吞吐对照表（2026-12-04）
+
+对应 `os_mullti_interupt.md` 第 6 步的三条要求：ISR 共享状态用锁护住；
+`cli` 只当本核屏蔽；上半部要短。三条全部从"推理"改成了"计数"。
+
+#### 7.14.1 新增的测量（全部常开、零配置）
+
+| 计数 | 输出位置 | 含义 |
+|---|---|---|
+| `lock: isr-takes N isr-self M` | `smp_print()` | N=中断里取锁的次数（驱动作者的清单）；M=同核已持有还要取，即死锁，只打印一次现场 |
+| `intr: overlaps total N cross-cpu M` | `smp_print()` | M>0 = 同一向量真的在两个核同时服务，"内核在并行"的直接证据 |
+| `intr: longest handler Nums on cpuC (vec V)` | `smp_print()` | 单次 ISR 最长关中断时长（6(c) "上半部要短"的答案） |
+| `spin/qspin_lock_irqsave/restore` | sys/smp.h | 关本核中断取锁的成对接口；`intr_local_disable/restore` 从此有了真实调用者（控制台已换用） |
+
+实现要点：
+- `lock_audit_note()` 在 `spin_lock/qspin_lock` 入口查 `intr_in_interrupt()`，
+  两次读的代价，换来"哪些锁被 ISR 碰过"变成实测而非代码考古。
+- ISR 时长用 TSC 记 `ic_t0`，只在最外层进入时启动（嵌套共享同一段"聋"时间），
+  退出时算差值，`>=2000ms` 视为回绕丢弃（`hal_rdtsc()` 只有低 32 位，§7.13.4）。
+- 教训：`printf` 参数求值顺序未规定，第一版 `intr_isr_max_ms(&mc)` 与读 `mc`
+  写在同一条 printf 里，cpu 字段是垃圾。先取值再打印。
+
+#### 7.14.2 第 6 步的审计结论（8 核 k1 + soak 实测）
+
+```
+lock: isr-takes 0 isr-self 0          ← 目前没有任何 ISR 取锁：不存在同核死锁
+intr: overlaps total 245423 cross-cpu 245413
+kern: entries 15832760 bkl-free 1199390 peak 8 overlap 15128474
+intr: longest handler 13ms on cpu7 (vec 20)
+```
+
+1. **没有 ISR 取锁**——所以"线程持锁 + 本核中断再取"的死锁今天不存在；但
+   任何未来的驱动 ISR 取锁，`isr-takes` 立刻非零，那个锁的线程侧就必须换
+   `_irqsave` 形式。规则第一次有了自动执法者。
+2. **`cli` 已统一**：控制台改用 `intr_local_disable/restore`（删掉了本地抄的
+   `console_intr_save/restore`），全内核不再有第二处内联 cli（idle 的
+   `cli;hlt` 除外）。跨核互斥全部来自锁。
+3. **上半部还不算短**：时钟向量（0x20，含 `sched_tick()` 的用户态切换）最长
+   13ms，而节拍周期是 10ms——偶尔一次上半部吞掉一个 tick 还多。这是下一个
+   要收的口（方向：把切换挪到 softirq/安全点，先量再改）。
+
+#### 7.14.3 首份多核吞吐对照表（宿主墙钟，QEMU 11.1.4，i5-13400F 16 核）
+
+条件：`-accel tcg,thread=multi`（MTTCG，8 vCPU 真映射到 8 个宿主线程；
+单线程 TCG 下 8 vCPU 只跑一个宿主线程，任何"多核吞吐"都是假的）。
+`smpon / smpuser 1 / smpbal` 开启；`cpubench` 为新增的纯用户态计算基准
+（无系统调用、相关 LCG 步进、volatile 汇点，编译器无法消除）。
+
+**表 1：纯计算（cpubench，每线程 2 亿次迭代）——证明调度真并行**
+
+| 线程 | 总迭代 | 1 vCPU 墙钟 | 8 vCPU 墙钟 | 单核吞吐 | 8 核吞吐 | 加速比 |
+|---|---|---|---|---|---|---|
+| 1 | 2.0 亿 | 0.96 s | 0.96 s | 2.08 亿/s | 2.08 亿/s | 1.00× |
+| 2 | 4.0 亿 | 1.82 s | 0.96 s | 2.20 亿/s | 4.17 亿/s | 1.90× |
+| 4 | 8.0 亿 | 3.62 s | 1.01 s | 2.21 亿/s | 7.92 亿/s | 3.58× |
+| 8 | 16 亿 | 7.20 s | 1.09 s | 2.22 亿/s | 14.7 亿/s | **6.60×** |
+
+**表 2：fd 路径系统调用（fdbench，每线程 2 万周期×6 系统调用）——暴露锁瓶颈**
+
+| 线程 | 1 vCPU 墙钟 | 8 vCPU 墙钟 | 单核吞吐 | 8 核吞吐 | 加速比 |
+|---|---|---|---|---|---|
+| 1 | 2.76 s | 3.33 s | 7246/s | 6006/s | 0.83× |
+| 2 | 4.58 s | 1.82 s | 8734/s | 21978/s | 2.52× |
+| 4 | 7.99 s | 3.13 s | 10013/s | 25559/s | 2.55× |
+| 8 | 8.69 s | **132.99 s** | 18412/s | 1203/s | **0.07×** |
+
+读法：
+
+- **真并行成立了**：8 线程纯计算 6.6× 加速，内核侧 `kern peak 8`
+  （8 核同时在内核态）、`kthread peak 5`。S437 时期"吞吐 0.7× 单核"的
+  时代已经过去。
+- **fdbench 到 2.5× 就压住，8 线程崩塌**：每周期 6 次系统调用里 open/close
+  仍走 BKL，fd_lock/vfs_lock 全局一把——2~4 线程时收益来自真并行执行，
+  8 线程时 8 个核在同一条缓存行上反复交接，133 秒对 8.69 秒。
+  这就是 §7.13.6/§7.8.4（三域拆锁、每核 rq_lock）要用数字说话的地方，
+  表 2 就是验收基线。
+- **顺带修复**：libc 的 pthread 表只有 4 个槽（`NTHREADS 4`），任何程序第 5
+  个线程就 `thread create failed`，而内核允许 16（`UTHREAD_STACKS`）。
+  已提到 16，`fdbench t 8` 由此才能跑。
+
+#### 7.14.4 本次提交的文件
+
+| 文件 | 改动 |
+|---|---|
+| `kernel/arch/i386/smp.c` | `lock_audit_note()` + `lock_audit_print()`；`spin/qspin_lock_irqsave/restore`；smp_print 增加 `intr:`/`longest handler`/`lock:` 三行 |
+| `kernel/sys/intr.c` / `intr.h` | `ic_t0/ic_irq_max/ic_irq_max_vec`；`intr_overlaps_total()`；`intr_isr_max_ms()/intr_isr_max_vec()` |
+| `kernel/sys/glue.c` | 控制台改用 `intr_local_disable/restore`，删除本地内联 cli |
+| `libc/src/pthread.c` | `NTHREADS 4 → 16`（内核本来就是 16） |
+| `libexec/cpubench.c` | 新增：纯用户态计算扩展性基准 |
+| `build_sh.ps1` / `build_iso.ps1` | 工具清单加入 `cpubench` |
+
+#### 7.14.5 下一阶段（按表 2 的数字排序）
+
+1. **表 2 的 8 线程崩塌就是下一张卡的验收基线**：VFS/VM/proc-signal 三域拆锁
+   + 每核 `rq_lock` 之后，重跑本表，目标 `fdbench t 8` 加速比从 0.07× 回到 >2×。
+2. 时钟上半部 13ms 收口：先把 `sched_tick` 的用户态切换挪到安全点/softirq，
+   重跑后 `longest handler` 应 <2ms。
+3. 接第一个真实设备中断后，`lock: isr-takes` 会从 0 变非零——届时按它的输出
+   决定哪些锁换 `_irqsave`。
+
+---
+
+#### 7.14.6 S445 补充：malloc 在 SMP 上裸奔（设计文档 §5 点名的问题，已修）
+
+`os_mullti_interupt.md` §5 的审计写"`malloc()` 仍只靠 `splimp()` 关本核中断，
+SMP 上不安全"。查证后**比文档说的更糟**：
+
+```
+_splimp:   cli → 写全局 8259 掩码(IO_ICU1/2+1) → sti → ret
+```
+
+它以 `sti` 结尾，所以所谓临界区是"中断开着、没有锁"；还从任意核写全局 PIC。
+构建未定义 KMEMSTATS/DIAGNOSTIC，热路径走的是 malloc.h 的**宏版 MALLOC/FREE**，
+所以光修 kern_malloc.c 的函数没用，宏也要修。改动：
+
+1. `kern_malloc.c`：新增 `kmem_lock`（自旋锁）+ `kmem_bucket_lock/unlock()`；
+   malloc/free 全部改持真锁，**所有可能睡眠的地方先放锁**（tsleep、kmem_malloc
+   的缺页、free 里的 kmem_free——后者是第一条 kmem_lock→vm_lock 边，必须避免）；
+   `wakeup()` 也挪到放锁之后（它走调度器状态，不能持自旋锁调）。
+2. `malloc.h` 宏版 MALLOC/FREE 换成 kmem_bucket_lock/unlock；桶为空时放锁再调
+   malloc()（它自己会拿锁，且可能睡眠）。
+3. 顺带修掉一个真泄漏：`clock_irq()` 的 retired-PIT 提前 return 漏了
+   `intr_exit()`，本核嵌套计数会永久卡在 1、`intr_in_interrupt()` 从此恒真，
+   第 6 步的锁审计会把之后每次取锁都误记成"中断里取锁"。
+4. `intr.c` 的 ISR 时长丢弃阈值从 2000ms 收到 100ms：单线程 TCG 下 8 个 vCPU
+   分时跑一个宿主线程，vCPU 中途被宿主调度冻结会把 TSC 差值灌大（某轮 soak
+   出现 1369ms"处理程序"，就是宿主停顿不是 guest 慢）；真实上限 soak 实测 2ms。
+
+**验收**：`build_kernel` 干净；k1 全绿；`bash tools/soak_p1.sh 200 8 3072 1 1`
+两轮（malloc 修复一轮、加上泄漏修复一轮）全绿——pthread 200/200、aiotest
+200/200、rdstress 20/0、pthpreempt/pthmain 8/8、TRAP 0、user fault 0、
+`no prompt 0`、`serial gaps 0`、`lock: isr-takes 0 isr-self 0`、
+`intr: overlaps total 76759 cross-cpu 76427`、`kern peak 5`。
+
+> 注：`mbuf.h` 的 `MBUFLOCK` 仍用 splimp，但网络栈未链接（`nm` 无 m_retry），
+> 是死代码；接第一个网卡驱动时必须先换掉它。
 
 #### 7.13.7 上库：两个仓怎么同时更新（2026-12-04 定）
 

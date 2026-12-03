@@ -175,6 +175,30 @@ void	qspin_init(struct qspinlock *lk);
 void	qspin_init_rec(struct qspinlock *lk);	/* reentrant variant */
 void	qspin_lock(struct qspinlock *lk);
 void	qspin_unlock(struct qspinlock *lk);
+/*
+ * S444 (step 6): acquire a lock with this CPU's interrupts off and give the
+ * caller the old flags back.  `cli' is local (see sys/intr.h), so this says
+ * "no interrupt on *me* can take this lock while I hold it" - which is the
+ * only thing cli can say.  Cross-core exclusion still comes from the lock.
+ *
+ * Use it for any lock an interrupt handler can also take.  The plain
+ * spin_lock()/qspin_lock() deliberately do *not* disable interrupts (they
+ * only stop preemption): a lock held across a long kernel path would
+ * otherwise turn the CPU deaf, and the tree relies on kernel mode being
+ * non-preemptable, not on interrupts being off.
+ * 中文：关本核中断地取锁，并把旧标志还给调用者。`cli` 是本核的（见
+ * sys/intr.h），所以这只说明"我持锁期间本核的中断拿不到这把锁"——这正是 cli
+ * 唯一能表达的事，跨核互斥仍由锁本身提供。
+ *
+ * 中断处理程序也可能取的锁必须用它。普通 spin_lock()/qspin_lock() 故意不关
+ * 中断（只关抢占）：否则一段长内核路径持锁时会把整个核变聋；本树依赖的是
+ * "内核态不可抢占"，不是"中断关着"。
+ */
+unsigned spin_lock_irqsave(struct spinlock *lk);
+void	spin_unlock_irqrestore(struct spinlock *lk, unsigned flags);
+unsigned qspin_lock_irqsave(struct qspinlock *lk);
+void	qspin_unlock_irqrestore(struct qspinlock *lk, unsigned flags);
+void	lock_audit_print(void);		/* step-6 evidence, printed by smp_print() */
 void	qspin_print(void);		/* contention statistics */
 int	qspin_probe(void);		/* self-test, 0 = pass */
 /*

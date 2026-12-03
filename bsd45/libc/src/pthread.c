@@ -17,7 +17,18 @@
 #include <pthread.h>
 #include <syscall_arch.h>
 
-#define	NTHREADS	4
+/*
+ * S444: the slot count used to be 4, which silently capped every process at
+ * four threads - `fdbench t 8` failed at "thread create 4 failed" while the
+ * kernel was perfectly willing (UTHREAD_STACKS is 16, so 15 extra threads
+ * plus the main one).  The kernel is the authority on the limit; this table
+ * just has to be large enough not to be the smaller one.
+ * 中文：槽位数原来是 4，等于给每个进程悄悄加了"最多四个线程"的上限——
+ * `fdbench t 8` 在第五个线程就报 "thread create 4 failed"，而内核本身是允许的
+ * （UTHREAD_STACKS 为 16，即 15 个额外线程加主线程）。上限以内核为准，这里只要
+ * 不比内核更小就行。
+ */
+#define	NTHREADS	16
 #define	sc(n, a, b, c)	__syscall3((n), (a), (b), (c))
 
 static int	used[NTHREADS];

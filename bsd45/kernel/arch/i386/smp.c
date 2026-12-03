@@ -500,6 +500,66 @@ spin_init(struct spinlock *lk)
 	}
 }
 
+/*
+ * S444 (step 6): the lock audit.
+ *
+ * Step 5 of the interrupt work established that `cli' masks only the calling
+ * CPU; the remaining question was whether any lock is taken from an interrupt
+ * handler while a thread on the same CPU holds it.  Nothing in the tree
+ * enforced that, and reasoning about it by inspection is exactly the kind of
+ * guess that §6.2.19 was written to stop (a lock lived through five "obviously
+ * safe" reviews and still deadlocked).  So count it instead:
+ *
+ *   isr-takes  an interrupt handler acquired a lock.  Not a bug by itself -
+ *              it is the fact the audit is looking for, and it tells the next
+ *              driver author which locks must use the _irqsave form;
+ *   isr-self   ... and this CPU already held it, which is a deadlock, not a
+ *              statistic.  Printed once; the machine is about to wedge.
+ *
+ * The check is two loads (per-CPU ic_in, one counter) on a path that already
+ * does an atomic exchange, so it stays on in normal builds.
+ * 中文：第 6 步的锁审计。中断改造第 5 步已经确认 `cli` 只屏蔽调用核；剩下的
+ * 问题是"有没有哪把锁会在中断处理程序里被取，而同核的线程正持有它"。这件事
+ * 代码里从来没有约束，靠读代码推理正是 §6.2.19 要求停止的猜测（有一把锁经过
+ * 五轮"显然安全"的复查仍然死锁）。所以改成计数：
+ *
+ *   isr-takes  中断处理程序取了一把锁。它本身不是 bug——这正是审计要找的事实，
+ *              并且告诉下一个写驱动的人哪些锁必须用 _irqsave 形式；
+ *   isr-self   ……而且本核已经持有它，那就是死锁，不是统计。只打印一次，机器
+ *              马上就要卡死。
+ *
+ * 这个检查是两次读（每核 ic_in 和一个计数器），而这条路径本来就有一次原子
+ * 交换，所以常规构建里保持常开。
+ */
+static volatile int lk_isr_takes;
+static volatile int lk_isr_deadlock;
+static volatile int lk_isr_reported;
+
+static void
+lock_audit_note(const void *addr, int self_held)
+{
+
+	if (!intr_in_interrupt())
+		return;
+	lk_isr_takes++;
+	if (self_held) {
+		lk_isr_deadlock++;
+		if (!lk_isr_reported) {
+			lk_isr_reported = 1;
+			printf("lock: cpu %d takes %p in an interrupt and "
+			    "already holds it - deadlock\n", cpu_id(), addr);
+		}
+	}
+}
+
+void
+lock_audit_print(void)
+{
+
+	printf("lock: isr-takes %d isr-self %d\n", lk_isr_takes,
+	    lk_isr_deadlock);
+}
+
 /* EN: Acquire a spinlock with a pause loop. */
 void
 spin_lock(struct spinlock *lk)
@@ -510,6 +570,7 @@ spin_lock(struct spinlock *lk)
 
 	if (lk == 0)
 		return;
+	lock_audit_note(lk, lk->locked != 0 && lk->holder == cpu_id());
 	for (;;) {
 		prev = 0;
 		__asm __volatile("xchgl %0,%1"
@@ -557,6 +618,31 @@ spin_unlock(struct spinlock *lk)
 		lk->locked = 0;
 		preempt_enable();	/* released lock => preemption allowed */
 	}
+}
+
+/*
+ * S444: the interrupt-safe pair for a test-and-set lock.  The flags come from
+ * intr_local_disable(), so nesting restores correctly: an inner save sees
+ * IF=0 and its restore leaves interrupts off, as the outer holder wants.
+ * 中文：test-and-set 锁的中断安全成对接口。标志来自 intr_local_disable()，
+ * 所以嵌套恢复是正确的：内层保存时 IF 已是 0，它的恢复不会开中断，正是外层
+ * 持有者要的。
+ */
+unsigned
+spin_lock_irqsave(struct spinlock *lk)
+{
+	unsigned f = intr_local_disable();
+
+	spin_lock(lk);
+	return (f);
+}
+
+void
+spin_unlock_irqrestore(struct spinlock *lk, unsigned flags)
+{
+
+	spin_unlock(lk);
+	intr_local_restore(flags);
 }
 
 /* ---------------------------------------------------------- S433: MCS lock */
@@ -667,6 +753,8 @@ qspin_lock(struct qspinlock *lk)
 	if (lk == 0)
 		return;
 	me = cpu_id();
+	lock_audit_note(lk, (lk->ql_flags & QSPIN_RECURSIVE) != 0 &&
+	    lk->ql_owner == me && lk->ql_depth > 0);
 	/*
 	 * Reentrant lock already owned by this CPU: bump the depth and return.
 	 * No node, no preempt_disable() - the matching unlock returns here
@@ -866,6 +954,33 @@ qspin_print(void)
 	printf("qspin: acquire %u contended %u handoff %u waitsucc %u "
 	    "spins %u nofree %u migrated %u\n", qs_acquire, qs_contended,
 	    qs_handoff, qs_waitsucc, qs_spins, qs_nofree, qs_migrated);
+}
+
+/*
+ * S444: the interrupt-safe pair for the queued lock.  Same contract as the
+ * test-and-set one above: the lock is held with this CPU deaf, so a handler
+ * that also takes it cannot clobber the holder's node (a node belongs to one
+ * CPU for the whole acquisition; re-entry from an interrupt would overwrite
+ * qn_next of the node the holder is still queued on).
+ * 中文：排队锁的中断安全成对接口。契约与上面的 test-and-set 版本相同：持锁
+ * 期间本核是聋的，中断里再取同一把锁就不会踩坏持有者的节点（节点在整个获取
+ * 期间属于一个核；中断重入会把持有者还挂在队上的 qn_next 覆盖掉）。
+ */
+unsigned
+qspin_lock_irqsave(struct qspinlock *lk)
+{
+	unsigned f = intr_local_disable();
+
+	qspin_lock(lk);
+	return (f);
+}
+
+void
+qspin_unlock_irqrestore(struct qspinlock *lk, unsigned flags)
+{
+
+	qspin_unlock(lk);
+	intr_local_restore(flags);
 }
 
 /*
@@ -1832,6 +1947,44 @@ smp_print(void)
 	 * "是不是打印本身吃掉了这条命令的时间"。
 	 */
 	ms = (clock_get_ticks() - t0) * (1000 / 100);
+	/*
+	 * S444 (step 6): two lines that turn "is it really parallel, and is
+	 * anything unsafely shared" into numbers on every dump:
+	 *
+	 *   intr: overlaps total N cross-cpu M
+	 *        M > 0 means the same vector was in service on two cores at
+	 *        the same time - the scheduler is not merely alternating.
+	 *   lock: isr-takes N isr-self M
+	 *        An interrupt handler took a lock.  Not a bug by itself, but
+	 *        any lock that shows up here must use the _irqsave form on the
+	 *        thread side, and isr-self != 0 means a same-CPU deadlock.
+	 *
+	 * Both are cheap counters, so they stay in the normal build; without
+	 * them the step-6 audit would be back to reading code and hoping.
+	 * 中文：两行把"到底是不是真并行、有没有不安全的共享"变成每次转储都能看到
+	 * 的数：cross-cpu 大于 0 说明同一向量真的在两个核上同时服务；isr-takes
+	 * 说明有中断处理程序取了锁（它本身不是 bug，但出现在这里的锁在线程侧必须
+	 * 用 _irqsave 形式），isr-self 非 0 则是同核死锁。
+	 */
+	printf("intr: overlaps total %u cross-cpu %u\n", intr_overlaps_total(),
+	    intr_concurrent_events());
+	{
+		/*
+		 * S444: read the values first.  The order of evaluation of
+		 * printf arguments is unspecified, and the first run printed
+		 * garbage in the cpu field because `mc' was read before the
+		 * call that filled it.
+		 * 中文：先把值读出来。printf 参数的求值顺序没有规定，第一版
+		 * cpu 字段是垃圾，就是因为 `mc` 在被填充之前就被读了。
+		 */
+		int mc;
+		unsigned ms = intr_isr_max_ms(&mc);
+		unsigned vec = intr_isr_max_vec();
+
+		printf("intr: longest handler %ums on cpu%d (vec %x)\n",
+		    ms, mc, vec);
+	}
+	lock_audit_print();
 	console_stats_print();
 	printf("smp: dump took %ums\n", ms);
 }

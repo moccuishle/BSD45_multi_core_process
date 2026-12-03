@@ -120,6 +120,23 @@ struct intr_ctx {
 	unsigned	ic_sp;		/* ESP at the most recent entry   */
 	unsigned	ic_spmin;	/* lowest ESP seen (stack use)    */
 	unsigned	ic_cli;		/* times this CPU masked locally  */
+	/*
+	 * S444 (step 6c): how long this CPU stays deaf in a handler.
+	 *
+	 * The trap gate clears IF on entry, so from intr_enter() to intr_exit()
+	 * the machine cannot interrupt this core.  That interval is exactly
+	 * "interrupts off" in the only sense cli has, and its maximum is the
+	 * number that decides whether the top half is too fat: the design doc
+	 * asks for the smallest possible work there.  Measured per CPU, in
+	 * TSC ticks converted at print time.
+	 * 中文：本核在一次处理程序里"聋"多久。陷阱门进入时已清 IF，所以从
+	 * intr_enter() 到 intr_exit() 这段时间本核收不到中断——这正是 cli 唯一
+	 * 表达的那个意义，它的最大值就是判断上半部是否太胖的那个数：设计文档要求
+	 * 上半部只做最小工作。按核记录，打印时用 TSC 换算。
+	 */
+	unsigned	ic_t0;		/* TSC at the outermost entry     */
+	unsigned	ic_irq_max;	/* longest handler, TSC ticks     */
+	unsigned	ic_irq_max_vec;	/* which vector that was          */
 };
 
 extern struct intr_ctx intr_ctx[];
@@ -131,6 +148,9 @@ void	intr_exit(int vec);
 unsigned intr_nesting(void);
 int	intr_in_interrupt(void);
 unsigned intr_concurrent_events(void);	/* machine-wide overlaps */
+unsigned intr_overlaps_total(void);	/* S444: ... including same-CPU nesting */
+unsigned intr_isr_max_ms(int *cpu);	/* S444: longest deaf interval */
+unsigned intr_isr_max_vec(void);	/* S444: which vector caused it */
 void	intr_ctx_print(void);
 
 /*
