@@ -51,6 +51,19 @@
 
 static unsigned char ref[BUFSZ];
 
+/*
+ * S453: which half of the cycle costs the time?  The full cycle is six
+ * syscalls and three locks; attributing the serial time needs them separated.
+ * mode 0 = the full cycle, mode 1 = open+close only, mode 2 = the fd
+ * operations only (one open, then fstat/lseek/read in a loop).  Same binary,
+ * same checks - only the mix changes.
+ * 中文：周期里哪一半在花时间？完整周期是 6 次系统调用、3 把锁，要定位串行
+ * 时间就必须拆开。mode 0 = 完整周期，mode 1 = 只做 open+close，mode 2 = 只做
+ * fd 操作（开一次，然后循环 fstat/lseek/read）。同一个程序、同样的校验，
+ * 只改组合。
+ */
+static int g_mode;
+
 struct targ {
 	int		ta_iters;
 	volatile int   *ta_bad;
@@ -72,6 +85,47 @@ fill_ref(void)
 
 /* EN: One full descriptor cycle; 0 on success, negative on the first
  * mismatch so the failure code names the step. */
+/*
+ * EN: open+close half.  mode 1 uses this alone; mode 0 runs it as part of the
+ * full cycle.
+ * 中文：open+close 这一半。mode 1 单独用它；mode 0 把它当作完整周期的一部分。
+ */
+static int
+cycle_openclose(int *fdp)
+{
+	int fd;
+
+	fd = open("/bin/ls", O_RDONLY);
+	if (fd < 0)
+		return (-1);
+	*fdp = fd;
+	return (0);
+}
+
+/* EN: The fd half: fstat + both seeks + the verified read. */
+static int
+cycle_fdops(int fd)
+{
+	struct stat st;
+	unsigned char buf[BUFSZ];
+	int n;
+
+	if (fstat(fd, &st) < 0)
+		return (-2);
+	if ((long)st.st_size <= BUFSZ)
+		return (-3);
+	if (lseek(fd, 0, SEEK_END) != (long)st.st_size)
+		return (-4);
+	if (lseek(fd, 0, SEEK_SET) != 0)
+		return (-5);
+	n = read(fd, buf, BUFSZ);
+	if (n != BUFSZ)
+		return (-6);
+	if (memcmp(buf, ref, BUFSZ) != 0)
+		return (-7);
+	return (0);
+}
+
 static int
 cycle(void)
 {
@@ -119,6 +173,94 @@ tworker(void *p)
 	struct targ *a = p;
 	int k;
 
+	if (g_mode == 1) {		/* open+close only */
+		for (k = 0; k < a->ta_iters; k++) {
+			int fd;
+
+			if (cycle_openclose(&fd) != 0 || close(fd) < 0) {
+				(*a->ta_bad)++;
+				break;
+			}
+		}
+		return ((void *)0);
+	}
+	if (g_mode == 6 || g_mode == 7) {
+		/*
+		 * S453c: per-thread descriptor.  Modes 0-5 share one fd table and
+		 * therefore one fd_lock, so they can never scale - the workload
+		 * itself is serial.  This mode gives every thread its own open
+		 * descriptor on the same file: fd_lock is still touched, but only
+		 * for that thread's own slot, and the vnode is shared only through
+		 * atomic references.  If the kernel can run syscalls in parallel
+		 * at all, this is where it shows.
+		 * 中文：每线程自己的描述符。mode 0-5 共用一张 fd 表、也就共用一把
+		 * fd_lock，语义上必然串行，扩不出来。这个模式让每个线程在同一个
+		 * 文件上各自 open 一次：fd_lock 仍会取，但只碰自己那个槽位；vnode
+		 * 的共享只剩原子引用计数。内核能否并行执行系统调用，看这里。
+		 */
+		int fd, rv = 0;
+		unsigned char buf[BUFSZ];
+
+		if (cycle_openclose(&fd) != 0) {
+			(*a->ta_bad)++;
+			return ((void *)0);
+		}
+		for (k = 0; k < a->ta_iters; k++) {
+			if (g_mode == 6)
+				rv = (lseek(fd, 0, SEEK_SET) == 0) ? 0 : -1;
+			else {
+				rv = (lseek(fd, 0, SEEK_SET) == 0) ? 0 : -1;
+				if (rv == 0)
+					rv = (read(fd, buf, BUFSZ) == BUFSZ) ? 0 : -1;
+				if (rv == 0 && memcmp(buf, ref, BUFSZ) != 0)
+					rv = -7;
+			}
+			if (rv != 0) {
+				(*a->ta_bad)++;
+				break;
+			}
+		}
+		close(fd);
+		return ((void *)0);
+	}
+	if (g_mode >= 3) {		/* S453b: one syscall only, to attribute */
+		int fd, rv = 0;
+		unsigned char buf[BUFSZ];
+
+		if (cycle_openclose(&fd) != 0) {
+			(*a->ta_bad)++;
+			return ((void *)0);
+		}
+		for (k = 0; k < a->ta_iters; k++) {
+			if (g_mode == 3)		/* read only */
+				rv = (read(fd, buf, BUFSZ) == BUFSZ) ? 0 : -1;
+			else if (g_mode == 4)		/* lseek only */
+				rv = (lseek(fd, 0, SEEK_SET) == 0) ? 0 : -1;
+			else				/* fstat only */
+				rv = (fstat(fd, (struct stat *)buf) == 0) ? 0 : -1;
+			if (rv != 0) {
+				(*a->ta_bad)++;
+				break;
+			}
+		}
+		close(fd);
+		return ((void *)0);
+	}
+	if (g_mode == 2) {		/* fd operations only, one open */
+		int fd, rv;
+
+		if (cycle_openclose(&fd) != 0) {
+			(*a->ta_bad)++;
+			return ((void *)0);
+		}
+		for (k = 0; k < a->ta_iters; k++)
+			if ((rv = cycle_fdops(fd)) != 0) {
+				(*a->ta_bad)++;
+				break;
+			}
+		close(fd);
+		return ((void *)0);
+	}
 	for (k = 0; k < a->ta_iters; k++)
 		if (cycle() != 0) {
 			(*a->ta_bad)++;
@@ -151,7 +293,8 @@ run_threads(int nthread, int niter)
 	long ms;
 	int i;
 
-	printf("fdbench: %d threads x %d cycles x 6 syscalls\n", nthread, niter);
+	printf("fdbench: %d threads x %d cycles x 6 syscalls (mode %d)\n",
+	    nthread, niter, g_mode);
 	gettimeofday(&t0, 0);
 	for (i = 0; i < nthread; i++) {
 		args[i].ta_iters = niter;
@@ -191,6 +334,9 @@ main(int argc, char **argv)
 		threads = 1;
 		nchild = (argc > 2) ? atoi(argv[2]) : DEFCHILD;
 		niter = (argc > 3) ? atoi(argv[3]) : DEFITER;
+		g_mode = (argc > 4) ? atoi(argv[4]) : 0;	/* S453 */
+		if (g_mode < 0 || g_mode > 7)
+			g_mode = 0;
 	} else {
 		if (argc > 1)
 			nchild = atoi(argv[1]);
