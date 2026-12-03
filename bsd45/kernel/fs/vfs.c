@@ -241,6 +241,17 @@ vn_free_locked(struct vnode *vp)
 	i = vp - vnode_pool;
 	if (i < 0 || i >= VNODES)
 		return;
+	/*
+	 * Let the backend drop any resource it pinned to this vnode before
+	 * the slot is reused.  tmpfs uses this to decrement its node's vnode
+	 * pin; without it an unlink + create can recycle the node slot while
+	 * an open descriptor still points at it (rdstress 'r' cross-talk).
+	 * 回收槽之前先让后端解钉：tmpfs 用它递减节点上的 vnode 钉住计数。
+	 * 没有这一步，unlink + create 会在描述符仍打开时复用节点槽，
+	 * rdstress 就会读回别的文件的数据。
+	 */
+	if (vp->ops != 0 && vp->ops->reclaim != 0)
+		vp->ops->reclaim(vp);
 	namecache_purge_vp(vp);
 	pagecache_purge_vp(vp);
 	vp->ref = 0;

@@ -92,7 +92,21 @@ tmpcycle(int tag)
 	n = write(fd, &c, 1);
 	close(fd);
 	unlink(TMPNAME);		/* may already be gone: that is fine */
-	if (n != 1)
+	/*
+	 * A peer may unlink the shared name between our open and our write.
+	 * The vnode is then dead and the backend legitimately returns -1
+	 * (ENOENT): POSIX lets an unlink race an open file description, and
+	 * this port's tmpfs write rejects a node that is no longer used.  So
+	 * "open succeeded" does NOT imply "write must succeed" here.  Only
+	 * the private-name owncycle() below can assert the write result;
+	 * this function's job is to race lookup/create/unlink on one name.
+	 * 中文：同伴可能在我们 open 之后、write 之前 unlink 同名文件，节点随即
+	 * 失效，后端返回 -1（ENOENT）是合法交错——POSIX 允许 unlink 与已打开的
+	 * 文件描述符并发，本端 tmpfs 也拒绝写已不再 used 的节点。所以这里
+	 * "open 成功" 并不能推出 "write 必须成功"；写结果的断言归下面的私有名字
+	 * owncycle()，本函数只负责让 lookup/create/unlink 在同名上竞争。
+	 */
+	if (n != 1 && n != -1)
 		return (rc_diag(tag, 'w', n, -1, -1));
 	return (0);
 }

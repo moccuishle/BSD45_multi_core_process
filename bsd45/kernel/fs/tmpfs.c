@@ -81,6 +81,20 @@ tmpfs_map_print(const char *tag, struct tmpfs_map_snap *s)
 struct tmpfs_node {
 	int		used;
 	int		isdir;
+	/*
+	 * Number of live vnodes that point at this slot, and whether the
+	 * directory entry has been unlinked while such a vnode still exists.
+	 * Without the pin, lookup/create: copy idx -> vn_alloc() -> write
+	 * vp->node is a window in which another CPU can remove the node and
+	 * create a different file in the same slot; the first vnode then
+	 * reads/writes the new file's data (rdstress 'r' cross-talk).
+	 * 指向本槽的活 vnode 数，以及"目录项已删除但仍有 vnode"的标记。
+	 * 没有这个钉住，lookup/create 的 "拷 idx -> vn_alloc -> 写 vp->node"
+	 * 之间另一核可以删节点并在同一槽建新文件，先前的 vnode 就会读写新文件的
+	 * 数据（rdstress 的 'r' 串数据）。
+	 */
+	int		refs;
+	int		unlinked;
 	char		name[TMPFS_NAMELEN];
 	unsigned char	*data;		/* kernel window VA, 0 = no page */
 	unsigned	pa;		/* backing physical page */
@@ -241,7 +255,7 @@ tmpfs_find_locked(const char *name)
 	int i;
 
 	for (i = 0; i < TMPFS_MAXNODES; i++)
-		if (tmpfs_nodes[i].used &&
+		if (tmpfs_nodes[i].used && !tmpfs_nodes[i].unlinked &&
 		    strcmp(tmpfs_nodes[i].name, name) == 0)
 			return (&tmpfs_nodes[i]);
 	return (0);
@@ -308,12 +322,16 @@ tmpfs_lookup_op(struct vnode *dv, const char *name, struct vnode **vpp)
 	/*
 	 * §7.2.1 item 7: namei() runs without the BKL now, so a remove(2) or
 	 * rmdir(2) can delete this node (and another create reuse the slot)
-	 * between the scan above and this point.  Re-find the name and
-	 * require the same slot; otherwise the vnode would describe a file
-	 * the caller never asked for.
+	 * between the scan above and this point.  Re-find the name, require
+	 * the same slot, and pin the node (n->refs++) while still holding
+	 * tmpfs_lock.  The pin is what makes the assignment below safe: a
+	 * concurrent remove now marks the node unlinked instead of handing
+	 * its slot to a different file, so this vnode can never end up
+	 * reading another file's data.
 	 * 中文：namei 现在不持 BKL，上面的扫描与这里之间可能被 remove/rmdir 删掉该节点、
-	 * 再被 create 复用同一个槽。重新按名字查找并要求落在同一个槽，否则这个 vnode
-	 * 描述的就是调用者没要的文件。
+	 * 再被 create 复用同一个槽。重新按名字查找、要求仍在同一槽，并在 tmpfs_lock
+	 * 内给节点钉一个 vnode 引用；有了这个钉住，并发 remove 只会把节点标成
+	 * unlinked，不会把槽交给别的文件，这个 vnode 就不可能读到别人的数据。
 	 */
 	qspin_lock(&tmpfs_lock);
 	if (tmpfs_find_locked(name) != &tmpfs_nodes[idx]) {
@@ -321,10 +339,12 @@ tmpfs_lookup_op(struct vnode *dv, const char *name, struct vnode **vpp)
 		vn_put(vp);
 		return (-ENOENT);
 	}
-	qspin_unlock(&tmpfs_lock);
+	n = &tmpfs_nodes[idx];
+	n->refs++;
 	vp->type = isdir ? VDIR : VREG;
 	vp->ops = &tmpfs_vnodeops;
 	vp->node = idx;
+	qspin_unlock(&tmpfs_lock);
 	*vpp = vp;
 	return (0);
 }
@@ -475,7 +495,7 @@ tmpfs_readdir_op(struct vnode *vp, unsigned *cookie, char *name, int *isdir)
 	(void)vp;
 	qspin_lock(&tmpfs_lock);
 	for (i = *cookie; i < TMPFS_MAXNODES; i++) {
-		if (!tmpfs_nodes[i].used)
+		if (!tmpfs_nodes[i].used || tmpfs_nodes[i].unlinked)
 			continue;
 		*cookie = i + 1;
 		bcopy(tmpfs_nodes[i].name, name,
@@ -500,18 +520,32 @@ tmpfs_create_op(struct vnode *dv, const char *name, struct vnode **vpp)
 
 	if (dv != &tmpfs_rootv)
 		return (-ENOENT);
-	qspin_lock(&tmpfs_lock);
-	n = tmpfs_create_node_locked(name, 0);
-	idx = (n != 0) ? (n - tmpfs_nodes) : -1;
-	qspin_unlock(&tmpfs_lock);
-	if (n == 0)
-		return (-ENOSPC);
+	/*
+	 * Allocate the vnode first, then create the node and pin it under
+	 * tmpfs_lock in one step.  The old order (create -> unlock ->
+	 * vn_alloc -> write vp->node) let another CPU remove the fresh node
+	 * and reuse its slot before vp->node was written; the vnode then
+	 * described the other file.
+	 * 中文：先分配 vnode，再在 tmpfs_lock 内一次性建节点并钉住。旧顺序是
+	 * create -> 解锁 -> vn_alloc -> 写 vp->node，另一核可在写 vp->node 之前
+	 * 删掉新节点并复用其槽，这个 vnode 就描述了别的文件。
+	 */
 	vp = vn_alloc();
 	if (vp == 0)
 		return (-ENOMEM);
+	qspin_lock(&tmpfs_lock);
+	n = tmpfs_create_node_locked(name, 0);
+	if (n == 0) {
+		qspin_unlock(&tmpfs_lock);
+		vn_put(vp);
+		return (-ENOSPC);
+	}
+	idx = n - tmpfs_nodes;
+	n->refs++;
 	vp->type = VREG;
 	vp->ops = &tmpfs_vnodeops;
 	vp->node = idx;
+	qspin_unlock(&tmpfs_lock);
 	*vpp = vp;
 	return (0);
 }
@@ -531,8 +565,21 @@ tmpfs_remove_op(struct vnode *dv, const char *name)
 		qspin_unlock(&tmpfs_lock);
 		return (-ENOENT);
 	}
-	tmpfs_putdata_locked(n);
-	n->used = 0;
+	/*
+	 * POSIX: unlink removes the name, but an open descriptor keeps the
+	 * data until the last vnode goes away.  With refs > 0 only mark the
+	 * node unlinked (lookup skips it, its slot is not reusable yet); the
+	 * reclaim hook frees the page when the last vnode is released.
+	 * 中文：POSIX 语义——unlink 只删名字，已打开的描述符仍持有数据直到最后
+	 * 一个 vnode 释放。refs > 0 时只标 unlinked（lookup 跳过、槽暂不复用），
+	 * 最后一个 vnode 回收时再由 reclaim 钩子释放数据页。
+	 */
+	if (n->refs > 0)
+		n->unlinked = 1;
+	else {
+		tmpfs_putdata_locked(n);
+		n->used = 0;
+	}
 	qspin_unlock(&tmpfs_lock);
 	return (0);
 }
@@ -590,8 +637,14 @@ tmpfs_rmdir_op(struct vnode *dv, const char *name)
 		qspin_unlock(&tmpfs_lock);
 		return (-ENOENT);
 	}
-	tmpfs_putdata_locked(n);
-	n->used = 0;
+	/* Same delayed free as remove: a vnode may still name this dir. */
+	/* 与 remove 同样的延迟释放：仍可能有 vnode 指向这个目录。 */
+	if (n->refs > 0)
+		n->unlinked = 1;
+	else {
+		tmpfs_putdata_locked(n);
+		n->used = 0;
+	}
 	qspin_unlock(&tmpfs_lock);
 	return (0);
 }
@@ -640,9 +693,40 @@ tmpfs_is_vnode(struct vnode *vp)
 	return (vp != 0 && vp->ops == &tmpfs_vnodeops);
 }
 
+/*
+ * vn_free_locked() calls this (with vfs_lock held) before the vnode slot
+ * is recycled.  Drop this vnode's pin on the tmpfs node; if the name was
+ * already unlinked and this was the last vnode, the data page can finally
+ * be freed and the table slot reused.  Lock order: vfs_lock -> tmpfs_lock
+ * -> page_lock; no tmpfs path nests them the other way round.
+ * 中文：vn_free_locked() 在回收 vnode 槽之前调用（持 vfs_lock）。这里递减本
+ * vnode 对 tmpfs 节点的钉住；若名字已 unlink 且这是最后一个 vnode，才真正
+ * 释放数据页、放开表槽。锁序：vfs_lock -> tmpfs_lock -> page_lock；tmpfs 侧
+ * 没有任何路径反向嵌套。
+ */
+static void
+tmpfs_reclaim_op(struct vnode *vp)
+{
+	struct tmpfs_node *n;
+
+	if (vp == 0 || vp->node < 0 || vp->node >= TMPFS_MAXNODES)
+		return;
+	qspin_lock(&tmpfs_lock);
+	n = &tmpfs_nodes[vp->node];
+	if (n->refs > 0)
+		n->refs--;
+	if (n->refs == 0 && n->unlinked) {
+		tmpfs_putdata_locked(n);
+		n->used = 0;
+		n->unlinked = 0;
+	}
+	qspin_unlock(&tmpfs_lock);
+	vp->node = -1;
+}
+
 struct vnodeops tmpfs_vnodeops = {
 	tmpfs_lookup_op, tmpfs_getattr_op, tmpfs_read_op, tmpfs_write_op,
 	tmpfs_readdir_op, tmpfs_create_op, tmpfs_remove_op,
 	tmpfs_mkdir_op, tmpfs_rmdir_op, tmpfs_truncate_op,
-	tmpfs_rename_op, tmpfs_readraw_op
+	tmpfs_rename_op, tmpfs_readraw_op, tmpfs_reclaim_op
 };

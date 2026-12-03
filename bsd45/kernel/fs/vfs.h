@@ -40,6 +40,16 @@ struct vnodeops {
 	 */
 	int	(*readraw)(struct vnode *vp, unsigned off, void *buf,
 		    unsigned len);
+	/*
+	 * Optional: called from vn_free_locked() just before this vnode slot
+	 * is recycled.  A backend that pins a resource to the vnode (tmpfs
+	 * pins its table slot so unlink/create cannot reuse it under an open
+	 * descriptor) drops that pin here.  vfs_lock is held.
+	 * 可选：vn_free_locked() 回收本 vnode 槽之前调用。把资源钉在 vnode 上的
+	 * 后端（tmpfs 钉住节点槽，避免 unlink/create 在已打开的描述符下复用槽）
+	 * 在这里解钉。调用时持有 vfs_lock。
+	 */
+	void	(*reclaim)(struct vnode *vp);
 };
 
 struct vnode {

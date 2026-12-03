@@ -7,12 +7,14 @@
 > 2. 最新提交用 `git log -1` 看（本文件每次阶段收尾都随它一起提交，所以
 >    `git log -1 --stat` 一定包含它）；工作区除构建产物外应为干净。
 > 3. 已封板：S0–S17、§7.8.0 全系列、§7.8.1–7.8.3、**§7.10（S440 多核中断六步
->    中的 1–5，ACPI/IOAPIC 路由层 + IPI 握手 + 8 核 `timer lapic`）**。
-> 4. **唯一进行中的卡：§7.11（S441 任务 1 第一阶段）**。内核侧已验证
->    （`kern: … peak 5 overlap 493`）；`rdstress` 的新版本**源码已提交但产物未重建、
->    8 核未验证**。
-> 5. 下一步只有三件事：`build_sh.ps1` → `build_iso.ps1` → 跑 `k1` 用例，
->    判据与逐命令写在 **§7.11.2**（含 `build_sh.ps1` 的删除钩子坑）。
+>    中的 1–5，ACPI/IOAPIC 路由层 + IPI 握手 + 8 核 `timer lapic`）**、§7.11（S441）、
+>    **§7.12（S442 tmpfs 节点 vnode 钉住 + unlinked 延迟回收）**。
+> 4. **唯一进行中的卡：§7.12 第二阶段（内核态真并行继续）**：每核 `kt_active`
+>    去掉内核线程全局单票据，再给 `read/write/open/lseek/fstat` 加第三条通路
+>    （免 BKL、出口仍排空 softirq）。S442 已修掉 8 核 `rdstress` 串数据，200 轮
+>    soak 全绿（20/20 `rdstress PASS`、`peak 5 overlap 104438`、0 TRAP/fault）。
+> 5. 下一步：`build_kernel.ps1` → `build_iso.ps1` → `k1` →
+>    `bash tools/soak_p1.sh 200 8 3072 1 1`；判据与逐命令见 **§7.12.3**。
 > 6. 构建体系：Windows PowerShell（`build_kernel.ps1` / `build_sh.ps1` /
 >    `build_iso.ps1`，或一把梭 `build_all.ps1`）；gcc→PE→COFF→objcopy→ELF。
 > 7. 跑测试：`tools/qdrive.py`（串口驱动，必须 `--sync` 且
@@ -88,6 +90,13 @@ IPI 请求层与通知层分离 + 应答超时 / 8 核全部 `timer lapic`、PIT
 已改成每核 `kern_depth[]` + 幂等 enter/leave，实测
 `peak 5 / overlap 493`（5 核同时在内核里）；顺手定位并拆掉了 `rdstress` 在 8 核上的
 假失败（共享名 + `O_TRUNC` 的合法交错）。**最新暂停点与逐命令恢复步骤见 §7.11.2。**
+**2026-12-04 S442（§7.12）已上库**：`rdstress` 在 200 轮 soak 第 20 次复现
+`tag N check 'r'`（私有文件名读回别的 tag 的字节），现场证据指向 tmpfs 节点槽
+复用窗口——`lookup/create` 在锁外写 `vp->node`，另一核 `unlink` 后复用同一槽。
+已给 tmpfs 节点加 **vnode 引用钉住 + unlinked 延迟回收**（`vnodeops.reclaim`
+钩子），并收窄共享名的写断言。修后 `k1` 与 200 轮 8 核 soak 全绿
+（20/20 `rdstress PASS`、`kern peak 5 overlap 104438`、0 TRAP / 0 user fault）。
+下一阶段是 §7.12.3：每核 `kt_active` + `read/write/open/lseek/fstat` 第三条通路。
 其余任务卡状态见
 [§7 开头的看板](#7-下次开工清单2026-11-25按优先级排好可直接动手)。
 仓库：https://github.com/moccuishle/BSD45_multi_core_process （5 仓同步，见 §0.4）
@@ -3698,6 +3707,9 @@ bash tools/soak_p1.sh 200 8 3072 0 # 8 核 3GB 混合负载，约 2.5 分钟
 
 #### 7.11.2 下次第一件事（逐命令，照抄即可）
 
+> **2026-12-04 注**：本节三步已完成；`rdstress` 的新 8 核失败已在 §7.12
+> 定位并修复（tmpfs 节点槽复用），后续恢复直接看 §7.12.3。
+
 **全新机器先跑一次 `.\build_all.ps1`**（用户态 + sh + 内核 + ISO 一次到位，`build/`
 与 `out/` 都不入库，所以新机器没有任何旧产物），之后才用下面的增量序列。
 
@@ -3780,6 +3792,89 @@ python tools/qdrive.py --iso out/BSD45-ELF-x86.iso --mem 3072 --smp 8 \
 | `libexec/rdstress.c` | 共享名 / 私有名两段拆分 + `rc_diag()` 诊断（消除 8 核假失败） |
 
 日志里 `tmpfs:` / `sched:` 那些探针是既有诊断（各自上限 16/有限条），不属本次改动。
+
+### 7.12 S442 tmpfs 节点钉住：修掉 8 核 rdstress 串数据（2026-12-04）
+
+#### 7.12.1 现场证据（不是猜）
+
+200 轮 8 核 soak（`soak_p1.sh 200 8 3072 1 1`，`smpbal=1`）第 20 次 `rdstress`：
+
+```
+rdstress: tag 0 check 'r' a=1 b=100 c=-1
+rdstress: tag 3 check 'r' a=1 b=98  c=-1
+rdstress: child 0 failed (status 1280)
+rdstress: child 3 failed (status 1280)
+```
+
+`'r'` 是 `owncycle()` 的私有文件名读回校验；`b=100('d')`、`b=98('b')` 正好是
+其它 tag 写入的字节（`'A'+tag`）。也就是说：**同一个 fd 读到了另一个文件的
+数据**，不是长度/偏移错误。`tmpcycle` 的 `'w'` 失败另有原因（同伴合法
+`unlink` 后，旧实现直接拒绝写已删除节点），不能混在一起判断。
+
+#### 7.12.2 根因与修复
+
+根因在 `kernel/fs/tmpfs.c` 的两处“锁外写 `vp->node`”窗口：
+
+- `tmpfs_lookup_op()`：锁内只拷了 `idx`，解锁后 `vn_alloc()`，再在锁外写
+  `vp->node = idx`；
+- `tmpfs_create_op()`：锁内建节点并拷 `idx`，解锁后 `vn_alloc()`，再写
+  `vp->node = idx`。
+
+在这两步之间，另一核可以 `unlink` 该节点、再 `create` 一个**不同名字**的文件
+复用同一个 `tmpfs_nodes[]` 槽；第一个 vnode 仍然指向这个槽，于是读写的是后来
+那个文件。`tmpfs_lock` 只保护表，不保护“vnode 已经钉住哪个节点”。
+
+修复（`tmpfs_node` 增加 `refs` / `unlinked`，`vnodeops` 增加可选 `reclaim`）：
+
+1. `lookup/create` 在 **`tmpfs_lock` 内**重新校验名字、`n->refs++` 并写
+   `vp->node/type/ops`；槽在被 vnode 钉住期间不会被复用。
+2. `remove/rmdir` 遇到 `refs > 0` 只置 `n->unlinked = 1`，不释放数据页；
+   `tmpfs_find_locked()` 与 `readdir` 跳过 unlinked，旧 fd 仍可读写（POSIX
+   unlink 语义）。
+3. `vn_free_locked()` 在回收 vnode 槽前调用 `vp->ops->reclaim(vp)`；
+   `tmpfs_reclaim_op()` 递减 `refs`，最后一个 vnode 释放且已 unlinked 时才
+   `tmpfs_putdata_locked()` 并清 `used`。锁序：`vfs_lock -> tmpfs_lock ->
+   page_lock`，tmpfs 侧没有反向嵌套。
+4. `libexec/rdstress.c` 的 `tmpcycle()` 不再断言“open 成功则 write 必成功”：
+   同伴 `unlink` 后再写已删除节点是合法交错；严格写/长度/偏移断言全部留在
+   私有名字的 `owncycle()`。
+
+#### 7.12.3 验收（本阶段已通过）
+
+```powershell
+cd C:\Users\Administrator\Desktop\work\bsd45
+$env:BSD45_JOBS=16
+.\build_kernel.ps1
+.\build_iso.ps1
+```
+
+```sh
+cd /c/Users/Administrator/Desktop/work/bsd45
+export PATH=/c/msys64/ucrt64/bin:$PATH; export MSYS_NO_PATHCONV=1
+python tools/qdrive.py --iso out/BSD45-ELF-x86.iso --mem 3072 --smp 8 \
+  --boot-wait 300 --timeout 900 --sync --max-wait 90 --tail-wait 20 --verbose \
+  --abort-after 3 --cmdfile C:/tmp/k1.cmds --log C:/tmp/k1.log
+bash tools/soak_p1.sh 200 8 3072 1 1
+```
+
+判据与实测：
+
+- `rdstress: PASS`（k1 1/1；soak 20/20）；
+- `pthreadtest: PASS` 200/200、`aiotest: PASS` 200/200；
+- `kern: entries 4605228 bkl-free 5722 now 1 peak 5 overlap 104438`；
+- `TRAP 0` / `user fault 0` / `triple fault 0` / `STACK OVERFLOW 0`；
+- qdrive rc 0、`user exit 0` 1 次。
+
+#### 7.12.4 下一阶段（真并行继续）
+
+1. **每核 `kt_active`**：`kernel/thread/kthread.c` 的全局单票据改成每核票据，
+   让不同内核线程体可以在不同核上同时跑；同一 TCB 仍由 `rq_pop()` 的全局锁
+   保证只被一个核取走。加 `kt_peak` 观测（当前有几个核在跑内核线程体）。
+2. **第三条通路**：`read/write/open/lseek/fstat` 在 `syscall_dispatch()` 里
+   免 BKL，但出口仍 `softirq_dispatch()`；实现内已有的
+   `smp_bkl_drop()/smp_bkl_enter()` 必须改成“只在确实持锁时 drop/再 enter”，
+   否则免 BKL 入口会反向去取 BKL。
+3. 之后再按 §7.11.3 做 VFS/VM/proc-signal 三域拆锁与每核 `rq_lock`。
 
 ---
 
