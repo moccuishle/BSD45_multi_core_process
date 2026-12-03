@@ -6329,6 +6329,44 @@ syscall_bkl_free_path(unsigned n, struct sysregs *r)
  * The owner is recorded so a nested entry on the same CPU does not
  * self-deadlock, and drop/exit are safe to call when not held.
  */
+/*
+ * S446: this lock is a NAIVE test-and-set spinlock on purpose, and the
+ * S446-rc1 experiment of making it a queued (MCS) lock hung the machine -
+ * `fdbench t 8` never completed.  The reason is load-bearing, so it gets a
+ * full paragraph:
+ *
+ * A queued lock's waiter publishes its node and then spins with preemption
+ * disabled (the node belongs to this CPU; a preempted waiter would hand the
+ * node to the next thread on the same CPU).  A test-and-set waiter spins
+ * with preemption ENABLED, so the clock can switch it away.
+ *
+ * The BKL is held across operations that sleep (page faults in the JLFS
+ * path, kmem limits).  When the holder sleeps: with a naive lock the waiters
+ * keep getting preempted, and the woken holder eventually gets a CPU and
+ * releases; with a queued lock every waiter is pinned spinning, the sleeping
+ * holder is runnable-but-never-scheduled (the tick only sets need_resched in
+ * kernel context), nobody ever frees the lock, and the machine livelocks
+ * with a heartbeat still printing - exactly what the 180 s no-prompt showed.
+ *
+ * So: naive BKL until nothing sleeps under it.  The faster fix for the
+ * contention is the third BKL-free path (more syscalls skipping it), not a
+ * fancier lock.
+ * 中文：这把锁刻意保持朴素 test-and-set。S446 的第一次实验把它改成排队
+ * （MCS）锁后机器直接挂死——`fdbench t 8` 永远不结束。原因必须写全：
+ *
+ * 排队锁的等待者发布自己的节点后要**关抢占**自旋（节点属于本核，被抢占的
+ * 等待者会把节点让给同核的下一个线程）；朴素锁的等待者**抢占开着**，时钟
+ * 可以把它切走。
+ *
+ * 而 BKL 会跨睡眠持有（JLFS 路径的缺页、kmem 上限等待）。持锁者睡眠后：
+ * 朴素锁下等待者不断被切走，被唤醒的持有者最终能上 CPU 并放锁；排队锁下
+ * 所有等待者都被钉死在自旋里，睡眠的持有者"可运行但永远排不上"（tick 在
+ * 内核态只置 need_resched），没人放锁，机器活锁且心跳还在打印——180 秒
+ * no prompt 的现场正是如此。
+ *
+ * 所以：在"BKL 下无人睡眠"之前保持朴素锁。争抢的正解是扩大第三条免 BKL
+ * 通路（更多系统调用绕过它），而不是换一把更聪明的锁。
+ */
 static struct spinlock	smp_bkl_lock;
 static volatile int	smp_bkl_owner = -1;
 static int		smp_bkl_depth;
@@ -6369,6 +6407,22 @@ smp_bkl_held(void)
 {
 
 	return (smp_bkl_owner == cpu_id());
+}
+
+/*
+ * S446: called from the boot sequence next to smp_init(), before any AP can
+ * run a syscall.  A zeroed qspinlock happens to be free, but the documented
+ * invariant is owner == -1 - do not rely on BSS luck for the hottest lock in
+ * the machine.
+ * 中文：在启动序列里紧跟 smp_init() 调用，先于任何 AP 能跑系统调用。全零的
+ * qspinlock 恰好等于空闲，但文档约定的不变量是 owner == -1——全机最热的锁
+ * 不靠 BSS 运气。
+ */
+void
+smp_bkl_init(void)
+{
+
+	spin_init(&smp_bkl_lock);
 }
 
 /* S434 probe: who owns the BKL right now (-1 = nobody). */

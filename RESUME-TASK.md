@@ -19,7 +19,9 @@
 >    `intr overlaps cross-cpu 245413`，`lock isr-takes 0`。
 >    S445 已修：malloc 桶链表在 SMP 上裸奔（splimp 以 sti 结尾、还写全局 PIC），
 >    现在是 `kmem_lock` 真锁；`clock_irq` retired-PIT 路径漏 `intr_exit` 的
->    嵌套泄漏也修了。验收：200 轮 soak 两轮全绿。
+>    嵌套泄漏也修了。验收：200 轮 soak 两轮全绿。S446：`rq_lock`/`defer_lock`/
+>    `kmem_lock` 已换 MCS；**BKL 必须保持朴素锁**（持锁跨睡眠 + 排队锁等待者
+>    关抢占 = 活锁，实验证据在 §7.14.7），缩短持有时长才是正解。
 > 5. 下一步：`build_kernel.ps1` → `build_iso.ps1` → `k1` →
 >    `bash tools/soak_p1.sh 200 8 3072 1 1`；判据与逐命令见 **§7.13.5**（旧的中断/构建速查仍看 §7.12.3）。
 > 6. 构建体系：Windows PowerShell（`build_kernel.ps1` / `build_sh.ps1` /
@@ -4105,6 +4107,30 @@ _splimp:   cli → 写全局 8259 掩码(IO_ICU1/2+1) → sti → ret
 
 > 注：`mbuf.h` 的 `MBUFLOCK` 仍用 splimp，但网络栈未链接（`nm` 无 m_retry），
 > 是死代码；接第一个网卡驱动时必须先换掉它。
+
+#### 7.14.7 S446：三把安全的热锁换 MCS；BKL 的朴素锁是承重墙（实验证据）
+
+`fdbench t 8` 在 8 真核上塌到 0.07×，排查热路径锁型：`fd_lock`/`vfs_lock` 已是
+排队锁（S433），`rq_lock`/`defer_lock`/`kmem_lock`/BKL 还是朴素 T&S。做了两种处理：
+
+1. **`rq_lock`/`defer_lock`/`kmem_lock` → qspin（MCS）**——这三把的临界区内
+   不睡眠（kmem_lock 已在 S445 把睡眠点全部挪到锁外），排队锁的"等待者关抢占"
+   约束满足，转换安全。
+2. **BKL 尝试换 MCS 后机器活锁**（`fdbench t 8` 180 秒无提示符，心跳还在打印），
+   已回退并写明原因：BKL **跨睡眠持有**（JLFS 缺页、kmem 上限）。朴素锁的等待者
+   抢占开着，能被时钟切走，被唤醒的持锁者最终上 CPU 放锁；排队锁的等待者必须
+   关抢占自旋（否则节点被同核下一个线程继承），所有核被钉死在自旋里，睡眠的
+   持锁者"可运行但永远排不上"（tick 在内核态只置 need_resched），无人放锁。
+   朴素 BKL 不是疏忽，是当前"BKL 下有睡眠"这一事实的必然要求。
+   **争抢的正解是扩大第三条免 BKL 通路（缩短持有时长），不是换锁。**
+
+复测（回退 BKL、保留三把排队锁，8 真核 MTTCG）：`cpubench` 8 线程 1.21s
+（6.5×，不变）；`fdbench t 1/2/4/8` = 3.07/2.22/2.83/**129.53s**（与 S445 的
+133s 持平，确认无退化）；200 轮 soak 全绿（pthread 200/200、aiotest 200/200、
+rdstress 20/0、TRAP 0、`no prompt 0`、`serial gaps 0`）。
+
+`kthread.c` 注释里"普通自旋锁足够"的说法已由 S446 的队列锁形式取代（中断仍
+不碰该队列，`isr-takes 0` 可查）。
 
 #### 7.13.7 上库：两个仓怎么同时更新（2026-12-04 定）
 

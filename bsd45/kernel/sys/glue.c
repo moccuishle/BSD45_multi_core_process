@@ -927,6 +927,7 @@ printf("\n");
 	vfs_aio_init();
 	aio_user_init();
 	smp_init();			/* per-CPU state + Local APIC probe */
+	smp_bkl_init();			/* S446: BKL is a queued lock now */
 	clock_init();
 	printf("\n");
 

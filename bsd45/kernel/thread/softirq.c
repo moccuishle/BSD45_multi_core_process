@@ -39,7 +39,8 @@ static unsigned	defer_head, defer_tail, defer_pending;
  * 抢到同一个槽（丢一个回调），两个消费者会取走同一条，defer_pending 也会
  * 和真实深度脱节。锁只保护环形队列本身，回调在放锁之后执行。
  */
-static struct spinlock	defer_lock;
+/* S446: queued lock, same reason as rq_lock/kmem_lock. */
+static struct qspinlock	defer_lock;
 
 /* EN: Run one deferred callback. */
 static void
@@ -63,9 +64,9 @@ softirq_dispatch(void)
 	void *arg;
 
 	for (;;) {
-		spin_lock(&defer_lock);
+		qspin_lock(&defer_lock);
 		if (defer_head == defer_tail) {
-			spin_unlock(&defer_lock);
+			qspin_unlock(&defer_lock);
 			break;
 		}
 		fn = defer_fn[defer_head];
@@ -74,7 +75,7 @@ softirq_dispatch(void)
 		defer_arg[defer_head] = 0;
 		defer_head = (defer_head + 1) % NDEFER;
 		defer_pending--;
-		spin_unlock(&defer_lock);
+		qspin_unlock(&defer_lock);
 		if (fn != 0)
 			fn(arg);	/* run outside the ring lock */
 	}
@@ -96,14 +97,14 @@ softirq_thread(void *arg)
 		 * 中间入队并唤醒一个仍是 KT_RUNNING 的线程，随后它带着待办睡下。改为
 		 * 在队列锁内发布 KT_BLOCK。
 		 */
-		spin_lock(&defer_lock);
+		qspin_lock(&defer_lock);
 		if (defer_head == defer_tail) {
 			kthread_block_prepare();
-			spin_unlock(&defer_lock);
+			qspin_unlock(&defer_lock);
 			kthread_block_commit();
 			continue;
 		}
-		spin_unlock(&defer_lock);
+		qspin_unlock(&defer_lock);
 		softirq_dispatch();
 	}
 }
@@ -123,7 +124,7 @@ softirq_init(void)
 
 	soft_total = 0;
 	defer_head = defer_tail = defer_pending = 0;
-	spin_init(&defer_lock);
+	qspin_init(&defer_lock);	/* S446 */
 	bzero(soft_handlers, sizeof(soft_handlers));
 	bzero(soft_runs, sizeof(soft_runs));
 	bzero(defer_fn, sizeof(defer_fn));
@@ -142,7 +143,7 @@ softirq_defer(void (*fn)(void *), void *arg)
 
 	if (fn == 0)
 		return;
-	spin_lock(&defer_lock);
+	qspin_lock(&defer_lock);
 	next = (defer_tail + 1) % NDEFER;
 	if (next == defer_head) {	/* queue full: drop */
 		/*
@@ -154,14 +155,14 @@ softirq_defer(void (*fn)(void *), void *arg)
 		if (soft_drops <= 8)
 			printf("softirq: queue full (pending %u), dropped callback"
 			    " #%u\n", defer_pending, soft_drops);
-		spin_unlock(&defer_lock);
+		qspin_unlock(&defer_lock);
 		return;
 	}
 	defer_fn[defer_tail] = fn;
 	defer_arg[defer_tail] = arg;
 	defer_tail = next;
 	defer_pending++;
-	spin_unlock(&defer_lock);
+	qspin_unlock(&defer_lock);
 	if (soft_thread != 0)
 		kthread_wake(soft_thread);
 }

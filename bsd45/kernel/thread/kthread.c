@@ -251,7 +251,14 @@ static struct kthread *rq_head, *rq_tail;
  * rq_tail 的读改写会把 t_rqnext 破坏成野指针——这正是 BSP TRAP 12 的根因
  * （某个 TCB 槽被写进页目录值）。中断处理不碰这个队列，普通自旋锁足够。
  */
-static struct spinlock rq_lock;
+/*
+ * S446: queued (MCS) like the other hot locks.  Every kernel-thread claim
+ * and every voluntary switch passes through it, so on eight cores the
+ * test-and-set form made all CPUs bounce one line on every switch.
+ * 中文：与其它热锁一致改为排队（MCS）锁。每次内核线程认领和每次自愿切换
+ * 都要过它，八核下 test-and-set 形式让所有核在每次切换时弹同一条缓存行。
+ */
+static struct qspinlock rq_lock;
 /*
  * S442: one kernel-thread body per CPU, not one for the whole machine.
  *
@@ -289,7 +296,7 @@ rq_pop(void)
 {
 	struct kthread *t;
 
-	spin_lock(&rq_lock);
+	qspin_lock(&rq_lock);
 	t = rq_head;
 	if (t != 0) {
 		rq_head = t->t_rqnext;
@@ -300,7 +307,7 @@ rq_pop(void)
 		if (t->t_proc != 0 && t->t_proc->uk_rq_threads > 0)
 			t->t_proc->uk_rq_threads--;
 	}
-	spin_unlock(&rq_lock);
+	qspin_unlock(&rq_lock);
 	return (t);
 }
 
@@ -311,9 +318,9 @@ rq_enqueue(struct kthread *t)
 
 	if (t == 0)
 		return;
-	spin_lock(&rq_lock);
+	qspin_lock(&rq_lock);
 	if (t->t_onrq) {
-		spin_unlock(&rq_lock);
+		qspin_unlock(&rq_lock);
 		return;
 	}
 	t->t_rqnext = 0;
@@ -325,7 +332,7 @@ rq_enqueue(struct kthread *t)
 	rq_tail = t;
 	if (t->t_proc != 0)
 		t->t_proc->uk_rq_threads++;
-	spin_unlock(&rq_lock);
+	qspin_unlock(&rq_lock);
 }
 
 /* EN: Remove a TCB from the run queue by walking with a predecessor pointer. */
@@ -336,9 +343,9 @@ rq_dequeue(struct kthread *t)
 
 	if (t == 0)
 		return;
-	spin_lock(&rq_lock);
+	qspin_lock(&rq_lock);
 	if (!t->t_onrq) {
-		spin_unlock(&rq_lock);
+		qspin_unlock(&rq_lock);
 		return;
 	}
 	for (p = rq_head; p != 0; prev = p, p = p->t_rqnext) {
@@ -356,7 +363,7 @@ rq_dequeue(struct kthread *t)
 	t->t_onrq = 0;
 	if (t->t_proc != 0 && t->t_proc->uk_rq_threads > 0)
 		t->t_proc->uk_rq_threads--;
-	spin_unlock(&rq_lock);
+	qspin_unlock(&rq_lock);
 }
 
 /* 中文：内核线程入口跳板，调用线程的实际入口函数并在返回后退出线程 */
@@ -461,6 +468,7 @@ kthread_init(void)
 	kthread_switches = 0;
 	rq_head = rq_tail = 0;
 	qspin_init(&kthread_alloc_lock);
+	qspin_init(&rq_lock);		/* S446 */
 	for (i = 0; i < nkthread; i++) {
 		kthreads[i].t_state = KT_FREE;
 		kthreads[i].t_proc = 0;

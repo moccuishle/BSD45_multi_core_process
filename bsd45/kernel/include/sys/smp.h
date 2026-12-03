@@ -269,6 +269,7 @@ void	smp_bkl_enter(void);
 void	smp_bkl_exit(void);
 void	smp_bkl_drop(void);		/* release before a context switch */
 int	smp_bkl_held(void);
+void	smp_bkl_init(void);		/* S446: queued lock, call at boot */
 
 /* S200: synchronization + IPI helpers */
 extern int smp_enabled;

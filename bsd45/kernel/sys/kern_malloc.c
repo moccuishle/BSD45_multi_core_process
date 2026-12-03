@@ -49,7 +49,8 @@
  * 所以首次使用前不需要显式初始化——但 kmeminit() 里仍然初始化一次，让
  * "第一次分配一定发生在 BSS 就绪之后"这个假设不依赖运气。
  */
-static struct spinlock kmem_lock;
+/* S446: queued lock - malloc/free is on every kernel path. */
+static struct qspinlock kmem_lock;
 
 /*
  * S445: exported for the MALLOC/FREE macro fast path in sys/malloc.h, which
@@ -62,14 +63,14 @@ void
 kmem_bucket_lock(void)
 {
 
-	spin_lock(&kmem_lock);
+	qspin_lock(&kmem_lock);
 }
 
 void
 kmem_bucket_unlock(void)
 {
 
-	spin_unlock(&kmem_lock);
+	qspin_unlock(&kmem_lock);
 }
 
 #include <vm/vm.h>
@@ -464,7 +465,7 @@ kmeminit()
 		ERROR!_kmeminit:_MAXALLOCSAVE_too_small
 #endif
 	npg = VM_KMEM_SIZE/ NBPG;
-	spin_init(&kmem_lock);		/* S445: see the audit above */
+	qspin_init(&kmem_lock);		/* S445 audit + S446 queued form */
 	kmemusage = (struct kmemusage *) kmem_alloc(kernel_map,
 		(vm_size_t)(npg * sizeof(struct kmemusage)));
 	kmem_map = kmem_suballoc(kernel_map, (vm_offset_t *)&kmembase,
