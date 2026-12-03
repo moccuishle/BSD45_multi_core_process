@@ -4717,7 +4717,9 @@ fd_close_common(int fd, int bklfree)
 	 * 卡住。exec 自己的 fd 清扫仍传 bklfree == 0：那里正在替换进程映像，
 	 * BKL 在做有用的事。
 	 */
-	if (bklfree)
+	int held = smp_bkl_held();	/* S452: see open_resolve() */
+
+	if (bklfree && held)
 		smp_bkl_drop();
 	if (pidx >= 0) {
 		pp = &pipes[pidx];
@@ -4737,7 +4739,7 @@ fd_close_common(int fd, int bklfree)
 	}
 	if (vp != 0)
 		vn_put(vp);
-	if (bklfree)
+	if (bklfree && held)
 		smp_bkl_enter();
 }
 
@@ -6295,6 +6297,31 @@ syscall_bkl_free_path(unsigned n, struct sysregs *r)
 
 	if (n == 188 || n == 199)	/* fstat / lseek */
 		return (1);
+	/*
+	 * S452: open/close were tried on this path and reverted.
+	 *
+	 * Measured at six cores (P-core pinned), same ISO: t1 1.02 -> 0.91 s,
+	 * t2 1.40 -> 1.11 s, t4 2.38 -> 1.76 s ... and t6 5.65 -> 14.81 s,
+	 * reproducible three times in one boot (14.81/15.25/15.51).  Removing
+	 * the BKL does help while there are idle cores, but at six threads on
+	 * six cores every core ends up spinning on the next lock in the chain
+	 * (name cache, page cache) and the lock holder is the slowest thing in
+	 * the system - the "all cores busy" cliff.  Shipping it would trade a
+	 * 10-27% win below four threads for a 2.6x regression at the target
+	 * configuration, so the path stays closed until the contention itself
+	 * is addressed (sharded name cache / page cache), not just the BKL
+	 * removed.
+	 * 中文：open/close 曾加入本通路，已撤回。
+	 *
+	 * 六核（绑 P 核）同一 ISO 实测：t1 1.02→0.91、t2 1.40→1.11、
+	 * t4 2.38→1.76 秒……而 t6 从 5.65 恶化到 14.81 秒，同一次引导内三次
+	 * 复现（14.81/15.25/15.51）。拆掉 BKL 在"还有空闲核"时确实有收益，
+	 * 但六线程铺满六核时，每个核都卡在链条上的下一把锁（名字缓存、页缓存）
+	 * 里自旋，持有者成了全系统最慢的一环——"满核自旋悬崖"。上线它等于用
+	 * 四线程以下 10-27% 的收益换目标配置上 2.6 倍的回归，所以在**争抢本身**
+	 * 被解决之前（名字缓存/页缓存分片），这条通路保持关闭——不能只拆锁不管
+	 * 争抢。
+	 */
 	if (n != 3 && n != 4)		/* read / write */
 		return (0);
 	if (cur == 0)
@@ -8854,13 +8881,25 @@ open_resolve(const char *path, int flags, struct vnode **vpp)
 {
 	struct vnode *vp = 0;
 	int rv, nobkl = vfs_namei_bklfree();
+	/*
+	 * S452: only drop and re-take what we actually hold.  open(2) is on the
+	 * BKL-free path now, so this function can be entered with the BKL never
+	 * taken; `smp_bkl_enter()' would then acquire it and nobody would
+	 * release - the machine would wedge on the first open.  drop() is
+	 * already a no-op when not held, enter() is not.
+	 * 中文：只放掉、再取回"确实持有的"那把锁。open(2) 现在走免 BKL 通路，
+	 * 本函数可能在从未取过 BKL 的情况下被调用；此时 `smp_bkl_enter()' 会把锁
+	 * 取走而没人释放——第一次 open 就会把机器挂死。drop() 在未持有时本来
+	 * 就是空操作，enter() 不是。
+	 */
+	int held = smp_bkl_held();
 
-	if (nobkl)
+	if (nobkl && held)
 		smp_bkl_drop();
 	rv = vfs_namei(path, &vp);
 	if (rv < 0 && (flags & O_CREAT))
 		rv = vfs_create(path, 0, &vp);
-	if (nobkl)
+	if (nobkl && held)
 		smp_bkl_enter();
 	if (rv < 0)
 		return (rv);
