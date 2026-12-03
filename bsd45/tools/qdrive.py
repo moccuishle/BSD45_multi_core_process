@@ -59,7 +59,13 @@ def main():
     ap.add_argument("--qemu-extra", action="append", default=[],
                     help="extra QEMU argument, repeatable (e.g. "
                          "--qemu-extra -d --qemu-extra cpu_reset)")
+    # S443: evidence for `no prompt`, see gap_note().
+    ap.add_argument("--gaplog", default="",
+                    help="file to record long serial silences into")
+    ap.add_argument("--gap-report", type=float, default=1.5,
+                    help="record every silence longer than this many seconds")
     args = ap.parse_args()
+    t_start = time.time()
 
     if args.cmdfile:
         with open(args.cmdfile, "r", encoding="utf-8") as f:
@@ -94,6 +100,28 @@ def main():
         return 2
     sock.setblocking(False)
 
+    def gap_note(gap, mark):
+        """S443: record every silence longer than --gap-report seconds.
+
+        A `no prompt` costs 90 s and says nothing about *why*.  Two very
+        different faults look identical from here: the guest stopped
+        emitting bytes altogether (a stalled or dead CPU), or it kept
+        printing but no line ever ended in a prompt (output framing).  The
+        fix is different, so the evidence has to distinguish them: this
+        writes the gap, the position, and the bytes on either side of it.
+        中文：`no prompt` 要白等 90 秒，还不说是为什么。两种完全不同的故障
+        从这里看一模一样：整机不再出字节（某个核卡住/死掉），或者一直在
+        打、只是没有一行以提示符收尾（输出分帧问题）。两者的修法不同，所以
+        证据必须能分辨——这里记下静默时长、位置，以及断口两侧的字节。
+        """
+        if not args.gaplog or gap < args.gap_report:
+            return
+        with open(args.gaplog, "a", encoding="utf-8") as f:
+            f.write("=== gap %.2fs at byte %d (%.1fs into run)\n"
+                    % (gap, mark, time.time() - t_start))
+            f.write("before: %r\n" % bytes(buf[max(0, mark - 160):mark]))
+            f.write("after : %r\n" % bytes(buf[mark:mark + 160]))
+
     def pump(until, hard_stop, quiet=None, start=0):
         """Read into buf until `until` appears (after offset `start`), the
         deadline passes, or (when `quiet` is set) no data has arrived for that
@@ -110,8 +138,11 @@ def main():
                 chunk = sock.recv(65536)
                 if not chunk:
                     return False
+                now = time.time()
+                if now - last > args.gap_report:
+                    gap_note(now - last, len(buf))
                 buf.extend(chunk)
-                last = time.time()
+                last = now
                 if args.log:
                     # append as we go: if the guest wedges, the log still
                     # shows how far it got

@@ -218,3 +218,7 @@ Windows 与 Ubuntu（26.04）双平台跑同一套 `*.ps1`/`*.sh`：
 `bsd45/kernel/` 与 `bsd45/libc/arch/bsd/` 中的 4.5BSD 代码遵循其原始 BSD 版权
 许可与 UC Berkeley advertising 条款；本项目新增的脚本、引导器与 glue 代码
 可视为同一 BSD 风格许可。
+
+## 压力测试与开发约定
+
+压力测试的时候，每隔/0.5/1/1.5/2/2.5/3/3.5/4/4.5/5/5.5/6/6.5/7/7.5/8/8.5 分钟主动查询一次结果，找到bug 不要靠猜，解决老问题bug不要引入新问题bug，每次完成一个阶段的任务之后，就上传一次到github, 已经初始化成功ssh，并更新C:\Users\Administrator\Desktop\work\RESUME-TASK.md

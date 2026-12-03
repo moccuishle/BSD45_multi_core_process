@@ -81,6 +81,45 @@ vm_set_page_size(void)
 }
 
 /*
+ * S443: remember whether the console is at the start of a line.
+ *
+ * A "line" is not always one printf(): the SMP status dump builds several of
+ * its lines out of a printf per field, so the console lock is released between
+ * fragments.  A prompt written by the shell in one of those windows lands in
+ * the *middle* of a line - the soak log has the byte-level evidence:
+ *
+ *	kern: level histogram ... 6:0#  7:0 8:0
+ *	                        ^^ the shell prompt, glued after "6:0"
+ *
+ * Everything that wants to see a prompt (the soak driver's sync anchors are
+ * "\r# ", "\n# ", "bsd45>") requires it at a line start, so that prompt was
+ * invisible and the command burned the full 90 s ceiling - twice, on a machine
+ * that was healthy and had already printed the prompt.  Tracking the column
+ * lets the SMP status dump start a fresh line instead of splicing its first
+ * line into whatever was being written.
+ * 中文：记住控制台是否停在行首。所谓"一行"并不总是一次 printf()：SMP 状态
+ * 转储里有几行是一个字段一次 printf 拼出来的，控制台锁在这些片段之间被释放，
+ * 于是 shell 的提示符会落在一行的**中间**——soak 日志里有字节级证据：
+ *
+ *	kern: level histogram ... 6:0#  7:0 8:0
+ *	                        ^^ shell 提示符，粘在 "6:0" 后面
+ *
+ * 所有想看见提示符的人（soak 驱动的同步锚点是 "\r# "、"\n# "、"bsd45>"）都
+ * 要求它在行首，那个提示符于是等于不存在，命令白等满 90 秒上限——在一台健康、
+ * 而且已经把提示符打出来的机器上发生了两次。记下列位置之后，
+ * SMP 状态转储会先补一个换行，而不是把第一行接进别人正在写的那一行里。
+ */
+static volatile int	console_bol = 1;
+
+static void
+con_putc(int c)
+{
+
+	cnputc(c);
+	console_bol = (c == '\n' || c == '\r');
+}
+
+/*
  * Formatting output.  Deliberately small: %c %s %d %u %x %o %p %b.
  */
 /* 中文：按给定进制、宽度和填充字符把一个无符号长整型格式化输出到控制台 */
@@ -102,7 +141,7 @@ putnum(unsigned long v, int base, int width, int pad)
 	while (i < width--)
 		buf[i++] = pad;
 	while (i-- > 0)
-		cnputc(buf[i]);
+		con_putc(buf[i]);
 }
 
 /* 中文：精简格式化输出核心：解析 %c/%s/%d/%u/%x/%o/%p/%b 等转换并逐字符经 cnputc 输出 */
@@ -116,7 +155,7 @@ vprintf(const char *fmt, va_list ap)
 		int width = 0, pad = ' ', lflag = 0;
 
 		if (*p != '%') {
-			cnputc(*p);
+			con_putc(*p);
 			continue;
 		}
 		p++;
@@ -129,7 +168,7 @@ vprintf(const char *fmt, va_list ap)
 		case 'd': {
 			long v = lflag ? va_arg(ap, long) : va_arg(ap, int);
 
-			if (v < 0) { cnputc('-'); v = -v; }
+			if (v < 0) { con_putc('-'); v = -v; }
 			putnum(v, 10, width, pad);
 			break;
 		}
@@ -146,11 +185,11 @@ vprintf(const char *fmt, va_list ap)
 			    va_arg(ap, unsigned int), 8, width, pad);
 			break;
 		case 'p':
-			cnputc('0'); cnputc('x');
+			con_putc('0'); con_putc('x');
 			putnum((unsigned long)va_arg(ap, void *), 16, 8, '0');
 			break;
 		case 'c':
-			cnputc(va_arg(ap, int));
+			con_putc(va_arg(ap, int));
 			break;
 		case 's': {
 			char *s = va_arg(ap, char *);
@@ -158,7 +197,7 @@ vprintf(const char *fmt, va_list ap)
 			if (s == NULL)
 				s = "(null)";
 			while (*s)
-				cnputc(*s++);
+				con_putc(*s++);
 			break;
 		}
 		case 'b': {
@@ -168,11 +207,11 @@ vprintf(const char *fmt, va_list ap)
 			break;
 		}
 		case '%':
-			cnputc('%');
+			con_putc('%');
 			break;
 		default:
-			cnputc('%');
-			cnputc(*p);
+			con_putc('%');
+			con_putc(*p);
 			break;
 		}
 	}
@@ -208,6 +247,28 @@ static struct qspinlock	console_lock;
  */
 static int		console_lock_inited;
 
+/*
+ * S443: how long a CPU had to wait for the console, and who waited worst.
+ *
+ * The 90 s `no prompt` looked exactly like a wedged guest and was not one:
+ * the machine was printing the whole time.  The next time something like this
+ * shows up, the dump itself has to answer "was it the console lock?" instead
+ * of leaving it to a guess, so every console_enter() that actually had to wait
+ * is timed here with the TSC and reported in the dump.
+ * 中文：等控制台等了多久、哪个核等得最久。那次 90 秒 `no prompt` 看起来和挂死
+ * 一模一样，其实机器一直在打印。下次再出现同类现象，转储本身要先回答"是不是
+ * 控制台锁"，而不是留给猜：这里用 TSC 给每一次真正等待过的 console_enter()
+ * 计时，并在转储里报出来。
+ */
+static unsigned		console_takes;		/* console_enter() calls        */
+static unsigned		console_waits;		/* calls that had to wait       */
+static unsigned		console_wait_ms;	/* total wait, ms               */
+static unsigned		console_wait_max;	/* worst single wait, ms        */
+static int		console_wait_cpu;	/* CPU that waited worst       */
+
+extern unsigned		hal_rdtsc(void);
+extern unsigned		ipi_tsc_per_ms(void);
+
 static unsigned
 console_intr_save(void)
 {
@@ -228,6 +289,7 @@ static unsigned
 console_enter(void)
 {
 	unsigned f = console_intr_save();
+	unsigned t0, dt, per_ms;
 
 	/*
 	 * Initialised on the first print, which happens on the BSP long before
@@ -238,7 +300,32 @@ console_enter(void)
 		qspin_init_rec(&console_lock);
 		console_lock_inited = 1;
 	}
+	t0 = hal_rdtsc();
 	qspin_lock(&console_lock);
+	/*
+	 * S443: charge this acquisition, see the counters above.  hal_rdtsc()
+	 * is only the low 32 bits of the counter, so a delta that has wrapped
+	 * reads as a huge number; a console wait of 2 s or more cannot be real
+	 * (the longest legitimate hold is one long line), so those samples are
+	 * dropped rather than poisoning the maximum.
+	 * 中文：给这次获取记账，见上面的计数器。hal_rdtsc() 只是计数器的低 32 位，
+	 * 回绕过的差值读出来会是个巨大的数；2 秒以上的控制台等待不可能是真的
+	 * （最长的一次合法占用就是一行很长的输出），所以这种样本直接丢掉，不让它
+	 * 污染最大值。
+	 */
+	per_ms = ipi_tsc_per_ms();
+	if (per_ms != 0) {
+		dt = (hal_rdtsc() - t0) / per_ms;
+		console_takes++;
+		if (dt != 0 && dt < 2000) {
+			console_waits++;
+			console_wait_ms += dt;
+			if (dt > console_wait_max) {
+				console_wait_max = dt;
+				console_wait_cpu = cpu_id();
+			}
+		}
+	}
 	return (f);
 }
 
@@ -249,6 +336,7 @@ console_leave(unsigned f)
 	qspin_unlock(&console_lock);
 	console_intr_restore(f);
 }
+
 
 /*
  * S439: the last-resort path must not wait for that lock.
@@ -307,6 +395,34 @@ console_is_owner(void)
 {
 
 	return (console_emerg != 0 && console_owner == cpu_id());
+}
+
+/*
+ * S443: is the console at the start of a line?
+ *
+ * Used by the SMP status dump so a block of diagnostic output begins on a
+ * fresh line instead of continuing whatever the shell had just written (the
+ * prompt).  It is a hint, not a lock: two CPUs can disagree by one character,
+ * and the worst case is a blank line in the log.
+ * 中文：控制台是否停在行首。SMP 状态转储用它来保证诊断输出从新行开始，而不是
+ * 接着 shell 刚写完的东西（提示符）往下写。这是提示而非锁：两个核可能差一个字
+ * 符，最坏情况是日志里多一个空行。
+ */
+int
+console_at_bol(void)
+{
+
+	return (console_bol);
+}
+
+/* S443: the console-lock numbers, printed by smp_print(). */
+void
+console_stats_print(void)
+{
+
+	printf("console: takes %u waits %u total %ums max %ums cpu %d "
+	    "per_ms %u\n", console_takes, console_waits, console_wait_ms,
+	    console_wait_max, console_wait_cpu, ipi_tsc_per_ms());
 }
 
 /*
@@ -393,7 +509,7 @@ console_write(const char *buf, unsigned len)
 		locked = 1;
 	}
 	for (i = 0; i < len; i++)
-		cnputc(buf[i]);
+		con_putc(buf[i]);
 	if (locked)
 		console_leave(f);
 }

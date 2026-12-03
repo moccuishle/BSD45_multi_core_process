@@ -298,6 +298,7 @@ void	kthread_wake(struct kthread *t);
 void	kthread_poll(void);	/* run one runnable kernel thread */
 void	kthread_run(void);	/* run until none are runnable */
 void	kthread_print(void);
+void	kthread_parallel_print(void);
 int	kthread_count(void);
 int	kthread_runnable(void);
 unsigned kthread_selftest(void);

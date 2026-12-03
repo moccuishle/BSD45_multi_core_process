@@ -41,7 +41,8 @@ mkdir -p /c/tmp
 CMDFILE=/c/tmp/soak_p1.cmds
 LOG=/c/tmp/soak_p1.log
 VLOG=/c/tmp/soak_p1.verbose
-rm -f "$CMDFILE" "$LOG" "$VLOG"
+GAPLOG=/c/tmp/soak_p1.gaps
+rm -f "$CMDFILE" "$LOG" "$VLOG" "$GAPLOG"
 
 {
 	echo smpon
@@ -84,6 +85,7 @@ echo "soak: log=$LOG verbose=$VLOG"
 python tools/qdrive.py --iso out/BSD45-ELF-x86.iso --mem "$MEM" --smp "$SMP" \
 	--boot-wait 300 --timeout $((LOOPS * 25 + 1200)) \
 	--sync --max-wait 90 --tail-wait 20 --verbose --abort-after 3 \
+	--gaplog C:/tmp/soak_p1.gaps \
 	--cmdfile C:/tmp/soak_p1.cmds --log C:/tmp/soak_p1.log 2>"$VLOG"
 RC=$?
 
@@ -97,5 +99,7 @@ echo "user fault      : $(count "$LOG" 'user fault')"
 echo "triple fault    : $(count "$LOG" 'triple fault')"
 echo "STACK OVERFLOW  : $(count "$LOG" 'STACK OVERFLOW')"
 echo "no prompt       : $(count "$VLOG" 'no prompt after')"
+echo "serial gaps     : $(grep -c '^=== gap' "$GAPLOG" 2>/dev/null || echo 0)"
+echo "longest gap     : $(grep -o '^=== gap [0-9.]*' "$GAPLOG" 2>/dev/null | sort -k3 -g | tail -1)"
 echo "pthread PASS    : $(count "$LOG" 'pthreadtest: PASS')"
 echo "aiotest PASS    : $(count "$LOG" 'aiotest: PASS')"

@@ -8,13 +8,14 @@
 >    `git log -1 --stat` 一定包含它）；工作区除构建产物外应为干净。
 > 3. 已封板：S0–S17、§7.8.0 全系列、§7.8.1–7.8.3、**§7.10（S440 多核中断六步
 >    中的 1–5，ACPI/IOAPIC 路由层 + IPI 握手 + 8 核 `timer lapic`）**、§7.11（S441）、
->    **§7.12（S442 tmpfs 节点 vnode 钉住 + unlinked 延迟回收）**。
-> 4. **唯一进行中的卡：§7.12 第二阶段（内核态真并行继续）**：每核 `kt_active`
->    去掉内核线程全局单票据，再给 `read/write/open/lseek/fstat` 加第三条通路
->    （免 BKL、出口仍排空 softirq）。S442 已修掉 8 核 `rdstress` 串数据，200 轮
->    soak 全绿（20/20 `rdstress PASS`、`peak 5 overlap 104438`、0 TRAP/fault）。
+>    §7.12（S442 tmpfs 节点 vnode 钉住 + unlinked 延迟回收）、
+>    **§7.13（S443 每核内核线程票据 + 第三条免 BKL 通路 + `no prompt` 真因）**。
+> 4. **唯一进行中的卡：§7.13.6（内核态真并行继续）**：VFS/VM/proc-signal 三域
+>    拆锁、每核 `rq_lock`、第六步锁审计。S443 后 200 轮 soak 全绿：
+>    `no prompt 0`、`kern entries 4542914 bkl-free 45789 peak 5`、
+>    `kthread peak 4`、0 TRAP/fault。
 > 5. 下一步：`build_kernel.ps1` → `build_iso.ps1` → `k1` →
->    `bash tools/soak_p1.sh 200 8 3072 1 1`；判据与逐命令见 **§7.12.3**。
+>    `bash tools/soak_p1.sh 200 8 3072 1 1`；判据与逐命令见 **§7.13.5**（旧的中断/构建速查仍看 §7.12.3）。
 > 6. 构建体系：Windows PowerShell（`build_kernel.ps1` / `build_sh.ps1` /
 >    `build_iso.ps1`，或一把梭 `build_all.ps1`）；gcc→PE→COFF→objcopy→ELF。
 > 7. 跑测试：`tools/qdrive.py`（串口驱动，必须 `--sync` 且
@@ -3875,6 +3876,95 @@ bash tools/soak_p1.sh 200 8 3072 1 1
    `smp_bkl_drop()/smp_bkl_enter()` 必须改成“只在确实持锁时 drop/再 enter”，
    否则免 BKL 入口会反向去取 BKL。
 3. 之后再按 §7.11.3 做 VFS/VM/proc-signal 三域拆锁与每核 `rq_lock`。
+
+---
+
+### 7.13 S443 每核内核线程票据 + 第三条免 BKL 通路 + 「90 秒 no prompt」的真因（2026-12-04）
+
+#### 7.13.1 代码
+
+1. **每核内核线程票据**（`kernel/thread/kthread.c`）：`kt_active` 从整机一个改成
+   `kt_active[MAXCPU]`，同一 TCB 仍由 `rq_pop()` 的 `rq_lock` 保证只被一个核取走；
+   新增 `kt_now` / `kt_peak` 与 `kthread_parallel_print()`，由 `smp_print()` 调。
+2. **第三条通路**（`kernel/sys/usermode.c`）：新增 `smp_bkl_try_drop()`（只在
+   "本核确实持锁"时 drop）与 `syscall_bkl_free_path()`；`read/write/lseek/fstat`
+   入口跳过 BKL，出口仍 `softirq_dispatch()`。`write` 只放行 tmpfs vnode
+   （JLFS 仍需 BKL 走 ATA/日志）；`open` 未放入（`O_TRUNC`/`getattr` 未审计）。
+
+#### 7.13.2 现场：`no prompt` 不是挂死，是提示符落在行内
+
+200 轮 8 核 soak 报 `no prompt : 2`（`/bin/pthmain`、`ps`），功能项全绿。
+先按"挂死"查会走错路，所以先把"是否真的静默"量出来：`tools/qdrive.py` 加
+`--gaplog`（记录 >1.5s 的串口静默）后，同一场景 **serial gaps 0** —— 机器一直在
+打印。真正的字节级证据是这一行（`/c/tmp/soak_p1.log`）：
+
+```
+kern: level histogram ... 6:0#  7:0 8:0
+                        ^^ shell 提示符，# 前面是 '0' 不是 CR/LF
+```
+
+`qdrive` 的同步锚点是 `\r# ` / `\n# ` / `\r\n# ` / `bsd45>`，都要求提示符在
+**行首**；行内的看不到，于是那条命令白等满 `--max-wait 90`，然后报 `no prompt`。
+
+根因不在调度、不在控制台锁，而在**分帧**：`kern_concurrency_print()` 原来是
+`printf("kern: level histogram")` 再"每级一次 printf"，控制台锁在片段之间是释放
+的，shell 的提示符正好落进这个窗口，就进了行中间。
+
+#### 7.13.3 修复（三处，全部零代价）
+
+1. `kern_concurrency_print()` 改成先在本地缓冲拼好整行，再**一次** `printf`
+   （`hist_putc/hist_puts/hist_putnum`，无全局状态，SMP 安全）。一行因此不可分割。
+2. `kernel/sys/glue.c`：`con_putc()` 记录 `console_bol`，新增 `console_at_bol()`；
+   `smp_print()` 开头若不在行首先补 `\n`，转储不再粘在提示符后面。
+3. 顺带把"等控制台等了多久"变成可查的数：`console_enter()` 计
+   `console_takes/waits/total/max/cpu`，`console_stats_print()` 由 `smp_print()`
+   打出来；`smp_print()` 自己再打 `smp: dump took %ums`。
+
+**为什么不用"整段转储一次持锁"**（试过并回退）：那样确实也能消掉插行，但它会让
+其它核为一行串口输出等整份转储——实测一份转储 **50–320ms**（QEMU 串口约
+40µs/字符，207–241 份/轮），而 `kernel/sys/ipi.c` 对 IPI ack 是有超时的，等这么久
+等于给 TLB shootdown 制造超时。让每行一次 `printf` 天然原子，代价是 0。
+
+#### 7.13.4 顺手记一笔：`hal_rdtsc()` 只有低 32 位
+
+`hal_rdtsc()` 返回 TSC 低 32 位（`arch/i386/x86.asm`）。这份机器标定
+`per_ms 2120414`，即 **约 2.0 秒就回绕一次**；第一版 `dump took` 因此把一份
+~90ms 的转储报成 **4393ms**。结论：跨毫秒以上的区间一律用 `clock_get_ticks()`
+（100Hz，10ms 分辨率）；TSC 只用于亚毫秒，且丢弃 `>=2000ms` 的样本（视为回绕）。
+
+#### 7.13.5 验收（本阶段已通过）
+
+命令同 §7.12.3。`bash tools/soak_p1.sh 200 8 3072 1 1` 实测：
+
+| 判据 | 修复前 | 修复后 |
+|---|---|---|
+| `no prompt` | 2 | **0** |
+| `serial gaps` | 0 | 0 |
+| `pthreadtest: PASS` | 200/200 | 200/200 |
+| `aiotest: PASS` | 200/200 | 200/200 |
+| `rdstress: PASS` | 20/20 | 20/20 |
+| `pthpreempt/pthmain PASS` | 8/8 · 8/8 | 8/8 · 8/8 |
+| TRAP / user fault / STACK OVERFLOW | 0/0/0 | 0/0/0 |
+
+内核并行度证据（修复后）：
+
+```
+kern: entries 4542914 bkl-free 45789 now 1 peak 5 overlap 105840
+kthread: bodies now 0 peak 4
+console: takes 25367 waits 987 total 1263ms max 10ms cpu 5 per_ms 2120414
+smp: dump took 50ms
+```
+
+`bkl-free 45789`（S442 阶段是 5722）、`peak 5`、`kthread peak 4` 说明内核态确有
+多核同时在里；`console max 10ms` 说明控制台从来不是瓶颈——之前那 90 秒纯粹是
+"看不见提示符"，不是"慢"。
+
+#### 7.13.6 下一阶段（真并行继续）
+
+1. 按 §7.11.3 做 VFS / VM / proc-signal 三域拆锁；每核 `rq_lock`。
+2. 第六步锁审计（把 `smp_bkl_drop/enter` 之外还隐含 BKL 的路径列清）。
+3. 收尾项：`usermode.c` 里 `sched_rq_print()` 那类"多 printf 拼一行"的探针
+   （约 1021 行）也改成一次 `printf`，同一类分帧问题就不会再出现。
 
 ---
 

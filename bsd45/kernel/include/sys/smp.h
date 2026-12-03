@@ -177,6 +177,15 @@ void	qspin_lock(struct qspinlock *lk);
 void	qspin_unlock(struct qspinlock *lk);
 void	qspin_print(void);		/* contention statistics */
 int	qspin_probe(void);		/* self-test, 0 = pass */
+/*
+ * S443: console line-column hint and console-lock statistics (sys/glue.c).
+ * The hint lets a block of diagnostic output start on a fresh line; the stats
+ * say whether a print ever had to wait, and for how long.
+ * 中文：控制台行位置提示与锁统计（sys/glue.c）。提示让一段诊断输出从新行开始；
+ * 统计说明某次打印是否等待过、等了多久。
+ */
+int	console_at_bol(void);
+void	console_stats_print(void);
 
 /*
  * S413: atomic primitives.

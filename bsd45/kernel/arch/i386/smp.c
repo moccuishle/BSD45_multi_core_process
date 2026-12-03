@@ -1744,7 +1744,21 @@ void
 smp_print(void)
 {
 	int i, active = 0;
+	unsigned t0, ms = 0;
 
+	/*
+	 * S443: start on a fresh line.  The dump is diagnostic text that lands
+	 * in the middle of a command's output; if it begins right after the
+	 * shell prompt, its first line reads "# smp: enabled=..." and the
+	 * prompt stops being a line of its own.  One extra newline costs
+	 * nothing and keeps the log parseable.
+	 * 中文：从新行开始。这份转储是诊断输出，落在命令输出的中间；若紧接在 shell
+	 * 提示符后面开始，第一行会变成 "# smp: enabled=..."，提示符就不成其为一行
+	 * 了。多一个换行不花钱，日志可解析性却保住了。
+	 */
+	if (!console_at_bol())
+		printf("\n");
+	t0 = clock_get_ticks();
 	for (i = 0; i < MAXCPU; i++)
 		if (cpus[i].ci_active)
 			active++;
@@ -1770,6 +1784,13 @@ smp_print(void)
 	 */
 	kern_concurrency_print();
 	/*
+	 * S442: kernel-thread-body parallelism (AIO/softirq/reclaim), the
+	 * other half of the kernel from kern_concurrency_print().
+	 * 中文：S442 内核线程体并行度（AIO/softirq/回收），与
+	 * kern_concurrency_print() 的内核进入计数互补。
+	 */
+	kthread_parallel_print();
+	/*
 	 * S413: per-CPU scheduling view - switch counts plus the thread each
 	 * CPU is running right now.  Different non-negative tids on different
 	 * CPUs is the proof that user threads really run in parallel.
@@ -1790,6 +1811,29 @@ smp_print(void)
 	 * 铺开，这里说明铺开时热锁有没有争抢。
 	 */
 	qspin_print();
+	/*
+	 * S443: the console's own numbers, and how long this dump took to
+	 * print.  A dump that takes a second is a fact worth having in the log
+	 * next time a command seems to stall: the guest may simply have been
+	 * printing instead of running.
+	 * 中文：控制台自己的数字，以及这份转储打印花了多久。一份要打一秒的转储
+	 * 是值得留在日志里的事实：下次某条命令看起来卡住时，机器可能只是在打印。
+	 */
+	/*
+	 * S443: measured on the 100 Hz tick, not the TSC.  hal_rdtsc() is the
+	 * low 32 bits of the counter (see x86.asm), so a delta longer than one
+	 * wrap reads as nonsense - the first version of this line reported
+	 * "4393ms" for a dump that took ~90ms, which is worse than no number
+	 * at all.  10 ms of resolution is plenty for "did printing itself eat
+	 * the command's time".
+	 * 中文：用 100Hz 的节拍计时，不用 TSC。hal_rdtsc() 只有计数器的低 32 位
+	 * （见 x86.asm），超过一次回绕的差值读出来是乱的——这条线的最初版本把一份
+	 * 约 90ms 的转储报成 "4393ms"，那比没有数字更糟。10ms 的分辨率足够回答
+	 * "是不是打印本身吃掉了这条命令的时间"。
+	 */
+	ms = (clock_get_ticks() - t0) * (1000 / 100);
+	console_stats_print();
+	printf("smp: dump took %ums\n", ms);
 }
 
 /*

@@ -253,21 +253,26 @@ static struct kthread *rq_head, *rq_tail;
  */
 static struct spinlock rq_lock;
 /*
- * S429: "one kernel thread body at a time", across all CPUs.
+ * S442: one kernel-thread body per CPU, not one for the whole machine.
  *
- * Kernel threads own subsystem state (the softirq and AIO work queues) that
- * is not internally locked, so they have always been serialised: only the BSP
- * polled them, and it ran them one at a time.  Letting any CPU poll is what
- * makes an idle AP useful, but it must not create concurrency between two
- * kernel-thread bodies - that would need the per-subsystem locking that is
- * still on the pending list (#10).  One atomic ticket keeps the old
- * guarantee and removes the CPU0 bottleneck.
- *
- * Released when kthread_poll() returns, i.e. when the thread blocks or exits;
- * a stranded ticket would mean a kernel thread looped forever, which is the
- * same hang the BSP-only design had.
+ * S429 removed the CPU0 bottleneck with a single global ticket, but that still
+ * serialised *different* kernel threads against each other: an AIO worker on
+ * one CPU and the softirq worker on another could never run at the same time.
+ * Each TCB is still taken by exactly one CPU (rq_pop() under rq_lock), and the
+ * AIO/softirq queues already have their own locks, so the only thing the global
+ * ticket bought was false sharing.  A per-CPU ticket keeps "this CPU runs at
+ * most one kernel body" while letting different CPUs run different bodies.
+ * kt_now/kt_peak measure that real kernel-thread parallelism.
+ * S442：每核一张票，而不是整机一张。S429 的全局票据去掉了 CPU0 瓶颈，但仍把
+ * 不同内核线程互相串起来：一个核跑 AIO worker 时另一个核不能跑 softirq。
+ * TCB 仍由 rq_pop() 在 rq_lock 下保证只被一个核取走，AIO/softirq 队列各有
+ * 自己的锁，全局票据剩下的只有伪共享。改为每核一张票：本核最多跑一个内核
+ * 线程体，不同核可以同时跑不同线程体。kt_now/kt_peak 就是这份并行的证据。
  */
-static volatile int kt_active;
+static volatile int kt_active[MAXCPU];
+/* How many CPUs are running kernel-thread bodies right now, and the peak. */
+static volatile int kt_now;
+static volatile int kt_peak;
 
 /*
  * S429: pop the queue head atomically.
@@ -1000,10 +1005,18 @@ kthread_run(void)
 	 * wait for CPU0 to come back through the scheduler; now an idle AP
 	 * takes them, one body at a time (kt_active above).
 	 */
+	int me = cpu_id();
+	int now;
+
 	if (curk != 0)
 		return;			/* already inside a kernel thread */
-	if (atomic_cmpxchg(&kt_active, 0, 1) != 0)
-		return;			/* another CPU is running one */
+	if (me < 0 || me >= MAXCPU)
+		return;
+	if (atomic_cmpxchg(&kt_active[me], 0, 1) != 0)
+		return;			/* this CPU already runs one */
+	now = atomic_fetch_add((atomic_t *)&kt_now, 1) + 1;
+	if (now > kt_peak)
+		kt_peak = now;
 	/*
 	 * kthread_poll() returns to the stack it was called on, which is the
 	 * caller's stack when kthread_run() comes from proc_sched() - not
@@ -1018,7 +1031,8 @@ kthread_run(void)
 		kthread_poll();
 		kthread_reap(leaving);
 	}
-	(void)atomic_xchg(&kt_active, 0);
+	(void)atomic_xchg(&kt_active[me], 0);
+	(void)atomic_fetch_add((atomic_t *)&kt_now, -1);
 }
 
 /* S414: the current TCB of this CPU (0 when running on the sched stack). */
@@ -1027,6 +1041,20 @@ kthread_current(void)
 {
 
 	return (curk);
+}
+
+/*
+ * S442 evidence: how many CPUs were running kernel-thread bodies at once.
+ * kern_* counts syscall/user-fault kernel entries; this counts the other half
+ * of the kernel (AIO, softirq, reclaim) and is what the per-CPU ticket unlocks.
+ * 中文：S442 证据：同时有几个核在跑内核线程体。kern_* 统计系统调用/用户态异常
+ * 的内核进入；这里统计另一半（AIO、softirq、回收），也就是每核票据解锁的并行。
+ */
+void
+kthread_parallel_print(void)
+{
+
+	printf("kthread: bodies now %d peak %d\n", kt_now, kt_peak);
 }
 
 /* 中文：调试输出，打印切换次数及所有已用线程的 tid、类型、名称、状态等信息 */

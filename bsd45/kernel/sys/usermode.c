@@ -6143,18 +6143,94 @@ kern_concurrent_peak(void)
 	return (kern_peak);
 }
 
+/* S443: append to a plain char line buffer; no state, so SMP-safe. */
+static unsigned
+hist_putc(char *b, unsigned n, char c)
+{
+
+	b[n++] = c;
+	return (n);
+}
+
+static unsigned
+hist_puts(char *b, unsigned n, const char *s)
+{
+
+	while (*s != 0)
+		b[n++] = *s++;
+	return (n);
+}
+
+static unsigned
+hist_putnum(char *b, unsigned n, unsigned v)
+{
+	char t[12];
+	int k = 0;
+
+	if (v == 0)
+		t[k++] = '0';
+	while (v != 0) {
+		t[k++] = '0' + (v % 10);
+		v /= 10;
+	}
+	while (k > 0)
+		b[n++] = t[--k];
+	return (n);
+}
+
 void
 kern_concurrency_print(void)
 {
+	char line[256];
+	unsigned n;
 	int i;
 
 	printf("kern: entries %u bkl-free %u now %d peak %d overlap %u\n",
 	    kern_entries, kern_nobkl, kern_concurrent_now(), kern_peak,
 	    kern_overlap);
-	printf("kern: level histogram");
-	for (i = 0; i < KERN_CPU_MAX; i++)
-		printf(" %d:%u", i + 1, kern_level_hist[i]);
-	printf("\n");
+	/*
+	 * S443: one printf for the whole histogram line.
+	 *
+	 * This used to be printf("kern: level histogram") followed by one
+	 * printf per level, i.e. the console lock was released between
+	 * fragments.  A shell prompt written in one of those windows lands in
+	 * the middle of the line, and the soak log has it verbatim:
+	 *
+	 *	kern: level histogram ... 6:0#  7:0 8:0
+	 *	                        ^^ the prompt, after "6:0"
+	 *
+	 * Every prompt anchor used by the test driver ("\r# ", "\n# ") needs
+	 * the prompt at a line start, so that one was invisible: the command
+	 * then burned the full 90 s ceiling and qdrive reported `no prompt`
+	 * on a machine that had already answered.  Formatting into a local
+	 * buffer makes the line indivisible without holding the console lock
+	 * any longer than a single printf does - a block-wide hold would also
+	 * have worked, but it would keep other CPUs' interrupts off for the
+	 * milliseconds a UART line takes, which this kernel's IPI timeouts do
+	 * not tolerate.
+	 * 中文：整条直方图用一次 printf。原来是先打 "kern: level histogram"、
+	 * 再每级一次 printf，也就是片段之间会放开控制台锁。shell 的提示符正好
+	 * 落在这种窗口里，就进了行的中间——soak 日志原文：
+	 *
+	 *	kern: level histogram ... 6:0#  7:0 8:0
+	 *	                        ^^ 提示符，在 "6:0" 之后
+	 *
+	 * 测试驱动的提示符锚点（"\r# "、"\n# "）都要求它在行首，那一个于是等于
+	 * 不存在：命令白等满 90 秒上限，qdrive 在一台早就应答过的机器上报
+	 * `no prompt`。先在本地缓冲里拼好再打，这一行就不可分割，而且不像"整段
+	 * 加锁"那样把别的核的中断关掉串口一行所需的毫秒数——这个内核的 IPI 超时
+	 * 承受不了那个。
+	 */
+	n = 0;
+	n = hist_puts(line, n, "kern: level histogram");
+	for (i = 0; i < KERN_CPU_MAX; i++) {
+		n = hist_putc(line, n, ' ');
+		n = hist_putnum(line, n, (unsigned)(i + 1));
+		n = hist_putc(line, n, ':');
+		n = hist_putnum(line, n, kern_level_hist[i]);
+	}
+	line[n] = 0;
+	printf("%s\n", line);
 }
 
 /*
@@ -6190,6 +6266,48 @@ syscall_bkl_free(unsigned n)
 	default:
 		return (0);
 	}
+}
+
+/*
+ * S442 "third path": syscalls whose bodies already contain their own
+ * BKL-free critical sections, but whose entry still took the BKL.  They may
+ * skip it, provided the exit still drains softirq.  The fd is checked here so
+ * only the backends that were audited are let through:
+ *
+ *   read(fd)   regular file vnode (page cache / tmpfs, both have locks)
+ *   write(fd)  tmpfs vnode only (JLFS still needs the BKL for ATA/journal)
+ *   lseek      pure fd-table + getattr, already BKL-free internally
+ *   fstat      same
+ *
+ * open(2) is deliberately not here yet: O_TRUNC/getattr can reach a disk
+ * backend and has not been audited for a BKL-free entry.
+ * 中文：第三条通路——系统调用体内部本来就有免 BKL 临界区，但入口仍取了 BKL。
+ * 允许跳过入口 BKL，但出口仍要排空 softirq。这里先检查 fd，只放行已审计的
+ * 后端：read 普通文件 vnode（页缓存/tmpfs 都有锁）、write 仅 tmpfs vnode
+ * （JLFS 仍需 BKL 走 ATA/日志）、lseek/fstat 纯 fd 表 + getattr（内部本就
+ * 免 BKL）。open(2) 暂不放入：O_TRUNC/getattr 可能到磁盘后端，尚未审计。
+ */
+static int
+syscall_bkl_free_path(unsigned n, struct sysregs *r)
+{
+	unsigned fd;
+	int ok;
+
+	if (n == 188 || n == 199)	/* fstat / lseek */
+		return (1);
+	if (n != 3 && n != 4)		/* read / write */
+		return (0);
+	if (cur == 0)
+		return (0);
+	fd = r->ebx;
+	if (fd >= NFD)
+		return (0);
+	qspin_lock(fd_lock_of(cur));
+	ok = cur->uk_fds[fd].used && cur->uk_fds[fd].vp != 0;
+	if (ok && n == 4 && !tmpfs_is_vnode(cur->uk_fds[fd].vp))
+		ok = 0;
+	qspin_unlock(fd_lock_of(cur));
+	return (ok);
 }
 
 /* S413: big kernel lock                                              */
@@ -6279,6 +6397,26 @@ smp_bkl_drop(void)
 		return;
 	smp_bkl_depth = 1;		/* collapse nesting: we are leaving */
 	smp_bkl_exit();
+}
+
+/*
+ * S442: syscall bodies that used to run only under the BKL now also have a
+ * BKL-free entry (the "third path").  Their inner critical sections must drop
+ * the BKL only if this CPU actually holds it, otherwise an already-BKL-free
+ * entry would acquire it halfway through and never release it on that path.
+ * Returns 1 when it dropped, so the caller knows whether to re-enter.
+ * 中文：原来只在 BKL 下跑的系统调用现在也有免 BKL 入口（第三条通路）。它们
+ * 内部的临界区必须"确实持锁才 drop"，否则本来免 BKL 的入口会在中途反而取锁，
+ * 而且这条路径不会释放。返回 1 表示确实 drop 了，调用者据此决定是否重新进入。
+ */
+static int
+smp_bkl_try_drop(void)
+{
+
+	if (!smp_bkl_held())
+		return (0);
+	smp_bkl_drop();
+	return (1);
 }
 
 /*
@@ -8620,7 +8758,7 @@ bsd45_syscall(struct sysregs *r)
 		if (cur->uk_fds[fd].used && cur->uk_fds[fd].vp != 0) {
 			struct vnode *vp2;
 			unsigned off2;
-			int n2, nodrop;
+			int n2, nodrop, had;
 
 			/*
 			 * §7.2.1 item 4: write(2) on a tmpfs file drops the BKL.
@@ -8657,10 +8795,11 @@ bsd45_syscall(struct sysregs *r)
 				n2 = vfs_write_sync(vp2, off2,
 				    (const void *)buf, len);
 			else {
-				smp_bkl_drop();
+				had = smp_bkl_try_drop();
 				n2 = vfs_write_sync(vp2, off2,
 				    (const void *)buf, len);
-				smp_bkl_enter();
+				if (had)
+					smp_bkl_enter();
 			}
 
 			qspin_lock(fd_lock_of(cur));
@@ -8674,6 +8813,7 @@ bsd45_syscall(struct sysregs *r)
 		if (cur->uk_fds[fd].used && cur->uk_fds[fd].type == FD_PIPE) {
 			struct pipe *pp;
 			unsigned space, n, first;
+			int had;
 
 			/* §7.2.1 item 5: same shape as the read side. */
 			/* 中文：§7.2.1 第 5 条：与读端同构。 */
@@ -8688,11 +8828,12 @@ bsd45_syscall(struct sysregs *r)
 			pp = &pipes[cur->uk_fds[fd].pipeidx];
 			qspin_unlock(fd_lock_of(cur));
 
-			smp_bkl_drop();
+			had = smp_bkl_try_drop();
 			qspin_lock(&pipe_lock);
 			if (pp->readers <= 0) {
 				qspin_unlock(&pipe_lock);
-				smp_bkl_enter();
+				if (had)
+					smp_bkl_enter();
 				r->eax = (unsigned)-EPIPE;
 				break;
 			}
@@ -8722,7 +8863,8 @@ bsd45_syscall(struct sysregs *r)
 			pp->count += n;
 			pipe_wake_reader_locked(pp, 0);
 			qspin_unlock(&pipe_lock);
-			smp_bkl_enter();
+			if (had)
+				smp_bkl_enter();
 			r->eax = n;
 			break;
 		}
@@ -8893,7 +9035,7 @@ bsd45_syscall(struct sysregs *r)
 		if (cur->uk_fds[fd].vp != 0) {
 			struct vnode *vp2;
 			unsigned off2;
-			int n2;
+			int n2, had;
 
 			/*
 			 * §7.2 first BKL-free path: read(2) on a regular file.
@@ -8922,9 +9064,10 @@ bsd45_syscall(struct sysregs *r)
 			vn_ref(vp2);
 			qspin_unlock(fd_lock_of(cur));
 
-			smp_bkl_drop();
+			had = smp_bkl_try_drop();
 			n2 = vfs_read_sync(vp2, off2, (void *)buf, len);
-			smp_bkl_enter();
+			if (had)
+				smp_bkl_enter();
 
 			qspin_lock(fd_lock_of(cur));
 			if (n2 > 0 && cur->uk_fds[fd].vp == vp2)
@@ -8937,6 +9080,7 @@ bsd45_syscall(struct sysregs *r)
 		if (cur->uk_fds[fd].type == FD_PIPE) {
 			struct pipe *pp;
 			unsigned n, first;
+			int had;
 
 			/*
 			 * §7.2.1 item 5: pipe read leaves the BKL.
@@ -8969,12 +9113,13 @@ bsd45_syscall(struct sysregs *r)
 			pp = &pipes[cur->uk_fds[fd].pipeidx];
 			qspin_unlock(fd_lock_of(cur));
 
-			smp_bkl_drop();
+			had = smp_bkl_try_drop();
 			qspin_lock(&pipe_lock);
 			if (pp->count == 0) {
 				if (pp->writers <= 0) {		/* EOF */
 					qspin_unlock(&pipe_lock);
-					smp_bkl_enter();
+					if (had)
+						smp_bkl_enter();
 					r->eax = 0;
 					break;
 				}
@@ -9002,7 +9147,8 @@ bsd45_syscall(struct sysregs *r)
 			pp->count -= n;
 			pipe_wake_writer_locked(pp, 0);
 			qspin_unlock(&pipe_lock);
-			smp_bkl_enter();
+			if (had)
+				smp_bkl_enter();
 			r->eax = n;
 			break;
 		}
@@ -9448,10 +9594,12 @@ bsd45_syscall(struct sysregs *r)
 
 		if (fvp != 0) {
 			unsigned mode = 0, size = 0;
+			int had;
 
-			smp_bkl_drop();
+			had = smp_bkl_try_drop();
 			fvp->ops->getattr(fvp, &mode, &size);
-			smp_bkl_enter();
+			if (had)
+				smp_bkl_enter();
 			fill_stat(mode, size, (unsigned *)r->ecx);
 			vn_put(fvp);
 			r->eax = 0;
@@ -9574,10 +9722,12 @@ bsd45_syscall(struct sysregs *r)
 
 		if (lvp != 0) {
 			unsigned mode = 0, size = 0;
+			int had;
 
-			smp_bkl_drop();
+			had = smp_bkl_try_drop();
 			lvp->ops->getattr(lvp, &mode, &size);
-			smp_bkl_enter();
+			if (had)
+				smp_bkl_enter();
 
 			qspin_lock(fd_lock_of(cur));
 			if (cur->uk_fds[fd].vp == lvp) {
@@ -10174,6 +10324,22 @@ syscall_dispatch(struct sysregs *r)
 		 * "另一个核也在内核里"的审计，而 getpid 也不需要它。下一个取 BKL 的
 		 * 系统调用会排空，不会丢东西。
 		 */
+		kern_leave();
+		return;
+	}
+	/*
+	 * S442 third path: the syscall body has its own BKL-free critical
+	 * sections.  Skip the entry BKL, but still drain softirq on the way
+	 * out (unlike the pure getpid-style whitelist above, these calls can
+	 * queue deferred AIO work).
+	 * 中文：S442 第三条通路：系统调用体内部已有免 BKL 临界区。入口跳过
+	 * BKL，但出口仍排空 softirq（与上面 getpid 类纯白名单不同，这些调用
+	 * 可能排队延迟 AIO 工作）。
+	 */
+	if (syscall_bkl_free_path(r->eax, r)) {
+		kern_nobkl++;
+		(void)bsd45_syscall(r);
+		softirq_dispatch();
 		kern_leave();
 		return;
 	}
