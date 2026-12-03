@@ -5115,3 +5115,148 @@ glue/mon/atapi/isofs/tmpfs/vfs），4.5BSD 的 VFS/VM 一个都没进。
 验收为 17 套全绿 + `cat` 同一文件第二遍的 `atapi_read` 次数显著下降；
 之后再 B2、B3。算法以后可原样搬进路线 A 的 4.5BSD 结构，不会白做。
 
+# 附录 A：SIGSEGV/eip==va 间歇故障的定位档案（新机器恢复用）
+
+> 本节是为"换一台机器、隔一段时间后继续查同一个 bug"写的：复现命令、判据、
+> 已排除的假设、当前约束位置、下一步单点，以及每一步的原始数据。
+> 结论截至 `ad8df51`（内核代码在 `e0f8640` 的内容）。**当前没有修复**。
+
+## A.1 一句话状态
+
+`fdbench`/soak 在 **6 核、120 轮**下会概率性出现
+`sig 11 (eip == va)`；**基线代码本身就会失败**（40 轮 8 次），与 fd 分片、
+锁形状、CPU 迁移都无关。故障被约束到 **用户态缺页处理里"COW 竞争后到者"
+这条路径**，修复候选（S462）把故障从 8 次降到 2 次但**未清零**。
+
+## A.2 复现与判据（照抄即可）
+
+构建：在仓库根目录执行 `bsd45/build_kernel.ps1` 与 `bsd45/build_iso.ps1`
+（用终端工具的 shell 类型跑脚本，产出 `bsd45/out/BSD45-ELF-x86.iso`）。
+
+压测（Git Bash）：
+
+```bash
+cd bsd45
+export PATH=/c/msys64/ucrt64/bin:$PATH MSYS_NO_PATHCONV=1
+SOAK_AFFINITY=0x0FFF bash tools/soak_p1.sh 120 6 3072 1 1
+```
+
+单点复现（更快的一轮）：
+
+```bash
+python tools/qdrive.py --iso out/BSD45-ELF-x86.iso --mem 3072 --smp 6 \
+  --affinity 0x0FFF --boot-wait 300 --timeout 900 --sync --max-wait 60 \
+  --qemu-extra=-accel --qemu-extra=tcg,thread=multi \
+  --cmdfile C:/tmp/psx.cmds --log /c/tmp/psx.log
+```
+
+`C:/tmp/psx.cmds` 内容：
+
+```
+smpon
+smpuser 1
+smpbal
+shell
+/bin/fdbench t 6 20000 6
+ps
+/bin/fdbench t 1 20000 0
+exit 0+5
+```
+
+**判据**：`soak 结果` 里 `TRAP 0 / user fault 0 / no prompt 0 / serial gaps 0`，
+且 `pthread PASS == aiotest PASS == 120`。60 轮常常是绿的，**必须用 120 轮**
+才稳定暴露（约 1 次/轮）。
+
+## A.3 故障长什么样（原始输出）
+
+```
+user fault: pid 586 tid 586 sig 11 eip 8048000 va 8048000
+            (cpu 2 state 4 oncpu 2 rq -1)
+```
+
+`0x8048000` = 映像入口；`eip == va` = **执行/访问的就是那一页本身**。
+另一次在映像中间：`eip 805ad30 va 805ad30`。
+
+故障页的映射是存在的（S461 的 PTE 转储，注意 S461 本身有害，见 A.5）：
+
+```
+fault dump eip 08061be4: PTE 06d9025 frame 6d9000 ref 5 ro
+```
+
+-> present、user、**只读**、**被 5 个使用者共享**（COW 页的典型形态）。
+
+## A.4 已排除的假设（每条都有数据，不要再重复走）
+
+| # | 假设 | 实验 | 结果 | 判定 |
+|---|---|---|---|---|
+| 1 | BKL 串行 | fdbench 全部 mode（0-7） | 免 BKL 的 mode 2/3/4/5 同样不扩展 | 排除 |
+| 2 | 共享 fd / 每进程 fd_lock | 每线程独立 fd（mode 6/7） | 仍不扩展；锁定为 fd_lock 每进程一把 | 排除（另见 7.14.13） |
+| 3 | 锁序死锁（fd 分片） | 分片 + `fd_locks_dump()` 看门狗 | 看门狗**一次未触发**；崩溃是 TRAP 12 | 排除 |
+| 4 | `ps_mt[]` 被覆写 | `tcb_in_range()` 断言（S456 保留） | 断言 0 次触发 | 排除 |
+| 5 | 槽锁跨进程泄漏 | proc_alloc 时重置 fd 锁（S458） | 更糟（mode 6 本身挂住） | 排除且**不可取** |
+| 6 | 迁移 / CR3 陈旧 | exec 后绑定执行核（S460） | 14 轮 3 fault，更糟 | 排除 |
+| 7 | `cur_pd` 未每核 | 读代码核实 | 已经是 `sched_cpu[]` 每核字段 | 排除 |
+| 8 | 页表没建 | S461 PTE 转储 | PTE present、RW 可写 | 排除"缺映射" |
+
+**注意**：`fd` 分片（S454/S457）本身是**有效**的（mode 6 从 5.44 s 降到 2.72 s，
+聚合 20 000 升到 40 000 周期/s，两次独立复测）。它只是提高了系统调用密度，
+让这个 bug 更早出现；**修好本 bug 后应原样回归**。
+
+## A.5 反面教材：两个"诊断/修复"反而更糟
+
+- **S461 PTE 转储**：在故障路径里用 `map_page(SCRATCH_PD, ...)` 重映射了
+  `SCRATCH_PD`，而该窗口被其它代码共用，soak 从"120 轮偶发"恶化到
+  "10 轮 4 fault、3 no prompt"。**教训：故障路径里不要复用全局 scratch 窗口**。
+- **S460 exec 绑定**：给 `struct process` 加 `uk_exec_pin`，exec 后把进程钉在
+  执行核直到第一次进内核。14 轮 3 fault。**教训：迁移不是根因。**
+
+## A.6 当前约束位置（下一轮的起点）
+
+`kernel/sys/usermode.c` 的 `cow_fault()`（约 4950 行起）。原代码：
+
+```c
+	if ((pt[pti] & PG_V) != 0 && (pt[pti] & PG_COW) == 0) {
+		/* present 且非 COW：要么别人已修好，要么写只读页 -> 报"未处理" */
+		pmap_lock_exit();
+		return (0);          /* <- 上层据此判 SIGSEGV */
+	}
+```
+
+问题：**"页面已被私有化"这一支被当成了 SIGSEGV**。当两个线程/进程同时
+COW 同一页，赢家安装可写 PTE 并调用 `smp_tlb_shootdown()`，输家看到的正是
+`present && RW && !COW`，于是被杀死。这与 `ref 5 / ro / eip == va` 完全吻合。
+
+**修复候选 S462（已验证能减少故障，未清零）**：
+
+```c
+	if ((pt[pti] & PG_V) != 0 && (pt[pti] & PG_COW) == 0) {
+		if ((pt[pti] & PG_RW) != 0) {      /* 已被私有化：重试，不是错误 */
+			pmap_lock_exit();
+			hal_address_space_activate(cur->uk_pd);   /* 本核刷 TLB */
+			cow_races++;
+			return (1);
+		}
+		pmap_lock_exit();
+		return (0);                        /* 真·写只读页，仍判 SIGSEGV */
+	}
+```
+
+实测：**8 次 fault / 40 轮 降到 2 次 fault / 67 轮**（未清零，故未提交）。
+
+## A.7 下一步（按优先级，判据都用 120 轮 soak）
+
+1. **把剩下的 2 次抓到**：把 `cow_races` 加进 `smp_print`（一行），确认故障时
+   `cow_races` 是否非零。若非零说明还有第三个分支；若为零说明 S462 分支没被
+   走到，故障在别处（zcomp 重填 / 按需零页 / `page_ref_get` 窗口）。
+2. 检查 `user_page_fault_locked()` 的**非 present 分支**：zcomp 解压重填时，
+   若同一页被两个核同时重填，输家是否也被判 SIGSEGV。
+3. 检查 `page_ref_get()/page_put()` 在 COW 复制中的计数窗口：`ref 5` 的页在
+   复制过程中若被并发 `page_put` 降到 0，会出现"映射存在但帧已回收"。
+4. 每次只改一处，用 120 轮 soak + `psx.cmds` 单点复现双向验证。
+
+## A.8 当前仓库状态
+
+- 内核代码等于 `e0f8640` 的内容（含 S456 的 `tcb_in_range()` 断言）；
+- 工作树干净，双仓 HEAD 一致；
+- S462 候选补丁未入库，A.6 有完整代码，可直接重贴。
+
