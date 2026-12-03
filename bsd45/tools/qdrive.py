@@ -56,6 +56,9 @@ def main():
                          "the prompt back (0 = never); a wedged guest then "
                          "costs one --max-wait per command instead of the "
                          "whole --timeout")
+    ap.add_argument("--affinity", default=None,
+                    help="hex CPU affinity mask for the QEMU process, e.g. "
+                         "0x0FFF = logical CPUs 0-11 (i5-13400F P-cores)")
     ap.add_argument("--qemu-extra", action="append", default=[],
                     help="extra QEMU argument, repeatable (e.g. "
                          "--qemu-extra -d --qemu-extra cpu_reset)")
@@ -84,6 +87,26 @@ def main():
             "-serial", "tcp:127.0.0.1:%d,server=on,wait=off" % port]
     proc = subprocess.Popen(argv, stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL)
+    
+    # S451: pin QEMU to the P-cores on a hybrid host.  On this i5-13400F the
+    # logical CPUs 0-11 run ~2x faster than 12-15 (measured: 215k vs 115k
+    # LCG iterations in 200 ms), i.e. 0-11 are the six P-cores with HT and
+    # 12-15 are the four E-cores.  Without pinning, QEMU threads land on
+    # E-cores and every "multi-core" number mixes two different CPUs into one
+    # average - a measurement error, not a kernel property.
+    if args.affinity:
+        try:
+            import ctypes
+            k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            h = k32.OpenProcess(0x0200 | 0x0400, False, proc.pid)
+            if h:
+                mask = int(args.affinity, 0)
+                if not k32.SetProcessAffinityMask(h, ctypes.c_size_t(mask)):
+                    print("qdrive: SetProcessAffinityMask failed",
+                          file=sys.stderr)
+                k32.CloseHandle(h)
+        except Exception as exc:
+            print("qdrive: affinity not applied: %s" % exc, file=sys.stderr)
 
     buf = bytearray()
     deadline = time.time() + args.boot_wait

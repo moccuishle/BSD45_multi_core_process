@@ -344,15 +344,35 @@ vn_put(struct vnode *vp)
 
 	if (vp == 0 || vp == &iso_rootv || tmpfs_is_root(vp) || ffs_is_root(vp) || jlfs_is_root(vp))
 		return;
-	qspin_lock(&vfs_lock);
 	/*
-	 * S439: atomic decrement.  vn_ref() increments without the pool lock,
-	 * so a plain `--` here could lose one of those increments and free a
-	 * vnode that still has a user.
-	 * 中文：原子递减。vn_ref() 现在不取池锁就能递增，普通 `--` 会丢掉其中一次
-	 * 递增，把仍有用户的 vnode 释放掉。
+	 * S451: only the *last* reference needs the pool lock.
+	 *
+	 * The decrement has been atomic since S439, so a put that leaves the
+	 * vnode referenced does nothing that needs serialising - no slot is
+	 * freed, no name-cache or page-cache entry is purged.  Taking the
+	 * global vfs_lock for it was pure queueing: fdbench issues one put per
+	 * close, and with several threads on the same file almost every put is
+	 * not the last one.  Measured effect is in RESUME-TASK 7.14.11.
+	 *
+	 * If another CPU takes a reference between our decrement and the lock,
+	 * the re-check below sees ref != 0 and returns without freeing - the
+	 * vnode stays alive, which is what that reference asked for.
+	 * 中文：只有**最后一个**引用需要池锁。自 S439 起递减是原子的，所以一次
+	 * 不会把引用降为零的 put 没有任何需要串行化的工作——不释放槽位、不清名字
+	 * 缓存、不清页缓存。为它取全局 vfs_lock 纯粹是排队：fdbench 每次 close 都
+	 * 有一次 put，多线程打开同一个文件时几乎每次都不是最后一个。
+	 *
+	 * 若在我们递减之后、取到锁之前另有 CPU 取了引用，下面的复查会看到
+	 * ref != 0 并直接返回、不释放——vnode 继续存活，正是那个引用想要的。
 	 */
-	if (atomic_fetch_add((atomic_t *)&vp->ref, -1) <= 1) {
+	if (atomic_fetch_add((atomic_t *)&vp->ref, -1) > 1)
+		return;
+	qspin_lock(&vfs_lock);
+	if (vp->ref != 0) {		/* revived while we waited: nothing to free */
+		qspin_unlock(&vfs_lock);
+		return;
+	}
+	if (1) {			/* S451: ref already dropped, see above */
 		vp->ref = 0;
 		/*
 		 * S17: keep read-only (ISO9660) directory vnodes around so the

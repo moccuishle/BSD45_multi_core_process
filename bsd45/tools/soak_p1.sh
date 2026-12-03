@@ -82,7 +82,9 @@ rm -f "$CMDFILE" "$LOG" "$VLOG" "$GAPLOG"
 echo "soak: $LOOPS loops, smp=$SMP, mem=${MEM}MB, smpuser=${SMPUSER} smpbal=${SMPBAL}, $(wc -l <"$CMDFILE") commands"
 echo "soak: log=$LOG verbose=$VLOG"
 
+# S451: pin to the P-cores (0x0FFF) so soak numbers are not polluted by E-cores.
 python tools/qdrive.py --iso out/BSD45-ELF-x86.iso --mem "$MEM" --smp "$SMP" \
+	${SOAK_AFFINITY:+--affinity $SOAK_AFFINITY} \
 	--boot-wait 300 --timeout $((LOOPS * 25 + 1200)) \
 	--sync --max-wait 90 --tail-wait 20 --verbose --abort-after 3 \
 	--gaplog C:/tmp/soak_p1.gaps \
