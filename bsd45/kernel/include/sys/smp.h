@@ -270,6 +270,10 @@ void	smp_bkl_exit(void);
 void	smp_bkl_drop(void);		/* release before a context switch */
 int	smp_bkl_held(void);
 void	smp_bkl_init(void);		/* S446: queued lock, call at boot */
+/* S448: selectable BKL implementation (0 = naive spin, 1 = sleeping mutex) */
+void	bkl_set_type(int t);
+int	bkl_get_type(void);
+void	bkl_stats_print(void);
 
 /* S200: synchronization + IPI helpers */
 extern int smp_enabled;

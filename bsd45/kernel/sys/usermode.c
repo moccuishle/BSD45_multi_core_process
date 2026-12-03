@@ -6372,6 +6372,109 @@ static volatile int	smp_bkl_owner = -1;
 static int		smp_bkl_depth;
 static unsigned		smp_bkl_waits;
 
+/*
+ * S448: an alternative BKL implementation, selectable at run time:
+ * `bkltype 0' = naive test-and-set (default), `bkltype 1' = ticket lock.
+ *
+ * Why not a sleeping mutex, which is what the design asked for: this port has
+ * no tsleep() (kern_synch.c is not built) and, more fundamentally, its
+ * scheduler cannot resume a thread *inside* the kernel - a blocked TCB is
+ * restarted in user mode (see aio_wait: the waker writes the result into
+ * uk_regs and the syscall returns).  So "queue and sleep" is not expressible
+ * here without extending the context-switch model, and a lock built on it
+ * would link but never resume correctly.
+ *
+ * What a ticket lock buys over the naive form: FIFO order.  Test-and-set has
+ * no queue, so under eight-way contention a thread can lose the race
+ * repeatedly while newcomers keep cutting in (starvation), and every unlock
+ * restarts the whole race.  A ticket lock hands out numbers and waits for
+ * `serving' to reach yours, so every acquirer is bounded by the number of
+ * entries ahead of it.
+ *
+ * What it deliberately does NOT do: disable preemption (that is what made the
+ * MCS experiment livelock - a pinned waiter can never be switched away, so a
+ * holder that sleeps is never scheduled to release).
+ * 中文：BKL 的另一种实现，运行时可选：`bkltype 0' 朴素 test-and-set（默认），
+ * `bkltype 1' 票据锁。
+ *
+ * 为什么不是设计里说的睡眠互斥：本移植没有 tsleep()（kern_synch.c 不在构建
+ * 内），更根本的是调度器**无法在内核中途恢复**一个线程——被阻塞的 TCB 是从
+ * 用户态重启的（见 aio_wait：唤醒者把结果写进 uk_regs，系统调用返回）。所以
+ * "排队并睡眠"在不扩展上下文切换模型的前提下无法表达，基于它的锁能链接但
+ * 永远不会正确恢复。
+ *
+ * 票据锁相对朴素锁的收益是**FIFO**：test-and-set 没有队列，八路争抢下某个
+ * 线程可能反复抢输、被新来者不断插队（饿死），而且每次解锁都重开一场混战。
+ * 票据锁发票号、等 `serving' 轮到自己，每个获取者的等待上界是前面的人数。
+ *
+ * 它刻意**不**关抢占——那正是让 MCS 实验活锁的原因：被钉住的等待者永远无法
+ * 被切走，睡眠的持有者也就永远排不上来放锁。
+ */
+static volatile unsigned	bkl_next;	/* ticket dispenser        */
+static volatile unsigned	bkl_serving;	/* now serving             */
+static int			bkl_type;	/* 0 = naive, 1 = ticket   */
+static unsigned			bkl_waits;	/* acquisitions that had to spin */
+static unsigned			bkl_acquires;
+
+void
+bkl_set_type(int t)
+{
+
+	bkl_type = (t != 0);
+	printf("bkl: type %d (%s)\n", bkl_type,
+	    bkl_type ? "ticket lock" : "naive spinlock");
+}
+
+int
+bkl_get_type(void)
+{
+
+	return (bkl_type);
+}
+
+void
+bkl_stats_print(void)
+{
+
+	printf("bkl: type %d acquires %u queued-waits %u next %u serving %u\n",
+	    bkl_type, bkl_acquires, bkl_waits, bkl_next, bkl_serving);
+}
+
+/*
+ * S448: take a ticket and wait for our turn.  The spin leaves preemption
+ * alone on purpose (see above), so a waiter is still preemptible the moment
+ * it reaches a safe point, and a holder that blocks elsewhere can be woken
+ * and release.
+ * 中文：领号并等轮到自己。自旋刻意不动抢占（见上），所以等待者一旦到达安全点
+ * 仍可被切换，别处阻塞的持有者也就能被唤醒并放锁。
+ */
+static void
+smp_bkl_acquire_ticket(int me)
+{
+	unsigned my = (unsigned)atomic_fetch_add((atomic_t *)&bkl_next, 1);
+	unsigned spins = 0;
+
+	bkl_acquires++;
+	while (bkl_serving != my) {
+		__asm __volatile("pause");
+		if (++spins == 1000) {
+			bkl_waits++;
+			spins = 0;
+		}
+	}
+	smp_bkl_owner = me;
+}
+
+/* EN: Hand the lock to the next ticket.  Only the holder writes serving. */
+static void
+smp_bkl_release_ticket(void)
+{
+
+	smp_bkl_owner = -1;
+	sync_wmb();			/* publish "free" before the grant */
+	bkl_serving = bkl_serving + 1;
+}
+
 void
 smp_bkl_enter(void)
 {
@@ -6382,8 +6485,12 @@ smp_bkl_enter(void)
 		return;
 	}
 	SCHED_WHERE(4);			/* S438: spinning for the BKL */
-	spin_lock(&smp_bkl_lock);
-	smp_bkl_owner = me;
+	if (bkl_type)
+		smp_bkl_acquire_ticket(me);
+	else {
+		spin_lock(&smp_bkl_lock);
+		smp_bkl_owner = me;
+	}
 	smp_bkl_depth = 1;
 	SCHED_WHERE(2);
 }
@@ -6397,9 +6504,13 @@ smp_bkl_exit(void)
 		return;
 	if (--smp_bkl_depth > 0)
 		return;
-	smp_bkl_owner = -1;
 	sched_where[me] = 0;		/* S438: back out of the kernel body */
-	spin_unlock(&smp_bkl_lock);
+	if (bkl_type)
+		smp_bkl_release_ticket();
+	else {
+		smp_bkl_owner = -1;
+		spin_unlock(&smp_bkl_lock);
+	}
 }
 
 int

@@ -444,7 +444,7 @@ monitor(void)
 			    			    "      kthread  softirq  kthreadtest  softirqtest\n"
 			    "      schedtest  synctest  smpinfo  cpuinfo  smpping  ipitest\n"
 			    "      qspintest  qspininfo  (S433 queued spinlock)\n"
-			    "      smpon  smpuser  smpbal  memplan  schedtrace\n"
+			    "      smpon  smpuser  smpbal  bkltype  memplan  schedtrace\n"
 			    "      ipctest  ipcinfo\n"
 			    "      clock  lat  cow\n"
 			    "      zcomp  zcomptest\n"
@@ -537,6 +537,17 @@ monitor(void)
 				smp_user_dispatch = !smp_user_dispatch;
 			printf("smpuser: AP user dispatch %s\n",
 			    smp_user_dispatch ? "on" : "off (BSP only)");
+		}
+		else if (!strncmp(line, "bkltype", 7)) {
+			/* S448: no atoi in this build - just look for a '1'. */
+			char *q = line + 7;
+
+			while (*q == ' ' || *q == '\t')
+				q++;
+			if (*q == '\0')
+				bkl_stats_print();
+			else
+				bkl_set_type(*q == '1');
 		}
 		else if (!strcmp(line, "smpbal")) {
 			/*

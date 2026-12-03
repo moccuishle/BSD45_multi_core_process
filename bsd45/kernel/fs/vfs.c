@@ -105,7 +105,15 @@ static unsigned vn_next_id = 1;
  * the name cache useful: root/bin/sbin lookups repeat on every exec and a
  * retained directory keeps its name-cache entries valid.
  */
-#define	NDCACHE		8
+/*
+ * S447: 8 -> 16.  The ring now holds read-only regular files as well as
+ * directories, so eight threads walking eight different paths would evict
+ * each other every cycle.  The pool is 96 vnodes, so 16 retained entries
+ * still leaves 80 for live references.
+ * 中文：8 → 16。这个环现在既装目录也装只读普通文件，八个线程走八条不同路径
+ * 时每轮都会互相淘汰。池子有 96 个 vnode，保留 16 个仍给活动引用留 80 个。
+ */
+#define	NDCACHE		16
 static struct vnode *dir_cache[NDCACHE];
 static int vnode_dcached[VNODES];
 static int dir_cache_next;
@@ -354,7 +362,41 @@ vn_put(struct vnode *vp)
 		 * Regular files really are released too (the page cache keeps
 		 * their data keyed by LBA for ISO9660).
 		 */
-		if (vp->type == VDIR && vp->v_key != 0)
+		/*
+		 * S447: keep read-only regular files too, not just directories.
+		 *
+		 * Releasing the last reference used to purge the vnode, its name
+		 * cache entry and its pages, so the next open("/bin/ls") walked
+		 * namei again and re-read from the backend.  fdbench does exactly
+		 * that in a loop: one open/read/close per cycle, eight threads,
+		 * 40 000 evictions of the *same* file, all serialised under
+		 * vfs_lock - `fdbench t 8` went from 8.7 s on one CPU to 129 s on
+		 * eight.  Keeping the vnode in the existing ring (NDCACHE slots,
+		 * oldest-unreferenced eviction) makes the second and later opens
+		 * hit the name cache and the page cache instead.
+		 *
+		 * tmpfs files are excluded on purpose: their nodes are pinned by
+		 * the vnode and unlinked-but-open must keep working (S442), and a
+		 * writable backend must not pin stale metadata.  `v_key != 0'
+		 * already says "read-only backend" (ISO9660 / JLFS), which is
+		 * also why this cannot shadow a later modification.
+		 * 中文：只读后端上的普通文件也保留，不只目录。
+		 *
+		 * 最后一次引用释放时原本会销毁 vnode、名字缓存项和页缓存，于是下一次
+		 * open("/bin/ls") 又要重走 namei、重新从后端读。fdbench 正是这么循环
+		 * 的：每周期一次 open/read/close，八个线程把同一个文件销毁 4 万次，且
+		 * 全部在 vfs_lock 下串行——`fdbench t 8` 单核 8.7 秒、八核 129 秒。
+		 * 让它进入现有的环形缓存（NDCACHE 个槽、淘汰最老的无引用项），第二次
+		 * 之后的 open 就命中名字缓存与页缓存。
+		 *
+		 * tmpfs 文件刻意排除：它们的节点由 vnode 钉住，"已 unlink 但仍打开"
+		 * 必须继续成立（S442）；可写后端也不该钉住过期元数据。`v_key != 0'
+		 * 本身已经表示"只读后端"（ISO9660 / JLFS），所以不存在遮蔽后续修改的
+		 * 问题。
+		 */
+		if (vp->v_key != 0 &&
+		    (vp->type == VDIR || (vp->type == VREG &&
+		     !tmpfs_is_vnode(vp))))
 			dir_cache_keep_locked(vp);
 		else
 			vn_free_locked(vp);

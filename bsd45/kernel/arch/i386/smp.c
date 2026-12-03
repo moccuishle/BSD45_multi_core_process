@@ -1985,6 +1985,7 @@ smp_print(void)
 		    ms, mc, vec);
 	}
 	lock_audit_print();
+	bkl_stats_print();		/* S448: which BKL, how much it slept */
 	console_stats_print();
 	printf("smp: dump took %ums\n", ms);
 }
