@@ -1,7 +1,13 @@
 # BSD45-ELF-x86 任务恢复文本（**全项目唯一恢复入口**）
 
-> **当前要接手的事，只有一件：文末「附录 A」——`sig 11 (eip == va)` 间歇故障。**
-> 状态见下一节的《任务卡状态总表》：标"完成"的不必重读，标"已回退"的只读结论。
+> **文末「附录 A」的 `sig 11 (eip == va)` 间歇故障已定位并修复（S462，2026-12-05）。**
+> 真因不是 `cow_fault`、也不是核迁移：第二组每核 scratch 窗口 `SCRATCH2_*`
+> 仍留在 1MB 设备窗口内，CPU2 的 `SCRATCH2_PD`（`0xFE20F000`）正好压在 VGA
+> 文本页；fork 的 `map_page(SCRATCH2_PD, ...)` 把控制台 PTE 改指子进程页目录，
+> 之后任何核的 `printf` 都把文字写进该页目录/页表 → 子进程入口取指缺页
+> （`err=4`、`cr3==ukpd`、`no page table`）。修复见 **附录 A.6**，验收见 **A.8**
+> （6 核 P 核绑核 120 轮 soak ×2，pthread==aiotest==120，全绿）。
+> 状态见《任务卡状态总表》：标"完成"的不必重读，标"已回退"的只读结论。
 
 > **★ 新机器 10 行版（2026-12-03，只有这一个文件也要能开工）**
 >
@@ -21,15 +27,15 @@
 >    其中 S450（让出重试）、S454/S457（fd 分片）、S458（重置槽锁）、
 >    S460（exec 绑定）、S461（PTE 转储）都是**已回退**的实验，
 >    结论见对应小节，**不要再重复走**。
-> 4. **唯一进行中的卡（全项目只有这一个）：附录 A —— `sig 11 (eip == va)` 间歇故障**。
->    一句话状态：6 核 120 轮 soak 概率性失败，**基线代码本身就失败**（40 轮 8 次），
->    与锁、与 fd 分片、与 CPU 迁移均无关；故障已约束到 `cow_fault()` 里
->    "页面已被私有化却报未处理"这一支，修复候选 S462 把 8 次降到 2 次但**未清零**。
->    入口直接跳 **附录 A（文末）**，其中含复现命令、判据、8 条已排除假设、
->    代码位置、候选补丁与下一步四步。
+> 4. **附录 A（`sig 11 (eip == va)`）已闭环（S462，2026-12-05）**：真因是
+>    `SCRATCH2_*`（第二组每核 scratch 窗口）留在 1MB 设备窗口内，CPU2 的
+>    `SCRATCH2_PD=0xFE20F000` 与 VGA 文本页冲突，fork 改写控制台 PTE → 控制台
+>    文字覆盖子进程页表 → 入口取指 `err=4` 缺页。**不是** cow_fault、**不是**
+>    迁移、与锁/分片无关。修复 = 把 `SCRATCH2_*` 移进同组空闲后 3 页
+>    （`0xFE303000/40/50`）+ 启动护栏；120 轮 soak ×2 全绿（见 A.6/A.8）。
 >    （§7.14.5 的吞吐目标见 **表 2**：`fdbench t 8` 需回到 >2×；当前 6 核
->    实测 mode 6 已从 5.44 s 降到 2.72 s，等附录 A 的 bug 修好后再把
->    fd 分片原样合回，两者不冲突。）
+>    实测 mode 6 已从 5.44 s 降到 2.72 s，现在本 bug 已修，可把
+>    fd 分片（§7.14.14）原样合回，两者不冲突。）
 > 5. 下一步：`build_kernel.ps1` → `build_iso.ps1` → `k1` →
 >    `bash tools/soak_p1.sh 200 8 3072 1 1`；判据与逐命令见 **§7.13.5**（旧的中断/构建速查仍看 §7.12.3）。
 > 6. 构建体系：Windows PowerShell（`build_kernel.ps1` / `build_sh.ps1` /
@@ -56,12 +62,18 @@
 | §7.14.14（S454） | fd 表按槽分片（2× 收益） | **完成（实验，因触发本 bug 已回退，待附录 A 修好后回归）** |
 | §7.14.15/§7.14.16（S455–S457） | 看门狗、`tcb_in_range()` 断言、分片复测 | **完成（断言已上库）** |
 | §7.14.17（S458–S461） | 重置槽锁 / exec 绑定 / PTE 转储 | **完成（全部回退，结论在附录 A.4/A.5）** |
-| **附录 A（S462 起）** | **`sig 11 (eip == va)` 间歇故障** | **进行中（唯一在做的卡）** |
+| **附录 A（S462）** | **`sig 11 (eip == va)` 间歇故障** | **完成（S462：SCRATCH2 窗口移出设备窗口，120×2 全绿）** |
+| §7.14.14（S454/S457）fd 分片 | 2× 收益，此前因本 bug 回退 | **可回归（bug 已修，A.6 结论）** |
 
 > 规则：**只需要看这张表 + 附录 A 就能接手**。表里标"完成"的卡不必重读，
 > 标"实验，已回退"的只读结论、不要重做。
 
-更新时间：2026-12-03（Asia/Shanghai）
+更新时间：2026-12-05（Asia/Shanghai）
+状态（2026-12-05，S462）：附录 A 的 `sig 11 (eip == va)` 已定位并修复——
+`SCRATCH2_*` 第二组 scratch 窗口仍留在设备窗口，CPU2 `SCRATCH2_PD=0xFE20F000`
+与 VGA 文本页冲突，fork 改写控制台 PTE 后被 `printf` 覆盖页表；已把
+`SCRATCH2_*` 移到同组空闲后 3 页并加启动护栏，6 核 120 轮 soak ×2 全绿
+（pthread==aiotest==120、TRAP/user fault/no prompt/serial gaps=0、VGA clobber=0）。
 状态：**S0–S17 全部落地**；P0（aio 应答丢失）已收口；P1（8 核 soak +
 `smp_user_dispatch` 默认 1）已收口；P2（BKL 拆分）已收口；
 S433（15 把表锁换排队锁）已上库；**S434（§7.8.0 空闲核唤醒/工作窃取）
@@ -5142,14 +5154,20 @@ glue/mon/atapi/isofs/tmpfs/vfs），4.5BSD 的 VFS/VM 一个都没进。
 
 > 本节是为"换一台机器、隔一段时间后继续查同一个 bug"写的：复现命令、判据、
 > 已排除的假设、当前约束位置、下一步单点，以及每一步的原始数据。
-> 结论截至 `ad8df51`（内核代码在 `e0f8640` 的内容）。**当前没有修复**。
+> **已修复（S462，2026-12-05）**：真因与修法见 A.6，验收见 A.8。原"未修复"
+> 版本（结论截至 `ad8df51`，内核 `e0f8640`）保留在 A.5 作反面教材。
 
-## A.1 一句话状态
+## A.1 一句话状态（已闭环）
 
-`fdbench`/soak 在 **6 核、120 轮**下会概率性出现
-`sig 11 (eip == va)`；**基线代码本身就会失败**（40 轮 8 次），与 fd 分片、
-锁形状、CPU 迁移都无关。故障被约束到 **用户态缺页处理里"COW 竞争后到者"
-这条路径**，修复候选（S462）把故障从 8 次降到 2 次但**未清零**。
+6 核 120 轮 soak 的 `sig 11 (eip == va)` **已定位并修复**。真因**不是**
+`cow_fault` 的 COW 竞争后到者，也**不是** exec-vs-migration 的陈旧 CR3：
+是**第二组每核 scratch 窗口 `SCRATCH2_*` 仍留在 1MB 设备窗口内**，CPU2 的
+`SCRATCH2_PD`（`0xFE203000 + 6*2*0x1000 = 0xFE20F000`）正好压在控制台 VGA 文本页。
+`fork` 的 `copy_address_space_cow()` 调 `map_page(SCRATCH2_PD, dstpd)` 时，
+`pmap_kmap_fast()` 原地改写的就是这条 VGA PTE → 之后任何核的 `printf` 都把
+字符/属性字节写进子进程的新页目录（PDE 被 ASCII/0 覆盖）→ 子进程带着**正确的**
+CR3 在自己的映像入口取指，`err=4`（not-present）、`cr3==ukpd`、`no page table`，
+报 `sig 11`。与锁、fd 分片、CPU 迁移都无关，只是 fork/exec 密度与核数放大了概率。
 
 ## A.2 复现与判据（照抄即可）
 
@@ -5206,7 +5224,32 @@ user fault: pid 586 tid 586 sig 11 eip 8048000 va 8048000
 fault dump eip 08061be4: PTE 06d9025 frame 6d9000 ref 5 ro
 ```
 
--> present、user、**只读**、**被 5 个使用者共享**（COW 页的典型形态）。
+-> present、user、**只读**、**被 5 个使用者共享**——**当时**被读成 "COW 页的典型
+形态"，据此把病根判给了 `cow_fault`。**这个判读是错的**：那组 PTE 本身就是被
+控制台文字覆盖过的、已经损坏的内容（`ext` 段在 A.4 第 3 条），不是健康映射。
+
+**S462 的决定性现场（2026-12-05，本机 i5-13400F 6 P 核 + 6 vCPU）**：
+
+```
+user fault: pid 222 tid 222 sig 11 eip 80480a7 va 80480a7 (cpu 5 ...)
+  fault diag: err 4  live_cr3 730000  ukpd 730000  cr3==ukpd 1
+  fault dump pd 0730000 cr3 0730000 present-pde 1 pde[20] 00000 pde[2ff] 00000 pde[eip 20] 00000
+  fault dump va 080480a7: no page table
+console: VGA PTE clobbered pte 0734063 frame 734000 crt 0xfe20f000 pde 01f5067 ...
+```
+
+三条一起就能定性：
+
+- **`err=4`** = not-present 的**取指**缺页（P=0、W=0、U=1）。`cow_fault()` 只在
+  `err==7`（present+写）才被调用，所以这条故障**根本没进 `cow_fault`**——
+  附录 A 原来的 `cow_fault` 结论是误判。
+- **`cr3==ukpd=1`** = 故障核的 CR3 就是这个进程自己的页目录，**不是**陈旧 CR3，
+  所以 S459 的 exec-vs-migration 也不是这条的原因。
+- **`pde[20] 00000` / `no page table`** = 该页目录里覆盖映像入口的 PDE **是空的**，
+  而进程此前明明在 `0x80480a7` 执行过——说明**这条 PDE 被清掉了**。
+- **`VGA PTE clobbered ... crt 0xfe20f000`** + 用户页表里成片的 `0x07xxxxxx`
+  ASCII（`4=07200731` 是 '1'+属性、`7=0769076f` 是 'o','i'…）= **控制台文字被
+  写进了用户页表**。碰撞点正是 A.6 的 `SCRATCH2_PD(cpu2)=0xFE20F000`。
 
 ## A.4 已排除的假设（每条都有数据，不要再重复走）
 
@@ -5220,10 +5263,17 @@ fault dump eip 08061be4: PTE 06d9025 frame 6d9000 ref 5 ro
 | 6 | 迁移 / CR3 陈旧 | exec 后绑定执行核（S460） | 14 轮 3 fault，更糟 | 排除 |
 | 7 | `cur_pd` 未每核 | 读代码核实 | 已经是 `sched_cpu[]` 每核字段 | 排除 |
 | 8 | 页表没建 | S461 PTE 转储 | PTE present、RW 可写 | 排除"缺映射" |
+| **9** | **scratch2 窗口压在设备窗口** | **S462：读 0xFE2x 常量 + `console_pte_check`** | **`SCRATCH2_PD(cpu2)=0xFE20F000`=`crt`；8 clobber + ASCII 页表** | **真因（已修）** |
+
+> **S462 更正**：第 8 条"页表没建→排除缺映射"是拿 S461 的转储读的，可那个转储本身
+> 被控制台文字污染过；S462 用 `err=4`+`cr3==ukpd`+`pde[20]=0` 复查，**"缺映射"其实
+> 就是真实现场**（PDE 被控制台文字清零）。所以第 8 条结论作废，第 9 条才是根因。
+> 下表"COW 竞争/迁移"两栏的排除依然成立（它们确实不是原因），只是当时**漏看**了
+> 设备窗口这一层。
 
 **注意**：`fd` 分片（S454/S457）本身是**有效**的（mode 6 从 5.44 s 降到 2.72 s，
 聚合 20 000 升到 40 000 周期/s，两次独立复测）。它只是提高了系统调用密度，
-让这个 bug 更早出现；**修好本 bug 后应原样回归**。
+让这个 bug 更早出现；**现在 bug 已修，分片应原样回归**。
 
 ## A.5 反面教材：两个"诊断/修复"反而更糟
 
@@ -5233,53 +5283,105 @@ fault dump eip 08061be4: PTE 06d9025 frame 6d9000 ref 5 ro
 - **S460 exec 绑定**：给 `struct process` 加 `uk_exec_pin`，exec 后把进程钉在
   执行核直到第一次进内核。14 轮 3 fault。**教训：迁移不是根因。**
 
-## A.6 当前约束位置（下一轮的起点）
+## A.6 真因与修复（S462，2026-12-05）
 
-`kernel/sys/usermode.c` 的 `cow_fault()`（约 4950 行起）。原代码：
+### A.6.1 真因：`SCRATCH2_*` 第二组 scratch 窗口没搬出设备窗口
 
-```c
-	if ((pt[pti] & PG_V) != 0 && (pt[pti] & PG_COW) == 0) {
-		/* present 且非 COW：要么别人已修好，要么写只读页 -> 报"未处理" */
-		pmap_lock_exit();
-		return (0);          /* <- 上层据此判 SIGSEGV */
-	}
-```
-
-问题：**"页面已被私有化"这一支被当成了 SIGSEGV**。当两个线程/进程同时
-COW 同一页，赢家安装可写 PTE 并调用 `smp_tlb_shootdown()`，输家看到的正是
-`present && RW && !COW`，于是被杀死。这与 `ref 5 / ro / eip == va` 完全吻合。
-
-**修复候选 S462（已验证能减少故障，未清零）**：
+`kernel/sys/usermode.c` 里有两组每核 scratch 窗口宏（`SCRATCH_GRP = 6*cpu_id()`）：
 
 ```c
-	if ((pt[pti] & PG_V) != 0 && (pt[pti] & PG_COW) == 0) {
-		if ((pt[pti] & PG_RW) != 0) {      /* 已被私有化：重试，不是错误 */
-			pmap_lock_exit();
-			hal_address_space_activate(cur->uk_pd);   /* 本核刷 TLB */
-			cow_races++;
-			return (1);
-		}
-		pmap_lock_exit();
-		return (0);                        /* 真·写只读页，仍判 SIGSEGV */
-	}
+#define SCRATCH_PD    (0xFE300000u + SCRATCH_GRP*0x1000u)   /* S7.9.3 已搬走 */
+#define SCRATCH_PT    (0xFE301000u + SCRATCH_GRP*0x1000u)
+#define SCRATCH_PAGE  (0xFE302000u + SCRATCH_GRP*0x1000u)
+#define SCRATCH2_PD   (0xFE203000u + SCRATCH_GRP*0x1000u)   /* ← 没搬，仍在本窗口里 */
+#define SCRATCH2_PT   (0xFE204000u + SCRATCH_GRP*0x1000u)
+#define SCRATCH2_PAGE (0xFE205000u + SCRATCH_GRP*0x1000u)
 ```
 
-实测：**8 次 fault / 40 轮 降到 2 次 fault / 67 轮**（未清零，故未提交）。
+S7.9.3 把 `SCRATCH_*` 从 `0xFE200000` 搬到 `0xFE300000` 是为了避开 1MB 设备窗口
+（VGA 文本页在其中），但**漏了 `SCRATCH2_*`**。本机内核变大后 `atdevbase`
+（设备窗口基址）上移，VGA 落到了 `0xFE20F000`：
 
-## A.7 下一步（按优先级，判据都用 120 轮 soak）
+```
+SCRATCH2_PD(cpu2) = 0xFE203000 + 6*2*0x1000 = 0xFE20F000  ==  crt
+```
 
-1. **把剩下的 2 次抓到**：把 `cow_races` 加进 `smp_print`（一行），确认故障时
-   `cow_races` 是否非零。若非零说明还有第三个分支；若为零说明 S462 分支没被
-   走到，故障在别处（zcomp 重填 / 按需零页 / `page_ref_get` 窗口）。
-2. 检查 `user_page_fault_locked()` 的**非 present 分支**：zcomp 解压重填时，
-   若同一页被两个核同时重填，输家是否也被判 SIGSEGV。
-3. 检查 `page_ref_get()/page_put()` 在 COW 复制中的计数窗口：`ref 5` 的页在
-   复制过程中若被并发 `page_put` 降到 0，会出现"映射存在但帧已回收"。
-4. 每次只改一处，用 120 轮 soak + `psx.cmds` 单点复现双向验证。
+`SCRATCH2_*` 只被 `copy_address_space_cow()`（fork）和 `cow_fault()` 的私有副本用到：
 
-## A.8 当前仓库状态
+- fork：`map_page(SCRATCH2_PD, dstpd)` → `pmap_kmap_fast()` 原地把**这条 VGA PTE**
+  改写成 `dstpd | PG_V | PG_RW`；
+- 之后任何核的 `printf` → `crt_base[...] = (attr<<8)|ch` 写的是 `dstpd` 那张页目录，
+  它的 PDE 变成 ASCII/0；
+- 子进程带着正确 CR3（`cr3==ukpd`）在入口 `0x8048000/0x80480a7` 取指 →
+  `pde[0x20]=0` → `err=4` not-present → `sig 11 eip==va`。
 
-- 内核代码等于 `e0f8640` 的内容（含 S456 的 `tcb_in_range()` 断言）；
-- 工作树干净，双仓 HEAD 一致；
-- S462 候选补丁未入库，A.6 有完整代码，可直接重贴。
+这解释了全部现象：概率性（要 cpu2 跑 fork 且其后有输出）、与 fork/exec 密度正相关
+（rdstress 每 10 轮 fork 4 个，最先撞）、与锁/fd 分片/迁移无关、签名五花八门
+（页表被随机 ASCII 覆盖，可表现为 sig 4/11、err 4/0/5/6、va 乱值、pid 1 也中招）。
+
+### A.6.2 修复（两处，最小改动）
+
+**(1) 把 `SCRATCH2_*` 移进同组空闲的后 3 页**——每 CPU 本来就预留 6 页，只用前 3 页，
+后 3 页（group 内第 3/4/5 页）一直空着，正好给第二组：
+
+```c
+#define SCRATCH2_PD   (0xFE303000u + SCRATCH_GRP*0x1000u)
+#define SCRATCH2_PT   (0xFE304000u + SCRATCH_GRP*0x1000u)
+#define SCRATCH2_PAGE (0xFE305000u + SCRATCH_GRP*0x1000u)
+```
+
+不新增地址空间，组仍止于 `0xFE360000`，设备窗口再也不被复用；该 4MB PDE（0x3f8）
+的页表在启动时已存在（内核 text 就在其中），`pmap_kmap_fast()` 仍走原地改写。
+
+**(2) 启动护栏**（`kernel/sys/glue.c`，紧跟原有的 kernel-image 护栏）：
+
+```c
+extern vm_offset_t atdevbase;
+if (0xFE300000u < (unsigned)atdevbase + 0x100000u)
+    panic("device window %x..%x overlaps scratch 0xFE300000", ...);
+```
+
+设备窗口若再长上来与 scratch 重叠，直接 panic，不再静默踩控制台页。
+
+**(3) 保留的诊断**：`user_fault()` 多一个 `err` 实参，故障时打印
+`fault diag: err <e> live_cr3 <c> ukpd <p> cr3==ukpd <0/1>`（只在致命故障路径执行）。
+这就是本次一锤定音的探针，留着便于以后复发时快速定位。
+
+### A.6.3 为什么不是之前两个方向
+
+- **不是 `cow_fault` 的"已私有化"分支**：那条分支只在 `err==7`（present+写）进入；
+  本次故障是 `err==4`（not-present 取指），**根本没进 `cow_fault`**。原 A.6 的
+  S462 候选补丁（`present&&RW → retry`）只对"兄弟线程写同一 COW 页"那种**另一种、
+  更罕见**的形态有效，与本次主因无关。
+- **不是 exec-vs-migration**：`cr3==ukpd==1`，故障核用的就是这个进程自己的页目录。
+
+## A.7 下一步 / 收尾项
+
+修复本身已完成并验收（A.8）。**可选的后续**（不再阻塞任何卡）：
+
+1. **把 fd 分片（§7.14.14，S454/S457）原样回归**：它当时因本 bug 被回退，现在
+   根因已除，按 A.4 注意栏应直接合回（2× 收益，与修复不冲突）。
+2. 若日后又出现 `sig 11`：先看 `fault diag` 的 `err` 与 `cr3==ukpd`
+   ——`err=7/cr3==1` 才去 `cow_fault`；`err=4/cr3==1` 查地址空间缺页/被拆；
+   `cr3!=ukpd` 才是迁移/陈旧 CR3。别再靠症状倒推。
+
+## A.8 验收与仓库状态（S462，2026-12-05）
+
+**修复后双向 120 轮 soak（6 vCPU，`--smp 6`，`SOAK_AFFINITY=0x0FFF` 只钉 P 核）：**
+
+```
+第 1 轮：qdrive rc 0 | user exit 0 1 | TRAP 0 | user fault 0 | triple fault 0
+        STACK OVERFLOW 0 | no prompt 0 | serial gaps 0
+        pthread PASS 120 | aiotest PASS 120 | rdstress PASS 12 | VGA clobber 0
+第 2 轮：同上，全绿
+```
+
+判据（A.2）`pthread PASS == aiotest PASS == 120`、`TRAP/user fault/no prompt/serial
+gaps` 全 0，**两轮独立复测均通过**；`VGA PTE clobbered` 计数为 **0**（修复前同龄
+已 8 次）。对照修复前同机同期：41 轮即 16 次 user fault / 8 次 clobber。
+
+**改动**：`kernel/sys/usermode.c`（SCRATCH2 宏 + `user_fault` 的 err 诊断）、
+`kernel/sys/glue.c`（启动护栏）、`RESUME-TASK.md`（本篇）。
+**工作树**：内核源与文档改动待提交；构建产物 `bsd45/out/*`、`bsd45/build/*`、
+`bsd45/hdd/BSD45.JLFS` 不入库（见 `.gitignore`）。
 

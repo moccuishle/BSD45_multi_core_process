@@ -62,7 +62,7 @@ extern void	hal_outb(int, int);		/* shared-window proc table (usermode.c) */
 int	pccom_present(void);
 void	reboot_now(void);
 int	user_page_fault(unsigned va, unsigned err);
-void	user_fault(int sig, unsigned eip, unsigned va, unsigned usp);
+void	user_fault(int sig, unsigned eip, unsigned va, unsigned usp, unsigned err);
 
 /*
  * Called from pmap/machdep before page-size dependent code runs.
@@ -711,7 +711,7 @@ trap(struct trapframe *frame)
 			sig = SIGSEGV;
 			break;
 		}
-		user_fault(sig, frame->tf_eip, va, frame->tf_esp);
+		user_fault(sig, frame->tf_eip, va, frame->tf_esp, frame->tf_err);
 	}
 	/*
 	 * S439: a kernel trap is the other "the machine is going down"
@@ -828,6 +828,27 @@ main(vm_offset_t firstaddr)
 	if (((unsigned)firstaddr - 7 * NBPG) >= 0xFE300000)
 		panic("kernel image ends %x, overlaps scratch window 0xFE300000",
 		    (unsigned)firstaddr - 7 * NBPG);
+
+	/*
+	 * S462: both scratch groups now live at 0xFE300000..0xFE360000 and are
+	 * rewritten in place by map_page() on every physical-page access.  They
+	 * must sit *past* the 1 MB device window; if they overlap it, a rewrite
+	 * repoints the console's VGA PTE and its text corrupts whatever frame
+	 * that PTE was made to name (the original `sig 11 (eip == va)`).  Fail
+	 * loudly if the device window ever grows up into the scratch range.
+	 * S462：两组 scratch 现都在 0xFE300000..0xFE360000，且每次 map_page 都原地
+	 * 改写。它们必须整体位于 1MB 设备窗口之上；一旦重叠，改写就会把控制台 VGA 的
+	 * PTE 改指到别的帧，控制台文字进而踩坏那张帧（即最初的 sig 11 eip==va）。
+	 * 设备窗口若长上来与 scratch 重叠，就立刻 panic，不留静默踩踏。
+	 */
+	{
+		extern vm_offset_t atdevbase;
+
+		if (0xFE300000u < (unsigned)atdevbase + 0x100000u)
+			panic("device window %x..%x overlaps scratch 0xFE300000",
+			    (unsigned)atdevbase,
+			    (unsigned)atdevbase + 0x100000u);
+	}
 
 printf("\n");
 	printf("4.5BSD-Lite2 (i386) ELF kernel\n");

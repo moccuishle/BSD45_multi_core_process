@@ -4768,10 +4768,37 @@ static int user_ok(unsigned p, unsigned len);
 extern void resume_user(unsigned pd, struct sysregs *r);
 extern int vfs_absolutize(const char *, const char *, char *, unsigned);
 
-/* S420: second per-CPU scratch group (see SCRATCH_GRP above). */
-#define	SCRATCH2_PD	(0xFE203000u + SCRATCH_GRP * 0x1000u)
-#define	SCRATCH2_PT	(0xFE204000u + SCRATCH_GRP * 0x1000u)
-#define	SCRATCH2_PAGE	(0xFE205000u + SCRATCH_GRP * 0x1000u)
+/*
+ * S420: second per-CPU scratch group (see SCRATCH_GRP above).
+ *
+ * S462 (2026-12-05): these three VAs used to live at 0xFE203000.., i.e.
+ * inside the 1 MB device window (atdevbase+0..atdevbase+0x100000, with the
+ * VGA text page at atdevbase+0x18000).  S7.9.3 moved SCRATCH_PD/PT/PAGE to
+ * 0xFE300000 to escape that window but left this second group behind; on
+ * this kernel atdevbase sits high enough that the VGA text page lands on
+ * 0xFE20F000, which is exactly SCRATCH2_PD of CPU 2 (0xFE203000 + 6*2*0x1000).
+ * The result was the intermittent `sig 11 (eip == va)`:
+ *   - fork's copy_address_space_cow() does map_page(SCRATCH2_PD, dstpd),
+ *     which pmap_kmap_fast() satisfies by rewriting that one PTE in place;
+ *     that PTE is the console's VGA PTE, so it now points at the child's
+ *     new page directory;
+ *   - every later printf() paints character/attribute bytes into that page
+ *     directory, zeroing/garbling its PDEs (the dump showed pde[20] == 0 and
+ *     page tables full of 0x07xxxxxx ASCII);
+ *   - the child, reloaded with its own (now corrupted) PD and a correct CR3,
+ *     faults on the first instruction fetch at its image entry: err=4,
+ *     cr3 == ukpd, "no page table".
+ * Each CPU's scratch allocation is a 6-page group (SCRATCH_GRP steps by
+ * 6 pages) of which only the first three pages were used, so the second
+ * group moves into the three unused slots of the *same* group:
+ * pages 3/4/5 => 0xFE303000/40/50.  No new address space is touched, the
+ * group still ends at 0xFE360000, and the device window is never reused.
+ * The page table for this 4 MB PDE (0x3f8) already exists (kernel text is
+ * in it), so pmap_kmap_fast() keeps working with no on-demand install.
+ */
+#define	SCRATCH2_PD	(0xFE303000u + SCRATCH_GRP * 0x1000u)
+#define	SCRATCH2_PT	(0xFE304000u + SCRATCH_GRP * 0x1000u)
+#define	SCRATCH2_PAGE	(0xFE305000u + SCRATCH_GRP * 0x1000u)
 
 /*
  * Deep copy of a user address space: new page directory, new page tables
@@ -7593,7 +7620,7 @@ user_fault_dump(unsigned eip, unsigned va, unsigned usp)
 }
 
 void
-user_fault(int sig, unsigned eip, unsigned va, unsigned usp)
+user_fault(int sig, unsigned eip, unsigned va, unsigned usp, unsigned err)
 {
 	int i;
 
@@ -7621,6 +7648,24 @@ user_fault(int sig, unsigned eip, unsigned va, unsigned usp)
 	    cur_thread != 0 ? cur_thread->t_state : -1,
 	    cur_thread != 0 ? cur_thread->t_oncpu : -1,
 	    cur_thread != 0 ? cur_thread->t_runq_cpu : -1);
+	/*
+	 * S462-diagnostic: the decisive split for the intermittent sig 11.
+	 * `err` says whether this was a not-present fetch fault (P=0 -> the
+	 * CPU's live page directory lacks the mapping) or a present write
+	 * fault (P=1/W=1 -> the cow_fault path).  `live_pd vs ukpd` says
+	 * whether the faulting CPU is running with the process's own address
+	 * space: if they differ, the TCB was resumed on a core whose CR3 still
+	 * points at the old/other directory (the S459 exec-vs-migration
+	 * window), and the PTE "present RO" printed below belongs to a
+	 * directory the faulting instruction never used.
+	 */
+	{
+		unsigned livepd = hal_address_space_current();
+
+		printf("  fault diag: err %x  live_cr3 %x  ukpd %x  "
+		    "cr3==ukpd %d\n", err, livepd, cur->uk_pd,
+		    livepd == cur->uk_pd);
+	}
 	kthread_dump_all("user fault");
 	user_fault_dump(eip, va, usp);
 	cur->uk_p_termsig = sig;
