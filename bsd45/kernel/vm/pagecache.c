@@ -84,6 +84,25 @@ static int pc_hash[PCHASH];
 static int pc_hand;		/* S464: clock hand for eviction */
 static int pc_inited;
 
+/*
+ * S465: one lock per hash bucket.  A read hit and its matching unref take
+ * only their bucket's lock, so threads reading different pages (or the same
+ * page on different CPUs) no longer serialise on pc_lock.  pc_lock is kept
+ * for the structural paths: clock eviction, fill claim, purge and stats.
+ *
+ * Lock order is always `pc_lock -> bucket lock`, never the reverse; the hot
+ * paths take exactly one bucket lock and nothing else.  Every mutation of a
+ * bucket chain or of the entries linked into it must hold that bucket lock,
+ * so the evictor takes the victim's bucket lock before checking refs.
+ *
+ * 中文：S465：每个哈希桶一把锁。读命中与对应的 unref 只取本桶锁，因此不同
+ * 页（或不同 CPU 读同一页）不再在 pc_lock 上排队。pc_lock 只留给结构变更：
+ * 时钟淘汰、填充独占、purge 与统计。加锁顺序永远是 `pc_lock → 桶锁`，
+ * 绝不反向；热路径只取一把桶锁。凡改桶链或链上条目，必须先拿该桶锁——
+ * 淘汰者在判定 refs 之前也要先拿牺牲者的桶锁。
+ */
+static struct qspinlock pc_bucket_locks[PCHASH];
+
 static unsigned pc_hits, pc_misses, pc_fills, pc_evicts;
 
 /*
@@ -116,15 +135,18 @@ struct pc_lastget {
 static struct pc_lastget	pc_lastget[16];
 
 /*
- * P2: page-cache table lock.  It covers the hash buckets, the eviction
- * hand, refs
- * and the hit/miss counters.  The fill path drops it around
- * ops->readraw(), which is synchronous ATAPI PIO: holding a spinlock
- * across that read would spin every other CPU for the whole transfer.
- * Lock order: vfs_lock -> pc_lock (vn_free -> pagecache_purge_vp);
+ * P2/S465: page-cache structural lock.  Since S465 it covers only the
+ * eviction hand, filling an entry, purge and the stats snapshot; per-bucket
+ * chains and their entries are protected by pc_bucket_locks[].  The fill
+ * path drops it around ops->readraw(), which is synchronous ATAPI PIO:
+ * holding a spinlock across that read would spin every other CPU for the
+ * whole transfer.
+ * Lock order: vfs_lock -> pc_lock -> bucket lock;
  * pc_lock -> page_lock (pagecache_init -> vfs_page_alloc).
  */
-/* 中文：P2 页缓存表锁：保护哈希桶、淘汰时钟指针、refs 与命中计数；填充路径在 ops->readraw() 前后放锁，避免持锁做 ATAPI 同步 PIO。 */
+/* 中文：P2/S465：页缓存结构锁。S465 之后只保护淘汰指针、填充独占、purge 与统计；
+ * 桶链及其条目由 pc_bucket_locks[] 保护。填充路径在 ops->readraw() 前后放锁，
+ * 避免持锁做 ATAPI 同步 PIO。加锁顺序：vfs_lock → pc_lock → 桶锁。 */
 static struct qspinlock pc_lock;
 
 /* A read-only backend with a stable identity may use its v_key. */
@@ -148,6 +170,15 @@ pc_hashfn(unsigned key, unsigned pindex)
 {
 
 	return ((key * 2654435761u + pindex) % PCHASH);
+}
+
+/* EN: The bucket lock that protects pc_hash[b] and every entry linked there. */
+/* 中文：保护 pc_hash[b] 及链上所有条目的桶锁。 */
+static struct qspinlock *
+pc_bucket_lock(unsigned key, unsigned pindex)
+{
+
+	return (&pc_bucket_locks[pc_hashfn(key, pindex)]);
 }
 
 /* ---------------------------------------------------------------- clock */
@@ -207,37 +238,15 @@ pc_find(unsigned key, unsigned pindex)
 	return (-1);
 }
 
-/*
- * S7.8.5: find an entry for (key, pindex) even when it is stale or off the
- * hash.  pagecache_purge_vp() no longer drops a referenced page on the
- * spot - it marks it stale so the holder's copy is not freed under it - and
- * the release therefore has to happen when that last reference goes away.
- * The unref path cannot rely on pc_find() for that: a stale entry is
- * deliberately invisible to lookups, and an in-flight fill was never hashed
- * at all.  Non-stale entries win: a page that was refilled after the purge
- * is the one the reader meant to release.
- * 中文：S7.8.5：即使条目已失效或根本不在哈希链上，也要按 (key, pindex) 找到它。
- * purge 不再当场回收被引用的页（否则使用者手里的副本会被抽走），而是标记失效，
- * 由最后一个引用释放时再回收；unref 因此不能用 pc_find()（失效条目对查找不可见，
- * 填充中的条目从未入链）。优先匹配未失效的条目：purge 之后重新填充的那张才是
- * 读者要释放的。
+/* S465: the old pc_find_any() scan was folded into the rare stale-slow-path
+ * inside pagecache_unref_key(); the common unref now uses pc_find() under
+ * just its bucket lock.  The same S7.8.5 invariant still holds: a stale
+ * entry is invisible to lookups and is released by the last unref, and an
+ * off-hash in-flight fill is never touched by another caller.
+ * 中文：S465：原 pc_find_any() 的全表扫描已并入 pagecache_unref_key() 里罕见的
+ * stale 慢路径；普通 unref 只用桶锁下的 pc_find()。S7.8.5 的不变式不变：失效
+ * 条目对查找不可见、由最后一次 unref 回收，填充中的条目不会被别的调用者碰。
  */
-static int
-pc_find_any(unsigned key, unsigned pindex)
-{
-	int i, stale = -1;
-
-	for (i = 0; i < NPCACHE; i++) {
-		if (!pcs[i].used || pcs[i].key != key ||
-		    pcs[i].pindex != pindex)
-			continue;
-		if (!pcs[i].stale)
-			return (i);
-		if (stale < 0)
-			stale = i;
-	}
-	return (stale);
-}
 
 /* EN: Unlinks entry i from its hash bucket by chasing the chain pointers, so later pc_find() calls for that key and pindex no longer see it. */
 /* 中文：沿桶链指针把条目 i 从其哈希桶中摘除，使后续对该 key 与页索引的 pc_find() 不再命中。 */
@@ -311,14 +320,30 @@ pc_take(void)
 	 * otherwise a read burst could see a spurious -ENOMEM.
 	 */
 	for (n = 0; n < NPCACHE * 2; n++) {
+		struct qspinlock *bk;
+
 		i = pc_hand;
 		pc_hand = (pc_hand + 1) % NPCACHE;
-		if (!pcs[i].used)
-			return (i);		/* never held a page: free slot */
-		if (pcs[i].refs > 0 || pcs[i].stale)
-			continue;		/* busy: not a victim */
+		/*
+		 * refs is written under this same bucket lock by the read
+		 * hit path, so claim the victim under it: without it the
+		 * evictor could read refs == 0 while a reader is incrementing
+		 * it and free the page under a live mapping (appendix A's
+		 * page-lifetime failure shape).
+		 */
+		bk = pc_bucket_lock(pcs[i].key, pcs[i].pindex);
+		qspin_lock(bk);
+		if (!pcs[i].used) {
+			qspin_unlock(bk);	/* never held a page: free slot */
+			return (i);
+		}
+		if (pcs[i].refs > 0 || pcs[i].stale) {
+			qspin_unlock(bk);	/* busy: not a victim */
+			continue;
+		}
 		if (pcs[i].recent) {
 			pcs[i].recent = 0;	/* second chance */
+			qspin_unlock(bk);
 			continue;
 		}
 		pc_hash_remove(i);
@@ -326,6 +351,7 @@ pc_take(void)
 		pcs[i].refs = 0;
 		pcs[i].key = pcs[i].pindex = 0;
 		pc_evicts++;
+		qspin_unlock(bk);
 		return (i);
 	}
 	return (-1);
@@ -349,8 +375,10 @@ pagecache_init(void)
 	 * half-built cache.
 	 */
 	/* 中文：本函数由 vfs_init() 在单 CPU 阶段调用（smp_init() 尚未启动 AP），因此无需加锁；pc_inited 最后置位，避免其它 CPU 看到半成品。 */
-	for (i = 0; i < PCHASH; i++)
+	for (i = 0; i < PCHASH; i++) {
 		pc_hash[i] = -1;
+		qspin_init(&pc_bucket_locks[i]);
+	}
 	pc_hand = 0;
 	for (i = 0; i < NPCACHE; i++) {
 		struct pcent *e = &pcs[i];
@@ -376,10 +404,12 @@ pagecache_init(void)
  */
 /* EN: Fetches page pindex of vp: hit marks it recent and bumps pc_hits/refs; miss recycles a clock victim, fills it via ops->readraw and hashes it; returns pa and *vap, 0 when full (schedules SOFT_RECLAIM). */
 /* 中文：查找 vp 的页 pindex：命中则置 recent 位并累加 pc_hits、增加引用；未命中则按时钟取一个牺牲者清零、经 ops->readraw 填充、插入哈希并累加 misses/fills；返回物理地址并置 *vap，缓存满时调度 SOFT_RECLAIM 并返回 0。 */
-unsigned
-pagecache_get(struct vnode *vp, unsigned pindex, unsigned char **vap)
+static unsigned
+pagecache_get_idx(struct vnode *vp, unsigned pindex, unsigned char **vap,
+    int *idxp)
 {
 	struct pcent *e;
+	struct qspinlock *bk;
 	unsigned key, mode = 0, size = 0, start, n;
 	int i, rv;
 
@@ -390,7 +420,13 @@ pagecache_get(struct vnode *vp, unsigned pindex, unsigned char **vap)
 	key = pagecache_key(vp);
 	if (key == 0)
 		return (0);
-	qspin_lock(&pc_lock);
+	/*
+	 * S465: the hit path takes only its bucket lock.  It never touches
+	 * pc_lock, so six readers can be inside pagecache_get() at once as
+	 * long as they are not fighting over the same bucket.
+	 */
+	bk = pc_bucket_lock(key, pindex);
+	qspin_lock(bk);
 	i = pc_find(key, pindex);
 	if (i >= 0) {
 		e = &pcs[i];
@@ -407,9 +443,15 @@ pagecache_get(struct vnode *vp, unsigned pindex, unsigned char **vap)
 			g->size = 0;
 			g->off = pindex;
 		}
-		qspin_unlock(&pc_lock);
+		qspin_unlock(bk);
+		if (idxp != 0)
+			*idxp = i;
 		return (e->pa);
 	}
+	qspin_unlock(bk);
+
+	/* Miss: eviction and the claim are structural, so take pc_lock. */
+	qspin_lock(&pc_lock);
 	i = pc_take();
 	if (i < 0) {
 		qspin_unlock(&pc_lock);
@@ -451,13 +493,21 @@ pagecache_get(struct vnode *vp, unsigned pindex, unsigned char **vap)
 		g->off = start;
 	}
 
+	/*
+	 * Lock order pc_lock -> bucket lock.  The fill is off-hash with
+	 * refs == 1 all this time, so no reader can have found it; purge
+	 * may have marked it stale while we were in readraw().
+	 */
+	bk = pc_bucket_lock(key, pindex);
 	qspin_lock(&pc_lock);
+	qspin_lock(bk);
 	if (rv < 0) {
 		e->used = 0;
 		e->refs = 0;
 		e->recent = 0;
 		e->stale = 0;
 		e->key = e->pindex = 0;
+		qspin_unlock(bk);
 		qspin_unlock(&pc_lock);
 		return (0);
 	}
@@ -485,8 +535,107 @@ pagecache_get(struct vnode *vp, unsigned pindex, unsigned char **vap)
 	pc_misses++;
 	pc_fills++;
 	*vap = e->va;
+	qspin_unlock(bk);
 	qspin_unlock(&pc_lock);
+	if (idxp != 0)
+		*idxp = i;
 	return (e->pa);
+}
+
+/* EN: Existing API: fetch a page without reporting its cache-slot index. */
+/* 中文：既有 API：取页但不返回缓存槽下标。 */
+unsigned
+pagecache_get(struct vnode *vp, unsigned pindex, unsigned char **vap)
+{
+
+	return (pagecache_get_idx(vp, pindex, vap, 0));
+}
+
+/*
+ * S465: drop the pin on one specific entry, never "whatever entry now has
+ * this key".  After a tmpfs purge and a refill, the old (stale) entry and a
+ * fresh entry with the same key can coexist; releasing by key would take the
+ * ref belonging to the new page and let it be evicted under its real owner.
+ * Lock order is a single bucket lock; pc_release() only touches that bucket.
+ */
+static void
+pc_unref_idx(int idx, unsigned key, unsigned pindex)
+{
+	struct qspinlock *bk = pc_bucket_lock(key, pindex);
+	struct pcent *e = &pcs[idx];
+
+	qspin_lock(bk);
+	if (e->used && e->key == key && e->pindex == pindex) {
+		if (e->refs > 0)
+			e->refs--;
+		if (e->refs == 0 && e->stale)
+			pc_release(idx);
+	}
+	qspin_unlock(bk);
+}
+
+/*
+ * S465: per-CPU pinned page for pagecache_read().  Six threads reading the
+ * same page all hash to the same bucket, so even 32 bucket locks leave one
+ * lock serialising that read.  A CPU that keeps a reference to the page it
+ * just read can reuse it with *no lock at all*: refs > 0 makes the entry
+ * non-evictable (clock skips it), and stale/key/pindex/pa are the identity
+ * check that rejects a page a tmpfs write invalidated in between.
+ *
+ * The pin is bounded: each CPU holds at most one page, and the next read of
+ * a different key drops it.  This is the refcount + identity validation the
+ * "lock-free hit path" needs, without lock-free hash traversal (which would
+ * need RCU/hazard pointers because entries are recycled).
+ * 中文：S465：pagecache_read 的每 CPU 固定页。六个线程读同一页会哈希到同一个桶，
+ * 即使有 32 把桶锁仍会串行。刚读过某页的 CPU 继续持有它的引用，就能**完全无锁**
+ * 地复用：refs > 0 使条目不可淘汰（时钟会跳过），stale/key/pindex/pa 是身份校验，
+ * 用来丢弃被 tmpfs 写作废的页。固定量有上界：每 CPU 最多一页，下次读别的 key
+ * 就放掉。这就是"无锁命中路径"需要的引用计数 + 身份校验，且不需要对会被回收
+ * 的哈希表做无锁遍历（那需要 RCU/hazard pointer）。
+ */
+struct pc_readslot {
+	unsigned	key, pindex, pa;
+	unsigned char	*va;
+	int		idx;
+};
+static struct pc_readslot pc_readslots[16];	/* one per CPU, indexed by cpu_id() */
+
+/* EN: Returns a pinned cached page without taking any lock on the hit path. */
+/* 中文：返回已固定引用、命中路径不取任何锁的缓存页。 */
+static unsigned
+pc_read_pin(struct vnode *vp, unsigned key, unsigned pindex,
+    unsigned char **vap)
+{
+	struct pc_readslot *s = &pc_readslots[cpu_id() & 15];
+	struct pcent *e;
+	unsigned pa;
+
+	if (s->pa != 0) {
+		e = &pcs[s->idx];
+		if (s->key == key && s->pindex == pindex &&
+		    e->used && !e->stale && e->key == key &&
+		    e->pindex == pindex && e->pa == s->pa && e->refs > 0) {
+			*vap = s->va;
+			return (s->pa);
+		}
+		/*
+		 * Either stale underneath us, or this CPU moved to a different
+		 * page.  Release *this* entry's pin before overwriting the slot:
+		 * a leaked pin would eventually hold all NPCACHE pages and make
+		 * every miss return -ENOMEM.  Releasing by key could hit a fresh
+		 * page with the same key and steal its reference.
+		 */
+		pc_unref_idx(s->idx, s->key, s->pindex);
+		s->pa = 0;
+	}
+	pa = pagecache_get_idx(vp, pindex, vap, &s->idx);
+	if (pa != 0) {
+		s->key = key;
+		s->pindex = pindex;
+		s->pa = pa;
+		s->va = *vap;
+	}
+	return (pa);
 }
 
 /*
@@ -522,7 +671,7 @@ pagecache_read(struct vnode *vp, unsigned off, void *buf, unsigned len)
 
 		if (n > len - done)
 			n = len - done;
-		pa = pagecache_get(vp, pindex, &va);
+		pa = pc_read_pin(vp, key, pindex, &va);
 		if (pa == 0)
 			return (done > 0 ? (int)done : -ENOMEM);
 		bcopy(va + poff, p + done, n);
@@ -569,7 +718,8 @@ pagecache_read(struct vnode *vp, unsigned off, void *buf, unsigned len)
 				}
 			}
 		}
-		pagecache_unref_key(key, pindex);
+		/* S465: the reference stays pinned in pc_readslots[] for the
+		 * next read on this CPU; no lock/unref on the hit path. */
 		done += n;
 	}
 	return ((int)done);
@@ -580,28 +730,62 @@ pagecache_read(struct vnode *vp, unsigned off, void *buf, unsigned len)
 unsigned
 pagecache_unref_key(unsigned key, unsigned pindex)
 {
+	struct qspinlock *bk;
 	int i;
 
 	if (!pc_inited || key == 0)
 		return (0);
-	qspin_lock(&pc_lock);
-	i = pc_find_any(key, pindex);
-	if (i < 0) {
-		qspin_unlock(&pc_lock);
-		return (0);
+	/*
+	 * S465: the common case is a page that is still hashed and not stale.
+	 * Take only its bucket lock.  The old code called pc_find_any(), which
+	 * scanned all NPCACHE entries under the global pc_lock for *every*
+	 * read - 38 million iterations in a 300k-cycle fdbench run - even
+	 * though the answer is almost always in one 4-entry bucket chain.
+	 */
+	bk = pc_bucket_lock(key, pindex);
+	qspin_lock(bk);
+	i = pc_find(key, pindex);
+	if (i >= 0) {
+		if (pcs[i].refs > 0)
+			pcs[i].refs--;
+		/* S464: refs reaching zero leaves it cached and recent; the
+		 * clock hand decides when it becomes a victim. */
+		qspin_unlock(bk);
+		return (1);
 	}
-	if (pcs[i].refs > 0) {
-		pcs[i].refs--;
-		if (pcs[i].refs == 0) {
-			/* S7.8.5: purge marked it while we held the last ref */
-			if (pcs[i].stale)
+	qspin_unlock(bk);
+
+	/*
+	 * S7.8.5 slow path, now genuinely rare: purge marked the entry stale
+	 * and took it off the hash while we held the last reference, so it is
+	 * invisible to pc_find().  Use the structural lock and scan for that
+	 * stale entry; an off-hash but *non-stale* entry is a fill in flight
+	 * owned by another caller and must not be touched.  Lock order stays
+	 * pc_lock -> bucket lock.
+	 */
+	qspin_lock(&pc_lock);
+	for (i = 0; i < NPCACHE; i++) {
+		struct pcent *e = &pcs[i];
+
+		if (!e->used || !e->stale || e->key != key ||
+		    e->pindex != pindex)
+			continue;
+		bk = pc_bucket_lock(key, pindex);
+		qspin_lock(bk);
+		if (e->used && e->stale && e->key == key &&
+		    e->pindex == pindex) {
+			if (e->refs > 0)
+				e->refs--;
+			if (e->refs == 0)
 				pc_release(i);
-			/* S464: otherwise it stays cached and recent; the
-			 * clock hand decides when it becomes a victim. */
+			qspin_unlock(bk);
+			qspin_unlock(&pc_lock);
+			return (1);
 		}
+		qspin_unlock(bk);
 	}
 	qspin_unlock(&pc_lock);
-	return (1);
+	return (0);
 }
 
 /* EN: Thin wrapper over pagecache_unref_key() that derives the key from vp with pagecache_key() and returns 0 for a null vnode. */
@@ -657,17 +841,32 @@ pagecache_purge_vp(struct vnode *vp)
 	key = vp->v_id;
 	if (key == 0)
 		return;
+	/*
+	 * S465: pc_lock alone no longer protects the entries - a read hit
+	 * may be changing refs/recent under its bucket lock.  Take that
+	 * bucket lock before inspecting and invalidating each entry.
+	 */
 	qspin_lock(&pc_lock);
 	for (i = 0; i < NPCACHE; i++) {
+		struct qspinlock *bk;
+
 		if (!pcs[i].used || pcs[i].key != key)
 			continue;
+		bk = pc_bucket_lock(key, pcs[i].pindex);
+		qspin_lock(bk);
+		if (!pcs[i].used || pcs[i].key != key) {
+			qspin_unlock(bk);
+			continue;		/* recycled while we queued */
+		}
 		if (pcs[i].refs == 0) {
 			pc_release(i);
+			qspin_unlock(bk);
 			continue;
 		}
 		/* in use: hide it from lookups now, free on the last unref */
 		pc_hash_remove(i);
 		pcs[i].stale = 1;
+		qspin_unlock(bk);
 	}
 	qspin_unlock(&pc_lock);
 }
