@@ -124,6 +124,24 @@ pthread_join(pthread_t tid, void **retval)
 			break;
 	if (i == NTHREADS)
 		return (-1);
+	/*
+	 * S463: block in the kernel instead of spinning on pthread_yield().
+	 *
+	 * The spin was not free: fdbench `t 1 300000` (one worker, one joiner)
+	 * measured the *joining* thread at 94 795 syscalls and 94 739 context
+	 * switches in 0.86 s - one yield round trip per iteration of the wait
+	 * loop.  With N workers plus a spinning joiner the run queue holds
+	 * N+1 runnable flows on N CPUs, so the joiner also steals CPU from the
+	 * threads it is waiting for; that is part of why `cpubench` and
+	 * `fdbench t 6` did not scale.
+	 *
+	 * The kernel already provides the blocking form (442: t_join_tid +
+	 * kthread_block_tcb, woken by thread_exit_current()), so use it.  The
+	 * loop below stays as a fallback for the "join returned but the worker
+	 * has not published done[i] yet" window - it must never spin forever.
+	 */
+	if (!done[i])
+		(void)sc(442, (int)tid, 0, 0);
 	while (!done[i])
 		pthread_yield();
 	if (retval != 0)

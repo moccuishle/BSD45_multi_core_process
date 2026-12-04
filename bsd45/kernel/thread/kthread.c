@@ -1079,9 +1079,10 @@ kthread_print(void)
 
 		if (!t->t_used)
 			continue;
-		printf("kthread: tid %d %s %s state %d ksp %x\n", t->t_tid,
+		printf("kthread: tid %d %s %s state %d ksp %x sc %u\n", t->t_tid,
 		    t->t_proc ? "user" : "kern",
-		    t->t_name ? t->t_name : "?", t->t_state, t->t_ksp);
+		    t->t_name ? t->t_name : "?", t->t_state, t->t_ksp,
+		    t->t_syscalls);
 	}
 }
 

@@ -74,6 +74,7 @@
 | **附录 A（S462）** | **`sig 11 (eip == va)` 间歇故障** | **完成（S462：SCRATCH2 窗口移出设备窗口，120×2 全绿）** |
 | §7.14.14（S454/S457）fd 分片 | 2× 收益，此前因本 bug 回退 | **已回归（S463，反馈 5.45×，120 轮全绿）** |
 | **§7.14.18（S463）** | **多核「越轻越亏」：`_defer_lock` 每系统调用一取** | **已完成（13.5×，120 轮全绿；下一层 `_pc_lock` 已点名）** |
+| §7.14.18.7（S463b） | `pthread_join`/`wait4` 自旋改阻塞 | **部分完成（0.86→0.66 s，残留 20k 伪唤醒，已记录）** |
 
 > 规则：**只需要看这张表 + 附录 A 就能接手**。表里标"完成"的卡不必重读，
 > 标"实验，已回退"的只读结论、不要重做。
@@ -5318,12 +5319,56 @@ road: softirq queue full 0                 （延迟队列未丢回调）
   1. `/bin/sleep` 的 `sleep(3)` 是**忙等**（内核 `gettimeofday` 只有 CMOS
      整秒分辨率），`sleep 4` 实测产生 **160 万次系统调用**、只睡 1.5 s；
      压测脚本里**不要用 sleep 触发转储**（本轮踩过，直接污染所有计时）。
-  2. shell 的 `wait` 是**轮询**：`fdbench t 1 300000` 0.86 s 里，shell 在另一
-     个核上做了 **11.4 万次系统调用 + 11.3 万次上下文切换**。它占一个核，
-     单核测量因此偏悲观。
+  2. **`pthread_join` 是自旋**（`while (!done[i]) pthread_yield();`），不是
+     阻塞。这一条**当初被误记成"shell 的 wait 在轮询"**，按 tid 点名后纠正：
+     `fdbench t 1 300000` 里做 94 795 次系统调用、94 739 次上下文切换的是
+     **join 的主线程**（tid 2），不是 shell。已按 7.14.18.7 改成先走内核
+     阻塞接口。
 - `smp: sched cpuN … running tid X` 的 `tid` 字段会滞后（工作全在 cpu0，
   却显示 tid 1），即 §7.8.0「`cur`/`sc_curthread` 交接」那条老尾巴，
    **只影响可读性，不影响调度**（每核 `syscalls` 才是真度量）。
+
+#### 7.14.18.7 第二刀：把 `pthread_join` / `wait4` 从"自旋"改成"阻塞"（部分生效）
+
+同一套探针在 `fdbench t 1 300000 6`（**只有一个** worker）上给出：
+
+```
+smp: sched cpu2 syscalls 300004  switches 1      <- worker，真正干活
+smp: sched cpu3 syscalls  94795  switches 94739  <- 主线程，在 join 上空转
+```
+
+**9.5 万次系统调用 + 9.5 万次切换只为等一个线程**，因为
+`libc/src/pthread.c` 的 `pthread_join` 是
+`while (!done[i]) pthread_yield();`——每次 yield 一次系统调用加一次切换。
+更糟的是：6 个 worker 加一个自旋的 joiner = **7 条可运行流抢 6 个核**，
+joiner 在抢它正在等的那些线程的 CPU。
+
+改动（两处，都是"让该阻塞的地方真的阻塞"）：
+
+1. `libc/src/pthread.c`：先调内核已有的阻塞接口 `442 thread_join`
+   （`t_join_tid` + `kthread_block_tcb`，由 `thread_exit_current()` 唤醒），
+   保留原来的自旋循环作为**兜底**（内核提前返回时不至于死等）。
+2. `kernel/sys/usermode.c` `do_wait4()`：改成 `for (;;)` 循环，**只在真的
+   回收到子进程（或 ECHILD）时返回**。原代码被唤醒后直接
+   `r->eax = 0; return 0`——没有 `WNOHANG` 却"成功返回且无状态"，POSIX 不允许。
+
+实测（6 vCPU，`--affinity 0x0FFF`）：
+
+| | 改前 | 改后 |
+|---|---|---|
+| `fdbench t 1 300000 6` 墙钟 | 0.86 s | **0.66–0.71 s** |
+| joiner 的切换数 | 94 739 | **20 001（残留）** |
+| `pthreadtest` / `fdbench` | PASS | PASS |
+
+**没有完全解决，如实记录**：joiner 仍有约 20 001 次"1 系统调用 + 1 切换"，
+说明 `thread_join` 阻塞后**立刻被伪唤醒**（`kthread_block_tcb` 之后
+`proc_sched()` 很快把调用者放回来），于是兜底自旋接手。这属于
+`KT_BLOCK` 与 `proc_sched()` 唤醒条件的老问题（与 §7.8.0「TCB 生命周期」同源），
+**留作下一项**，不在本次提交里猜着改。
+
+回归：`soak_p1.sh 120 6 3072 1 1` 全绿（`pthread == aiotest == 120`，
+TRAP / user fault / triple fault / STACK OVERFLOW / no prompt / serial gaps 全 0），
+耗时 2m04s。
 
 # 附录 A：SIGSEGV/eip==va 间歇故障的定位档案（新机器恢复用）
 

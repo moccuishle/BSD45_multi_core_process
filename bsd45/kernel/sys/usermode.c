@@ -8081,46 +8081,71 @@ static int
 do_wait4(int want, unsigned statusp, int options, struct sysregs *r)
 {
 
-	if (wait4_reap(cur, want, statusp, options, r))
-		return (0);
-	if (proc_children(cur->uk_pid) == 0) {
-		r->eax = (unsigned)-ECHILD;
-		return (0);
-	}
-	if (options & WNOHANG) {
-		r->eax = 0;
-		return (0);
-	}
-	cur->uk_regs = *r;
-	cur->uk_wait_pid = (want > 0) ? want : 0;
-	cur->uk_wait_status = statusp;
-	cur->uk_wait_options = options;
-	kthread_block_tcb(0);
 	/*
-	 * S434: re-check *after* publishing P_BLOCKED.
+	 * S463: loop, and only ever return a *reaped* child (or an error).
 	 *
-	 * The scan above and the block below are two steps, and a child running
-	 * on another CPU can exit in between: proc_exit() only wakes a parent
-	 * that is already P_BLOCKED, so it looked at us while we were still
-	 * P_RUN, found nobody to wake, and went away.  We would then sleep with
-	 * a zombie child and no waker - the shell of every soak loop hung at
-	 * the "wait for the last command" step, with all 8 CPUs idle.
-	 *
-	 * With P_BLOCKED published, an exit from here on *does* wake us
-	 * (proc_wake() restores the TCB to KT_RUNNABLE), so one re-scan closes
-	 * window from both sides: anything that happened before it, we find
-	 * here; anything after it, finds us.
-	 *
-	 * Same BKL note as the first call: this is still inside the syscall,
-	 * no lock is held across a context switch.
+	 * The old code blocked, and after being woken it fell straight through
+	 * to `r->eax = 0; return 0` - a successful return with no status,
+	 * which POSIX forbids without WNOHANG.  Whoever called it (ash's
+	 * waitpid, libc wait4) then sees "resumed but nothing happened" and
+	 * comes straight back: one command in this port measured the shell at
+	 * 20 002 context switches and ~20 000 kernel entries for a single
+	 * `fdbench t 1`, i.e. one syscall + one switch per wakeup.
+	 * 中文：循环，且只在**真的回收到子进程**（或出错）时才返回。原代码阻塞，
+	 * 被唤醒后直接落到 `r->eax = 0; return 0`——没有 WNOHANG 却"成功返回且无
+	 * 状态"，POSIX 不允许。调用方（ash 的 waitpid、libc wait4）因此认为
+	 * "醒了但什么都没发生"，立刻再进来一次：本端口实测一条 `fdbench t 1`
+	 * 就让 shell 付出 20 002 次上下文切换、约 2 万次内核入口，即每次唤醒
+	 * 一次系统调用加一次切换。
 	 */
-	if (wait4_reap(cur, want, statusp, options, r)) {
-		proc_wake(cur);		/* undo the block we just took */
-		return (0);
+	for (;;) {
+		if (wait4_reap(cur, want, statusp, options, r))
+			return (0);
+		if (proc_children(cur->uk_pid) == 0) {
+			r->eax = (unsigned)-ECHILD;
+			return (0);
+		}
+		if (options & WNOHANG) {
+			r->eax = 0;
+			return (0);
+		}
+		cur->uk_regs = *r;
+		cur->uk_wait_pid = (want > 0) ? want : 0;
+		cur->uk_wait_status = statusp;
+		cur->uk_wait_options = options;
+		kthread_block_tcb(0);
+		/*
+		 * S434: re-check *after* publishing P_BLOCKED.
+		 *
+		 * The scan above and the block below are two steps, and a child
+		 * running on another CPU can exit in between: proc_exit() only
+		 * wakes a parent that is already P_BLOCKED, so it looked at us
+		 * while we were still P_RUN, found nobody to wake, and went away.
+		 * We would then sleep with a zombie child and no waker - the shell
+		 * of every soak loop hung at the "wait for the last command" step,
+		 * with all 8 CPUs idle.
+		 *
+		 * With P_BLOCKED published, an exit from here on *does* wake us
+		 * (proc_wake() restores the TCB to KT_RUNNABLE), so one re-scan
+		 * closes the window from both sides: anything that happened before
+		 * it, we find here; anything after it, finds us.
+		 *
+		 * Same BKL note as the first call: this is still inside the
+		 * syscall, no lock is held across a context switch.
+		 */
+		if (wait4_reap(cur, want, statusp, options, r)) {
+			proc_wake(cur);		/* undo the block we just took */
+			return (0);
+		}
+		proc_sched();
+		/*
+		 * S463: woken without a reapable child (a spurious wakeup, a
+		 * stopped sibling, another waiter).  Block again instead of
+		 * reporting success with no status.
+		 * 中文：唤醒后仍没有可回收的子进程（伪唤醒、兄弟进程被停止、别的等待
+		 * 者）。重新阻塞，而不是"无状态的成功返回"。
+		 */
 	}
-	proc_sched();
-	r->eax = 0;
-	return (0);
 }
 
 
