@@ -192,6 +192,11 @@ struct kthread {
 	int		t_quantum;	/* quantum for this slice (workload-tuned) */
 	int		t_sleep_ticks;	/* ticks slept: I/O-bound detector */
 	int		t_starve;	/* ticks waiting: anti-starvation boost */
+	/* S463 probe: kernel entries executed by this TCB.  The per-CPU
+	 * counter says *where* the work landed; this says *who* did it, which
+	 * is what names the thread that keeps re-entering the kernel instead
+	 * of running in user mode. */
+	unsigned	t_syscalls;
 	int		t_cpu_burst;	/* consecutive CPU ticks: CPU-bound detector */
 	/* S424: remaining ticks of the "woken from a real sleep, treat as
 	 * interactive" boost.  The old test was t_sleep_ticks > 0, but that

@@ -256,6 +256,7 @@ void	smp_resched_cpu(int id);	/* IPI one CPU to re-run the scheduler */
 void	smp_wake_cpu(int id);		/* S440: leave hlt, no reschedule */
 unsigned sched_cpu_switches(int id);	/* diagnostics: switches on CPU id */
 unsigned sched_cpu_userticks(int id);	/* S7.9: ticks taken in user mode */
+unsigned sched_cpu_syscalls(int id);	/* S463: kernel entries on this CPU */
 
 /*
  * S413: big kernel lock.  User code runs on all CPUs in parallel, but the

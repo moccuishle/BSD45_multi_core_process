@@ -26,7 +26,15 @@ static unsigned		soft_drops;
 /* deferred (fn,arg) queue */
 static void		(*defer_fn[NDEFER])(void *);
 static void		*defer_arg[NDEFER];
-static unsigned	defer_head, defer_tail, defer_pending;
+/*
+ * S463: volatile because softirq_dispatch() now tests the ring empty
+ * condition *without* the lock (see the fast path there); a plain load could
+ * be hoisted out of the loop and turn the test into a constant.
+ * S463：改为 volatile，因为 softirq_dispatch() 现在**不加锁**判空（见那里的
+ * 快路径）；普通读可能被提出循环，把判定变成常量。
+ */
+static volatile unsigned	defer_head, defer_tail;
+static unsigned		defer_pending;
 /*
  * The ring is global, but softirq_defer() is called from every CPU and
  * softirq_dispatch() runs both on the softirq thread and at syscall exit on
@@ -63,6 +71,32 @@ softirq_dispatch(void)
 	void (*fn)(void *);
 	void *arg;
 
+	/*
+	 * S463: the common case is "nothing deferred", and that case must not
+	 * cost the one global ring lock.  This runs at *every* syscall exit on
+	 * *every* CPU, so with N threads on N cores the ring made them queue
+	 * behind each other for nothing: fdbench mode 6 (6 threads, 300 000
+	 * lseeks, 5 cores) measured 219 917 contended acquisitions and 24.4 M
+	 * spin iterations on this single address, and the per-syscall cost went
+	 * from 2.9 us (one thread) to 84 us (six threads) - the lock, not the
+	 * work, was the whole difference.
+	 *
+	 * The unlocked test is safe because this is a *drain*, not a handoff:
+	 * a callback queued after the test is still drained by the softirq
+	 * thread, which softirq_defer() wakes on every queue operation.  That
+	 * is the same outcome the locked loop already accepted when it read
+	 * head == tail one instruction earlier.
+	 * 中文：常见情形是"没有延迟工作"，而这一情形不该付出唯一那把全局环锁的
+	 * 代价。这段代码在**每个核的每次系统调用出口**都会跑，于是 N 个线程 N 个
+	 * 核会毫无意义地排队：fdbench mode 6（6 线程、30 万次 lseek、5 个核）在
+	 * 这一个地址上测到 219 917 次争抢、2440 万次自旋，每次系统调用的成本从
+	 * 2.9us（单线程）涨到 84us（六线程）——差别全在这把锁，不在工作量。
+	 * 无锁判空是安全的，因为这里是**排空**而不是**交接**：判空之后才入队的
+	 * 回调仍由 softirq 线程排空，而 softirq_defer() 每次入队都会唤醒它。这与
+	 * 加锁循环早一条指令读到 head == tail 时的结果完全一样。
+	 */
+	if (defer_head == defer_tail)
+		return;
 	for (;;) {
 		qspin_lock(&defer_lock);
 		if (defer_head == defer_tail) {
@@ -78,6 +112,15 @@ softirq_dispatch(void)
 		qspin_unlock(&defer_lock);
 		if (fn != 0)
 			fn(arg);	/* run outside the ring lock */
+		/*
+		 * S463: re-check without the lock.  A non-empty ring is the rare
+		 * case; paying a lock per drained callback was fine, paying one
+		 * extra just to discover "now it is empty" was not.
+		 * S463：不加锁复查。环非空是少见情形，为每个回调付一次锁可以接受，
+		 * 但为"发现已经空了"再多付一次就不必了。
+		 */
+		if (defer_head == defer_tail)
+			break;
 	}
 }
 

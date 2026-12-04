@@ -671,6 +671,9 @@ static unsigned qs_waitsucc;	/* unlock waited for a linker    */
 static unsigned qs_spins;	/* total pause iterations        */
 static unsigned qs_nofree;	/* node pool exhausted (bug)     */
 static unsigned qs_migrated;	/* unlocked on another CPU       */
+/* S463 probe: per-lock contention attribution (see qspin_lock). */
+static const void *qs_hot_lk[16];
+static unsigned qs_hot_n[16];
 
 /* EN: Allocate a node for this CPU; -1 when all nesting slots are busy. */
 static int
@@ -820,6 +823,32 @@ qspin_lock(struct qspinlock *lk)
 	qs_acquire++;
 	qs_contended++;
 	/*
+	 * S463 probe: which lock is the contention actually on?  `contended`
+	 * says "some lock fought", not which one, and the fix is completely
+	 * different for a per-slot lock than for a global one.  Recording the
+	 * address costs a 16-entry linear scan, and only on the contended
+	 * path, which is already the slow path - the timing it perturbs is the
+	 * timing we are trying to attribute.
+	 * S463 探针：争抢到底在哪把锁上？contended 只说"有锁在抢"，不说哪把，
+	 * 而"每槽锁"和"全局锁"的修法完全不同。记地址的代价是 16 项线性扫描，
+	 * 且只在争抢路径上——那本来就是慢路径，被扰动的正是要归因的那段时间。
+	 */
+	{
+		int q;
+
+		for (q = 0; q < 16; q++) {
+			if (qs_hot_lk[q] == (const void *)lk) {
+				qs_hot_n[q]++;
+				break;
+			}
+			if (qs_hot_lk[q] == 0) {
+				qs_hot_lk[q] = (const void *)lk;
+				qs_hot_n[q] = 1;
+				break;
+			}
+		}
+	}
+	/*
 	 * Link behind the predecessor and spin on our own line.  The
 	 * predecessor either sees qn_next and hands off directly, or it is
 	 * already inside its "no successor" test and will come back for this
@@ -954,6 +983,15 @@ qspin_print(void)
 	printf("qspin: acquire %u contended %u handoff %u waitsucc %u "
 	    "spins %u nofree %u migrated %u\n", qs_acquire, qs_contended,
 	    qs_handoff, qs_waitsucc, qs_spins, qs_nofree, qs_migrated);
+	/* S463 probe: name the locks the contention is actually on. */
+	{
+		int q;
+
+		for (q = 0; q < 16; q++)
+			if (qs_hot_lk[q] != 0)
+				printf("qspin: hot %p contended %u\n",
+				    qs_hot_lk[q], qs_hot_n[q]);
+	}
 }
 
 /*
@@ -1914,8 +1952,9 @@ smp_print(void)
 		if (cpus[i].ci_active) {
 			struct kthread *ct = (struct kthread *)cpus[i].ci_curthread;
 
-			printf("smp: sched cpu%d switches %u userticks %u running tid %d\n",
+			printf("smp: sched cpu%d switches %u userticks %u syscalls %u running tid %d\n",
 			    i, sched_cpu_switches(i), sched_cpu_userticks(i),
+			    sched_cpu_syscalls(i),
 			    ct != 0 ? ct->t_tid : -1);
 		}
 	/*

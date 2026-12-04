@@ -479,6 +479,19 @@ struct sched_cpu {
 	int		sc_nrun;	/* queue length: steal hint */
 	int		sc_online;
 	unsigned	sc_switches;	/* context switches done here */
+	/*
+	 * S463 probe: how much work actually landed on this CPU.  `switches`
+	 * alone cannot answer "did the threads spread?", because a syscall
+	 * that returns without preemption does not bump it.  Counting the
+	 * kernel entries per CPU is the direct measure: if 300 000 lseeks are
+	 * spread over five CPUs the counters move together; if they pile on
+	 * one CPU it shows up immediately, without a per-event printf.
+	 * S463 探针：真正落到本核的工作量。switches 单独回答不了"线程摊开了
+	 * 吗"——不抢占的系统调用返回不会增加它。每核内核入口计数才是直接度量：
+	 * 30 万次 lseek 摊在五个核上时计数一起涨，全挤在一个核上则立刻现形，
+	 * 且不需要每个事件打一行。
+	 */
+	unsigned	sc_syscalls;
 };
 static struct sched_cpu	sched_cpu[MAXCPU];
 static struct kthread	per_cpu_idle[MAXCPU];	/* AP carriers, not pooled */
@@ -4339,6 +4352,62 @@ fd_lock_of(struct process *p)
 	return (&fd_tab_locks[i]);
 }
 
+/*
+ * S454/S463: shard the fd table by slot.  The per-process fd_tab_locks[] made
+ * every read/lseek/fstat of one process queue behind every other thread of
+ * that process even when they used *different* descriptors (fdbench mode 6
+ * stayed at 1x with 6 threads).  A hot path touches exactly one descriptor,
+ * so one lock per (process, fd & 7) is enough; structure changes (alloc,
+ * close, dup, dup2, pipe, open, fork's table copy) keep the table lock and,
+ * where they invalidate a slot a hot path may hold, take the slot lock too,
+ * always in the order table -> slot (a hot path takes only the slot lock, so
+ * there is no cycle).
+ * 8 lanes (fd & 7) per process: NFD is 16, so two descriptors share a lane;
+ * fdbench mode 6's six threads take fds 3..8, whose lanes 3,4,5,6,7,0 are all
+ * distinct, so the six run in parallel.
+ * 中文：按槽分片。每进程一把表锁会让同进程所有线程的 read/lseek/fstat 即使
+ * 用的是**不同**描述符也互相排队（fdbench mode 6 六线程仍是 1×）。热路径只
+ * 碰一个描述符，所以每 (进程, fd&7) 一把就够；结构变更（alloc/close/dup/
+ * dup2/pipe/open/fork 拷表）继续用表锁，需要让某槽的在飞热路径失效时再取
+ * 该槽锁，顺序恒为 表→槽（热路径只取槽锁，不成环）。每进程 8 条道：
+ * NFD=16，两个描述符共用一条道；mode 6 的六个线程取 fd 3..8，道号
+ * 3,4,5,6,7,0 互不相同，因此可并行。
+ */
+#define	FD_SLOT_LANES	8
+/*
+ * The shard locks live in a fixed kernel VA window, NOT in .bss.  A
+ * struct qspinlock is one cache line (64 B) by design, so NPROC*8 = 8192 of
+ * them is 512 KB: in .bss that pushed _end from 0xFE1F1000 to 0xFE271000,
+ * which moved atdevbase (the device window base tracks the image end) up and
+ * made the 1 MB device window overlap the 0xFE300000 scratch window - the
+ * new S462 boot guard caught it as a panic.  kern_table_alloc() maps these at
+ * 0xFD000000 instead (the 16 MB gap between the 16 MB kernel-stack window at
+ * 0xFC000000 and the kernel image at 0xFE000000), exactly like procs[] and
+ * the TCB pool, so the image stays small and atdevbase stays low.
+ * 中文：槽锁放在固定内核 VA 窗口，**不进 .bss**。qspinlock 按设计占一整条
+ * 缓存行（64B），NPROC*8=8192 把就是 512KB：放 .bss 会把 _end 从 0xFE1F1000
+ * 顶到 0xFE271000，进而把 atdevbase（设备窗口基址随镜像末尾走）抬高、让 1MB
+ * 设备窗口压到 0xFE300000 的 scratch 上——新加的 S462 启动护栏当场 panic。
+ * 改为用 kern_table_alloc() 映射到 0xFD000000（0xFC000000 的 16MB 内核栈窗口
+ * 与 0xFE000000 内核镜像之间那段空闲 16MB），与 procs[]/TCB 池同法，镜像不变大，
+ * atdevbase 也就留在低位。
+ */
+#define	FD_SLOT_VA	0xFD000000
+static struct qspinlock *fd_slot_locks;
+
+static struct qspinlock *
+fd_slot_lock(struct process *p, int fd)
+{
+	int i;
+
+	i = (p != 0) ? (int)(p - procs) : 0;
+	if (i < 0 || i >= NPROC)
+		i = 0;
+	if (fd < 0 || fd >= NFD)
+		fd = 0;
+	return (&fd_slot_locks[i * FD_SLOT_LANES + (fd & (FD_SLOT_LANES - 1))]);
+}
+
 /* 中文：为 ramfs 文件 f 在当前进程分配一个 FD_FILE 描述符并初始化其数据/长度/偏移，返回 fd 号或 -1 */
 /* EN: Allocate an FD_FILE descriptor for ramfs file f in the current process and init its data/len/offset, returning the fd or -1 */
 static int
@@ -4688,9 +4757,21 @@ fd_close_common(int fd, int bklfree)
 
 	if (fd < 0 || fd >= NFD)
 		return;
+	/*
+	 * S454/S463: table lock, then this fd's slot lock.  The slot lock is
+	 * what excludes an in-flight read/lseek/fstat that already snapshotted
+	 * this descriptor: without it, close would clear vp/used while that
+	 * path still holds a reference it took under the old protection and
+	 * the vnode could be freed under it.  Order table -> slot everywhere.
+	 * 中文：先表锁、再本 fd 槽锁。槽锁正是为了挡住那些已在飞、且已快照本
+	 * 描述符的 read/lseek/fstat——否则 close 会在它们仍持引用时清掉 vp/used，
+	 * 导致 vnode 被提前释放。全局恒为 表→槽 顺序。
+	 */
 	qspin_lock(fd_lock_of(cur));
+	qspin_lock(fd_slot_lock(cur, fd));
 	fp = &cur->uk_fds[fd];
 	if (!fp->used) {
+		qspin_unlock(fd_slot_lock(cur, fd));
 		qspin_unlock(fd_lock_of(cur));
 		return;
 	}
@@ -4701,6 +4782,7 @@ fd_close_common(int fd, int bklfree)
 	fp->vp = 0;
 	fp->pipeidx = -1;
 	fp->used = 0;
+	qspin_unlock(fd_slot_lock(cur, fd));
 	qspin_unlock(fd_lock_of(cur));
 
 	/*
@@ -5178,6 +5260,22 @@ proc_table_init(void)
 	    (unsigned)NPROC * (unsigned)sizeof(struct process));
 	printf("usermode: %d proc slots at %x (%d KB)\n", NPROC,
 	    PROC_TABLE_VA, (NPROC * sizeof(struct process)) / 1024);
+	/*
+	 * S454/S463: the per-slot shard locks.  Allocated here (not .bss) so
+	 * the image and atdevbase stay small; see FD_SLOT_VA above.
+	 */
+	fd_slot_locks = (struct qspinlock *)kern_table_alloc(
+	    (unsigned)FD_SLOT_VA,
+	    (unsigned)NPROC * FD_SLOT_LANES * (unsigned)sizeof(struct qspinlock));
+	{
+		int i, s;
+
+		for (i = 0; i < NPROC; i++)
+			for (s = 0; s < FD_SLOT_LANES; s++)
+				qspin_init(&fd_slot_locks[i * FD_SLOT_LANES + s]);
+	}
+	printf("usermode: fd slot locks at %x (%d KB)\n", FD_SLOT_VA,
+	    (NPROC * FD_SLOT_LANES * (int)sizeof(struct qspinlock)) / 1024);
 }
 
 static struct process *
@@ -6040,6 +6138,15 @@ sched_cpu_userticks(int id)
 	return ((id >= 0 && id < MAXCPU) ? sched_cpu[id].sc_userticks : 0);
 }
 
+/* S463: per-CPU kernel entries - the measure of where the work landed. */
+/* 中文：S463：每核内核入口数——"工作量落在哪个核"的度量。 */
+unsigned
+sched_cpu_syscalls(int id)
+{
+
+	return ((id >= 0 && id < MAXCPU) ? sched_cpu[id].sc_syscalls : 0);
+}
+
 /*
  * S413/S434: the old sched_kick_other() lived here.
  *
@@ -6397,11 +6504,11 @@ syscall_bkl_free_path(unsigned n, struct sysregs *r)
 	fd = r->ebx;
 	if (fd >= NFD)
 		return (0);
-	qspin_lock(fd_lock_of(cur));
+	qspin_lock(fd_slot_lock(cur, fd));
 	ok = cur->uk_fds[fd].used && cur->uk_fds[fd].vp != 0;
 	if (ok && n == 4 && !tmpfs_is_vnode(cur->uk_fds[fd].vp))
 		ok = 0;
-	qspin_unlock(fd_lock_of(cur));
+	qspin_unlock(fd_slot_lock(cur, fd));
 	return (ok);
 }
 
@@ -9069,17 +9176,17 @@ bsd45_syscall(struct sysregs *r)
 			 * tmpfs 现在有节点锁，惰性分配的数据页与 n->size 不会再被并发改写。
 			 * 只放行 tmpfs：JLFS 写仍走 ATA + 日志，BKL 继续串行它。
 			 */
-			qspin_lock(fd_lock_of(cur));
+			qspin_lock(fd_slot_lock(cur, fd));
 			vp2 = cur->uk_fds[fd].vp;
 			if (vp2 == 0) {
-				qspin_unlock(fd_lock_of(cur));
+				qspin_unlock(fd_slot_lock(cur, fd));
 				r->eax = (unsigned)-EBADF;
 				break;
 			}
 			off2 = cur->uk_fds[fd].off;
 			nodrop = !tmpfs_is_vnode(vp2);
 			vn_ref(vp2);
-			qspin_unlock(fd_lock_of(cur));
+			qspin_unlock(fd_slot_lock(cur, fd));
 
 			if (nodrop)
 				n2 = vfs_write_sync(vp2, off2,
@@ -9092,10 +9199,10 @@ bsd45_syscall(struct sysregs *r)
 					smp_bkl_enter();
 			}
 
-			qspin_lock(fd_lock_of(cur));
+			qspin_lock(fd_slot_lock(cur, fd));
 			if (n2 > 0 && cur->uk_fds[fd].vp == vp2)
 				cur->uk_fds[fd].off = off2 + (unsigned)n2;
-			qspin_unlock(fd_lock_of(cur));
+			qspin_unlock(fd_slot_lock(cur, fd));
 			vn_put(vp2);
 			r->eax = (unsigned)n2;
 			break;
@@ -9107,16 +9214,16 @@ bsd45_syscall(struct sysregs *r)
 
 			/* §7.2.1 item 5: same shape as the read side. */
 			/* 中文：§7.2.1 第 5 条：与读端同构。 */
-			qspin_lock(fd_lock_of(cur));
+			qspin_lock(fd_slot_lock(cur, fd));
 			if (!cur->uk_fds[fd].used ||
 			    cur->uk_fds[fd].type != FD_PIPE ||
 			    cur->uk_fds[fd].rw != 2) {
-				qspin_unlock(fd_lock_of(cur));
+				qspin_unlock(fd_slot_lock(cur, fd));
 				r->eax = (unsigned)-EBADF;
 				break;
 			}
 			pp = &pipes[cur->uk_fds[fd].pipeidx];
-			qspin_unlock(fd_lock_of(cur));
+			qspin_unlock(fd_slot_lock(cur, fd));
 
 			had = smp_bkl_try_drop();
 			qspin_lock(&pipe_lock);
@@ -9338,31 +9445,31 @@ bsd45_syscall(struct sysregs *r)
 			 * descriptor still names the same vnode.
 			 */
 			/* 中文：§7.2 第一条摘掉 BKL 的路径：普通文件 read(2)。锁内校验 fd、固定 vnode（fd_lock -> vfs_lock）并取偏移快照，页缓存读在放掉 BKL 后执行；它触及的结构都已加锁（pc_lock、vfs_lock -> nc_lock）。只有在 fd 仍指向同一 vnode 时才回写偏移。 */
-			qspin_lock(fd_lock_of(cur));
+			qspin_lock(fd_slot_lock(cur, fd));
 			vp2 = cur->uk_fds[fd].vp;
 			if (vp2 == 0) {
-				qspin_unlock(fd_lock_of(cur));
+				qspin_unlock(fd_slot_lock(cur, fd));
 				r->eax = (unsigned)-EBADF;
 				break;
 			}
 			if (vp2->type == VDIR) {
-				qspin_unlock(fd_lock_of(cur));
+				qspin_unlock(fd_slot_lock(cur, fd));
 				r->eax = (unsigned)-EISDIR;
 				break;
 			}
 			off2 = cur->uk_fds[fd].off;
 			vn_ref(vp2);
-			qspin_unlock(fd_lock_of(cur));
+			qspin_unlock(fd_slot_lock(cur, fd));
 
 			had = smp_bkl_try_drop();
 			n2 = vfs_read_sync(vp2, off2, (void *)buf, len);
 			if (had)
 				smp_bkl_enter();
 
-			qspin_lock(fd_lock_of(cur));
+			qspin_lock(fd_slot_lock(cur, fd));
 			if (n2 > 0 && cur->uk_fds[fd].vp == vp2)
 				cur->uk_fds[fd].off = off2 + (unsigned)n2;
-			qspin_unlock(fd_lock_of(cur));
+			qspin_unlock(fd_slot_lock(cur, fd));
 			vn_put(vp2);
 			r->eax = (unsigned)n2;
 			break;
@@ -9392,16 +9499,16 @@ bsd45_syscall(struct sysregs *r)
 			 * 一次性发布 uk_regs/uk_pipeidx/uk_piperw/uk_pipeat/uk_pipelen
 			 * 与 pp->rpid。
 			 */
-			qspin_lock(fd_lock_of(cur));
+			qspin_lock(fd_slot_lock(cur, fd));
 			if (!cur->uk_fds[fd].used ||
 			    cur->uk_fds[fd].type != FD_PIPE ||
 			    cur->uk_fds[fd].rw != 1) {
-				qspin_unlock(fd_lock_of(cur));
+				qspin_unlock(fd_slot_lock(cur, fd));
 				r->eax = (unsigned)-EBADF;
 				break;
 			}
 			pp = &pipes[cur->uk_fds[fd].pipeidx];
-			qspin_unlock(fd_lock_of(cur));
+			qspin_unlock(fd_slot_lock(cur, fd));
 
 			had = smp_bkl_try_drop();
 			qspin_lock(&pipe_lock);
@@ -9871,16 +9978,16 @@ bsd45_syscall(struct sysregs *r)
 		 * under the BKL (tmpfs has no node lock yet).
 		 */
 		/* 中文：§7.2.1 第 2 条：fstat 只读元数据。锁内固定 vnode，getattr 在放掉 BKL 后调用；stat 缓冲在重新进入 BKL 后才写，且不在持 fd_lock 时写用户内存。非 vnode 类型仍留在 BKL 内。 */
-		qspin_lock(fd_lock_of(cur));
+		qspin_lock(fd_slot_lock(cur, (int)r->ebx));
 		if (r->ebx >= NFD || !cur->uk_fds[r->ebx].used) {
-			qspin_unlock(fd_lock_of(cur));
+			qspin_unlock(fd_slot_lock(cur, (int)r->ebx));
 			r->eax = (unsigned)-EBADF;
 			break;
 		}
 		fvp = cur->uk_fds[r->ebx].vp;
 		if (fvp != 0)
 			vn_ref(fvp);
-		qspin_unlock(fd_lock_of(cur));
+		qspin_unlock(fd_slot_lock(cur, (int)r->ebx));
 
 		if (fvp != 0) {
 			unsigned mode = 0, size = 0;
@@ -9896,10 +10003,10 @@ bsd45_syscall(struct sysregs *r)
 			break;
 		}
 
-		qspin_lock(fd_lock_of(cur));
+		qspin_lock(fd_slot_lock(cur, (int)r->ebx));
 		ftype = cur->uk_fds[r->ebx].type;
 		flen = cur->uk_fds[r->ebx].len;
-		qspin_unlock(fd_lock_of(cur));
+		qspin_unlock(fd_slot_lock(cur, (int)r->ebx));
 
 		fill_stat(ftype == FD_DIR ? 0040755 : 0100755, flen,
 		    (unsigned *)r->ecx);
@@ -9999,62 +10106,82 @@ bsd45_syscall(struct sysregs *r)
 		 * (§7.2.1 item 4), and the BKL still serialises those paths.
 		 */
 		/* 中文：§7.2.1 第 1 条摘 BKL 的路径：lseek 纯 fd 表操作。锁内校验 fd 并固定 vnode，getattr（仅 SEEK_END 需要）在放掉 BKL 后调用（它会走 ISO/缓冲缓存）；只有 fd 仍指向同一 vnode 才回写偏移。tmpfs/目录/设备等非 vnode 类型只读内核字段，仍留在 BKL 内（tmpfs 尚无节点锁）。 */
-		qspin_lock(fd_lock_of(cur));
+		qspin_lock(fd_slot_lock(cur, fd));
 		if (fd >= NFD || !cur->uk_fds[fd].used) {
-			qspin_unlock(fd_lock_of(cur));
+			qspin_unlock(fd_slot_lock(cur, fd));
 			r->eax = (unsigned)-EBADF;
 			break;
 		}
 		lvp = cur->uk_fds[fd].vp;
-		if (lvp != 0)
-			vn_ref(lvp);
-		qspin_unlock(fd_lock_of(cur));
-
-		if (lvp != 0) {
-			unsigned mode = 0, size = 0;
-			int had;
-
-			had = smp_bkl_try_drop();
-			lvp->ops->getattr(lvp, &mode, &size);
-			if (had)
-				smp_bkl_enter();
-
-			qspin_lock(fd_lock_of(cur));
-			if (cur->uk_fds[fd].vp == lvp) {
+		if (lvp == 0) {
+			/* non-vnode (ramfs/dir/dev): only kernel-side fields */
+			if (cur->uk_fds[fd].type == FD_DIR) {
+				if (wh == 0)
+					cur->uk_fds[fd].dpos = off;
+				else if (wh == 1)
+					cur->uk_fds[fd].dpos += off;
+				else
+					cur->uk_fds[fd].dpos = cur->uk_fds[fd].dsize;
+				r->eax = cur->uk_fds[fd].dpos;
+			} else {
 				if (wh == 0)
 					cur->uk_fds[fd].off = off;
 				else if (wh == 1)
 					cur->uk_fds[fd].off += off;
 				else
-					cur->uk_fds[fd].off = size;
+					cur->uk_fds[fd].off = cur->uk_fds[fd].len;
+				r->eax = cur->uk_fds[fd].off;
+			}
+			qspin_unlock(fd_slot_lock(cur, fd));
+			break;
+		}
+		/*
+		 * S463: SEEK_SET / SEEK_CUR only change this descriptor's own
+		 * offset; they never need the vnode or a backend.  Doing the
+		 * arithmetic under the slot lock keeps the hot path purely
+		 * per-slot - no vn_ref/vn_put (shared vfs_lock) and no getattr
+		 * (shared vnode lock), so sibling threads on *different*
+		 * descriptors really run in parallel.  fdbench mode 6 used to
+		 * call getattr() on the shared /bin/ls vnode on every lseek,
+		 * which made six threads on six cores no faster than one, and
+		 * with smpbal's migrations slower than one.
+		 * 中文：SEEK_SET/SEEK_CUR 只改本描述符自己的偏移，根本不需要
+		 * vnode 或后端。在槽锁内做算术，热路径就只碰本槽——不做
+		 * vn_ref/vn_put（共享 vfs 锁）、不做 getattr（共享 vnode 锁），
+		 * 不同描述符的兄弟线程才能真正并行。fdbench mode 6 以前每次
+		 * lseek 都对同一个 /bin/ls vnode 调 getattr，于是六线程六核不比
+		 * 单核快，配上 smpbal 迁移后甚至更慢。
+		 */
+		if (wh != 2) {
+			if (wh == 0)
+				cur->uk_fds[fd].off = off;
+			else
+				cur->uk_fds[fd].off += off;
+			r->eax = cur->uk_fds[fd].off;
+			qspin_unlock(fd_slot_lock(cur, fd));
+			break;
+		}
+		/* SEEK_END needs the file size: pin, drop the BKL, getattr. */
+		{
+			unsigned mode = 0, size = 0;
+			int had;
+
+			vn_ref(lvp);
+			qspin_unlock(fd_slot_lock(cur, fd));
+			had = smp_bkl_try_drop();
+			lvp->ops->getattr(lvp, &mode, &size);
+			if (had)
+				smp_bkl_enter();
+			qspin_lock(fd_slot_lock(cur, fd));
+			if (cur->uk_fds[fd].vp == lvp) {
+				cur->uk_fds[fd].off = size;
 				r->eax = cur->uk_fds[fd].off;
 			} else
 				r->eax = (unsigned)-EBADF;
-			qspin_unlock(fd_lock_of(cur));
+			qspin_unlock(fd_slot_lock(cur, fd));
 			vn_put(lvp);
 			break;
 		}
-
-		qspin_lock(fd_lock_of(cur));
-		if (cur->uk_fds[fd].type == FD_DIR) {
-			if (wh == 0)
-				cur->uk_fds[fd].dpos = off;
-			else if (wh == 1)
-				cur->uk_fds[fd].dpos += off;
-			else
-				cur->uk_fds[fd].dpos = cur->uk_fds[fd].dsize;
-			r->eax = cur->uk_fds[fd].dpos;
-		} else {
-			if (wh == 0)
-				cur->uk_fds[fd].off = off;
-			else if (wh == 1)
-				cur->uk_fds[fd].off += off;
-			else
-				cur->uk_fds[fd].off = cur->uk_fds[fd].len;
-			r->eax = cur->uk_fds[fd].off;
-		}
-		qspin_unlock(fd_lock_of(cur));
-		break;
 	}
 	case 89:			/* getdtablesize */
 		r->eax = NFD;
@@ -10583,6 +10710,15 @@ syscall_dispatch(struct sysregs *r)
 	 * 不带锁，并行度就来自这里。
 	 */
 	SCHED_WHERE(1);			/* S438: kernel entry, no lock yet */
+	/* S463 probe: one increment per kernel entry, no printing. */
+	{
+		int scid = cpu_id();
+
+		if (scid >= 0 && scid < MAXCPU)
+			sched_cpu[scid].sc_syscalls++;
+		if (cur_thread != 0)
+			cur_thread->t_syscalls++;
+	}
 	/*
 	 * S441: count the entry first, then decide about the BKL.  The counter
 	 * is what turns "内核态真并行" from a claim into a measurement, and the
