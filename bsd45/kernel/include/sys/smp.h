@@ -257,6 +257,8 @@ void	smp_wake_cpu(int id);		/* S440: leave hlt, no reschedule */
 unsigned sched_cpu_switches(int id);	/* diagnostics: switches on CPU id */
 unsigned sched_cpu_userticks(int id);	/* S7.9: ticks taken in user mode */
 unsigned sched_cpu_syscalls(int id);	/* S463: kernel entries on this CPU */
+unsigned sched_join_calls(void);	/* S464: blocking joins entered */
+unsigned sched_join_spurious(void);	/* S464: joins woken before the exit */
 
 /*
  * S413: big kernel lock.  User code runs on all CPUs in parallel, but the

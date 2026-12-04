@@ -7,7 +7,7 @@
  *
  *	- NPCACHE 4K pages, one physical page each, mapped into a kernel
  *	  window with pmap_map();
- *	- a hash table (cache key, page index) and an LRU;
+ *	- a hash table (cache key, page index) and a clock eviction hand;
  *	- a miss fills the page with vp->ops->readraw(), i.e. the backend's
  *	  uncached read (ISO9660: buffer cache; tmpfs: node data page);
  *	- read() is layered on pagecache_read(), so a second cat/exec of the
@@ -70,19 +70,18 @@ extern void bzero(void *, unsigned);
 struct pcent {
 	int		used;
 	int		refs;		/* mappings / in-flight reads */
-	int		onlru;		/* linked on the eviction list */
+	int		recent;		/* S464: clock hand has not passed it yet */
 	int		stale;		/* S7.8.5: invalidated while refs != 0 */
 	unsigned	key;		/* pagecache_key() of the vnode */
 	unsigned	pindex;
 	unsigned	pa;
 	unsigned char	*va;
 	int		hnext;
-	int		lprev, lnext;	/* LRU of evictable entries */
 };
 
 static struct pcent pcs[NPCACHE];
 static int pc_hash[PCHASH];
-static int pc_lru_head, pc_lru_tail;
+static int pc_hand;		/* S464: clock hand for eviction */
 static int pc_inited;
 
 static unsigned pc_hits, pc_misses, pc_fills, pc_evicts;
@@ -117,19 +116,20 @@ struct pc_lastget {
 static struct pc_lastget	pc_lastget[16];
 
 /*
- * P2: page-cache table lock.  It covers the hash buckets, the LRU, refs
+ * P2: page-cache table lock.  It covers the hash buckets, the eviction
+ * hand, refs
  * and the hit/miss counters.  The fill path drops it around
  * ops->readraw(), which is synchronous ATAPI PIO: holding a spinlock
  * across that read would spin every other CPU for the whole transfer.
  * Lock order: vfs_lock -> pc_lock (vn_free -> pagecache_purge_vp);
  * pc_lock -> page_lock (pagecache_init -> vfs_page_alloc).
  */
-/* 中文：P2 页缓存表锁：保护哈希桶、LRU、refs 与命中计数；填充路径在 ops->readraw() 前后放锁，避免持锁做 ATAPI 同步 PIO。 */
+/* 中文：P2 页缓存表锁：保护哈希桶、淘汰时钟指针、refs 与命中计数；填充路径在 ops->readraw() 前后放锁，避免持锁做 ATAPI 同步 PIO。 */
 static struct qspinlock pc_lock;
 
 /* A read-only backend with a stable identity may use its v_key. */
-/* EN: Returns 0 for a null vnode, else the vnode's stable v_key when set (immutable extents) or its v_id for tmpfs, the key used by the hash and LRU. */
-/* 中文：空 vnode 返回 0；否则优先返回已设置的稳定 v_key（不可变数据区），tmpfs 则返回 v_id，作为哈希与 LRU 使用的键。 */
+/* EN: Returns 0 for a null vnode, else the vnode's stable v_key when set (immutable extents) or its v_id for tmpfs, the key used by the hash and the clock. */
+/* 中文：空 vnode 返回 0；否则优先返回已设置的稳定 v_key（不可变数据区），tmpfs 则返回 v_id，作为哈希与淘汰时钟使用的键。 */
 unsigned
 pagecache_key(struct vnode *vp)
 {
@@ -150,53 +150,46 @@ pc_hashfn(unsigned key, unsigned pindex)
 	return ((key * 2654435761u + pindex) % PCHASH);
 }
 
-/* ---------------------------------------------------------------- LRU */
+/* ---------------------------------------------------------------- clock */
+
+/*
+ * S464: eviction is a clock (second chance) over the entry array instead of
+ * a doubly linked LRU list.
+ *
+ * Why this exists.  The old list was mutated on *every hit*: pagecache_get()
+ * called pc_lru_del() to take a referenced entry off the eviction list, and
+ * pagecache_unref_key() called pc_lru_add() to put it back once refs reached
+ * zero.  Under fdbench mode 0/7 (six threads reading the same file) that is
+ * two list splices plus two acquisitions of the one global pc_lock per page
+ * read, and the probe measured `qspin: hot 0xfe192040 (_pc_lock) contended
+ * 394401` with 17.6 M spin iterations - the page cache, not the vnode layer,
+ * was the serialisation point for read().
+ *
+ * A hit now touches one bit (e->recent) and no list at all, so the critical
+ * section is a hash walk plus refs++ and nothing else.  The eviction order
+ * is reproduced by a hand that walks the array clearing recent bits (second
+ * chance) until it finds an entry that is neither referenced nor recent.
+ * That is the classic clock approximation of LRU, and because it only runs
+ * when the cache is full it costs nothing on the hot path.
+ *
+ * Invariant: `used` means "holds a cached page and is visible to pc_find()".
+ * `refs > 0` means "referenced" and such an entry is never a victim.  The
+ * entry being filled is off-hash with refs == 1, so neither pc_find() nor
+ * the hand can reach it.
+ */
+/* 中文：S464：淘汰改为对条目数组做时钟（二次机会）扫描，不再维护双向 LRU 链。
+ * 旧链在每次命中都要动：get 时摘链、unref 归零时挂回，等于每次读页要两次链表
+ * 拼接加两次全局 pc_lock，实测 mode 0/7 下 _pc_lock 争抢 394401 次、自旋 1760
+ * 万次——读路径的串行点就是它。现在命中只置一个 recent 位，临界区只剩哈希查找
+ * 与 refs++；淘汰顺序由一只时钟指针扫数组清 recent 位、找到既无引用也不 recent
+ * 的条目来复现，只在缓存满时运行。
+ */
 
 /*
  * Every pc_* helper below runs with pc_lock held; they are the "locked"
  * half of the API and never touch a device or the page allocator.
  */
 /* 中文：下面所有 pc_* 辅助函数都在持有 pc_lock 时调用，属于已加锁的内部接口，不访问设备与页分配器。 */
-
-/* EN: Unlinks entry i from the doubly linked LRU index list, repairing pc_lru_head/pc_lru_tail, and clears its links and onlru; no-op if it is not on the LRU. */
-/* 中文：把条目 i 从双向 LRU 索引链中摘除并修正 pc_lru_head/pc_lru_tail，清空链指针与 onlru；不在 LRU 上则直接返回。 */
-static void
-pc_lru_del(int i)
-{
-	struct pcent *e = &pcs[i];
-
-	if (!e->onlru)
-		return;
-	if (e->lprev >= 0)
-		pcs[e->lprev].lnext = e->lnext;
-	else if (pc_lru_head == i)
-		pc_lru_head = e->lnext;
-	if (e->lnext >= 0)
-		pcs[e->lnext].lprev = e->lprev;
-	else if (pc_lru_tail == i)
-		pc_lru_tail = e->lprev;
-	e->lprev = e->lnext = -1;
-	e->onlru = 0;
-}
-
-/* EN: Appends entry i to the tail of the LRU list (most recently used end), fixing the head when the list was empty and setting onlru; no-op if already queued. */
-/* 中文：把条目 i 追加到 LRU 链尾（最近使用端），链表为空时同步更新表头并置 onlru；已在链上则不重复插入。 */
-static void
-pc_lru_add(int i)
-{
-	struct pcent *e = &pcs[i];
-
-	if (e->onlru)
-		return;
-	e->lprev = pc_lru_tail;
-	e->lnext = -1;
-	if (pc_lru_tail >= 0)
-		pcs[pc_lru_tail].lnext = i;
-	else
-		pc_lru_head = i;
-	pc_lru_tail = i;
-	e->onlru = 1;
-}
 
 /* ---------------------------------------------------------------- hash */
 
@@ -275,8 +268,8 @@ pc_hash_insert(int i)
 	pc_hash[b] = i;
 }
 
-/* EN: If entry i is used, unhooks it from the hash, clears used/refs/key/pindex and puts it back on the LRU; the mapped page itself is kept for reuse. */
-/* 中文：若条目 i 正在使用，则将其从哈希表摘除、清空 used/refs/key/pindex 并重新挂回 LRU；已映射的页本身保留以便复用。 */
+/* EN: If entry i is used, unhooks it from the hash and clears used/refs/recent/stale/key/pindex; the page frame itself is kept for reuse. */
+/* 中文：若条目 i 正在使用，则将其从哈希表摘除并清空 used/refs/recent/stale/key/pindex；页帧本身保留以便复用。 */
 static void
 pc_release(int i)
 {
@@ -287,41 +280,61 @@ pc_release(int i)
 	pc_hash_remove(i);
 	e->used = 0;
 	e->refs = 0;
+	e->recent = 0;
 	e->stale = 0;
 	e->key = e->pindex = 0;
-	pc_lru_add(i);
 }
 
 /*
- * Take the least recently used evictable entry.  Entries with refs > 0 are
- * mapped into a process (or being copied) and are not on the LRU at all, so
- * they can never be chosen here: returning 0 means "cache full".
+ * Pick a victim for a new page: a free entry if there is one, otherwise the
+ * first entry the clock hand reaches that has no references and has had its
+ * recent bit cleared by an earlier pass.
+ *
+ * A referenced entry is never taken (it is mapped into a process or being
+ * copied), so returning -1 still means "cache full".  Stale entries with
+ * refs == 0 are released by pagecache_purge_vp() and cannot linger here.
  */
-/* EN: Takes the LRU head entry for reuse, unlinking it and clearing refs/key/pindex while bumping pc_evicts if it held a cached page; returns -1 when nothing is evictable. */
-/* 中文：取 LRU 表头条目复用：先摘链并清空 refs/key/pindex，若原本缓存着页则累加 pc_evicts；无页可淘汰时返回 -1。 */
+/* EN: Returns a free or unreferenced, non-recent entry index, clearing recent bits as the hand advances; -1 when nothing is evictable. */
+/* 中文：返回空闲、或"无引用且 recent 已被清过"的条目下标，随指针前进清 recent 位；没有可淘汰条目时返回 -1。 */
 static int
 pc_take(void)
 {
-	int i;
+	int n, i;
 
-	i = pc_lru_head;
-	if (i < 0)
-		return (-1);
-	pc_lru_del(i);
-	if (pcs[i].used) {
+	/*
+	 * Two passes: the first may only clear recent bits (that is the
+	 * "second chance"), so allow a second sweep over the whole array -
+	 * after a full pass nothing is recent any more and the first
+	 * unreferenced entry is a valid victim.  Bounding at 2 * NPCACHE
+	 * keeps the worst case finite and, more importantly, means one call
+	 * can always evict when the cache is full of merely-recent pages;
+	 * otherwise a read burst could see a spurious -ENOMEM.
+	 */
+	for (n = 0; n < NPCACHE * 2; n++) {
+		i = pc_hand;
+		pc_hand = (pc_hand + 1) % NPCACHE;
+		if (!pcs[i].used)
+			return (i);		/* never held a page: free slot */
+		if (pcs[i].refs > 0 || pcs[i].stale)
+			continue;		/* busy: not a victim */
+		if (pcs[i].recent) {
+			pcs[i].recent = 0;	/* second chance */
+			continue;
+		}
 		pc_hash_remove(i);
 		pcs[i].used = 0;
+		pcs[i].refs = 0;
+		pcs[i].key = pcs[i].pindex = 0;
 		pc_evicts++;
+		return (i);
 	}
-	pcs[i].refs = 0;
-	pcs[i].key = pcs[i].pindex = 0;
-	return (i);
+	return (-1);
 }
 
 /* ---------------------------------------------------------------- init */
 
-/* EN: Idempotent setup: clears hash buckets and LRU, allocates and kernel-maps one page per NPCACHE entry at PCACHE_VA, queues every entry on the LRU and zeroes all counters. */
-/* 中文：幂等的一次性初始化：清空哈希桶与 LRU，为 NPCACHE 个条目各分配一个物理页并映射到 PCACHE_VA，把全部条目挂入 LRU，并将各计数清零。 */
+/* EN: Idempotent setup: clears the hash buckets and resets the clock hand, allocates and kernel-maps one page per NPCACHE entry at PCACHE_VA, and zeroes all counters. */
+/* 中文：幂等的一次性初始化：清空哈希桶并复位淘汰时钟指针，为 NPCACHE 个条目各分配一个物理页并映射到 PCACHE_VA，并将各计数清零。 */
 void
 pagecache_init(void)
 {
@@ -338,7 +351,7 @@ pagecache_init(void)
 	/* 中文：本函数由 vfs_init() 在单 CPU 阶段调用（smp_init() 尚未启动 AP），因此无需加锁；pc_inited 最后置位，避免其它 CPU 看到半成品。 */
 	for (i = 0; i < PCHASH; i++)
 		pc_hash[i] = -1;
-	pc_lru_head = pc_lru_tail = -1;
+	pc_hand = 0;
 	for (i = 0; i < NPCACHE; i++) {
 		struct pcent *e = &pcs[i];
 
@@ -349,9 +362,6 @@ pagecache_init(void)
 		    (vm_offset_t)e->pa + PAGE_SIZE,
 		    VM_PROT_READ | VM_PROT_WRITE);
 		e->hnext = -1;
-		e->lprev = e->lnext = -1;
-		e->onlru = 0;
-		pc_lru_add(i);
 	}
 	pc_hits = pc_misses = pc_fills = pc_evicts = 0;
 	pc_inited = 1;
@@ -364,8 +374,8 @@ pagecache_init(void)
  * Returns its physical address and stores the kernel VA in *vap; the page
  * comes back referenced, so the caller must pagecache_unref() it.
  */
-/* EN: Fetches page pindex of vp: hit bumps pc_hits and refs; miss zeroes an LRU page, fills it via ops->readraw and hashes it; returns pa and *vap, 0 when full (schedules SOFT_RECLAIM). */
-/* 中文：查找 vp 的页 pindex：命中则累加 pc_hits 并增加引用，未命中则从 LRU 取页清零、经 ops->readraw 填充、插入哈希并累加 misses/fills；返回物理地址并置 *vap，缓存满时调度 SOFT_RECLAIM 并返回 0。 */
+/* EN: Fetches page pindex of vp: hit marks it recent and bumps pc_hits/refs; miss recycles a clock victim, fills it via ops->readraw and hashes it; returns pa and *vap, 0 when full (schedules SOFT_RECLAIM). */
+/* 中文：查找 vp 的页 pindex：命中则置 recent 位并累加 pc_hits、增加引用；未命中则按时钟取一个牺牲者清零、经 ops->readraw 填充、插入哈希并累加 misses/fills；返回物理地址并置 *vap，缓存满时调度 SOFT_RECLAIM 并返回 0。 */
 unsigned
 pagecache_get(struct vnode *vp, unsigned pindex, unsigned char **vap)
 {
@@ -385,7 +395,7 @@ pagecache_get(struct vnode *vp, unsigned pindex, unsigned char **vap)
 	if (i >= 0) {
 		e = &pcs[i];
 		pc_hits++;
-		pc_lru_del(i);
+		e->recent = 1;		/* S464: second chance, no list splice */
 		e->refs++;
 		*vap = e->va;
 		{
@@ -408,12 +418,12 @@ pagecache_get(struct vnode *vp, unsigned pindex, unsigned char **vap)
 		return (0);
 	}
 	/*
-	 * Take ownership of the entry for the fill: it is off the hash and
-	 * off the LRU with refs=1, so pc_find() cannot see it, pc_take()
-	 * cannot recycle it and purge skips it (refs != 0).  The read below
+	 * Take ownership of the entry for the fill: it is off the hash with
+	 * refs=1, so pc_find() cannot see it, pc_take() cannot recycle it
+	 * and purge skips it (refs != 0).  The read below
 	 * therefore runs with no lock held.
 	 */
-	/* 中文：填充期间独占该条目：它已脱离哈希与 LRU 且 refs=1，pc_find() 看不到、pc_take() 拿不走、purge 会跳过，故下面的读操作无需持锁。 */
+	/* 中文：填充期间独占该条目：它已脱离哈希且 refs=1，pc_find() 看不到、pc_take() 拿不走、purge 会跳过，故下面的读操作无需持锁。 */
 	e = &pcs[i];
 	e->used = 1;
 	e->key = key;
@@ -445,9 +455,9 @@ pagecache_get(struct vnode *vp, unsigned pindex, unsigned char **vap)
 	if (rv < 0) {
 		e->used = 0;
 		e->refs = 0;
+		e->recent = 0;
 		e->stale = 0;
 		e->key = e->pindex = 0;
-		pc_lru_add(i);
 		qspin_unlock(&pc_lock);
 		return (0);
 	}
@@ -458,14 +468,20 @@ pagecache_get(struct vnode *vp, unsigned pindex, unsigned char **vap)
 	 * pre-write contents back in the cache under the very key the write
 	 * just invalidated - which is exactly how aiotest's read-back became
 	 * all zeros.  Keep the page for this caller only; pagecache_unref_key()
-	 * sees the stale flag and releases it instead of LRU-linking.
+	 * sees the stale flag and releases it instead of making it cacheable.
 	 * 中文：上面读后端期间，一次写可能已经 purge 了本文件（此时条目不在哈希链上，
 	 * purge 只能按键扫描并标记）。此刻入链就等于把写前的旧内容重新挂回刚被作废的
 	 * key 上——aiotest 回读全零正是这么来的。此页只留给本次调用者；
-	 * unref 看到 stale 会直接回收而不挂 LRU。
+	 * unref 看到 stale 会直接回收而不让它留在缓存里。
 	 */
 	if (!e->stale)
 		pc_hash_insert(i);
+	/*
+	 * S464: a page that was just filled counts as recently used, or the
+	 * clock hand would find it (unreferenced, recent == 0) on the very
+	 * next miss and throw away the page we just paid a backend read for.
+	 */
+	e->recent = 1;
 	pc_misses++;
 	pc_fills++;
 	*vap = e->va;
@@ -559,8 +575,8 @@ pagecache_read(struct vnode *vp, unsigned off, void *buf, unsigned len)
 	return ((int)done);
 }
 
-/* EN: Drops one reference on the (key, pindex) entry and re-queues it on the LRU once refs reaches zero; returns 1 if found, 0 if uninitialised, key 0 or not cached. */
-/* 中文：释放 (key, pindex) 条目的一次引用，refs 归零时重新挂回 LRU；找到返回 1，未初始化、key 为 0 或未缓存则返回 0。 */
+/* EN: Drops one reference on the (key, pindex) entry, releasing it when that was the last one and it was marked stale; returns 1 if found, 0 if uninitialised, key 0 or not cached. */
+/* 中文：释放 (key, pindex) 条目的一次引用；归零且已被标记 stale 时直接回收，否则留在缓存里等时钟扫到；找到返回 1，未初始化、key 为 0 或未缓存则返回 0。 */
 unsigned
 pagecache_unref_key(unsigned key, unsigned pindex)
 {
@@ -580,8 +596,8 @@ pagecache_unref_key(unsigned key, unsigned pindex)
 			/* S7.8.5: purge marked it while we held the last ref */
 			if (pcs[i].stale)
 				pc_release(i);
-			else
-				pc_lru_add(i);
+			/* S464: otherwise it stays cached and recent; the
+			 * clock hand decides when it becomes a victim. */
 		}
 	}
 	qspin_unlock(&pc_lock);
@@ -652,7 +668,6 @@ pagecache_purge_vp(struct vnode *vp)
 		/* in use: hide it from lookups now, free on the last unref */
 		pc_hash_remove(i);
 		pcs[i].stale = 1;
-		pc_lru_del(i);
 	}
 	qspin_unlock(&pc_lock);
 }

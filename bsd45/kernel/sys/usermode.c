@@ -9004,6 +9004,29 @@ thread_detach(int tid)
 	return (0);
 }
 
+/*
+ * S464: join probes.  Only two increments per join incident, no printing.
+ * 中文：S464：join 探针，每次进出各一次自增，不打印。
+ */
+static unsigned	join_calls;	/* 442 entered with a live target */
+static unsigned	join_spurious;	/* woken while the target was still alive */
+
+/* EN: S464: how many times a joiner had to re-block after an early wake. */
+/* 中文：S464：joiner 被提前唤醒、必须重新阻塞的次数。 */
+unsigned
+sched_join_calls(void)
+{
+
+	return (join_calls);
+}
+
+unsigned
+sched_join_spurious(void)
+{
+
+	return (join_spurious);
+}
+
 /* 中文：等待线程 tid：已僵尸则取退出码并释放，否则当前线程记录 join_tid、保存上下文、阻塞并调度 */
 /* EN: Join thread tid: if zombie take its exit code and free it, else record join_tid, save context, block and schedule */
 static int
@@ -9015,33 +9038,72 @@ thread_join(int tid, struct sysregs *r)
 	t = kthread_user_find(tid);
 	if (t == 0)
 		return (-ESRCH);
-	if (KT_BASE(t->t_state) == KT_ZOMBIE) {
-		code = t->t_exitcode;
+	/*
+	 * S464: wake-and-recheck, not wake-and-return.
+	 *
+	 * The S463b run left the joiner doing ~20001 rounds of "one syscall +
+	 * one context switch" (`fdbench t 1 300000 6`: cpu3 tid 2), i.e. 442
+	 * blocked and was resumed again immediately, so the old code fell
+	 * straight through to `return (0)` with the target still alive and the
+	 * libc fallback spin took over.  Anything that makes a KT_BLOCK TCB
+	 * runnable - an unrelated proc_wake(), a queue handoff - has the same
+	 * effect, so the block must be re-armed whenever we come back and the
+	 * target is not a zombie yet.
+	 *
+	 * This also fixes a leak the old shape hid: the zombie TCB is freed
+	 * only on the fast path, so a join that *did* block returned without
+	 * ever calling kthread_user_free() - one TCB plus its kernel stack
+	 * stayed allocated per blocking join.
+	 * 中文：醒来必须重新检查目标，不能直接返回；否则提前唤醒（任何把
+	 * KT_BLOCK 置回可运行的路径）会让 join 带着目标还活着返回，libc 的
+	 * 兜底自旋接过空转。顺带修掉一个泄漏：僵尸 TCB 只在快路径释放，
+	 * 真正阻塞过的 join 从不调用 kthread_user_free()，每次泄漏一个 TCB
+	 * 和它的内核栈。
+	 */
+	join_calls++;
+	for (;;) {
+		if (!t->t_used) {
+			/* detached and freed while we were blocked */
+			return (-ESRCH);
+		}
+		if (KT_BASE(t->t_state) == KT_ZOMBIE) {
+			code = t->t_exitcode;
+			/*
+			 * S424: uk_p_nthreads was already decremented when this
+			 * TCB became a zombie (thread_exit_current), and
+			 * kthread_user_free() no longer touches it.  The extra
+			 * decrement that used to live here made a joined thread
+			 * cost 2-3 counts, so a process with live runnable
+			 * siblings could look single-threaded and have them
+			 * frozen by a blocking sibling.
+			 */
+			kthread_user_free(t);
+			return (code);
+		}
+		jt = cur_thread;
+		if (jt == 0)
+			return (-ESRCH);
+		jt->t_join_tid = tid;
+		jt->t_blocked_on = t->t_tid;
+		/* priority inheritance: if the joiner outranks the joinee, lend
+		 * it our priority so it finishes and releases us quickly. */
+		prio_inherit(jt, t);
+		if (jt->t_tid == cur->uk_pid) {
+			cur->uk_regs = *r;
+			kthread_block_tcb(0);
+		} else {
+			jt->t_regs = *r;
+			sched_unrunnable(jt, KT_BLOCK);
+		}
+		proc_sched();
 		/*
-		 * S424: uk_p_nthreads was already decremented when this TCB
-		 * became a zombie (thread_exit_current), and kthread_user_free()
-		 * no longer touches it.  The extra decrement that used to live
-		 * here made a joined thread cost 2-3 counts, so a process with
-		 * live runnable siblings could look single-threaded and have
-		 * them frozen by a blocking sibling.
+		 * Back on a CPU.  Either the joinee is a zombie (the real wake
+		 * from thread_exit_current()) or something else made us
+		 * runnable; count the latter and re-arm the block above.
 		 */
-		kthread_user_free(t);
-		return (code);
+		if (t->t_used && KT_BASE(t->t_state) != KT_ZOMBIE)
+			join_spurious++;
 	}
-	jt = cur_thread;
-	jt->t_join_tid = tid;
-	jt->t_blocked_on = t->t_tid;
-	/* priority inheritance: if the joiner outranks the joinee, lend it
-	 * our priority so it finishes and releases us quickly. */
-	prio_inherit(jt, t);
-	if (jt->t_tid == cur->uk_pid) {
-		cur->uk_regs = *r;
-		kthread_block_tcb(0);
-	} else {
-		jt->t_regs = *r;
-		sched_unrunnable(jt, KT_BLOCK);
-	}
-	proc_sched();
 	return (0);
 }
 

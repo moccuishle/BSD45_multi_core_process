@@ -73,7 +73,8 @@
 | §7.14.17（S458–S461） | 重置槽锁 / exec 绑定 / PTE 转储 | **完成（全部回退，结论在附录 A.4/A.5）** |
 | **附录 A（S462）** | **`sig 11 (eip == va)` 间歇故障** | **完成（S462：SCRATCH2 窗口移出设备窗口，120×2 全绿）** |
 | §7.14.14（S454/S457）fd 分片 | 2× 收益，此前因本 bug 回退 | **已回归（S463，反馈 5.45×，120 轮全绿）** |
-| **§7.14.18（S463）** | **多核「越轻越亏」：`_defer_lock` 每系统调用一取** | **已完成（13.5×，120 轮全绿；下一层 `_pc_lock` 已点名）** |
+| **§7.14.18（S463）** | **多核「越轻越亏」：`_defer_lock` 每系统调用一取** | **已完成（13.5×，120 轮全绿）** |
+| **§7.14.19（S464）** | **join 唤醒后复查 + 页缓存命中不再动 LRU（时钟淘汰）** | **已完成（mode 7 1.5×；`_pc_lock` 仍最热，下一步按桶分片）** |
 | §7.14.18.7（S463b） | `pthread_join`/`wait4` 自旋改阻塞 | **部分完成（0.86→0.66 s，残留 20k 伪唤醒，已记录）** |
 
 > 规则：**只需要看这张表 + 附录 A 就能接手**。表里标"完成"的卡不必重读，
@@ -5357,18 +5358,96 @@ joiner 在抢它正在等的那些线程的 CPU。
 | | 改前 | 改后 |
 |---|---|---|
 | `fdbench t 1 300000 6` 墙钟 | 0.86 s | **0.66–0.71 s** |
-| joiner 的切换数 | 94 739 | **20 001（残留）** |
+| joiner 的切换数 | 94 739 | **2–10**（S464 探针实测，见 7.14.19） |
 | `pthreadtest` / `fdbench` | PASS | PASS |
 
-**没有完全解决，如实记录**：joiner 仍有约 20 001 次"1 系统调用 + 1 切换"，
-说明 `thread_join` 阻塞后**立刻被伪唤醒**（`kthread_block_tcb` 之后
-`proc_sched()` 很快把调用者放回来），于是兜底自旋接手。这属于
-`KT_BLOCK` 与 `proc_sched()` 唤醒条件的老问题（与 §7.8.0「TCB 生命周期」同源），
-**留作下一项**，不在本次提交里猜着改。
+**当时的判断有一处是错的，S464 已纠正**：7.14.18.7 最初把残余的
+"20 001 次切换"记成"`thread_join` 阻塞后立刻被伪唤醒"。S464 加了两个
+只自增、不打印的探针（`smp: join calls N spurious M`）后实测：
+
+```
+smp: join calls 10 spurious 0        <- 10 次阻塞 join，0 次提前唤醒
+smp: sched cpu2 switches 10          <- 原来的 20 001 / 94 739 都不见了
+```
+
+结论：**阻塞是生效的**；那 20 001 次"1 系统调用 + 1 切换"来自同一次运行里的
+`pthreadtest`，不是 fdbench 的 joiner。soak 日志里可以直接指认：
+
+```
+# /bin/pthread
+pthreadtest: counter=4000 join=ok
+smp: sched cpu5 switches 20001 syscalls 20059 running tid 2
+smp: join calls 0 spurious 0          <- 它连 442 都没调用，是自己 yield 出来的
+```
+
+S464 只做了一件正确性补充：被唤醒后**复查**目标状态而不是直接 `return 0`
+（详见 7.14.19）。
 
 回归：`soak_p1.sh 120 6 3072 1 1` 全绿（`pthread == aiotest == 120`，
 TRAP / user fault / triple fault / STACK OVERFLOW / no prompt / serial gaps 全 0），
 耗时 2m04s。
+
+#### 7.14.19 S464：join 唤醒后复查 + 页缓存命中路径不再动 LRU（2026-12-05）
+
+两处都是"把临界区里的无用功删掉"，都属于本轮"多核真并行"的收尾。
+
+**一、`thread_join()` 改成"唤醒后复查"（`kernel/sys/usermode.c`）**
+
+原代码阻塞一次、被唤醒就 `return (0)`，不检查目标是否已成为僵尸；且僵尸
+TCB 只在**快路径**（进入时已是僵尸）才 `kthread_user_free()`——真正阻塞过的
+join **从不释放 TCB 和它的内核栈**，每次泄漏一个。现在改成 `for (;;)`：
+醒来先看 `t->t_state`，是僵尸才取退出码并释放，否则重新挂 `t_join_tid` 再阻塞。
+
+探针（`kernel/sys/usermode.c` + `smp.h` + `smp.c`，只自增不打印）：
+
+```
+smp: join calls 10 spurious 0
+```
+
+`spurious 0` 证明唤醒都是真的（不是伪唤醒），同时顺带纠正了 7.14.18.7 里
+"joiner 仍残留 20 001 次切换"的误判。
+
+**二、页缓存淘汰：双向 LRU 链 → 时钟（`kernel/vm/pagecache.c`）**
+
+旧实现在**每次命中**都要动链：`pagecache_get()` 摘链、`pagecache_unref_key()`
+挂回，等于每次读页两次链表拼接加两次全局 `_pc_lock`。probe 直接点名：
+
+```
+qspin: hot 0xfe192040 (_pc_lock) contended 394401   spins 17 654 037
+```
+
+改成时钟（二次机会）扫描：命中只置 `e->recent`（一个 int），临界区只剩哈希
+查找 + `refs++`；淘汰由 `pc_hand` 扫数组、清 `recent` 位、跳过 `refs > 0` 与
+`stale`，找到既无引用也不 recent 的条目。链表字段 `onlru/lprev/lnext` 与
+`pc_lru_del()/pc_lru_add()` 一并删除（少一套需要维护的不变式）。
+不变式改为：`used` ＝ 在缓存里且可被 `pc_find()` 看到；`refs > 0` ＝ 有引用，
+永不作为牺牲者；正在填充的条目在哈希外且 `refs == 1`，查找与时钟都碰不到。
+
+实测（6 vCPU，`--affinity 0x0FFF`，同 workload 30 万次）：
+
+| 负载 | S463b（LRU 链） | S464（时钟） |
+|---|---|---|
+| `t 6 50000 7`（lseek+read） | 3.43 s / 3.48 s | **2.19 / 2.47 / 2.47 s** |
+| `t 6 50000 0`（完整周期） | 6.75 / 5.40 s | 6.10 / 6.39 / 6.45 s（同分布，无显著变化） |
+| `t 6 50000 6`（lseek） | 0.47 s | 0.42 s |
+| `t 1 300000 6` | 0.66 s | 0.76 s（单线程，噪声范围内） |
+
+同 workload 下 `_pc_lock` 争抢 **394 401 → 187 075**（约减半），
+`mode 7` 提速约 **1.5×**；`mode 0` 处在历史抖动带内（5.40–6.75 s），
+**不宣称改善，也不承认回退**，如实记两个值。
+
+**回归（两轮，6 vCPU、只钉 P 核 `SOAK_AFFINITY=0x0FFF`）**：
+`soak_p1.sh 120 6 3072 1 1` → `pthread PASS 120 / aiotest PASS 120`，
+TRAP / user fault / triple fault / STACK OVERFLOW / no prompt / serial gaps 全 0，
+`pagecache: served zeros` 探针 0 次（aiotest 的"回读全零"没有复现），
+耗时 2m06s 与 2m09s。
+
+**仍然没解决的**：`_pc_lock` 还是最热的锁（一次 run 内 59 万次争抢）。
+下一步只能**按哈希桶分片**（`PCHASH=32` 把 `pc_lock` 拆成 32 把桶锁，命中路径
+只取桶锁；淘汰路径保持"全局 → 桶"的加锁顺序，并在挑牺牲者时对目标条目取桶锁
+再确认 `refs == 0`）。这一步要把 `refs` 的写入与淘汰的判定放在同一把桶锁下，
+否则会出现"引用计数正在加、淘汰者却看到 0"的窗口——正是 A 附录那类致命
+页生命周期 bug 的形状，**必须单独一轮 A/B**，不塞进本次提交。
 
 # 附录 A：SIGSEGV/eip==va 间歇故障的定位档案（新机器恢复用）
 

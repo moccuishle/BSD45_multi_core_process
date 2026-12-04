@@ -1956,6 +1956,9 @@ smp_print(void)
 			    i, sched_cpu_switches(i), sched_cpu_userticks(i),
 			    sched_cpu_syscalls(i),
 			    ct != 0 ? ct->t_tid : -1);
+			if (i == 0)
+				printf("smp: join calls %u spurious %u\n",
+				    sched_join_calls(), sched_join_spurious());
 		}
 	/*
 	 * S433: the queued-lock counters belong to the same picture - switch
