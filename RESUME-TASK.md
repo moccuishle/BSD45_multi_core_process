@@ -76,6 +76,7 @@
 | **§7.14.18（S463）** | **多核「越轻越亏」：`_defer_lock` 每系统调用一取** | **已完成（13.5×，120 轮全绿）** |
 | **§7.14.19（S464）** | **join 唤醒后复查 + 页缓存命中不再动 LRU（时钟淘汰）** | **已完成（mode 7 1.5×）** |
 | **§7.14.20（S465）** | **`pc_lock` 按桶分片 + 每 CPU 固定页无锁命中** | **已完成（mode 7 0.82–1.17 s，争抢 28 万→4 千）** |
+| **§7.14.21（S466）** | **BKL 计量修复 + open/close 重开 + fd 认领逐槽化** | **已完成（mode 0 7.67→3.47 s；P3/每核 rq/ISR 收尾按证据否决或暂缓）** |
 | §7.14.18.7（S463b） | `pthread_join`/`wait4` 自旋改阻塞 | **部分完成（0.86→0.66 s，残留 20k 伪唤醒，已记录）** |
 
 > 规则：**只需要看这张表 + 附录 A 就能接手**。表里标"完成"的卡不必重读，
@@ -5495,6 +5496,62 @@ A/B（6 vCPU，同一矩阵）：mode 6 `0.42→0.36 s`、mode 0 `6.10–6.45→
 TRAP / user fault / triple fault / STACK OVERFLOW / no prompt / serial gaps 全 0，
 `pagecache: served zeros 0`、`mismatch 0`（固定引用没有让 aiotest 拿到写前旧数据），
 耗时 2m04s 与 2m06s。
+
+#### 7.14.21 S466：BKL 计量修复 + open/close 重开 + fd 认领逐槽化（2026-12-05）
+
+对四项遗留做了一次逐项 A/B，结论按证据分三类：**做了两项、否决两项、两项暂不做**。
+
+**先修测量缺陷**：`bkl_acquires` 原来只在 `smp_bkl_acquire_ticket()` 里自增，而默认
+是朴素锁（`bkltype 0`），所以历史日志里 "bkl: acquires 0" 是**假象**——不能据此说
+"BKL 没被用"。现在两种实现都计数，并按 `kern_cur_sysno[cpu]` 归因到系统调用
+（缺页归到 0）。修正后同一 6 核矩阵实测：
+
+```
+bkl: type 0 acquires 1198025 queued-waits 712206
+bkl: sys 0 acquires 584877     <- 用户态缺页
+bkl: sys 5 acquires 292975     <- open
+bkl: sys 6 acquires 292754     <- close
+```
+
+**做了①：open/close 重开第三条免 BKL 通路。** S452 曾因 6 线程 5.65→14.8 s 回滚；
+当时下游还是全局页缓存锁。S463–S465 已把页缓存分片、读命中无锁、fd 槽锁落地，
+重测（同一 ISO、6 vCPU 只钉 P 核）：
+
+| | BKL 未拆 | open/close 免 BKL |
+|---|---|---|
+| `t 6 50000 0` | 7.67 s | **4.09 s** |
+| BKL 获取 | 1 198 025 | **717** |
+
+争抢随即迁移到 `_vfs_lock`（29.7 万）与 `_fd_tab_locks`（14.6 万）——**这正是
+S452 "锁链下游"预言的位置，只是下游已经拆过，所以净收益为正**。
+
+**做了②：fd 认领逐槽化。** 三处 `fd_alloc*` 原来都取"每进程一把表锁"扫全表，
+同进程 6 线程在 open 时全挤这一把。改成对每个槽取 `fd_slot_lock()` 后认领
+（`used` 标志与认领在同一把槽锁下，输家顺延下一个槽；全程不取表锁，保持
+"表锁 → 槽锁"单序，无环）。A/B：`_fd_tab_locks` 争抢 14.6 万→3.3 万，
+mode 0 **4.09→3.47 s**、mode 7 1.53→0.91 s。
+
+**否决③：fork/exec/exit、信号投递、缺页整体留在 BKL / P3 快路径。** 计量修好后
+缺页确实还占 58 万次 BKL，但 P3 的门禁（§7.8.1：`hal_address_space_current()==
+cur->uk_pd` → `zcomp_refault()` → `demand_zero_addr()` → `cow_fault()`，错了回退
+BKL 重试，定向 9/9 + 200/400 轮 soak ×2）没有做完，且附录 A 已经证明"看起来更
+正确"的页表语义改动会致命。open/close 拆完后 BKL 在 fdbench 里只剩 717 次，
+不是当前瓶颈；为了架构完整而重写缺页出口，与"不引新 bug"冲突，**本轮不做**。
+
+**否决④：`rq_lock` / `pmap_lock` 按对象化、每核运行队列 + 定向唤醒。** 数据不支持：
+两轮 120 soak 与矩阵的 `qspin: hot` 里 `rq_lock`、`pmap_lock` 都不在前四（争抢
+个位数到几十次），每核运行队列与 §7.8.0 的 TCB 属主规则是同一件事的两半，
+属调度器重写；`vfs_lock` 确实仍热（23 万次），但 per-vnode 化要先审计
+name cache / vnode 池的跨对象不变式，不能凭争抢数就拆。
+
+**暂不做⑤：中断收尾。** ISR 最长在拆完 BKL 后的实测是 **1–3 ms**（历史 13 ms 是
+旧配置），已低于 10 ms tick；`smp_tlb_wait=0` 是 TCG 下的刻意默认（同步 IPI 会
+把时序改变到无法验收），MSI/PCI 路由在当前 TCG ISO 里没有真实设备可验，
+无法按"不靠猜"的标准上线。
+
+**回归**：最终代码（open/close 免 BKL + fd 逐槽）120 轮 soak ×2 全绿
+（`pthread == aiotest == 120`，TRAP / user fault / triple fault / STACK OVERFLOW /
+no prompt / serial gaps 全 0）。
 
 # 附录 A：SIGSEGV/eip==va 间歇故障的定位档案（新机器恢复用）
 

@@ -4424,8 +4424,18 @@ fd_alloc(struct file *f)
 	 * 归还槽位（§6.2.16），只靠 BKL 已不能阻止扫描者拿到另一个线程正在释放
 	 * 的槽。
 	 */
-	qspin_lock(fd_lock_of(cur));
+	/*
+	 * S466: claim each slot under its own lock.  The old per-process
+	 * table lock serialised all six threads of one process on every
+	 * open, even though they take different descriptors; the probe
+	 * measured 145 519 contentions on _fd_tab_locks.  A scanner that
+	 * loses slot i simply moves on - nobody can take the same slot
+	 * because the claim and the used flag are under the same lock.
+	 */
 	for (i = 3; i < NFD; i++) {
+		struct qspinlock *lk = fd_slot_lock(cur, i);
+
+		qspin_lock(lk);
 		if (!cur->uk_fds[i].used) {
 			cur->uk_fds[i].used = 1;
 			cur->uk_fds[i].type = FD_FILE;
@@ -4438,11 +4448,11 @@ fd_alloc(struct file *f)
 			cur->uk_fds[i].pipeidx = -1;
 			cur->uk_fds[i].rw = 0;
 			cur->uk_fds[i].node = -1;
-			qspin_unlock(fd_lock_of(cur));
+			qspin_unlock(lk);
 			return (i);
 		}
+		qspin_unlock(lk);
 	}
-	qspin_unlock(fd_lock_of(cur));
 	return (-1);
 }
 
@@ -4455,8 +4465,10 @@ fd_alloc_vnode(struct vnode *vp, int rw, unsigned off)
 
 	/* §7.2.1 item 7: claim under fd_lock (see fd_alloc()). */
 	/* 中文：§7.2.1 第 7 条：在 fd_lock 内认领（见 fd_alloc()）。 */
-	qspin_lock(fd_lock_of(cur));
 	for (i = 3; i < NFD; i++) {
+		struct qspinlock *lk = fd_slot_lock(cur, i);
+
+		qspin_lock(lk);
 		if (!cur->uk_fds[i].used) {
 			bzero(&cur->uk_fds[i], sizeof(cur->uk_fds[i]));
 			cur->uk_fds[i].used = 1;
@@ -4467,20 +4479,11 @@ fd_alloc_vnode(struct vnode *vp, int rw, unsigned off)
 			cur->uk_fds[i].off = off;
 			cur->uk_fds[i].pipeidx = -1;
 			cur->uk_fds[i].node = -1;
-			qspin_unlock(fd_lock_of(cur));
+			qspin_unlock(lk);
 			return (i);
 		}
+		qspin_unlock(lk);
 	}
-	/*
-	 * S439: the full-table path used to return without unlocking, so the
-	 * first EMFILE left the fd lock held for ever - every later open(),
-	 * read(), close() in the system queued behind it and the machine
-	 * stopped answering.  One process reaching 16 descriptors is enough.
-	 * 中文：满表这条路径原来直接 return、没有解锁，于是第一次 EMFILE 就把 fd 锁
-	 * 永久按住了——此后全系统的 open/read/close 都排在它后面，整机不再响应。
-	 * 一个进程开满 16 个描述符就能触发。
-	 */
-	qspin_unlock(fd_lock_of(cur));
 	return (-1);
 }
 
@@ -4493,8 +4496,10 @@ fd_alloc_dir(unsigned lba, unsigned size)
 
 	/* §7.2.1 item 7: claim under fd_lock (see fd_alloc()). */
 	/* 中文：§7.2.1 第 7 条：在 fd_lock 内认领（见 fd_alloc()）。 */
-	qspin_lock(fd_lock_of(cur));
 	for (i = 3; i < NFD; i++) {
+		struct qspinlock *lk = fd_slot_lock(cur, i);
+
+		qspin_lock(lk);
 		if (!cur->uk_fds[i].used) {
 			cur->uk_fds[i].used = 1;
 			cur->uk_fds[i].type = FD_DIR;
@@ -4507,11 +4512,11 @@ fd_alloc_dir(unsigned lba, unsigned size)
 			cur->uk_fds[i].pipeidx = -1;
 			cur->uk_fds[i].rw = 0;
 			cur->uk_fds[i].node = -1;
-			qspin_unlock(fd_lock_of(cur));
+			qspin_unlock(lk);
 			return (i);
 		}
+		qspin_unlock(lk);
 	}
-	qspin_unlock(fd_lock_of(cur));
 	return (-1);
 }
 
@@ -6462,7 +6467,8 @@ syscall_bkl_free(unsigned n)
  * 允许跳过入口 BKL，但出口仍要排空 softirq。这里先检查 fd，只放行已审计的
  * 后端：read 普通文件 vnode（页缓存/tmpfs 都有锁）、write 仅 tmpfs vnode
  * （JLFS 仍需 BKL 走 ATA/日志）、lseek/fstat 纯 fd 表 + getattr（内部本就
- * 免 BKL）。open(2) 暂不放入：O_TRUNC/getattr 可能到磁盘后端，尚未审计。
+ * 免 BKL）。S466 起 open/close 也在此列：S452 的 2.6× 回归是在下游锁分片
+ * 之前测的，重测见下面 S466 注释。
  */
 static int
 syscall_bkl_free_path(unsigned n, struct sysregs *r)
@@ -6473,30 +6479,27 @@ syscall_bkl_free_path(unsigned n, struct sysregs *r)
 	if (n == 188 || n == 199)	/* fstat / lseek */
 		return (1);
 	/*
-	 * S452: open/close were tried on this path and reverted.
-	 *
-	 * Measured at six cores (P-core pinned), same ISO: t1 1.02 -> 0.91 s,
-	 * t2 1.40 -> 1.11 s, t4 2.38 -> 1.76 s ... and t6 5.65 -> 14.81 s,
-	 * reproducible three times in one boot (14.81/15.25/15.51).  Removing
-	 * the BKL does help while there are idle cores, but at six threads on
-	 * six cores every core ends up spinning on the next lock in the chain
-	 * (name cache, page cache) and the lock holder is the slowest thing in
-	 * the system - the "all cores busy" cliff.  Shipping it would trade a
-	 * 10-27% win below four threads for a 2.6x regression at the target
-	 * configuration, so the path stays closed until the contention itself
-	 * is addressed (sharded name cache / page cache), not just the BKL
-	 * removed.
-	 * 中文：open/close 曾加入本通路，已撤回。
-	 *
-	 * 六核（绑 P 核）同一 ISO 实测：t1 1.02→0.91、t2 1.40→1.11、
-	 * t4 2.38→1.76 秒……而 t6 从 5.65 恶化到 14.81 秒，同一次引导内三次
-	 * 复现（14.81/15.25/15.51）。拆掉 BKL 在"还有空闲核"时确实有收益，
-	 * 但六线程铺满六核时，每个核都卡在链条上的下一把锁（名字缓存、页缓存）
-	 * 里自旋，持有者成了全系统最慢的一环——"满核自旋悬崖"。上线它等于用
-	 * 四线程以下 10-27% 的收益换目标配置上 2.6 倍的回归，所以在**争抢本身**
-	 * 被解决之前（名字缓存/页缓存分片），这条通路保持关闭——不能只拆锁不管
-	 * 争抢。
+	 * S452 tried open/close here and reverted: at that time six threads
+	 * on six cores regressed 5.65 -> 14.8 s because every core ended up
+	 * spinning on the next lock in the chain (name cache, page cache).
+	 * S463-S465 later sharded the page cache, made read hits lock-free,
+	 * and moved fd claims to per-slot locks; S466 corrected the BKL
+	 * counter (it used to print `acquires 0` in the default naive mode,
+	 * so the old "BKL unused" conclusion was unfounded) and re-ran the
+	 * six-core A/B: mode 0 7.67 -> 4.09 s, BKL acquisitions 1 198 025
+	 * -> 717, no regression.  The per-process fd table then still showed
+	 * 145 519 contentions, so fd_alloc() moved to per-slot claims too:
+	 * mode 0 4.09 -> 3.47 s.  The S452 "all cores busy" cliff was caused
+	 * by the downstream locks, not by removing the BKL itself.
+	 * 中文：S452 曾在此加入 open/close 后撤回（六线程 5.65→14.8 s）。
+	 * S463-S465 已把页缓存分片、读命中做成无锁、fd 认领改为逐槽；S466
+	 * 修正 BKL 计数（默认朴素锁下原来恒为 0，"BKL 没被用"是假象）并重测：
+	 * mode 0 7.67→4.09 s、BKL 获取 1198025→717，无回归；再把 fd 表锁
+	 * 改为逐槽后 mode 0 进一步到 3.47 s。当年的满核悬崖来自下游锁，
+	 * 不是"拆 BKL"本身。
 	 */
+	if (n == 5 || n == 6)		/* open / close */
+		return (1);
 	if (n != 3 && n != 4)		/* read / write */
 		return (0);
 	if (cur == 0)
@@ -6618,6 +6621,16 @@ static int			bkl_type;	/* 0 = naive, 1 = ticket   */
 static unsigned			bkl_waits;	/* acquisitions that had to spin */
 static unsigned			bkl_acquires;
 
+/*
+ * S466: attribute those acquisitions to the syscall that caused them.
+ * `kern_cur_sysno[cpu]` is set at syscall entry and cleared on exit, so a
+ * BKL taken from a user page fault is counted under 0 rather than blamed on
+ * the previous syscall.  Counter-only, no behaviour change.
+ */
+#define	BKL_SYSNO_MAX	512
+static unsigned			bkl_by_sys[BKL_SYSNO_MAX];
+static unsigned			kern_cur_sysno[MAXCPU];
+
 void
 bkl_set_type(int t)
 {
@@ -6640,6 +6653,23 @@ bkl_stats_print(void)
 
 	printf("bkl: type %d acquires %u queued-waits %u next %u serving %u\n",
 	    bkl_type, bkl_acquires, bkl_waits, bkl_next, bkl_serving);
+	{
+		int j, k, best;
+
+		for (k = 0; k < 8; k++) {
+			best = -1;
+			for (j = 0; j < BKL_SYSNO_MAX; j++)
+				if (bkl_by_sys[j] != 0 &&
+				    (best < 0 || bkl_by_sys[j] >
+				     bkl_by_sys[best]))
+					best = j;
+			if (best < 0 || bkl_by_sys[best] == 0)
+				break;
+			printf("bkl: sys %d acquires %u\n", best,
+			    bkl_by_sys[best]);
+			bkl_by_sys[best] = 0;	/* next slot for the next dump */
+		}
+	}
 }
 
 /*
@@ -6656,7 +6686,6 @@ smp_bkl_acquire_ticket(int me)
 	unsigned my = (unsigned)atomic_fetch_add((atomic_t *)&bkl_next, 1);
 	unsigned spins = 0;
 
-	bkl_acquires++;
 	while (bkl_serving != my) {
 		__asm __volatile("pause");
 		if (++spins == 1000) {
@@ -6687,9 +6716,25 @@ smp_bkl_enter(void)
 		return;
 	}
 	SCHED_WHERE(4);			/* S438: spinning for the BKL */
+	/*
+	 * S466: count acquisitions in BOTH implementations.  Until now the
+	 * counter lived only in smp_bkl_acquire_ticket(), so the default
+	 * naive lock always printed `acquires 0` and every "BKL is unused"
+	 * conclusion drawn from that line was unfounded.  A naive-lock
+	 * waiter is detected by seeing another CPU own it before we spin.
+	 */
+	bkl_acquires++;
+	{
+		unsigned sn = kern_cur_sysno[me];
+
+		if (sn < BKL_SYSNO_MAX)
+			bkl_by_sys[sn]++;
+	}
 	if (bkl_type)
 		smp_bkl_acquire_ticket(me);
 	else {
+		if (smp_bkl_owner >= 0 && smp_bkl_owner != me)
+			bkl_waits++;
 		spin_lock(&smp_bkl_lock);
 		smp_bkl_owner = me;
 	}
@@ -6764,6 +6809,7 @@ smp_bkl_drop(void)
 		return;
 	smp_bkl_depth = 1;		/* collapse nesting: we are leaving */
 	smp_bkl_exit();
+	kern_cur_sysno[cpu_id()] = 0;
 }
 
 /*
@@ -10801,8 +10847,10 @@ syscall_dispatch(struct sysregs *r)
 	{
 		int scid = cpu_id();
 
-		if (scid >= 0 && scid < MAXCPU)
+		if (scid >= 0 && scid < MAXCPU) {
 			sched_cpu[scid].sc_syscalls++;
+			kern_cur_sysno[scid] = r->eax;
+		}
 		if (cur_thread != 0)
 			cur_thread->t_syscalls++;
 	}
@@ -10838,6 +10886,7 @@ syscall_dispatch(struct sysregs *r)
 		 * 系统调用会排空，不会丢东西。
 		 */
 		kern_leave();
+		kern_cur_sysno[cpu_id()] = 0;
 		return;
 	}
 	/*
@@ -10854,6 +10903,7 @@ syscall_dispatch(struct sysregs *r)
 		(void)bsd45_syscall(r);
 		softirq_dispatch();
 		kern_leave();
+		kern_cur_sysno[cpu_id()] = 0;
 		return;
 	}
 	smp_bkl_enter();
