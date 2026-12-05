@@ -6797,3 +6797,30 @@ FFS/UFS1 实现**，因此单文件 4.24 MB、路径分量 47 字节、只有单
 2. **`sys` 作为 uid 0 的别名**：内核里只存数字 `0`，`sys`/`user` 只是用户态的名字映射
    （`/etc/passwd` 或 `su` 的硬编码），不要把 `sys` 写进内核数据结构，否则以后加角色
    又要改内核。内核只认 `uk_uid == 0` 与否。
+
+#### 7.14.41 S481：`rootfs_overlay/sys` 改名为 `core`（映射表随之更新）
+
+**目录改名**：`rootfs_overlay\sys` → `rootfs_overlay\core`（内容原样带过去，仍是 `.keep`）。
+`rootfs_overlay` 现在的一级目录：`bin core etc home include sbin src tmp usr`（9 个）。
+
+**映射表（本条替代 §7.14.39/§7.14.40 里的路径名）**：
+
+| 路径 | 后端 | 归谁 | user 权限 |
+|---|---|---|---|
+| `/src` | sysfs | `sys` | r-x |
+| `/sbin` | sysfs | `sys` | r-x |
+| **`/core`** | sysfs | `sys` | r-x |
+| `/include` | sysfs | `sys` | r-x |
+| `/bin` `/etc` `/home` `/tmp` `/usr` `README.TXT` | jlfs | `user` | rwx |
+
+即四棵受保护树是 **`src` `sbin` `core` `include`**（原来是 `src` `sbin` `sys` `include`），
+其余仍全部归 jlfs。**内核里不要出现 `/sys` 这个路径常量**，挂载点写 `/core`，
+`sysfs_lookup_child("core")` 取的是 sysfs 镜像里名为 `core` 的子目录。
+
+**顺带解决了一个命名冲突**：§7.14.40 记过"用户名 `sys` 与目录 `/sys` 同名、
+`cd ~sys` 与 `cd /sys` 容易写错"。改名之后 **用户名 `sys` 与目录 `/core` 不再冲突**，
+这条风险自动消失；但"内核只判断 `uk_uid == 0`、不存字符串 `sys`"这条仍然有效。
+
+**注意 sysfs 镜像侧也要有同名目录**：挂载 `/core` 时取的是 sysfs 根下的 `core`
+子目录，所以 sysfs 镜像里必须存在 `core`（否则 `sysfs_lookup_child()` 返回空，
+挂载会静默失败——这里必须让它在找不到时打印告警并拒绝挂载，而不是回落到 jlfs）。
