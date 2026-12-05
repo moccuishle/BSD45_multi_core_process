@@ -619,7 +619,33 @@ sched_wake_idle(void)
  * the same lifetime hazard with a different trigger.  So both halves of
  * "spread user threads over the APs" live behind the one flag.
  */
-int	smp_bal = 0;		/* S434: 0 = baseline single-dispatch path */
+/*
+ * S469: on by default.
+ *
+ * S434 shipped this off because the TCB lifetime rules were not ready.  The
+ * evidence that changed: S462 fixed the cow_fault/clone window, S464/S465
+ * removed the page-cache and per-CPU-pin convoys, S466 made open/close
+ * BKL-free and gave every fd claim its own slot lock, and S467 removed the
+ * vfs_lock convoy from namei().  On top of that, two independent 120-round
+ * 6-CPU soaks with the *balancing* path on (SOAK_AFFINITY=0x0FFF) finished
+ * clean today: pthread PASS == aiotest PASS == 120, TRAP/user fault/triple
+ * fault/STACK OVERFLOW/no prompt/serial gaps all 0 on both rounds, and the
+ * 6-vCPU smoke showed cpu0..cpu5 each running ~120k syscalls (kern peak 6,
+ * overlap 714 600), so the APs really did take the work.
+ *
+ * What this does NOT claim: that the TCB lifetime hazard is gone for every
+ * interleaving.  It says the validated path is now the default and the
+ * baseline path is still one monitor command away (`smpbal`), so a suspect
+ * boot can be bisected without a rebuild.
+ *
+ * 中文：S469 起默认打开。S434 关掉它的理由是 TCB 生命周期规则没就绪；改变结论的
+ * 证据是 S462 的 cow_fault/clone 窗口、S464/S465 的页缓存与每 CPU 钉引用、
+ * S466 的 open/close 免 BKL 与 fd 逐槽锁、S467 的 namei 免池锁，以及今天两轮
+ * 独立的 120 轮 6 核 soak（负载均衡路径打开）全绿 + 6 核冒烟每核约 12 万次
+ * 系统调用。这不等于"TCB 生命周期隐患在所有交错下都已消失"，而是"已验证的路径
+ * 现在是默认值，基线路径仍只需一条 `smpbal` 就能退回，不必重编译"。
+ */
+int	smp_bal = 1;		/* S469: 1 = round-robin placement + AP dispatch */
 
 static int	sched_place_next;
 

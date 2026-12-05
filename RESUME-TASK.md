@@ -5707,6 +5707,55 @@ bash tools/soak_p1.sh 120 6 3072 1 1
 `wbinvd`、`hlt` 各做一个小函数 + 原型），因其改控制台与 IPI 热路径，必须单独 A/B。
 本次 26 套是用脚本内部同一调用与同一判据（`tools/test_*.ps1` + 末行 `PASSED|FAILED`）取得的。
 
+#### 7.14.23 S469：`smp_bal` 默认打开（多核派发成为默认路径）
+
+**改动**：`kernel/sys/usermode.c` 的 `int smp_bal = 0` → `1`。注释里写清"为什么现在可以
+默认开"（S462 cow_fault/clone 窗口、S464/S465 页缓存与每 CPU 钉引用、S466 fd 逐槽锁、
+S467 namei 免池锁，加上两轮 120 轮 6 核 soak 在均衡路径上全绿）以及"它不声称什么"
+（不等于 TCB 生命周期隐患在所有交错下消失；基线路径仍一条 `smpbal` 可退回，不用重编译）。
+
+**验证方式刻意不加 `smpbal` 命令**：命令文件只有 `smpon` + `smpuser 1`，若 6 核仍并行，
+就说明是默认值在起作用，而不是被手动打开。
+
+| 命令（同一文件，只改 `--smp`） | 1 vCPU | 6 vCPU | 加速 |
+|---|---|---|---|
+| `fdbench t 6 20000 0` | 4.58 s（24 000 周期/s） | **1.41 s**（120 000 周期/s） | **3.25×** |
+| `cpubench 6 20000000` | 0.61 s（197 M 迭代/s） | **0.20 s**（600 M 迭代/s） | **3.05×** |
+| `pthpre` | 0.36 s | **0.15 s** | **2.4×** |
+| `rdstress` | 0.20 s | 0.21 s | 1.0（fork+读，受进程数限制） |
+| `ls/cat/ps/date/uname/pthread/pthmain/aiotest` | 0.05–0.20 s | 0.05–0.16 s | 均在探测地板内，不作判据 |
+
+**6 核那轮的派发证据**（默认路径，无 `smpbal`）：
+
+```
+smp: enabled=1 active=6 ncpu=6 maxcpu=16 lapic=mapped
+kern: entries 745330 bkl-free 720596 now 1 peak 6 overlap 719654
+smp: sched cpu0..cpu5 syscalls 121254 / 121233 / 141299 / 120519 / 121231 / 120085
+qspin: acquire 1473119 contended 82954 spins 782596 nofree 0 migrated 0
+```
+
+`peak 6` + 每核 12 万级 `syscalls` = 默认值下 6 核真并行；`qspin` 无 `nofree`/`migrated`。
+`_vfs_lock` 仍不在 hot 列表（S467 保持生效）；剩余热点仍是 fd 槽锁（28 481/17 759/11 516/
+6 291/2 267）与 `_fd_tab_locks` 15 617。
+
+**一处必须跟进的异常（未定性，不许当结论）**：6 核默认路径那一轮反复出现
+
+```
+intr: longest handler 99ms on cpu3 (vec 20)
+console: takes 456 waits 73 total 20000ms max 1775ms cpu 2
+```
+
+而 1 vCPU 那轮没有这一行；S467 时期的 6 核矩阵轮次记录是 `longest handler 1ms`。
+99 ms 究竟是真的在 handler 里跑（那就是新的内核 bug），还是 TCG 下宿主把这个 vCPU 线程
+饿死 99 ms（那就只是测量假象），**必须用同一次引导内的 A/B 分开**：
+`smpon/smpuser 1/shell → 跑 fdbench → smpinfo`（默认 on）→ `smpbal`（切到 off）→
+同一 workload → `smpinfo`，比较两次 `longest handler` 与 `console max`。
+判据：若 off 轮同样出现 ~99 ms，则是宿主抖动/测量假象；若只在 on 轮出现，则为回归，
+**先把 `smp_bal` 退回 0** 再查。
+
+**本卡未验证项（不要当已验收）**：新 ISO、默认路径下的 120 轮 soak ×2 尚未跑。
+按 §7.14.23 的规矩，`smpbal` 默认值只有在这两轮通过后才能真正封板。
+
 #### 7.14.22.2 三处判据修正的取证过程（不是"改到变绿"）
 
 **（a）`test_s10` `vnode used 0 -> 1`——有界缓存占用，不是泄漏**
