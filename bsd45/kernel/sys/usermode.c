@@ -4789,21 +4789,38 @@ fd_close_common(int fd, int bklfree)
 	if (fd < 0 || fd >= NFD)
 		return;
 	/*
-	 * S454/S463: table lock, then this fd's slot lock.  The slot lock is
-	 * what excludes an in-flight read/lseek/fstat that already snapshotted
-	 * this descriptor: without it, close would clear vp/used while that
-	 * path still holds a reference it took under the old protection and
-	 * the vnode could be freed under it.  Order table -> slot everywhere.
-	 * 中文：先表锁、再本 fd 槽锁。槽锁正是为了挡住那些已在飞、且已快照本
-	 * 描述符的 read/lseek/fstat——否则 close 会在它们仍持引用时清掉 vp/used，
-	 * 导致 vnode 被提前释放。全局恒为 表→槽 顺序。
+	 * S470 step 4 of §7.14.24: only this fd's slot lock - the table lock is
+	 * gone from the teardown path.
+	 *
+	 * What the slot lock still has to do is unchanged: it excludes an
+	 * in-flight read/lseek/fstat that already snapshotted this descriptor,
+	 * so close cannot clear vp/used (and drop the last reference) while
+	 * that path still holds one.
+	 *
+	 * Why the table lock is no longer needed: every site that *claims* a
+	 * slot now holds that slot's lock as well (fd_alloc*, the /dev and
+	 * pipe claims, dup/dup2/fcntl - steps 1..3), and fork's fd copy reads
+	 * each slot under its own lock with vn_ref() inside the same section.
+	 * So a single slot is fully protected by its own lock, and the table
+	 * lock was only adding a shared cache line to every close().
+	 *
+	 * No caller holds the table lock while calling this: proc_exit() walks
+	 * the table and closes without it, dup2() closes `to` before taking its
+	 * pair, and close(2) itself never did.
+	 *
+	 * 中文：S470 第 4 步——拆卸路径只取本 fd 的槽锁，表锁已移除。槽锁的职责
+	 * 不变：挡住那些已快照本描述符、正在飞的 read/lseek/fstat，避免 close 在
+	 * 它们仍持引用时清掉 vp/used 并把引用降到 0。表锁不再需要，是因为所有
+	 * "认领槽位"的站点（fd_alloc*、/dev 与 pipe 认领、dup/dup2/fcntl，即第
+	 * 1~3 步）现在都同时持该槽锁，fork 的拷贝也是逐槽持锁并在同一段内
+	 * vn_ref()。单槽已由自己的锁完全保护，表锁只是给每次 close 多加一条
+	 * 共享 cache line。且没有任何调用者在持表锁时进入这里：proc_exit() 遍历
+	 * 表时并不持表锁，dup2() 在取双槽之前就已 close(to)，close(2) 本身也从未持。
 	 */
-	qspin_lock(fd_lock_of(cur));
 	qspin_lock(fd_slot_lock(cur, fd));
 	fp = &cur->uk_fds[fd];
 	if (!fp->used) {
 		qspin_unlock(fd_slot_lock(cur, fd));
-		qspin_unlock(fd_lock_of(cur));
 		return;
 	}
 	pidx = (fp->type == FD_PIPE && fp->pipeidx >= 0 &&
@@ -4814,7 +4831,6 @@ fd_close_common(int fd, int bklfree)
 	fp->pipeidx = -1;
 	fp->used = 0;
 	qspin_unlock(fd_slot_lock(cur, fd));
-	qspin_unlock(fd_lock_of(cur));
 
 	/*
 	 * §7.2.1 item 7: close(2)/dup2(2) tear the descriptor down with the
