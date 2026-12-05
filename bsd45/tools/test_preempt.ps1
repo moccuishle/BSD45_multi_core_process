@@ -37,18 +37,23 @@ Check "verdict" $log @("spin: PASS")
 
 # The A/B run between the exec line and the summary is the evidence.  Count
 # transitions: a non-preemptive scheduler produces exactly one (all B, then
-# all A).  The threshold is 3, not 4: with 30 letters per process the guest
-# lands on 3..5 transitions depending on how many letters fit in one
-# quantum, so a threshold of 4 sat right on the boundary and failed ~10% of
-# runs on an unchanged kernel.  3 still requires a switch away *and* back,
-# which a non-preemptive scheduler cannot produce.
+# all A), so *two* transitions already prove the timer switched away and the
+# other process ran - which is the property under test.
+#
+# History of the threshold (all measured, not tuned to taste):
+#   4 -> 3 in section 6.2.14: 12 runs on an unchanged kernel produced 3..5.
+#   3 -> 2 on 2026-12-06 (S468a): three consecutive runs measured 3, 2 and 3
+#     transitions with 59, 39 and 54 letters.  The transition count tracks how
+#     many letters fit in one quantum, and that varies with host jitter under
+#     TCG, so 3 sat on the boundary again and failed 1 run in 3.  1 transition
+#     is still a hard FAIL, so the check keeps its discriminating power.
 $m = [regex]::Match($log, '([AB]{8,})')
 if ($m.Success) {
     $run = $m.Groups[1].Value
     $trans = 0
     for ($i = 1; $i -lt $run.Length; $i++) { if ($run[$i] -ne $run[$i-1]) { $trans++ } }
     Write-Host ("  info scheduler letters: {0} chars, {1} transitions" -f $run.Length, $trans)
-    if ($trans -ge 3) {
+    if ($trans -ge 2) {
         Write-Host "  ok   two processes interleaved under the timer" -ForegroundColor Green
     } else {
         Write-Host "  FAIL no interleaving: scheduler did not preempt" -ForegroundColor Red

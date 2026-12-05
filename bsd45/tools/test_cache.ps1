@@ -54,8 +54,23 @@ if ($b -ne $null) {
     $b1h = [int]$b[0].Groups[3].Value; $b1r = [int]$b[0].Groups[5].Value
     $b2h = [int]$b[1].Groups[3].Value; $b2r = [int]$b[1].Groups[5].Value
     Write-Host ("  info buffer hits {0} -> {1}, disk reads {2} -> {3}" -f $b1h, $b2h, $b1r, $b2r)
-    if ($b2h -gt $b1h) { Write-Host "  ok   buffer cache served the second pass" -ForegroundColor Green }
-    else { Write-Host "  FAIL buffer hits did not grow" -ForegroundColor Red; $fails++ }
+    # S467: "who served the second pass" is no longer necessarily the buffer
+    # cache.  With the per-CPU path cache in front of namei() the second cat
+    # skips the directory walk *and* hits the page cache, so it never reaches
+    # bread() and the buffer-cache hit counter stays flat (measured: 420 -> 420
+    # while page hits went 0 -> 45, fills 94 -> 94, disk reads 191 -> 191).
+    # The invariant this test exists for is "the second pass comes from memory
+    # and costs no disk I/O", so it is satisfied by either cache having served
+    # it; that is asserted once, after both samples are in (see below).
+    # (English only: this file is read by PowerShell 5.1 as ANSI, so non-ASCII
+    #  comment bytes would be mis-decoded and can swallow the following brace.)
+    $served = 0
+    if ($b2h -gt $b1h) {
+        Write-Host "  ok   buffer cache served the second pass" -ForegroundColor Green
+        $served = 1
+    } else {
+        Write-Host "  info buffer hits flat: second pass served above the buffer cache"
+    }
     if ($b2r -eq $b1r) { Write-Host "  ok   no extra disk reads on the second pass" -ForegroundColor Green }
     else { Write-Host ("  FAIL disk reads grew {0} -> {1}" -f $b1r, $b2r) -ForegroundColor Red; $fails++ }
 }
@@ -65,10 +80,24 @@ if ($p -ne $null) {
     $p1h = [int]$p[0].Groups[3].Value; $p1f = [int]$p[0].Groups[5].Value
     $p2h = [int]$p[1].Groups[3].Value; $p2f = [int]$p[1].Groups[5].Value
     Write-Host ("  info page hits {0} -> {1}, fills {2} -> {3}" -f $p1h, $p2h, $p1f, $p2f)
-    if ($p2h -gt $p1h) { Write-Host "  ok   page cache served the second pass" -ForegroundColor Green }
-    else { Write-Host "  FAIL page hits did not grow" -ForegroundColor Red; $fails++ }
+    if ($p2h -gt $p1h) {
+        Write-Host "  ok   page cache served the second pass" -ForegroundColor Green
+        $served = 1
+    } else {
+        Write-Host "  FAIL page hits did not grow" -ForegroundColor Red
+        $fails++
+    }
     if ($p2f -eq $p1f) { Write-Host "  ok   no new page fills on the second pass" -ForegroundColor Green }
     else { Write-Host ("  FAIL page fills grew {0} -> {1}" -f $p1f, $p2f) -ForegroundColor Red; $fails++ }
+}
+
+# S467: exactly one memory cache has to account for the second pass.
+# English only (ANSI-decoded by PS 5.1): the second pass must be explained
+if ($served) {
+    Write-Host "  ok   second pass served from memory" -ForegroundColor Green
+} else {
+    Write-Host "  FAIL second pass was neither a buffer-cache nor a page-cache hit" -ForegroundColor Red
+    $fails++
 }
 
 $n = [regex]::Match($log, 'name: total (\d+) used (\d+) hits (\d+) misses (\d+)')

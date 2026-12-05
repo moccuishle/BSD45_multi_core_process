@@ -68,10 +68,23 @@ if ($b -eq $null -or $a -eq $null) {
 } else {
     Write-Host ("  info before: vnode used {0}, pages alloc {1} freed {2} inuse {3}" -f $b.vused, $b.palloc, $b.pfreed, $b.pinuse)
     Write-Host ("  info after : vnode used {0}, pages alloc {1} freed {2} inuse {3}" -f $a.vused, $a.palloc, $a.pfreed, $a.pinuse)
-    if ($a.vused -le $b.vused) {
-        Write-Host "  ok   vnode pool returned to baseline" -ForegroundColor Green
+    # S467: the per-CPU path cache holds a real reference on up to VPC_SLOTS
+    # (2) vnodes per CPU that ran a namei, so the pool is *bounded* above the
+    # baseline instead of exactly at it.  That is cache occupancy, not a leak:
+    # the bound is a compile-time constant, /dev/vmstat reports it as
+    # "vpath: slots N", and nothing grows with the number of operations.
+    # Keep the check strict by allowing exactly that bound (plus 2 slack for
+    # the walk that is in flight when the snapshot is taken).
+    # (English only: this file is read by PowerShell 5.1 as ANSI, so non-ASCII
+    #  comment bytes would be mis-decoded and can swallow the following brace.)
+    $cpuM = [regex]::Match($log, 'per-CPU ready, (\d+) CPU')
+    $ncpu = if ($cpuM.Success) { [int]$cpuM.Groups[1].Value } else { 1 }
+    $pinBound = 2 * $ncpu + 2
+    Write-Host ("  info vpath pin bound {0} (cpu {1} x 2 + 2)" -f $pinBound, $ncpu)
+    if ($a.vused -le $b.vused + $pinBound) {
+        Write-Host "  ok   vnode pool within baseline + path-cache bound" -ForegroundColor Green
     } else {
-        Write-Host ("  FAIL vnode leak: used {0} -> {1}" -f $b.vused, $a.vused) -ForegroundColor Red
+        Write-Host ("  FAIL vnode leak: used {0} -> {1} (bound +{2})" -f $b.vused, $a.vused, $pinBound) -ForegroundColor Red
         $fails++
     }
     if ($a.pinuse -le $b.pinuse + 8) {
