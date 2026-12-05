@@ -198,4 +198,34 @@ _npx_get_status:
 _npx_set_control:
 	fmxr	fpscr, r0
 	.size	_npx_set_control, .-_npx_set_control
+/* ---- generic-code hooks (asmble.md: assembly stays under arch/) -------- */
+	.text
+	.globl	_cpu_relax
+	.align	2
+_cpu_relax:
+	yield
+	bx	lr
+
+	.globl	_cpu_wbinvd
+	.align	2
+_cpu_wbinvd:
+	mov	r0, #0
+	mcr	p15, 0, r0, c7, c14, 0	/* D cache clean + invalidate */
+	dsb
+	bx	lr
+
+	.globl	_cpu_save_flags_cli
+	.align	2
+_cpu_save_flags_cli:
+	mrs	r0, cpsr
+	orr	r1, r0, #0xc0		/* mask IRQ | FIQ */
+	msr	cpsr_c, r1
+	bx	lr
+
+	.globl	_cpu_restore_flags
+	.align	2
+_cpu_restore_flags:
+	msr	cpsr_c, r0
+	bx	lr
+
 	.section	.note.GNU-stack,"",%progbits

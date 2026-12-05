@@ -49,7 +49,7 @@
 #include <sys/file.h>
 #include <sys/conf.h>
 
-#include <i386/i386/cons.h>
+#include "arch/riscv/cons.h"
 
 /* XXX - all this could be autoconfig()ed */
 int pccnprobe(), pccninit(), pccngetc(), pccnputc();

@@ -14,6 +14,12 @@ The seven BSD45 ports (`amd64/`, `arm/`, `mips/`, `riscv/`, `sparc/`, `tahoe/`, 
 
 Only `i386/` still carries the original 4.5BSD `config.mk` metadata; the seven port directories were rebuilt with the same explicit source lists `i386/` uses, which is what the build scripts actually consume.
 
+### Port dispatchers
+
+`arch/io.h`, `arch/atomic.h` and `arch/cons.h` are tiny shims: they pick the real header from `arch/<name>/` according to the `-DARCH_<name>` the build passes. Generic code says `#include "arch/io.h"` instead of `#include "arch/i386/io.h"`, so adding a port no longer means editing every caller. Files inside a port keep using their own concrete path, so each port stays self-contained.
+
+`cpu_relax()`, `cpu_wbinvd()`, `cpu_save_flags_cli()` and `cpu_restore_flags()` exist so generic code never has to open-code `pause`/`wbinvd`/`pushfl` — that assembly lives in each port's `x86.asm`, which is what `asmble.md` requires.
+
 ## 中文
 
 本目录包含4.5BSD 内核的机器相关代码。
@@ -25,3 +31,14 @@ Only `i386/` still carries the original 4.5BSD `config.mk` metadata; the seven p
 七个 BSD45 移植目录（`amd64/`、`arm/`、`mips/`、`riscv/`、`sparc/`、`tahoe/`、`vax/`）以 `i386/` 为骨架，汇编用各自原生指令集改写，符号与 `struct sysregs` ABI 保持一致，通用内核 C 代码无需修改即可链接。
 
 只有 `i386/` 仍保留原始 4.5BSD 的 `config.mk` 元数据；七个移植目录已按 `i386/` 的显式源文件清单重建，这才是构建脚本真正消费的内容。
+
+### 端口分派层
+
+`arch/io.h`、`arch/atomic.h`、`arch/cons.h` 是三个很薄的转发头：按构建时的
+`-DARCH_<name>` 选到 `arch/<name>/` 下的真实头文件。通用代码从此写
+`#include "arch/io.h"` 而不是 `#include "arch/i386/io.h"`，新增端口只改这三个文件，
+不用满仓库找调用点。端口内部文件仍用各自的具体路径，保持自洽。
+
+`cpu_relax()`、`cpu_wbinvd()`、`cpu_save_flags_cli()`、`cpu_restore_flags()` 存在的
+原因是：通用代码不该自己写 `pause`/`wbinvd`/`pushfl`。这些指令收在各端口的
+`x86.asm` 里，符合 `asmble.md` 的要求。

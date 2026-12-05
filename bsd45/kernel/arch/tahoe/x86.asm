@@ -141,4 +141,24 @@ _npx_set_control:
 	.align	2
 cpu_ctx_root:	.long	0
 
+/* ---- generic-code hooks (asmble.md: assembly stays under arch/) -------- */
+	.text
+	.globl	_cpu_relax
+_cpu_relax:
+	nop
+	rsb
+
+	.globl	_cpu_wbinvd
+_cpu_wbinvd:
+	rsb
+
+	.globl	_cpu_save_flags_cli
+_cpu_save_flags_cli:
+	clrl	%r0
+	rsb
+
+	.globl	_cpu_restore_flags
+_cpu_restore_flags:
+	rsb
+
 	.section	.note.GNU-stack,"",@progbits

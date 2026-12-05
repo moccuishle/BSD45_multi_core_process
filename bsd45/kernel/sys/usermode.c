@@ -31,6 +31,7 @@
 
 #include <machine/cpu.h>
 #include <machine/pmap.h>
+#include "arch/io.h"		/* cpu_relax/cpu_halt, resolved per port */
 
 #include "atapi.h"
 #include "isofs.h"
@@ -5696,7 +5697,7 @@ proc_sched(void)
 			    (void *)per_cpu_idle,
 			    (void *)(per_cpu_idle + MAXCPU));
 			for (;;)
-				__asm __volatile("hlt");
+				cpu_halt();
 		}
 		SCHED_WHERE(3);		/* S438: in the scheduler loop */
 
@@ -6840,7 +6841,7 @@ smp_bkl_acquire_ticket(int me)
 	unsigned spins = 0;
 
 	while (bkl_serving != my) {
-		__asm __volatile("pause");
+		cpu_relax();
 		if (++spins == 1000) {
 			bkl_waits++;
 			spins = 0;

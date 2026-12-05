@@ -30,7 +30,7 @@
 
 #include "sys/intr.h"
 #include "sys/smp.h"
-#include "arch/i386/atomic.h"
+#include "arch/atomic.h"
 
 /* One context per CPU, padded so two cores never share a cache line. */
 struct intr_ctx intr_ctx[MAXCPU] __attribute__((aligned(64)));

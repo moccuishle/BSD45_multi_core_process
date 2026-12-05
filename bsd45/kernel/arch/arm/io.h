@@ -23,6 +23,18 @@ void		cpu_halt(void);
 void		cpu_cli(void);
 void		cpu_sti(void);
 void		cpu_idle(void);		/* S432: sti+hlt, one indivisible pair */
+
+/*
+ * Architecture hooks that replace inline assembly in generic code
+ * (asmble.md: all assembly lives under arch/).  Callers use these instead of
+ * open-coding pause/wbinvd/pushfl, so the same call site builds on every port.
+ * 中文：通用代码里不再内联汇编（asmble.md：所有汇编必须在 arch/ 内），改调
+ * 这些钩子；同一个调用点在每个端口都能编过。
+ */
+void		cpu_relax(void);		/* spin-wait hint (x86: pause) */
+void		cpu_wbinvd(void);		/* write back and invalidate caches */
+unsigned	cpu_save_flags_cli(void);	/* return flags, then disable interrupts */
+void		cpu_restore_flags(unsigned f);	/* restore the flags saved above */
 unsigned	cpu_read_esp(void);
 void		cpu_write_esp(unsigned esp);
 unsigned	hal_rdtsc(void);

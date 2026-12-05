@@ -207,4 +207,30 @@ _npx_set_control:
 	csrw	0x003, a0
 	ret
 	.size	_npx_set_control, .-_npx_set_control
+/* ---- generic-code hooks (asmble.md: assembly stays under arch/) -------- */
+	.text
+	.globl	_cpu_relax
+	.align	2
+_cpu_relax:
+	nop
+	ret
+
+	.globl	_cpu_wbinvd
+	.align	2
+_cpu_wbinvd:
+	fence.i
+	ret
+
+	.globl	_cpu_save_flags_cli
+	.align	2
+_cpu_save_flags_cli:
+	csrrci	a0, sstatus, 2		/* old sstatus in a0, clear SIE */
+	ret
+
+	.globl	_cpu_restore_flags
+	.align	2
+_cpu_restore_flags:
+	csrw	sstatus, a0
+	ret
+
 	.section	.note.GNU-stack,"",@progbits

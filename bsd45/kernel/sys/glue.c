@@ -28,6 +28,7 @@
 #include <machine/pmap.h>
 #include <machine/trap.h>
 #include "sys/intr.h"		/* S444: intr_local_disable/restore */
+#include "arch/io.h"		/* cpu_relax/cpu_halt, resolved per port */
 
 #include "atapi.h"
 #include "ata.h"
@@ -374,10 +375,10 @@ console_emergency(void)
 	 * 用原子交换，两个核同时 panic 时也能选出一个属主。
 	 */
 	{
-		int prev = 0;
+		int prev;
 
-		__asm __volatile("xchgl %0,%1"
-		    : "=r" (prev) : "m" (console_emerg), "0" (1) : "memory");
+		/* atomic_xchg keeps the exchange in arch/i386/atomic.c */
+		prev = atomic_xchg((atomic_t *)&console_emerg, 1);
 		if (prev == 0)
 			console_owner = cpu_id();
 	}
@@ -635,7 +636,7 @@ console_panic_load(void)
 	 * once work stealing moves them to an AP.
 	 */
 	for (i = 0; i < 200000000u && cpl_lines < 12; i++)
-		__asm __volatile("pause");
+		cpu_relax();
 	printf("panicsmp: spammers printed %d lines, panicking now\n",
 	    cpl_lines);
 	panic("S7.8.3 panic while other CPUs print");

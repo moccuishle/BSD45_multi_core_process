@@ -17,9 +17,9 @@
 #include <sys/tty.h>
 #include <sys/smp.h>
 
-#include <i386/i386/cons.h>
+#include "arch/cons.h"
 
-#include "arch/i386/io.h"
+#include "arch/io.h"
 
 #define	COM1		0x3f8
 #define	COM1_LSR	(COM1 + 5)
@@ -82,17 +82,15 @@ console_holder(void)
 static __inline__ unsigned
 con_intr_save(void)
 {
-	unsigned f;
 
-	__asm__ __volatile__("pushfl; popl %0; cli" : "=r" (f) : : "memory");
-	return (f);
+	return (cpu_save_flags_cli());
 }
 
 static __inline__ void
 con_intr_restore(unsigned f)
 {
 
-	__asm__ __volatile__("pushl %0; popfl" : : "r" (f) : "memory", "cc");
+	cpu_restore_flags(f);
 }
 
 /*

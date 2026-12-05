@@ -223,3 +223,33 @@ _npx_set_control:
 	fldcw	(%esp)
 	add	$4, %esp
 	ret
+
+/* ---- generic-code hooks (asmble.md: assembly stays under arch/) -------- */
+	.text
+	.globl	_cpu_relax
+	.align	4
+_cpu_relax:
+	pause
+	ret
+
+	.globl	_cpu_wbinvd
+	.align	4
+_cpu_wbinvd:
+	wbinvd
+	ret
+
+	.globl	_cpu_save_flags_cli
+	.align	4
+_cpu_save_flags_cli:
+	pushfl
+	popl	%eax
+	cli
+	ret
+
+	.globl	_cpu_restore_flags
+	.align	4
+_cpu_restore_flags:
+	movl	4(%esp), %eax
+	pushl	%eax
+	popfl
+	ret

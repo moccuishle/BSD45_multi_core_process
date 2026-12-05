@@ -17,7 +17,7 @@
 #include "sys/smp.h"
 #include "sys/sync.h"
 #include "thread/kthread.h"
-#include "arch/i386/io.h"
+#include "arch/io.h"
 
 /* ---- current-thread resolution ------------------------------------ */
 /* S414: curk is a per-CPU macro from kthread.h now, no extern needed. */

@@ -179,3 +179,36 @@ _npx_set_control:
 cpu_ctx_root:	.word	0
 
 	.section	".note.GNU-stack","",@progbits
+
+/* ---- generic-code hooks (asmble.md: assembly stays under arch/) -------- */
+	.text
+	.globl	_cpu_relax
+_cpu_relax:
+	retl
+	nop
+
+	.globl	_cpu_wbinvd
+_cpu_wbinvd:
+	flush				/* flush the instruction cache */
+	retl
+	nop
+
+	.globl	_cpu_save_flags_cli
+_cpu_save_flags_cli:
+	rd	%psr, %o0
+	andn	%o0, 0x20, %g1		/* clear PSR.ET */
+	wr	%g1, %psr
+	nop
+	nop
+	nop
+	retl
+	nop
+
+	.globl	_cpu_restore_flags
+_cpu_restore_flags:
+	wr	%o0, %psr
+	nop
+	nop
+	nop
+	retl
+	nop

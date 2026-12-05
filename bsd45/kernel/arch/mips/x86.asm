@@ -263,3 +263,42 @@ _npx_set_control:
 	nop
 	.end	_npx_set_control
 	.size	_npx_set_control, .-_npx_set_control
+
+/* ---- generic-code hooks (asmble.md: assembly stays under arch/) -------- */
+	.text
+	.set	noreorder
+	.globl	_cpu_relax
+	.ent	_cpu_relax
+_cpu_relax:
+	jr	$ra
+	nop
+	.end	_cpu_relax
+
+	.globl	_cpu_wbinvd
+	.ent	_cpu_wbinvd
+_cpu_wbinvd:
+	sync
+	jr	$ra
+	nop
+	.end	_cpu_wbinvd
+
+	.globl	_cpu_save_flags_cli
+	.ent	_cpu_save_flags_cli
+_cpu_save_flags_cli:
+	mfc0	$v0, $12		/* CP0 Status */
+	li	$t0, 0xfffffffe
+	and	$t0, $v0, $t0		/* clear IE */
+	mtc0	$t0, $12
+	nop
+	jr	$ra
+	nop
+	.end	_cpu_save_flags_cli
+
+	.globl	_cpu_restore_flags
+	.ent	_cpu_restore_flags
+_cpu_restore_flags:
+	mtc0	$a0, $12
+	nop
+	jr	$ra
+	nop
+	.end	_cpu_restore_flags

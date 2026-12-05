@@ -24,8 +24,8 @@
 #include "sys/ipi.h"
 #include "sys/smp.h"
 #include "sys/intr.h"
-#include "arch/i386/io.h"
-#include "arch/i386/atomic.h"
+#include "arch/io.h"
+#include "arch/atomic.h"
 
 /* One pending word per CPU: bit N set = action N requested, not yet done. */
 static volatile unsigned ipi_pend[MAXCPU];
@@ -180,7 +180,7 @@ ipi_wait_ack(int act, unsigned mask, unsigned timeout_ms)
 			if ((mask & (1u << i)) == 0 || !cpus[i].ci_active)
 				continue;
 			while (ipi_pend_test(i, act) && spins-- > 0)
-				__asm __volatile("pause");
+				cpu_relax();
 			if (ipi_pend_test(i, act))
 				left++;
 		}
@@ -205,7 +205,7 @@ ipi_wait_ack(int act, unsigned mask, unsigned timeout_ms)
 			ipi_stat[act][cpu_id()].is_timeout += left;
 			return (left);
 		}
-		__asm __volatile("pause");
+		cpu_relax();
 	}
 }
 
@@ -278,7 +278,7 @@ ipi_dispatch(int act)
 		/* The caller (smp_handle_ipi) halts after the ack. */
 		break;
 	case IPI_ACT_CACHE:
-		__asm __volatile("wbinvd" : : : "memory");
+		cpu_wbinvd();
 		break;
 	case IPI_ACT_TLB:
 		/* Reload CR3: an inclusive flush of every non-global entry. */

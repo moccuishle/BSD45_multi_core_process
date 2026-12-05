@@ -229,7 +229,7 @@ void	console_stats_print(void);
  * 所有需要原子的编译单元都通过本头文件获得，因此 ARCH 选择放在这里。
  */
 #if defined(ARCH_i386)
-#include "arch/i386/atomic.h"
+#include "arch/atomic.h"
 #else
 #error "smp.h: no atomic.h for this ARCH; add one under kernel/arch/<arch>/"
 #endif

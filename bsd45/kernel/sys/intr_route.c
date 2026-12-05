@@ -30,7 +30,7 @@
 #include "sys/intr.h"
 #include "sys/acpi.h"
 #include "sys/smp.h"
-#include "arch/i386/io.h"
+#include "arch/io.h"
 
 /* EN: End of interrupt for the local APIC - the routed line is delivered by
  * the IOAPIC to this CPU's LAPIC, so the ack goes there, not to the 8259.
