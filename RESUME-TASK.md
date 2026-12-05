@@ -6413,3 +6413,44 @@ fdbench 的槽锁争抢本质是"短命 fd 反复抢最低几个槽"，属负载
 `shell` → `...` → `cow`，`cow` 会被 shell 执行并返回 `cow: not found`。
 正确写法是先用 `exit` 回到监视器，再发 `cow`。本次两轮采集都因此没拿到 `pf:` 行，
 但 (c) 的结论只依赖 `bkl:`/`qspin:`/`kern:` 三组数字，不依赖 `pf:` 行，所以不影响判断。
+
+#### 7.14.32 S472：L3 的更正——通道睡眠原语已经在树里且参与构建
+
+**我又一次依据文档文字而不是代码下判断，这里更正。** §7.14.9 的"没有 `tsleep()`、内核
+中途不能恢复线程、所以内核抢占式并行不成立"对本版本**不成立**。代码事实：
+
+| 原语 | 位置 | 语义 | 是否参与构建 |
+|---|---|---|---|
+| `block_on(chan)` / `wakeup(chan)` / `wakeup_one(chan)` | `thread/kipc.c` | 4.4BSD `tsleep/wakeup` 的通道语义，哈希到 `chanq[NCHANHASH]` 桶 | 是（`kipc.o`） |
+| `waitq_init/sleep/wakeall/wakeone` | `thread/sync.c` | 等待队列；`waitq_sleep()` 在**自己的自旋锁内**把 TCB 入队并阻塞，正是防丢唤醒的正确协议 | 是（`sync.o`） |
+| `sync_block()` | `thread/sync.c` | **内核线程**走 `kthread_block()`（保存 `t_ksp` 真切换栈）；**用户线程**标 `KT_BLOCK` 由 `proc_sched` 在安全点切走 | 是 |
+| `kthread_block_prepare/commit()` | `thread/kthread.c` | 显式的"持锁内发布 KT_BLOCK、再切换"两段式，注释即写明用于关闭丢唤醒窗口 | 是 |
+| mutex / ksem / condvar | `thread/sync.c` | 都建立在 `waitq_sleep` 上，`test_pthread` / `test_preempt` 长期通过 | 是 |
+
+也就是说：**"内核态能阻塞、被唤醒后从内核栈现场继续"这件事，机制是有的**，而且不是死代码——
+`sync_lock`/`sync_wait`/`sync_signal` 的路径每天都在被 pthread 测试与 soak 走到。
+
+**那么真正缺的是什么？** 只剩一处，而且是**设计选择**而非缺陷：
+
+- **用户线程**在系统调用中途不保存内核栈现场，阻塞后由 `proc_sched` 在安全点切走，唤醒后
+  从系统调用返回点继续（`uk_regs` 那套）。这不是"不能阻塞"，而是"阻塞恢复点是系统调用边界"，
+  对 pipe/wait4/mutex 这些语义完全够用；它不支持的是"在系统调用内部任意点被抢占并原地恢复"，
+  也就是**内核抢占（kernel preemption）**。
+
+**结论（L2/L3/L4 的最终口径）**：
+
+| 层 | 结论 | 证据 |
+|---|---|---|
+| L2 内核线程体 | **完成** | `kt_active[MAXCPU]` 每核票据 + `rq_pop` 在 `rq_lock` 下独占；`bodies peak 5/6/6` |
+| L3 内核态阻塞/恢复 | **机制完成**（原语齐备、参与构建、每日被测试走到） | `block_on/wakeup`、`waitq_*`、`sync_block`、`kthread_block_prepare/commit` |
+| L3' 内核抢占（系统调用内部任意点） | **未做，且是设计选择** | 用户 TCB 无 `t_ksp` 保存路径（`t_ksp == 0` 会 panic 报"user TCB leaked into kernel"） |
+| L4 缺页并行 | **技术上可做，吞吐收益≈0** | 缺页占内核入口 0.90%（21 916 / 2 423 264）、BKL 排队等待 252 次 |
+
+**因此"内核态多核多执行流并行"的准确结论**：系统调用层面已完成（98.98% 免 BKL、
+6 核同时在内核、三条主串行链全拆），内核线程层面已完成，内核阻塞原语齐备；
+**唯一未做的是内核抢占**（在系统调用内部任意点抢占并原地恢复），而它对面的收益是
+"减少长系统调用的延迟抖动"，不是"能否多核并行"。
+
+**这条更正对我的教训（第三次同类错误，写死）**：**判断能力缺失必须先 grep 代码、
+再决定是否引用文档文字**。前两次是 TLB shootdown 与 L2 票据，这次是 `tsleep`。
+文档里的历史结论可能描述的是"当时没有"，而不是"现在没有"。
