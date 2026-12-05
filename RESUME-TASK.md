@@ -6527,3 +6527,42 @@ STACK OVERFLOW 0 / no prompt 0 / serial gaps 0。
 **记忆点（写给下次的自己）**：`kt_active[MAXCPU]` 是每核票据、`rq_lock` 保护 TCB 独占、
 通道睡眠原语齐全——L2/L3 的能力都在；**唯一真正缺的是"内核态可抢占"，
 而它的门槛不在调度器，在自旋锁快路径没关抢占**。
+
+#### 7.14.35 S475：撤回 §7.14.34 的错误结论——`qspin_lock()` 一直无条件关抢占
+
+**§7.14.34 说"快路径不关抢占、所以内核抢占会死锁"，这是错的，现予撤回。**
+依据是这段代码本身：
+
+```
+ 749: qspin_lock(struct qspinlock *lk)
+ 756:     if (lk == 0) return;
+ 768:     if (lk->ql_flags & QSPIN_RECURSIVE) { ... return; }   <- 仅可重入早返回
+ 784:     preempt_disable();                                    <- 无条件，每次加锁都执行
+ 785:     idx = qspin_node_get(me);
+ ...
+ 956:             preempt_enable();  return;                    <- unlock：队尾清空路径
+ 976:     preempt_enable();                                     <- unlock：定向交接路径
+```
+
+- **没有"无竞争快路径"**：`qspin_lock()` 每次都要拿一个 MCS 节点并入队；
+- `preempt_disable()` 在 784 行**无条件**执行，只有"可重入锁且属主是本核"这一种早返回不动
+  抢占计数，而与之配对的 unlock 也在同一分支早返回，计数平衡；
+- 我误读的 938–943 行注释里的"fast path"指的是 **unlock 里的 cmpxchg 直接把锁交给新持有者**，
+  不是 lock 的快路径；763 行"no preempt_disable"指的也只是可重入早返回。
+
+**结论修正**：**持锁即关抢占**这条不变式本来就成立，所以 L3′ 的真正门槛不在锁路径。
+真正剩下的只有两处：
+
+| 阻塞 | 代码事实 | 需要做什么 |
+|---|---|---|
+| 用户 TCB 没有内核栈现场 | `kthread_poll()` 对 `t_ksp == 0` 会 panic 报 "user TCB leaked into the kernel" | 在把用户线程从内核态切走时保存 `t_ksp`，唤醒时 `hal_switch_stack` 原地恢复 |
+| 内核态没有抢占点 | tick 的 `hal_intr_from_user()` 只在用户态返回时切；内核态只置 `need_resched` | 在 tick 的内核态返回路径上，当 `preempt_cnt == 0` 时切换 |
+
+**这条更正的意义**：L3′ 比我在 §7.14.34 里判断的**更可行**——不需要改最热的两条指令序列，
+只需"保存/恢复用户 TCB 的内核栈"+"在内核态 tick 上加抢占点"两件事。
+代价仍然是语义性的：**恢复点从"系统调用边界"变成"被切走的那个点"**，所以必须验证
+系统调用不会被重放（`aiotest`、`pthread_join` 的副作用计数、`read` 的消费次数）。
+
+**教训（第四次同类错误，这次连根因都一样）**：**看到注释里有 "fast path" 就当成结论，
+没有把函数从头读到尾。** 前三次是 TLB、`kt_active`、`tsleep`，这次是自旋锁快路径。
+规矩收紧为：**凡是"某机制不存在"的判断，必须给出函数完整控制流的行号，而不是某个注释片段。**
