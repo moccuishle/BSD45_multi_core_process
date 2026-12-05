@@ -1,44 +1,27 @@
 # config.mk - kernel/arch/vax
 #
 # kbuild-style per-directory config (tc216 Makefile/config.mk style).
-# This directory is NOT part of the current kernel build (legacy 4.5BSD
-# tree / placeholder). Sources are recorded as COMMENTS for reference.
+# THIS DIRECTORY PARTICIPATES IN THE KERNEL BUILD when ARCH=vax.
 #
-# current file directory
+# Rebuilt from arch/i386/config.mk for the vax port, replacing the 4.5BSD
+# metadata that used to live here: those files listed sources the BSD45 build
+# never compiled.
+
 MAKEFILE_DIR_arch_vax_mk := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
 arch_vax_OBJ_DIR = $(patsubst ${MAKEFILE_DIR_project_mk}%,${OBJ_DIR}/%,$(MAKEFILE_DIR_arch_vax_mk))
 $(shell mkdir -p ${arch_vax_OBJ_DIR})
 
-# CPPFLAGS
 CPPFLAGS := $(CPPFLAGS) -I$(MAKEFILE_DIR_arch_vax_mk)
 
-# ---- NOT BUILT: source inventory (reference only) ----
-# subdirectories: bi/ cassette/ conf/ consolerl/ dist/ floppy/ if/ include/ inline/ stand/ uba/ vax/
-# include $(MAKEFILE_DIR_project_mk)/arch/vax/bi/config.mk
-# arch_vax_OBJS += ${arch_vax_bi_OBJS}
-# include $(MAKEFILE_DIR_project_mk)/arch/vax/cassette/config.mk
-# arch_vax_OBJS += ${arch_vax_cassette_OBJS}
-# include $(MAKEFILE_DIR_project_mk)/arch/vax/conf/config.mk
-# arch_vax_OBJS += ${arch_vax_conf_OBJS}
-# include $(MAKEFILE_DIR_project_mk)/arch/vax/consolerl/config.mk
-# arch_vax_OBJS += ${arch_vax_consolerl_OBJS}
-# include $(MAKEFILE_DIR_project_mk)/arch/vax/dist/config.mk
-# arch_vax_OBJS += ${arch_vax_dist_OBJS}
-# include $(MAKEFILE_DIR_project_mk)/arch/vax/floppy/config.mk
-# arch_vax_OBJS += ${arch_vax_floppy_OBJS}
-# include $(MAKEFILE_DIR_project_mk)/arch/vax/if/config.mk
-# arch_vax_OBJS += ${arch_vax_if_OBJS}
-# include $(MAKEFILE_DIR_project_mk)/arch/vax/include/config.mk
-# arch_vax_OBJS += ${arch_vax_include_OBJS}
-# include $(MAKEFILE_DIR_project_mk)/arch/vax/inline/config.mk
-# arch_vax_OBJS += ${arch_vax_inline_OBJS}
-# include $(MAKEFILE_DIR_project_mk)/arch/vax/stand/config.mk
-# arch_vax_OBJS += ${arch_vax_stand_OBJS}
-# include $(MAKEFILE_DIR_project_mk)/arch/vax/uba/config.mk
-# arch_vax_OBJS += ${arch_vax_uba_OBJS}
-# include $(MAKEFILE_DIR_project_mk)/arch/vax/vax/config.mk
-# arch_vax_OBJS += ${arch_vax_vax_OBJS}
+# C sources (explicit; architecture-portable core)
+arch_vax_CSRCS := smp.c atomic.c ctx.c timer.c
+arch_vax_COBJS := $(patsubst %.c,$(arch_vax_OBJ_DIR)/%.o,$(arch_vax_CSRCS))
 
-arch_vax_OBJS :=
+# All kernel assembly lives under arch/ (asmble.md)
+arch_vax_ASMSRC := locore.s usermode_asm.s kswitch.s x86.asm smp_ipi.s
+arch_vax_ASMOBJS := $(patsubst %.s,$(arch_vax_OBJ_DIR)/%.o,$(arch_vax_ASMSRC))
 
-clean::
+arch_vax_OBJS := $(arch_vax_COBJS) $(arch_vax_ASMOBJS)
+
+# ap_tramp.s is linked on its own; smp.c only needs its start/end markers.
+arch_vax_RAW := ap_tramp.s

@@ -12,6 +12,9 @@
 | `arm/` | ARM AArch32 (U-Boot) | blob 0x40008000 | 0x40090000 | 0x40100000 |
 | `mips/` | MIPS32 (kseg0) | blob 0x80010000 | 0x80080000 | kseg0 0x80101000 |
 | `riscv/` | RISC-V RV32 (OpenSBI S 模式) | blob 0x80200000 | 0x80300000 | 0x81000000 |
+| `sparc/` | SPARC V8 (OpenBoot, 大端) | 0x4000 | 0x9000 | 0x101000 |
+| `tahoe/` | CCI Power 6/32 (VAX 家族, 小端) | 0x4000 | 0x9000 | 0x101000 |
+| `vax/` | VAX (小端) | 0x4000 | 0x9000 | 0x101000 |
 
 每个目录都带一份 `kernel.ld`。链接脚本里的 `PHDRS` + `AT()` 把物理装载地址写进
 ELF 的 `p_paddr`，所以 stage2 不需要猜 KERNBASE——换板子只改脚本里的两个数字和
@@ -33,18 +36,26 @@ x86 那条链（`i386/`）是这个目录的参考实现：
 - **amd64** 与 x86 最接近：仍走 BIOS，但 stage2 是 64 位，stage1 要自己建
   4 级页表（PML4/PDPT/PD）、开 PAE 和 `EFER.LME`。额外提供 `stage1_hdd.s`
   （MBR，512 字节扇区）对应 ISO 的 `stage1.s`（2048 字节扇区）。
-- **arm / mips / riscv** 没有 BIOS，固件把一整块**扁平 blob**放进 RAM 并从首字节
-  跳入。blob 布局统一为：
+- **arm / mips / riscv / sparc / tahoe / vax** 没有 BIOS，固件把一整块**扁平 blob**
+  放进 RAM 并从首字节跳入。blob 布局统一为：
 
   ```
-  +0x0000  stage1（补齐到 32 KiB）
-  +0x8000  stage2（4 KiB）
-  +0x8000+对齐  内核 ELF
+  +0x0000  stage1（补齐到 32 KiB；sparc/tahoe/vax 是 20 KiB）
+  +0x8000  stage2（4 KiB）        ← sparc/tahoe/vax 在 +0x5000
+  +0x8000+对齐  内核 ELF          ← sparc/tahoe/vax 在 +0x6000
   ```
 
   blob 开头的 `manifest`（魔数 `BDMF`）记录 stage2 偏移、内核偏移和内核字节数，
   由构建脚本回填——和 x86 的 manifest 是同一个约定。stage1 在这里做的是内存
   拷贝而不是读盘。
+
+### 三个方向的差异，值得记一笔
+
+| 方面 | 处理 |
+|---|---|
+| 字节序 | sparc 大端；tahoe/vax/arm/mips/riscv 小端；amd64 小端。大端的 `e_ident` 首字是 `0x7F454C46`，小端是 `0x464C457F`——**不做字节交换**，因为镜像与 CPU 同序 |
+| 控制台 | sparc 用 ZS8530（sun4c `0xF1000000` / sun4m `0xFB000000`）；arm/mips/riscv 用 PL011 或 16550；**tahoe/vax 没有统一的控制台 CSR**，代码里收在 `CONSOLE_DATA`/`CONSOLE_CTRL` 后面，默认只在 0x2000 留进度标记 |
+| 工具链 | amd64/arm/mips/riscv 有现成交叉工具链；sparc 有 `binutils-sparc-linux-gnu`；**tahoe 和 vax 没有主流交叉工具链**，文件用通用子集编写，指令编码以目标汇编器为准 |
 
 ## 构建接线现状
 
@@ -53,12 +64,12 @@ x86 那条链（`i386/`）是这个目录的参考实现：
 
 `amd64/` 的 `stage1.s` / `stage1_hdd.s` / `stage2.s` 与 i386 的构建规则一一对应，
 可以直接复用同一套 `build_raw_stage`（换 `ld` emulation 与 `-Ttext`）。
-`arm/`、`mips/`、`riscv/` 的 blob 需要一个额外的拼接步骤（stage1 补齐 → stage2 →
-内核，再回填 manifest），这一步还没写进构建脚本。
+`arm/`、`mips/`、`riscv/`、`sparc/`、`tahoe/`、`vax/` 的 blob 需要一个额外的拼接
+步骤（stage1 补齐 → stage2 → 内核，再回填 manifest），这一步还没写进构建脚本。
 
 ## 与内核端口的关系
 
-`kernel/arch/{amd64,arm,mips,riscv}/locore.s` 期望的状态与本目录一致：MMU/分页关闭、
-`start` 在链接地址上可执行。但内核 C 层（`smp.c`/`timer.c`/`acpi.c`/`ioapic.c`）
-仍是 i386 逻辑骨架，所以在真实硬件上跑起来还需要一轮架构适配——本目录只负责把
-"装载到入口"这一段补齐。
+`kernel/arch/{amd64,arm,mips,riscv,sparc,tahoe,vax}/locore.s` 期望的状态与本目录一致：
+MMU/分页关闭、`start` 在链接地址上可执行。但内核 C 层（`smp.c`/`timer.c`/`acpi.c`/
+`ioapic.c`）仍是 i386 逻辑骨架，所以在真实硬件上跑起来还需要一轮架构适配——本目录
+只负责把"装载到入口"这一段补齐。

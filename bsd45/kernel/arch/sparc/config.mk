@@ -1,36 +1,27 @@
 # config.mk - kernel/arch/sparc
 #
 # kbuild-style per-directory config (tc216 Makefile/config.mk style).
-# This directory is NOT part of the current kernel build (legacy 4.5BSD
-# tree / placeholder). Sources are recorded as COMMENTS for reference.
+# THIS DIRECTORY PARTICIPATES IN THE KERNEL BUILD when ARCH=sparc.
 #
-# current file directory
+# Rebuilt from arch/i386/config.mk for the sparc port, replacing the 4.5BSD
+# metadata that used to live here: those files listed sources the BSD45 build
+# never compiled.
+
 MAKEFILE_DIR_arch_sparc_mk := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
 arch_sparc_OBJ_DIR = $(patsubst ${MAKEFILE_DIR_project_mk}%,${OBJ_DIR}/%,$(MAKEFILE_DIR_arch_sparc_mk))
 $(shell mkdir -p ${arch_sparc_OBJ_DIR})
 
-# CPPFLAGS
 CPPFLAGS := $(CPPFLAGS) -I$(MAKEFILE_DIR_arch_sparc_mk)
 
-# ---- NOT BUILT: source inventory (reference only) ----
-# subdirectories: conf/ dev/ fpu/ include/ rcons/ sbus/ sparc/ sunos/
-# include $(MAKEFILE_DIR_project_mk)/arch/sparc/conf/config.mk
-# arch_sparc_OBJS += ${arch_sparc_conf_OBJS}
-# include $(MAKEFILE_DIR_project_mk)/arch/sparc/dev/config.mk
-# arch_sparc_OBJS += ${arch_sparc_dev_OBJS}
-# include $(MAKEFILE_DIR_project_mk)/arch/sparc/fpu/config.mk
-# arch_sparc_OBJS += ${arch_sparc_fpu_OBJS}
-# include $(MAKEFILE_DIR_project_mk)/arch/sparc/include/config.mk
-# arch_sparc_OBJS += ${arch_sparc_include_OBJS}
-# include $(MAKEFILE_DIR_project_mk)/arch/sparc/rcons/config.mk
-# arch_sparc_OBJS += ${arch_sparc_rcons_OBJS}
-# include $(MAKEFILE_DIR_project_mk)/arch/sparc/sbus/config.mk
-# arch_sparc_OBJS += ${arch_sparc_sbus_OBJS}
-# include $(MAKEFILE_DIR_project_mk)/arch/sparc/sparc/config.mk
-# arch_sparc_OBJS += ${arch_sparc_sparc_OBJS}
-# include $(MAKEFILE_DIR_project_mk)/arch/sparc/sunos/config.mk
-# arch_sparc_OBJS += ${arch_sparc_sunos_OBJS}
+# C sources (explicit; architecture-portable core)
+arch_sparc_CSRCS := smp.c atomic.c ctx.c timer.c
+arch_sparc_COBJS := $(patsubst %.c,$(arch_sparc_OBJ_DIR)/%.o,$(arch_sparc_CSRCS))
 
-arch_sparc_OBJS :=
+# All kernel assembly lives under arch/ (asmble.md)
+arch_sparc_ASMSRC := locore.s usermode_asm.s kswitch.s x86.asm smp_ipi.s
+arch_sparc_ASMOBJS := $(patsubst %.s,$(arch_sparc_OBJ_DIR)/%.o,$(arch_sparc_ASMSRC))
 
-clean::
+arch_sparc_OBJS := $(arch_sparc_COBJS) $(arch_sparc_ASMOBJS)
+
+# ap_tramp.s is linked on its own; smp.c only needs its start/end markers.
+arch_sparc_RAW := ap_tramp.s

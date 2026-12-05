@@ -411,6 +411,11 @@ else
 		arm)   ld_emu=elf32-arm ;;
 		mips)  ld_emu=elf32-tradbigmips ;;
 		riscv) ld_emu=elf32-littleriscv ;;
+		sparc) ld_emu=elf32-sparc ;;
+		tahoe|vax)
+			echo "no GNU ld emulation exists for $ARCH" >&2
+			echo "link with the port's own toolchain (see kernel/arch/$ARCH/README.md)" >&2
+			exit 1 ;;
 		*)     ld_emu=elf_i386 ;;
 	esac
 	ld_script="$ws/boot/$ARCH/kernel.ld"
