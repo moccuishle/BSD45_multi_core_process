@@ -95,6 +95,7 @@ struct tmpfs_node {
 	 */
 	int		refs;
 	int		unlinked;
+	int		parent;		/* S477: parent node index, -1 = tmpfs root */
 	char		name[TMPFS_NAMELEN];
 	unsigned char	*data;		/* kernel window VA, 0 = no page */
 	unsigned	pa;		/* backing physical page */
@@ -250,12 +251,13 @@ tmpfs_is_root(struct vnode *vp)
 /* EN: Linear-searches all TMPFS_MAXNODES slots for a used node whose name strcmp-equals name, returning that node pointer or 0 when absent.  Caller holds tmpfs_lock. */
 /* 中文：在全部 TMPFS_MAXNODES 个槽中线性查找 used 且 name 经 strcmp 相等的节点，返回该节点指针，不存在时返回 0。调用者须持有 tmpfs_lock。 */
 static struct tmpfs_node *
-tmpfs_find_locked(const char *name)
+tmpfs_find_locked(int parent, const char *name)
 {
 	int i;
 
 	for (i = 0; i < TMPFS_MAXNODES; i++)
 		if (tmpfs_nodes[i].used && !tmpfs_nodes[i].unlinked &&
+		    tmpfs_nodes[i].parent == parent &&
 		    strcmp(tmpfs_nodes[i].name, name) == 0)
 			return (&tmpfs_nodes[i]);
 	return (0);
@@ -264,7 +266,7 @@ tmpfs_find_locked(const char *name)
 /* EN: Rejects empty/too-long names; reuses an existing name only if isdir matches, else zeroes the first free slot, marks used/isdir, copies name (page on first write); 0 if full.  Caller holds tmpfs_lock. */
 /* 中文：名字为空或 >=TMPFS_NAMELEN 时失败；已有同名节点仅在 isdir 相符时复用，否则占首个空闲槽、清零并置 used/isdir、拷入名字（数据页留到首次写才分配），无空槽返回 0。调用者须持有 tmpfs_lock。 */
 static struct tmpfs_node *
-tmpfs_create_node_locked(const char *name, int isdir)
+tmpfs_create_node_locked(int parent, const char *name, int isdir)
 {
 	struct tmpfs_node *n;
 	int i, len;
@@ -272,7 +274,7 @@ tmpfs_create_node_locked(const char *name, int isdir)
 	len = strlen(name);
 	if (len == 0 || len >= TMPFS_NAMELEN)
 		return (0);
-	if ((n = tmpfs_find_locked(name)) != 0)
+	if ((n = tmpfs_find_locked(parent, name)) != 0)
 		return (n->isdir == isdir ? n : 0);
 	for (i = 0; i < TMPFS_MAXNODES; i++) {
 		if (tmpfs_nodes[i].used)
@@ -281,6 +283,14 @@ tmpfs_create_node_locked(const char *name, int isdir)
 		bzero(n, sizeof(*n));
 		n->used = 1;
 		n->isdir = isdir;
+		/*
+		 * S477: bzero() makes parent 0, which is a real node index, so
+		 * it has to be set explicitly.  -1 means "child of the tmpfs
+		 * root" (the root vnode is static and has no table slot).
+		 * 中文：bzero 之后 parent 会是 0，而 0 是合法的节点下标，必须显式赋值。
+		 * -1 表示"挂在 tmpfs 根下"（根 vnode 是静态的，不占表槽）。
+		 */
+		n->parent = parent;
 		bcopy(name, n->name, len + 1);
 		/* the data page is created on the first write */
 		return (n);
@@ -297,10 +307,11 @@ tmpfs_lookup_op(struct vnode *dv, const char *name, struct vnode **vpp)
 {
 	struct tmpfs_node *n;
 	struct vnode *vp;
-	int idx, isdir;
+	int idx, isdir, parent;
 
-	if (dv != &tmpfs_rootv)
-		return (-ENOENT);
+	if (dv->type != VDIR)
+		return (-ENOTDIR);
+	parent = dv->node;
 	/*
 	 * Table scan under tmpfs_lock, vnode allocation outside it:
 	 * vn_alloc() takes vfs_lock, and there is no reason to nest the
@@ -308,7 +319,7 @@ tmpfs_lookup_op(struct vnode *dv, const char *name, struct vnode **vpp)
 	 */
 	/* 中文：表扫描在 tmpfs_lock 内，vnode 分配放在锁外：vn_alloc() 会取 vfs_lock，没必要把两种锁序嵌套起来。 */
 	qspin_lock(&tmpfs_lock);
-	n = tmpfs_find_locked(name);
+	n = tmpfs_find_locked(parent, name);
 	if (n == 0) {
 		qspin_unlock(&tmpfs_lock);
 		return (-ENOENT);
@@ -334,7 +345,7 @@ tmpfs_lookup_op(struct vnode *dv, const char *name, struct vnode **vpp)
 	 * unlinked，不会把槽交给别的文件，这个 vnode 就不可能读到别人的数据。
 	 */
 	qspin_lock(&tmpfs_lock);
-	if (tmpfs_find_locked(name) != &tmpfs_nodes[idx]) {
+	if (tmpfs_find_locked(parent, name) != &tmpfs_nodes[idx]) {
 		qspin_unlock(&tmpfs_lock);
 		vn_put(vp);
 		return (-ENOENT);
@@ -491,11 +502,13 @@ static int
 tmpfs_readdir_op(struct vnode *vp, unsigned *cookie, char *name, int *isdir)
 {
 	unsigned i;
+	int parent;
 
-	(void)vp;
+	parent = vp->node;		/* -1 = the tmpfs root */
 	qspin_lock(&tmpfs_lock);
 	for (i = *cookie; i < TMPFS_MAXNODES; i++) {
-		if (!tmpfs_nodes[i].used || tmpfs_nodes[i].unlinked)
+		if (!tmpfs_nodes[i].used || tmpfs_nodes[i].unlinked ||
+		    tmpfs_nodes[i].parent != parent)
 			continue;
 		*cookie = i + 1;
 		bcopy(tmpfs_nodes[i].name, name,
@@ -510,16 +523,17 @@ tmpfs_readdir_op(struct vnode *vp, unsigned *cookie, char *name, int *isdir)
 }
 
 /* EN: Regular file, tmpfs root only (else -ENOENT): node creation failure gives -ENOSPC, vn_alloc failure -ENOMEM, else type VREG + tmpfs_vnodeops + node index are set. */
-/* 中文：只在 tmpfs 根目录创建普通文件（否则 -ENOENT）：tmpfs_create_node_locked(name,0) 返回 0 则得 -ENOSPC，vn_alloc 失败则 -ENOMEM；否则 vnode 置为 VREG、tmpfs_vnodeops 与节点下标。 */
+/* 中文：只在 tmpfs 根目录创建普通文件（否则 -ENOENT）：tmpfs_create_node_locked(parent, name,0) 返回 0 则得 -ENOSPC，vn_alloc 失败则 -ENOMEM；否则 vnode 置为 VREG、tmpfs_vnodeops 与节点下标。 */
 static int
 tmpfs_create_op(struct vnode *dv, const char *name, struct vnode **vpp)
 {
 	struct tmpfs_node *n;
 	struct vnode *vp;
-	int idx;
+	int idx, parent;
 
-	if (dv != &tmpfs_rootv)
-		return (-ENOENT);
+	if (dv->type != VDIR)
+		return (-ENOTDIR);
+	parent = dv->node;
 	/*
 	 * Allocate the vnode first, then create the node and pin it under
 	 * tmpfs_lock in one step.  The old order (create -> unlock ->
@@ -534,7 +548,7 @@ tmpfs_create_op(struct vnode *dv, const char *name, struct vnode **vpp)
 	if (vp == 0)
 		return (-ENOMEM);
 	qspin_lock(&tmpfs_lock);
-	n = tmpfs_create_node_locked(name, 0);
+	n = tmpfs_create_node_locked(parent, name, 0);
 	if (n == 0) {
 		qspin_unlock(&tmpfs_lock);
 		vn_put(vp);
@@ -556,11 +570,13 @@ static int
 tmpfs_remove_op(struct vnode *dv, const char *name)
 {
 	struct tmpfs_node *n;
+	int parent;
 
-	if (dv != &tmpfs_rootv)
-		return (-ENOENT);
+	if (dv->type != VDIR)
+		return (-ENOTDIR);
+	parent = dv->node;
 	qspin_lock(&tmpfs_lock);
-	n = tmpfs_find_locked(name);
+	n = tmpfs_find_locked(parent, name);
 	if (n == 0 || n->isdir) {
 		qspin_unlock(&tmpfs_lock);
 		return (-ENOENT);
@@ -584,20 +600,21 @@ tmpfs_remove_op(struct vnode *dv, const char *name)
 	return (0);
 }
 
-/* EN: Creates a subdirectory only under the tmpfs root: -ENOENT for another directory, -EEXIST if the name is already used, otherwise tmpfs_create_node_locked(name,1) yielding 0 or -ENOSPC. */
-/* 中文：仅在 tmpfs 根目录下建立子目录：非根目录返回 -ENOENT，名字已被占用返回 -EEXIST，否则调用 tmpfs_create_node_locked(name,1)，成功返回 0、失败返回 -ENOSPC。 */
+/* EN: Creates a subdirectory only under the tmpfs root: -ENOENT for another directory, -EEXIST if the name is already used, otherwise tmpfs_create_node_locked(parent, name,1) yielding 0 or -ENOSPC. */
+/* 中文：仅在 tmpfs 根目录下建立子目录：非根目录返回 -ENOENT，名字已被占用返回 -EEXIST，否则调用 tmpfs_create_node_locked(parent, name,1)，成功返回 0、失败返回 -ENOSPC。 */
 static int
 tmpfs_mkdir_op(struct vnode *dv, const char *name)
 {
-	int rv;
+	int rv, parent;
 
-	if (dv != &tmpfs_rootv)
-		return (-ENOENT);
+	if (dv->type != VDIR)
+		return (-ENOTDIR);
+	parent = dv->node;
 	qspin_lock(&tmpfs_lock);
-	if (tmpfs_find_locked(name) != 0)
+	if (tmpfs_find_locked(parent, name) != 0)
 		rv = -EEXIST;
 	else
-		rv = tmpfs_create_node_locked(name, 1) ? 0 : -ENOSPC;
+		rv = tmpfs_create_node_locked(parent, name, 1) ? 0 : -ENOSPC;
 	qspin_unlock(&tmpfs_lock);
 	return (rv);
 }
@@ -628,14 +645,34 @@ static int
 tmpfs_rmdir_op(struct vnode *dv, const char *name)
 {
 	struct tmpfs_node *n;
+	int parent;
 
-	if (dv != &tmpfs_rootv)
-		return (-ENOENT);
+	if (dv->type != VDIR)
+		return (-ENOTDIR);
+	parent = dv->node;
 	qspin_lock(&tmpfs_lock);
-	n = tmpfs_find_locked(name);
+	n = tmpfs_find_locked(parent, name);
 	if (n == 0 || !n->isdir) {
 		qspin_unlock(&tmpfs_lock);
 		return (-ENOENT);
+	}
+	/*
+	 * S477: a directory that still has children cannot be removed.  Before the
+	 * hierarchy existed every node hung off the root, so this check had nothing to
+	 * do; skipping it now would orphan the children (their parent still points at
+	 * this slot, which becomes unreachable once the slot is reused).
+	 * 中文：还有子项的目录不能删除。没有层次之前所有节点都挂在根下，这条检查无事可做；
+	 * 现在若跳过，子项会变成孤儿（parent 仍指向本槽，槽被复用后就再也访问不到）。
+	 */
+	{
+		int k;
+
+		for (k = 0; k < TMPFS_MAXNODES; k++)
+			if (tmpfs_nodes[k].used && !tmpfs_nodes[k].unlinked &&
+			    tmpfs_nodes[k].parent == (int)(n - tmpfs_nodes)) {
+				qspin_unlock(&tmpfs_lock);
+				return (-ENOTEMPTY);
+			}
 	}
 	/* Same delayed free as remove: a vnode may still name this dir. */
 	/* 与 remove 同样的延迟释放：仍可能有 vnode 指向这个目录。 */
@@ -655,16 +692,17 @@ static int
 tmpfs_rename_op(struct vnode *dv, const char *old, const char *new)
 {
 	struct tmpfs_node *n;
-	int len, rv;
+	int len, rv, parent;
 
-	if (dv != &tmpfs_rootv)
-		return (-EROFS);
+	if (dv->type != VDIR)
+		return (-ENOTDIR);
+	parent = dv->node;
 	rv = 0;
 	qspin_lock(&tmpfs_lock);
-	n = tmpfs_find_locked(old);
+	n = tmpfs_find_locked(parent, old);
 	if (n == 0)
 		rv = -ENOENT;
-	else if (tmpfs_find_locked(new) != 0)
+	else if (tmpfs_find_locked(parent, new) != 0)
 		rv = -EEXIST;
 	else {
 		len = strlen(new);

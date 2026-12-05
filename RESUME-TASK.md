@@ -6606,3 +6606,49 @@ bkl: type 0 acquires 1 865 queued-waits 362       ← 缺页导致的 BKL 极少
 
 **这条也是本轮唯一还剩的热点指向**：fd 槽锁 99.4%。它的根因是"最低空槽优先"，
 不是锁粒度，改动会触及 fd 编号语义（`exec 3<file` 等），必须单独 A/B。
+
+#### 7.14.37 S477：tmpfs 支持多层目录（jlfs 本来就支持，无需改动）
+
+**问题（代码事实）**：`tmpfs_lookup_op()` 原本第一句就是 `if (dv != &tmpfs_rootv) return (-ENOENT);`
+（该检查在 `tmpfs.c` 里出现 6 次），节点表是全局平坦的，只有 `isdir` 标记、没有父子关系。
+结果是 `mkdir /tmp/d` 返回成功、`ls /tmp` 也看得到 `d`，但 `ls /tmp/d` 与
+`echo > /tmp/d/x` 全部 `ENOENT`——**造得出、进不去的空壳目录**。
+
+**jlfs 的结论**：不需要改。`jlfs_lookup_op()` 只要求 `dv->type == VDIR` 然后读该目录自己的
+inode 找名字；`jlfs_mkdir_op()` 写入 `.` 与 `..`、`..` 指向父 inode、`di_nlink = 2`；
+整份文件里 `!= &jlfs_rootv` 出现 **0** 次。多层目录本来就成立。
+
+**tmpfs 改动**：
+
+| 位置 | 改动 |
+|---|---|
+| `struct tmpfs_node` | 新增 `int parent`；`-1` = tmpfs 根（根 vnode 是静态的，不占表槽）。**`bzero` 后必须显式赋值**——`0` 是合法下标 |
+| `tmpfs_find_locked()` | 加 `parent` 参数，条件增加 `parent == parent`，同名文件在不同目录互不冲突 |
+| `tmpfs_create_node_locked()` | 加 `parent` 参数并记录；同名复用也按父作用域 |
+| `tmpfs_lookup_op()` | 根检查 → `dv->type != VDIR` 返回 `-ENOTDIR`，`parent = dv->node`；锁外分配后的重校验也带父作用域 |
+| `tmpfs_readdir_op()` | 只列 `parent == vp->node` 的子项（原实现列全表） |
+| `create/mkdir/remove/rmdir/rename` | 全部按 `dv->node` 作用域操作 |
+| `tmpfs_rmdir_op()` | 新增非空检查：仍有 `used && !unlinked && parent == 本槽` 的子项时返回 `-ENOTEMPTY` |
+
+**运行时验证（`C:\tmp\dir.log` + `C:\tmp\dir2.log`，2 vCPU）**：
+
+```
+mkdir /tmp/a ; mkdir /tmp/a/b ; mkdir /tmp/a/b/c        ← 三级目录全部成功
+echo hello-sysfs > /tmp/a/b/c/f.txt ; cat /tmp/a/b/c/f.txt  → hello-sysfs
+ls /tmp/a/b/c                                          → f.txt（只列本层）
+echo second > /tmp/a/g.txt ; cat /tmp/a/g.txt           → second
+ls /tmp/a                                              → b 与 g.txt
+mkdir /tmp/x ; echo one > /tmp/x/1.txt ; echo two > /tmp/x/2.txt ; mkdir /tmp/x/d
+ls /tmp/x                                              → 1.txt 2.txt d
+ls /tmp                                                → x
+```
+
+**一处我自己的误读，必须更正**：第一轮我看到 `ls /tmp/a` 的输出里只有 `b`、没有 `g.txt`，
+就写下"可能引入了 readdir 回归"。按日志做全文计数后：`g.txt` 在 `dir.log` 里出现 **3 次**
+（`echo` 命令行、`ls` 输出、`cat` 路径），`1.txt`/`2.txt` 在 `dir2.log` 里各 3 次——
+**`ls` 确实列出了它们**，只是 smp dump 是异步穿插的，把相邻两行拆开了。
+教训：**控制台输出与异步 dump 交错时，不能用肉眼读相邻行判断，要按关键字全文计数。**
+
+**未验证的一项（不隐瞒）**：`rmdir` 的用户态程序在这套 userland 里**不存在**
+（`rmdir: not found`），所以新增的"非空目录不可删"分支只经过代码审查，**没有运行时触发**。
+要闭环需要补一个 `libexec/rmdir.c`（与 `mkdir` 成对），这是独立一小步。
