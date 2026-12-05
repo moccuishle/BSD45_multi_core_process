@@ -221,6 +221,8 @@ function Compile-C([string]$file, [string]$out) {
     $log = & $GCC $args 2>&1
     if ($LASTEXITCODE -ne 0) {
         Write-Host "FAIL $file" -ForegroundColor Red
+        Write-Host ("   gcc rc={0}" -f $LASTEXITCODE)
+        Write-Host ("   cmd: " + ($args -join " "))
         $log | ForEach-Object { Write-Host "   $_" }
         return $false
     }
@@ -240,6 +242,8 @@ function Assemble([string]$file, [string]$out) {
     $log = & $GCC $args 2>&1
     if ($LASTEXITCODE -ne 0) {
         Write-Host "FAIL $file" -ForegroundColor Red
+        Write-Host ("   gcc rc={0}" -f $LASTEXITCODE)
+        Write-Host ("   cmd: " + ($args -join " "))
         $log | ForEach-Object { Write-Host "   $_" }
         return $false
     }

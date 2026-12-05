@@ -7256,10 +7256,13 @@ do_fork(struct sysregs *r)
 		 * 描述符的 vnode 可能在 vn_ref() 之前就降到 ref 0，从而被复活。
 		 */
 		qspin_lock(fd_lock_of(cur));
-		bcopy(cur->uk_fds, p->uk_fds, sizeof(p->uk_fds));
-		for (i = 0; i < NFD; i++)
+		for (i = 0; i < NFD; i++) {
+			qspin_lock(fd_slot_lock(cur, i));
+			p->uk_fds[i] = cur->uk_fds[i];
 			if (p->uk_fds[i].used && p->uk_fds[i].vp != 0)
 				vn_ref(p->uk_fds[i].vp);
+			qspin_unlock(fd_slot_lock(cur, i));
+		}
 		for (i = 0; i < NFD; i++)
 			if (p->uk_fds[i].used && p->uk_fds[i].type == FD_PIPE &&
 			    p->uk_fds[i].pipeidx >= 0)

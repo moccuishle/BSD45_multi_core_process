@@ -6123,3 +6123,47 @@ gaps` 全 0，**两轮独立复测均通过**；`VGA PTE clobbered` 计数为 **
 **顺带修掉的工具缺陷**：`Compile-C`/`Assemble` 的失败日志从"只打印前 40 行"改为
 "打印全部"。这条独立成立（与本次改动无关）：代价是失败时输出变长，收益是不再出现
 "只看到警告、看不到错误"。
+
+#### 7.14.26 S470 第 1 步完成：`fork` fd 表拷贝逐槽化（2026-12-06）
+
+**改动**（`kernel/sys/usermode.c`，`do_fork()` 内）：整表 `bcopy` + 循环 `vn_ref()` 改为
+**逐槽**——每个槽先取该槽锁，拷贝该槽、在同一段内 `vn_ref()`，再放开。`pipe_addref()`
+仍留在槽锁段之外（避免把 `pipe_lock` 拉进槽锁形成新锁边）。锁序仍为**表 → 槽**。
+
+**为什么这样改就够**：close 目前仍持表锁，所以本步单独存在也正确；但一旦 close 不再取
+表锁（§7.14.24 第 #1 步），本步的"拷贝 + `vn_ref` 同槽锁段"就是防止"拷到已 `vn_put`
+的 `vp` 再复活"的唯一屏障。
+
+**编译**：`K=0`、`I=0`，ISO `2026/12/6 3:16:42`（17,049,600 B），无 warning 外的新告警。
+
+**冒烟单核 vs 6 核（同一命令文件，只改 `--smp`）**：
+
+| 命令 | 1 vCPU | 6 vCPU | 加速 |
+|---|---|---|---|
+| `fdbench t 6 20000 0` | 3.98 s | **1.26 s** | **3.16×** |
+| `cpubench 6 20000000` | 0.60 s | **0.15 s** | **4.00×** |
+| `pthpre` | 0.66 s | **0.15 s** | **4.40×** |
+| `rdstress` | 0.15 s | 0.21 s | 0.71×（受进程数限制，单核本就快） |
+| 其余短命令 | 0.05–0.36 s | 0.05–0.36 s | 探测地板内 |
+
+**120 轮 soak（6 vCPU、仅 P 核、默认路径）**：`SOAK=0`，
+`pthread PASS 120 == aiotest PASS 120`，TRAP / user fault / triple fault /
+STACK OVERFLOW / no prompt / serial gaps **全部 0**。
+
+**同轮其它证据**：`kern: entries 745429 bkl-free 720858`（96.7% 免 BKL）、
+`peak 6 overlap 720991`、`kthread: bodies now 0 peak 4`、
+`intr: longest handler 7ms on cpu0 (vec 20)`、`console max 60ms` ——
+比上一轮的 99 ms / 1775 ms 低两个数量级，进一步支持"99 ms 是宿主抖动"。
+
+**纠正一条旧记录（重要）**：本轮 `smpinfo` 显示
+
+```
+smp: ipi_tlb=190 ipi_resched=98 tlb_flushes=173 unknown=0 wait=0
+ipi: tlb sent 950 ack 923 timeout 0 stray 18
+```
+
+即 **TLB shootdown 机制在本版本是存在的、并且真的在用**（`fork` 的 COW 冲刷就调
+`smp_tlb_shootdown_all()`）。§7.3 里"`ipi_tlb` 恒为 0、没有跨核页表失效"的记载
+**对本版本不成立**，据此推出的"TLB shootdown 是缺页并行的硬前置且完全缺失"也需要
+改口径：机制在，接下来要评估的是**它是否覆盖全部 PTE 改动路径**（尤其缺页/`mmap`/
+`exec` 的批量改动）以及 `stray 18` 这条小异常，而不是从零实现。
