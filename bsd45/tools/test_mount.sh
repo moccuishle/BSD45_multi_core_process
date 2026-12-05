@@ -18,6 +18,7 @@ check mount  "$log" "device on mount point type"
 # MSYS2 xorriso: 19), so only assert the shape of the line, not the LBA.
 check iso    "$log" "iso9660 lba="
 check tmpfs  "$log" "tmpfs"
+check rw/ro  "$log" " ro" " rw"
 check exit   "$log" "[user exit 0]"
 printf '%s' "$log" | grep -qF "cannot open" && { echo "  FAIL /dev/mounts" >&2; fails=$((fails+1)); }
 printf '%s' "$log" | grep -q '\*\*\* TRAP'    && { echo "  FAIL kernel trap" >&2; fails=$((fails+1)); }

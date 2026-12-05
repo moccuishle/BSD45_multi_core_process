@@ -21,9 +21,10 @@ check() {
 
 echo "os.md M4 acceptance: IPL 0..15 / unified pending / inheritance"
 log="$("$ws/tools/run_qemu_test.sh" -Iso "$iso" \
-    -Keys "ipl|ipltest|ipltrace|ipl" -WaitFor "ipltest: PASS" -TimeoutSec 60)"
+    -Keys "ipl|ipltest|ipltrace|ipl" -WaitFor "ipltest: PASS" -TimeoutSec 20)"
 
-check "levels"        "$log" "ipl: 16 levels" "clock: PIT 100 Hz" "IRQ0 -> IPL 5"
+# timer.c prints "clock: %d Hz, IRQ0 enabled, quantum %d ticks".
+check "levels"        "$log" "ipl: 16 levels" "clock: 100 Hz" "IRQ0 -> IPL 5"
 check "vector map"    "$log" "ipltest: vector map ok"
 check "raise/restore" "$log" "ipltest: raise/restore ok"
 check "strict order"  "$log" "ipltest: order 12>7>3 ok"
@@ -32,6 +33,12 @@ check "verdict"       "$log" "ipltest: PASS"
 check "trace"         "$log" "itrace:"
 
 printf '%s' "$log" | grep -q 'kernel TRAP' && { echo "  FAIL kernel trap" >&2; fails=$((fails+1)); }
+
+# Independent replay of the recorded transitions, like check_ipl_trace.ps1
+# in the PowerShell twin.  Do not trust the kernel self-test verdict alone.
+tmp="$(mktemp)"; printf '%s\n' "$log" > "$tmp"
+bash "$ws/tools/check_ipl_trace.sh" "$tmp" || fails=$((fails + 1))
+rm -f "$tmp"
 
 if [ "$fails" -ne 0 ]; then echo "os.md M4 IPL: FAILED ($fails check(s))" >&2; exit 1; fi
 echo "os.md M4 IPL: PASSED"

@@ -73,7 +73,7 @@ cp -f "$kernel" "$isodir/BSD45.ELF"
 mkdir -p "$isodir/bin" "$isodir/sbin"
 # Keep in sync with build_iso.ps1 and with the tool list in build_sh.sh.
 for pair in "sh:bin/SH.ELF" "init:sbin/INIT.ELF" "hello:HELLO.ELF" "test:TEST.ELF" \
-            "ls:bin/LS.ELF" "mkdir:bin/MKDIR.ELF" "cat:bin/CAT.ELF" "echo:bin/ECHO.ELF" \
+            "ls:bin/LS.ELF" "mkdir:bin/MKDIR.ELF" "rmdir:bin/RMDIR.ELF" "cat:bin/CAT.ELF" "echo:bin/ECHO.ELF" \
             "kill:bin/KILL.ELF" "sleep:bin/SLEEP.ELF" "rm:bin/RM.ELF" "cp:bin/CP.ELF" \
             "mv:bin/MV.ELF" "wc:bin/WC.ELF" "grep:bin/GREP.ELF" "head:bin/HEAD.ELF" \
             "tail:bin/TAIL.ELF" "df:bin/DF.ELF" "mount:bin/MOUNT.ELF" "ps:bin/PS.ELF" \
@@ -86,7 +86,8 @@ for pair in "sh:bin/SH.ELF" "init:sbin/INIT.ELF" "hello:HELLO.ELF" "test:TEST.EL
             "crash:bin/CRASH.ELF" "badptr:bin/BADPTR.ELF" \
             "ipctest:bin/IPCTEST.ELF" \
             "proctest:bin/PROCTEST.ELF" \
-            "aiotest:bin/AIOTEST.ELF" "rdstress:bin/RDSTRESS.ELF" "uring:bin/uring.ELF"; do
+            "aiotest:bin/AIOTEST.ELF" "rdstress:bin/RDSTRESS.ELF" "uring:bin/uring.ELF" \
+            "fdbench:bin/FDBENCH.ELF" "cpubench:bin/CPUBENCH.ELF"; do
 	name="${pair%%:*}"; dst="${pair#*:}"
 	[ -f "$ws/out/userland/$name.elf" ] && cp -f "$ws/out/userland/$name.elf" "$isodir/$dst"
 done

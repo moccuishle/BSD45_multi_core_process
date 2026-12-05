@@ -27,6 +27,10 @@ else
 fi
 check exit  "$log" "[user exit 0]"
 printf '%s' "$log" | grep -q '\*\*\* TRAP' && { echo "  FAIL kernel trap" >&2; fails=$((fails+1)); }
+if printf '%s' "$log" | grep -qF 'cannot open'; then
+  echo "  FAIL head/tail cannot open the file" >&2
+  fails=$((fails+1))
+fi
 if [ "$fails" -ne 0 ]; then echo "tools: FAILED ($fails)" >&2; exit 1; fi
 echo "tools: PASSED"
 exit 0

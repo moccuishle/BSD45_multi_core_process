@@ -17,6 +17,7 @@ printf '%s' "$log" | grep -qE '[0-9]+ [0-9]+ [0-9]+' && echo "  ok   wc: counts 
 check grep   "$log" "ET_EXEC"
 check mv     "$log" "r2"
 check rm     "$log" "Read-only file system"
+check mkdir/rm "$log" "st=1"
 check exit   "$log" "[user exit 0]"
 printf '%s' "$log" | grep -q '\*\*\* TRAP' && { echo "  FAIL kernel trap" >&2; fails=$((fails+1)); }
 if [ "$fails" -ne 0 ]; then echo "S10.3: FAILED ($fails)" >&2; exit 1; fi

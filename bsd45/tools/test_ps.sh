@@ -14,6 +14,7 @@ check header "$log" "PID PPID PGRP STAT COMM"
 check shell  "$log" "1 0 1 BLOCK sh"
 check self   "$log" "2 1 2 RUN ps"
 check exit   "$log" "[user exit 0]"
+printf '%s' "$log" | grep -qF 'cannot open /dev/ps' && { echo "  FAIL /dev/ps unreadable" >&2; fails=$((fails+1)); }
 printf '%s' "$log" | grep -q '\*\*\* TRAP' && { echo "  FAIL kernel trap" >&2; fails=$((fails+1)); }
 if [ "$fails" -ne 0 ]; then echo "S13: FAILED ($fails)" >&2; exit 1; fi
 echo "S13: PASSED"

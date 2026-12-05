@@ -395,10 +395,13 @@ echo "built $elf ($(fsize "$elf") bytes)"
 if [ "$target" = "sh" ]; then
 	# The tools the ISO ships in /bin.  Keep in sync with build_sh.ps1 and
 	# with the copy list in build_iso.sh/build_iso.ps1.
-	tools=(echo ls cat mkdir kill sleep rm cp mv wc grep head tail df mount
+	# Keep in sync with build_sh.ps1 and with the copy list in build_iso.sh.
+	# rmdir / fdbench / cpubench were missing here; the PS build compiles them,
+	# and build_iso.ps1 ships them as RMDIR / FDBENCH / CPUBENCH on the ISO.
+	tools=(echo ls cat mkdir rmdir kill sleep rm cp mv wc grep head tail df mount
 	       ps uname true false date vmstat mmaptest subtest pthread schedtest
 	       pthpreempt pthmain aiotest rdstress uring spin cowtest crash badptr ipctest
-	       proctest)
+	       proctest fdbench cpubench)
 	for tool in "${tools[@]}"; do
 		tobj="$obj/$tool.o"
 		compile_c "$ws/libexec/$tool.c" "$tobj" || continue
