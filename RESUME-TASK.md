@@ -6207,3 +6207,52 @@ TRAP / user fault / triple fault / STACK OVERFLOW / no prompt / serial gaps **�
 **当前剩余热点（`qspin: hot`，本轮）**：fd 槽锁 30 863 / 19 313 / 12 581 / 6 772 / 2 409，
 `_fd_tab_locks` 16 813，`_tmpfs_lock` 621，`_console_lock` 74 ——
 所以第 3、4 步（`dup/dup2/fcntl` 两槽 + close 去表锁）仍是收益最直接的一层。
+
+#### 7.14.28 S470 第 3 步：`dup`/`dup2`/`fcntl` 两槽升序加锁（2026-12-06）
+
+**改动**（`kernel/sys/usermode.c`）：三处"拷贝描述符 + `fd_ref()`"从"只持表锁"改为
+**表 + 两个槽**，且两槽一律**按下标升序**获取，锁内重新校验 `from` 仍在用：
+
+| 位置 | 取锁顺序 | 锁内重校验 | 失败返回 |
+|---|---|---|---|
+| `fcntl F_DUPFD` | `min(fd,newfd)` → `max` | `!uk_fds[fd].used` | `EBADF`（两槽与表锁全部放开） |
+| `dup` | `min(from,to)` → `max` | 同上 | 同上 |
+| `dup2` | 同上（`from == to` 已提前返回） | 同上 | 同上 |
+
+**为什么必须规定升序**：不规定的话，两个线程分别按 `(a,b)` 与 `(b,a)` 取锁就是 ABBA 死锁；
+规定之后所有双槽路径同序，与只取单槽的 close 之间也不成环。
+
+**编译**：`K=0`、`I=0`，ISO `2026/12/6 3:31:34`（17,049,600 B）。
+
+**冒烟单核 vs 6 核**：
+
+| 命令 | 1 vCPU | 6 vCPU | 加速 |
+|---|---|---|---|
+| `fdbench t 6 20000 0` | 4.89 s | **1.52 s** | **3.22×** |
+| `cpubench 6 20000000` | 0.66 s | **0.20 s** | **3.30×** |
+| `pthpre` | 0.41 s | **0.31 s** | **1.32×** |
+| `rdstress` | 0.21 s | 0.15 s | **1.40×**（本轮 6 核更快） |
+| 其余短命令 | 0.05–0.31 s | 0.05–0.31 s | 探测地板内 |
+
+**120 轮 soak**：`SOAK=0`，`pthread PASS 120 == aiotest PASS 120`，
+user fault / triple fault / STACK OVERFLOW / no prompt / serial gaps **全 0**。
+
+**同轮证据**：`kern entries 745376 bkl-free 720749`（96.7%）、`peak 6 overlap 715906`、
+`smp sched cpu0..5 syscalls 121335/141704/121181/120060/121108/120239`、
+`lock: isr-takes 0`、`intr: longest handler 4ms on cpu4 (vec 20)`、
+`console max 29ms`（本轮回到个位数/几十毫秒级，再次与"宿主抖动"一致）。
+
+**当前 `qspin: hot`（本步之后）**：
+
+```
+0xfd0002c0 30092   fd 槽锁 proc1 lane3
+0xfd000300 19040   fd 槽锁 lane4
+0xfe182840 17322   _fd_tab_locks   <- 第 4 步的目标
+0xfd000340 12357   fd 槽锁 lane5
+0xfd000380  6921   fd 槽锁 lane6
+0xfd0003c0  2585   fd 槽锁 lane7
+0xfe1a0c80   587   _tmpfs_lock
+0xfe1add40   252   （未命名，待查）
+```
+
+`_fd_tab_locks` 仍在 1.7 万，正是因为 close 还持表锁——第 4 步去掉它，本层才算收口。

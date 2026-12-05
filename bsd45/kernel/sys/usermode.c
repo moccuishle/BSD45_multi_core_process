@@ -10421,12 +10421,35 @@ bsd45_syscall(struct sysregs *r)
 				r->eax = (unsigned)-EMFILE;
 				break;
 			}
+			/*
+			 * S470 step 3 of §7.14.24: hold both slots, always in
+			 * ascending index order so this cannot cycle with a
+			 * path that takes a single slot (close) or with the
+			 * other two-slot sites below.  `fd' is the source and
+			 * `newfd' was a free slot, so the two differ.
+			 */
+			if (fd < newfd) {
+				qspin_lock(fd_slot_lock(cur, fd));
+				qspin_lock(fd_slot_lock(cur, newfd));
+			} else {
+				qspin_lock(fd_slot_lock(cur, newfd));
+				qspin_lock(fd_slot_lock(cur, fd));
+			}
+			if (!cur->uk_fds[fd].used) {
+				qspin_unlock(fd_slot_lock(cur, newfd));
+				qspin_unlock(fd_slot_lock(cur, fd));
+				qspin_unlock(fd_lock_of(cur));
+				r->eax = (unsigned)-EBADF;
+				break;
+			}
 			cur->uk_fds[newfd] = cur->uk_fds[fd];
 			fd_ref(&cur->uk_fds[newfd]);
 			if (cur->uk_fds[newfd].type == FD_PIPE &&
 			    cur->uk_fds[newfd].pipeidx >= 0)
 				pipe_addref(&pipes[cur->uk_fds[newfd].pipeidx],
 				    cur->uk_fds[newfd].rw);
+			qspin_unlock(fd_slot_lock(cur, newfd));
+			qspin_unlock(fd_slot_lock(cur, fd));
 			qspin_unlock(fd_lock_of(cur));
 			r->eax = newfd;
 			break;
@@ -10461,11 +10484,28 @@ bsd45_syscall(struct sysregs *r)
 			r->eax = (unsigned)-EMFILE;
 			break;
 		}
+		/* S470 step 3 of §7.14.24: both slots, ascending index. */
+		if (from < to) {
+			qspin_lock(fd_slot_lock(cur, from));
+			qspin_lock(fd_slot_lock(cur, to));
+		} else {
+			qspin_lock(fd_slot_lock(cur, to));
+			qspin_lock(fd_slot_lock(cur, from));
+		}
+		if (!cur->uk_fds[from].used) {
+			qspin_unlock(fd_slot_lock(cur, to));
+			qspin_unlock(fd_slot_lock(cur, from));
+			qspin_unlock(fd_lock_of(cur));
+			r->eax = (unsigned)-EBADF;
+			break;
+		}
 		cur->uk_fds[to] = cur->uk_fds[from];
 		fd_ref(&cur->uk_fds[to]);
 		if (cur->uk_fds[to].type == FD_PIPE && cur->uk_fds[to].pipeidx >= 0)
 			pipe_addref(&pipes[cur->uk_fds[to].pipeidx],
 			    cur->uk_fds[to].rw);
+		qspin_unlock(fd_slot_lock(cur, to));
+		qspin_unlock(fd_slot_lock(cur, from));
 		qspin_unlock(fd_lock_of(cur));
 		r->eax = to;
 		break;
@@ -10548,7 +10588,24 @@ bsd45_syscall(struct sysregs *r)
 		 * fd_close_common() 归还槽位时并不持 BKL。
 		 */
 		qspin_lock(fd_lock_of(cur));
+		/*
+		 * S470 step 3 of §7.14.24: `from` and `to` are both needed, so
+		 * take both slots in ascending index order (from != to -- the
+		 * equal case returned above).  `fd_close(to)` already ran, so
+		 * `to` is free unless another thread claimed it in between;
+		 * overwriting it is the documented dup2 semantic, and the
+		 * table lock still serialises every claim path.
+		 */
+		if (from < to) {
+			qspin_lock(fd_slot_lock(cur, from));
+			qspin_lock(fd_slot_lock(cur, to));
+		} else {
+			qspin_lock(fd_slot_lock(cur, to));
+			qspin_lock(fd_slot_lock(cur, from));
+		}
 		if (!cur->uk_fds[from].used) {
+			qspin_unlock(fd_slot_lock(cur, to));
+			qspin_unlock(fd_slot_lock(cur, from));
 			qspin_unlock(fd_lock_of(cur));
 			r->eax = (unsigned)-EBADF;
 			break;
@@ -10558,6 +10615,8 @@ bsd45_syscall(struct sysregs *r)
 		if (cur->uk_fds[to].type == FD_PIPE && cur->uk_fds[to].pipeidx >= 0)
 			pipe_addref(&pipes[cur->uk_fds[to].pipeidx],
 			    cur->uk_fds[to].rw);
+		qspin_unlock(fd_slot_lock(cur, to));
+		qspin_unlock(fd_slot_lock(cur, from));
 		qspin_unlock(fd_lock_of(cur));
 		r->eax = to;
 		break;
