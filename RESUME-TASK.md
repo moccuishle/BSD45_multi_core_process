@@ -6670,13 +6670,13 @@ ls /tmp  -> p                                   <- 失败的 rmdir 没有破坏�
 #### 7.14.38 S478：rootfs_overlay 的角色化文件系统设计（决策已定）
 
 **需求**：VFS 接口（`open/close/read/write` 及 vnodeops 分发）一行不改；根用 jlfs
-（用户数据可写），`/sys` 用 sysfs（内核资产，已在树里）；两个身份 `super`（uid 0）与
+（用户数据可写），`/sys` 用 sysfs（内核资产，已在树里）；两个身份 `sys`（uid 0）与
 `user`（uid 1000）；`rootfs_overlay/` 的结构就是运行时根的结构；**`src`、`sbin`、`sys`、
-`include` 四棵树仅 super 可写，user 只读+可执行**，其余路径 user 可写。
+`include` 四棵树仅 sys 可写，user 只读+可执行**，其余路径 user 可写。
 
 **目录与后端映射**：
 
-| 路径 | 后端 | user 权限 | super 权限 |
+| 路径 | 后端 | user 权限 | sys 权限 |
 |---|---|---|---|
 | `/`（含 `/bin` `/etc` `/home` `/tmp` `/usr`） | jlfs | rwx | rwx |
 | **`/src`** | jlfs 内目录 | **r-x** | rwx |
@@ -6690,7 +6690,7 @@ ls /tmp  -> p                                   <- 失败的 rmdir 没有破坏�
 
 **三层实现（不改 VFS 接口）**：
 
-1. **身份层**：`struct process.uk_uid`（0 = super，1000 = user）。`getuid/getgid/setuid/setgid`
+1. **身份层**：`struct process.uk_uid`（0 = sys，1000 = user）。`getuid/getgid/setuid/setgid`
    现在恒返回 0，改为返回真实值；`setuid(0→任意)` 允许，非 0 只许切回自己。
 2. **标记层**：`struct vnode` 增加 `unsigned v_flags`，`VF_PROTECTED = 0x1`。打标两处：
    挂载点根整树打标；`vfs_namei()` 里若父目录带标记，或名字属于
@@ -6724,7 +6724,7 @@ ls /tmp  -> p                                   <- 失败的 rmdir 没有破坏�
 
 **更正后的归属**（按你的要求，以**后端**划分，不再按路径划分）：
 
-| 路径 | 后端 | user | super |
+| 路径 | 后端 | user | sys |
 |---|---|---|---|
 | `/src` | **sysfs** | r-x | rwx |
 | `/sbin` | **sysfs** | r-x | rwx |
@@ -6775,3 +6775,25 @@ mount_add("/include", sysfs_lookup_child("include"));
 **容量约束仍然存在**：`/src` 虽然搬到了 sysfs，但 sysfs 是 jlfs 的副本，**共享同一套
 FFS/UFS1 实现**，因此单文件 4.24 MB、路径分量 47 字节、只有单级间接的限制对四棵树同样有效。
 要把整套源码放进 `/src`，必须先给 `sysfs.c`/`jlfs.c` 加二级间接（或换成只读的打包格式）。
+
+#### 7.14.40 S480：角色改名——`super` 改称 `sys`，两个身份是 `sys` 与 `user`
+
+**这是命名订正，不是权限变更。** §7.14.38/§7.14.39 里的 `super` 一律读作 `sys`：
+
+| 身份 | uid | 权限 |
+|---|---|---|
+| **`sys`**（原 super） | 0 | 全根可读可写可执行 |
+| **`user`** | 1000 | 四棵树（`/src` `/sbin` `/sys` `/include`）只读+可执行，其余可读可写可执行 |
+
+归属表不变：**`/src` `/sbin` `/sys` `/include` → sysfs（全部归 `sys`）**，
+**`/bin` `/etc` `/home` `/tmp` `/usr` `README.TXT` → jlfs（归 `user`）**。
+`init` 以 uid 0 启动，也就是以 **`sys`** 身份启动；`su user` 切到 uid 1000。
+
+**两点命名风险，实现时必须处理**：
+
+1. **用户名 `sys` 与目录 `/sys` 同名**：`/home/sys`（用户家目录）与 `/sys`（sysfs 挂载点）
+   只差一个前缀，脚本里 `cd ~sys` 与 `cd /sys` 容易写错。建议家目录用 `/home/user`
+   与 `/root`（`sys` 的家目录），而不是 `/home/sys`。
+2. **`sys` 作为 uid 0 的别名**：内核里只存数字 `0`，`sys`/`user` 只是用户态的名字映射
+   （`/etc/passwd` 或 `su` 的硬编码），不要把 `sys` 写进内核数据结构，否则以后加角色
+   又要改内核。内核只认 `uk_uid == 0` 与否。
