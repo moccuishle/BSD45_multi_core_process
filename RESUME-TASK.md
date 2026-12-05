@@ -6666,3 +6666,56 @@ ls /tmp  -> p                                   <- 失败的 rmdir 没有破坏�
 ```
 
 即"非空目录不可删 + 失败后结构保持原样"两条判据均满足，此前标注为"未验证"的这一项闭环。
+
+#### 7.14.38 S478：rootfs_overlay 的角色化文件系统设计（决策已定）
+
+**需求**：VFS 接口（`open/close/read/write` 及 vnodeops 分发）一行不改；根用 jlfs
+（用户数据可写），`/sys` 用 sysfs（内核资产，已在树里）；两个身份 `super`（uid 0）与
+`user`（uid 1000）；`rootfs_overlay/` 的结构就是运行时根的结构；**`src`、`sbin`、`sys`、
+`include` 四棵树仅 super 可写，user 只读+可执行**，其余路径 user 可写。
+
+**目录与后端映射**：
+
+| 路径 | 后端 | user 权限 | super 权限 |
+|---|---|---|---|
+| `/`（含 `/bin` `/etc` `/home` `/tmp` `/usr`） | jlfs | rwx | rwx |
+| **`/src`** | jlfs 内目录 | **r-x** | rwx |
+| **`/sbin`** | jlfs 内目录 | **r-x** | rwx |
+| **`/include`** | jlfs 内目录 | **r-x** | rwx |
+| **`/sys`** | **sysfs 挂载** | **r-x** | rwx |
+| `/tmp` | tmpfs | rwx | rwx |
+
+`/sys` 在 jlfs 里的同名空目录会被 `mount_add("/sys", sysfs_root())` 遮住；四棵树里
+`/sys` 由"整个挂载默认保护"实现，其余三棵由 vnode 标记实现。
+
+**三层实现（不改 VFS 接口）**：
+
+1. **身份层**：`struct process.uk_uid`（0 = super，1000 = user）。`getuid/getgid/setuid/setgid`
+   现在恒返回 0，改为返回真实值；`setuid(0→任意)` 允许，非 0 只许切回自己。
+2. **标记层**：`struct vnode` 增加 `unsigned v_flags`，`VF_PROTECTED = 0x1`。打标两处：
+   挂载点根整树打标；`vfs_namei()` 里若父目录带标记，或名字属于
+   `{src, sbin, sys, include}` 且父是根，则给子 vnode 打标。
+   **用 vnode 标记而非路径字符串**，因为 `vfs_remove/rmdir/rename` 只拿"父 vnode + 名字"；
+   标记天然覆盖新建的深层子目录，也让 `..` 绕不过去。
+3. **判定层**：单点 `vfs_may_write(vp)`：`cur->uk_uid == 0` 直接放行；
+   否则 `vp->v_flags & VF_PROTECTED` → `-EACCES`。
+   挂钩点（全是已有函数）：`open_resolve()`（写/创建/截断标志时）、`vfs_create()`、
+   `vfs_remove()`、`vfs_mkdir()`、`vfs_rmdir()`、`vfs_rename()`、truncate 路径。
+   **读路径一律不查**——这就是"user 看得见、进得去、读得到、执行得了，只是改不了"。
+
+**实施顺序与判据**：
+
+| 阶段 | 内容 | 判据 |
+|---|---|---|
+| P1 | `uk_uid` + `getuid/setuid` + `su` 切换，默认仍 0 | `id` 打出 0/1000；26 套零回归 |
+| P2 | `v_flags` + `vfs_may_write()` + 7 个挂钩点 | 默认 uid 0 下 26 套 + 120 轮 soak 与现在完全一致 |
+| P3 | `/sys` 挂载 + 四棵树打标 | `user` 写 `src/sbin/sys/include` 全 `EACCES`，读与执行正常；`..` 不可绕 |
+| P4 | 根切 jlfs + `rootfs_overlay` 打包 | 能启动、`ls /` 见 8+1 个目录、`/sys` 为 sysfs |
+
+**两个已识别风险**：① 开启检查后若有测试往这四处写会失败，所以 P2 必须在"默认 uid 0"下
+先证明零行为变化；② sysfs 是 jlfs 的副本，共用 FFS/UFS1，同一镜像不能同时挂两处，
+且修 bug 要改两份——若 sysfs 长期只读，建议把它的写入口直接返回 `-EROFS`，用
+"只读 + 保护标记"两道闸更稳。
+
+**jlfs 容量约束（P4 打包前必须核算）**：单文件 ≤ 4.24 MB（12 直接块 + 1024 一级间接，
+块 4096）、路径分量 ≤ 47 字节、只有单级间接。`rootfs_overlay/src` 若放整套源码会超限。
