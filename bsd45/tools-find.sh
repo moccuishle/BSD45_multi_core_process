@@ -126,8 +126,59 @@ case "${BSD45_TOOLCHAIN:-auto}" in
 	*) echo "BSD45_TOOLCHAIN must be native, mingw or auto" >&2; exit 2 ;;
 esac
 
-# -m32 for the target on both paths.
-TARGET32=(-m32)
+# ---------------------------------------------------------------- multi-arch
+# BSD45 has four additional architecture ports under kernel/arch/.  When ARCH
+# selects one, override the target toolchain with the matching GNU cross
+# toolchain.  i386/hp300/sparc/... keep the legacy native|mingw selection above.
+# The build scripts set ARCH before sourcing this file (see build_kernel.sh).
+ARCH="${ARCH:-i386}"
+case "$ARCH" in
+	amd64)
+		TOOLCHAIN=amd64
+		CC="${CROSS_CC:-x86_64-linux-gnu-gcc}"
+		LD="${CROSS_LD:-x86_64-linux-gnu-ld}"
+		OBJCOPY="${CROSS_OBJCOPY:-x86_64-linux-gnu-objcopy}"
+		OBJDUMP="${CROSS_OBJDUMP:-x86_64-linux-gnu-objdump}"
+		LEADUS=(-fleading-underscore)
+		CROSSBIN=()
+		TARGET32=(-m64)
+		;;
+	arm)
+		TOOLCHAIN=arm
+		CC="${CROSS_CC:-arm-linux-gnueabi-gcc}"
+		LD="${CROSS_LD:-arm-linux-gnueabi-ld}"
+		OBJCOPY="${CROSS_OBJCOPY:-arm-linux-gnueabi-objcopy}"
+		OBJDUMP="${CROSS_OBJDUMP:-arm-linux-gnueabi-objdump}"
+		LEADUS=(-fleading-underscore)
+		CROSSBIN=()
+		TARGET32=(-m32)
+		;;
+	mips)
+		TOOLCHAIN=mips
+		CC="${CROSS_CC:-mips-linux-gnu-gcc}"
+		LD="${CROSS_LD:-mips-linux-gnu-ld}"
+		OBJCOPY="${CROSS_OBJCOPY:-mips-linux-gnu-objcopy}"
+		OBJDUMP="${CROSS_OBJDUMP:-mips-linux-gnu-objdump}"
+		LEADUS=(-fleading-underscore)
+		CROSSBIN=()
+		TARGET32=(-m32)
+		;;
+	riscv)
+		TOOLCHAIN=riscv
+		CC="${CROSS_CC:-riscv64-linux-gnu-gcc}"
+		LD="${CROSS_LD:-riscv64-linux-gnu-ld}"
+		OBJCOPY="${CROSS_OBJCOPY:-riscv64-linux-gnu-objcopy}"
+		OBJDUMP="${CROSS_OBJDUMP:-riscv64-linux-gnu-objdump}"
+		LEADUS=(-fleading-underscore)
+		CROSSBIN=()
+		# RV32 ILP32: the kernel port is 32-bit like i386.
+		TARGET32=(-march=rv32i -mabi=ilp32 -m32)
+		;;
+	*)
+		# -m32 for the legacy target on both paths.
+		TARGET32=(-m32)
+		;;
+esac
 
 find_gcc_include() {
 	"$CC" -print-file-name=include 2>/dev/null | head -1

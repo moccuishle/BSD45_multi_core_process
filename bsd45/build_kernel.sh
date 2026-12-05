@@ -14,10 +14,12 @@
 # the same PT_LOAD segments.
 set -uo pipefail
 ws="$(cd "$(dirname "$0")" && pwd)"
+
+# ARCH must be set before sourcing tools-find.sh: it selects the cross toolchain.
+ARCH="${ARCH:-i386}"
 . "$ws/tools-find.sh"
 
 src="$ws/kernel"
-ARCH="${ARCH:-i386}"
 bld="$ws/build"
 obj="$bld/obj"
 inc="$bld/inc"
@@ -101,8 +103,10 @@ printf '#define NFD 0\n'  > "$gen/fd.h"
 # compiler at -m32, but it runs on the host: with the mingw toolchain on
 # Windows that is a 32-bit PE, with native gcc it is a 32-bit ELF.
 step "genassym"
+genassym_src="$src/arch/i386/i386/genassym.c"
+[ -f "$src/arch/$ARCH/genassym.c" ] && genassym_src="$src/arch/$ARCH/genassym.c"
 "$HOSTCC" -m32 -O1 -std=gnu89 -fno-strict-aliasing -mno-ms-bitfields \
-	-I "$inc" -DKERNEL -o "$bld/genassym$HOSTEXE" "$src/arch/i386/i386/genassym.c" || {
+	-I "$inc" -DKERNEL -o "$bld/genassym$HOSTEXE" "$genassym_src" || {
 	echo "genassym build failed" >&2; exit 1; }
 "$bld/genassym$HOSTEXE" > "$bld/assym.s" || { echo "genassym run failed" >&2; exit 1; }
 if [ ! -s "$bld/assym.s" ]; then echo "genassym produced no output" >&2; exit 1; fi
@@ -242,11 +246,27 @@ objects=()
 # kind:path - the same set build_kernel.ps1 compiles, in the same order.
 # ap_tramp.s is NOT in this list: it is a raw blob linked at 0x7000 and
 # embedded through embed.c above (S412).
+# i386 keeps its historic isa/ and i386/ subdirectories.  The four BSD45
+# ports keep the same file set at the top level of arch/<ARCH>/.
+if [ "$ARCH" = i386 ]; then
+	arch_locore="$src/arch/i386/isa/locore.s"
+	arch_pmap="$src/arch/i386/isa/pmap.c"
+	arch_machdep="$src/arch/i386/isa/machdep.c"
+	arch_cons="$src/arch/i386/i386/cons.c"
+else
+	arch_locore="$src/arch/$ARCH/locore.s"
+	# pmap/machdep are folded into the port's smp.c/ctx.c for now; a stub
+	# keeps the link line stable until the per-arch MMU layer lands.
+	arch_pmap="$src/arch/$ARCH/ctx.c"
+	arch_machdep="$src/arch/$ARCH/smp.c"
+	arch_cons="$src/arch/$ARCH/cons.c"
+fi
+
 sources=(
-	"asm:$src/arch/i386/isa/locore.s"
-	"c:$src/arch/i386/isa/pmap.c"
-	"c:$src/arch/i386/isa/machdep.c"
-	"c:$src/arch/i386/i386/cons.c"
+	"asm:$arch_locore"
+	"c:$arch_pmap"
+	"c:$arch_machdep"
+	"asm:$arch_cons"
 	"c:$src/lib/bcmp.c"
 	"c:$src/lib/strcmp.c"
 	"c:$src/lib/strlen.c"
@@ -382,9 +402,20 @@ if [ "$TOOLCHAIN" = mingw ]; then
 	"$OBJCOPY" -O elf32-i386 -R .idata -R .reloc "$bld/kernel.pe" "$bld/bsd45.elf" ||
 		{ echo "objcopy failed" >&2; exit 1; }
 else
-	# Native: gcc already emitted ELF32, so the script does the layout that
-	# kernel.ld describes and ld resolves _etext/_edata/_end there.
-	"$LD" -m elf_i386 -T "$ws/boot/i386/kernel.ld" -e start --gc-sections \
+	# Native/cross ELF: gcc already emitted target ELF, so the script does
+	# the layout that kernel.ld describes and ld resolves _etext/_edata/_end.
+	# The four BSD45 architecture ports have their own linker script and
+	# ld emulation; i386 keeps the historic elf_i386/boot/i386 layout.
+	case "$ARCH" in
+		amd64) ld_emu=elf_x86_64 ;;
+		arm)   ld_emu=elf32-arm ;;
+		mips)  ld_emu=elf32-tradbigmips ;;
+		riscv) ld_emu=elf32-littleriscv ;;
+		*)     ld_emu=elf_i386 ;;
+	esac
+	ld_script="$ws/boot/$ARCH/kernel.ld"
+	[ -f "$ld_script" ] || ld_script="$ws/boot/i386/kernel.ld"
+	"$LD" -m "$ld_emu" -T "$ld_script" -e start --gc-sections \
 		-o "$bld/bsd45.elf" "${objects[@]}" \
 		"$("$CC" "${TARGET32[@]}" -print-libgcc-file-name)" ||
 		{ echo "link failed" >&2; exit 1; }

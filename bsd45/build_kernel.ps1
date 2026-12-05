@@ -105,6 +105,8 @@ void *		memset(void *, int, unsigned int);
 # with ld directly, entry point = main, against a 32-bit msvcrt import
 # library we generate with dlltool: genassym only needs printf()/exit().
 $ga = "$bld\genassym.exe"
+$gaSrc = "$src\arch\i386\i386\genassym.c"
+if (Test-Path "$src\arch\$Arch\genassym.c") { $gaSrc = "$src\arch\$Arch\genassym.c" }
 $imp = "$bld\host32\libmsvcrt32.a"
 $def = Join-Path $ws "tools\host32\msvcrt.def"
 New-Item -ItemType Directory -Force -Path "$bld\host32" | Out-Null
@@ -114,7 +116,7 @@ if (!(Test-Path $imp) -and (Test-Path $def)) {
 }
 & $GCC -B $ccb -m32 -O1 -std=gnu89 -fno-strict-aliasing `
     -fno-stack-protector -ffreestanding `
-    -mno-ms-bitfields -I $inc -DKERNEL -c -o "$bld\genassym.o" "$src\arch\i386\i386\genassym.c" 2>$null
+    -mno-ms-bitfields -I $inc -DKERNEL -c -o "$bld\genassym.o" "$gaSrc" 2>$null
 if ($LASTEXITCODE -ne 0) { throw "genassym compile failed" }
 & $GCC -B $ccb -m32 -O1 -ffreestanding -fno-stack-protector `
     -c -o "$bld\hostcrt.o" (Join-Path $ws "tools\host32\hostcrt.c") 2>$null
@@ -251,11 +253,26 @@ function Assemble([string]$file, [string]$out) {
 }
 
 # ---------------------------------------------------------------- sources
+# i386 keeps its historic isa/ and i386/ subdirectories.  The four BSD45
+# ports (amd64/arm/mips/riscv) keep the same file set at the top level of
+# arch/<Arch>/ so these paths track -Arch just like the rest of the list.
+if ($Arch -eq "i386") {
+    $archLocore  = "$src\arch\i386\isa\locore.s"
+    $archPmap    = "$src\arch\i386\isa\pmap.c"
+    $archMachdep = "$src\arch\i386\isa\machdep.c"
+    $archCons    = "$src\arch\i386\i386\cons.c"
+} else {
+    $archLocore  = "$src\arch\$Arch\locore.s"
+    $archPmap    = "$src\arch\$Arch\ctx.c"
+    $archMachdep = "$src\arch\$Arch\smp.c"
+    $archCons    = "$src\arch\$Arch\cons.c"
+}
+
 $c_sources = [ordered]@{
-    "locore.o"   = @("asm", "$src\arch\i386\isa\locore.s")
-    "pmap.o"     = @("c",   "$src\arch\i386\isa\pmap.c")
-    "machdep.o"  = @("c",   "$src\arch\i386\isa\machdep.c")
-    "cons.o"     = @("c",   "$src\arch\i386\i386\cons.c")
+    "locore.o"   = @("asm", $archLocore)
+    "pmap.o"     = @("c",   $archPmap)
+    "machdep.o"  = @("c",   $archMachdep)
+    "cons.o"     = @("c",   $archCons)
     "bcmp.o"     = @("c",   "$src\lib\bcmp.c")
     "strcmp.o"   = @("c",   "$src\lib\strcmp.c")
     "strlen.o"   = @("c",   "$src\lib\strlen.c")

@@ -296,6 +296,30 @@ function Test-PythonExe([string]$exe) {
     } catch { return $false }
 }
 
+# ---------------------------------------------------------------- multi-arch
+# BSD45 has four additional architecture ports under kernel/arch/.  The Bash
+# build selects the cross toolchain there; on Windows the MSYS2 pacman
+# packages provide the same prefixed tools (e.g. aarch64-linux-gnu-gcc).
+# These helpers mirror tools-find.sh's ARCH switch so both build systems
+# agree on which compiler/ld/objdump a given ARCH uses.
+function Get-ArchPrefix([string]$Arch) {
+    switch ($Arch) {
+        "amd64" { return "x86_64-linux-gnu-" }
+        "arm"   { return "arm-linux-gnueabi-" }
+        "mips"  { return "mips-linux-gnu-" }
+        "riscv" { return "riscv64-linux-gnu-" }
+        default { return "" }
+    }
+}
+
+function Get-ArchTool([string]$prefix, [string]$name, [string]$fallback) {
+    if ($prefix) {
+        $c = Get-Command "$prefix$name" -ErrorAction SilentlyContinue
+        if ($c) { return $c.Source }
+    }
+    return $fallback
+}
+
 function Get-PythonExe {
     $cands = @()
     if ($env:PYTHON) { $cands += $env:PYTHON }

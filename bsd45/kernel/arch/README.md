@@ -8,7 +8,9 @@ This directory contains architecture-specific machine-dependent code for the 4.5
 
 `config.mk` records no directly compiled sources here; the work is in the subdirectories.
 
-Subdirectories: `hp/`, `hp300/`, `i386/`, `luna68k/`, `news3400/`, `pmax/`, `sparc/`, `tahoe/`, `vax/`.
+Subdirectories: `amd64/`, `arm/`, `hp/`, `hp300/`, `i386/`, `luna68k/`, `mips/`, `news3400/`, `pmax/`, `riscv/`, `sparc/`, `tahoe/`, `vax/`.
+
+The four BSD45 ports (`amd64/`, `arm/`, `mips/`, `riscv/`) mirror the `i386/` file set with native-instruction-set assembly and the same symbol/`struct sysregs` ABI, so the generic kernel C code links unchanged.
 
 These `config.mk` lists are reference metadata from the 4.5BSD tree; the BSD45 build scripts (`build_kernel.ps1` / `build_kernel.sh`) select the files that are actually compiled.
 
@@ -18,6 +20,8 @@ These `config.mk` lists are reference metadata from the 4.5BSD tree; the BSD45 b
 
 `config.mk` 未记录直接编译的源文件，实际工作在其子目录中。
 
-子目录：`hp/`、`hp300/`、`i386/`、`luna68k/`、`news3400/`、`pmax/`、`sparc/`、`tahoe/`、`vax/`。
+子目录：`amd64/`、`arm/`、`hp/`、`hp300/`、`i386/`、`luna68k/`、`mips/`、`news3400/`、`pmax/`、`riscv/`、`sparc/`、`tahoe/`、`vax/`。
+
+四个 BSD45 移植目录（`amd64/`、`arm/`、`mips/`、`riscv/`）以 `i386/` 为骨架，汇编用各自原生指令集改写，符号与 `struct sysregs` ABI 保持一致，通用内核 C 代码无需修改即可链接。
 
 这些 `config.mk` 清单来自 4.5BSD 源码树，是参考元数据；BSD45 的构建脚本（`build_kernel.ps1` / `build_kernel.sh`）会显式选择实际参与编译的文件。
