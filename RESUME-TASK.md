@@ -5774,9 +5774,26 @@ vCPU 线程饿死** 的测量假象，而不是 `smp_bal` 路径上的内核缺�
 写进 `shell` 之后的命令序列里会得到 `xxx: not found`；命令文件里它们能生效，
 是因为 qdrive 在那一步已经回到监视器提示符。以后写 A/B 脚本必须显式 `exit` 再发。
 
-**本卡未验证项（不要当已验收）**：新 ISO、默认路径下的 120 轮 soak ×2 正在跑
-（`SOAK_AFFINITY=0x0FFF`，`pthread == aiotest == 120` + 六项异常计数全 0 才算过）。
-按 §7.14.23 的规矩，`smpbal` 默认值只有这两轮通过后才能真正封板。
+**最终验证：默认路径 120 轮 soak ×2（`SOAK_AFFINITY=0x0FFF`，6 vCPU，仅 P 核）**
+
+```
+第 1 轮（soakC）：qdrive rc 0 | user exit 0 1 | TRAP 0 | user fault 0 | triple fault 0
+                 STACK OVERFLOW 0 | no prompt 0 | serial gaps 0 | pthread PASS 120 | aiotest PASS 120
+第 2 轮（soakD）：逐项与第 1 轮完全相同（两项 PASS 均 120）
+```
+
+**S469 封板**：`smp_bal = 1` 成为默认路径，四项判据全部满足（派发证据、冒烟加速、
+两轮 soak 全绿、中断异常不复现）。回退方式仍是一条 `smpbal`，不必重编译。
+
+**下一层起点（按 §7.14.22 末段的热点顺序）**：
+
+1. `fd_close_common()` 去掉表锁 —— **前置**：`fork` 的 fd 表拷贝必须同时改成"表 → 槽"
+   顺序，否则拷贝可能拿到"已 `used=0`、`vp` 刚被 `vn_put`"的槽，复活已释放 vnode。
+   只改一半必出新 bug。
+2. `vfs_lock` 剩余串行点（namei 未命中 / 目录淘汰 / purge 仍单锁）。
+3. TLB shootdown（`ipi_tlb` 目前恒为 0）：缺页并行、`mmap` 并行、`exec/fork` 改地址空间
+   并行的硬前置。
+4. 缺页出 BKL（P3 重开），判据沿用 §7.8.1 的顺序回退，且必须先有第 3 条。
 
 #### 7.14.22.2 三处判据修正的取证过程（不是"改到变绿"）
 
