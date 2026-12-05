@@ -6490,3 +6490,40 @@ STACK OVERFLOW 0 / no prompt 0 / serial gaps 0。
 `user_page_fault` 的 BKL**；L3′ 需要先让用户 TCB 的 `t_ksp` 合法（`kthread_poll()` 对
 `t_ksp == 0` 会 panic 报 "user TCB leaked into the kernel"），这是独立一步。
 两项都不带着未验证的改动留在树里。
+
+#### 7.14.34 S474：L3′ 内核抢占的前置阻塞（本轮实测发现，必须先解决才能动抢占）
+
+要回答"能不能做内核抢占"，有一条判据必须先查清：**抢占点上的自旋锁是否关抢占**。
+不关就会死锁——抢占一个持锁线程，另一个核在该锁上无限自旋，而持锁者已不在 CPU 上。
+
+**实测结果（`kernel/arch/i386/smp.c`）**：
+
+```
+ 579:            preempt_disable();      /* hold lock => no preemption */   <- 仅"慢路径"
+ 749:  qspin_lock(struct qspinlock *lk)
+ 763:   * No node, no preempt_disable() - the matching unlock returns here
+ 784:    preempt_disable();                                                <- 仅"拿到队列节点"时
+ 619:            preempt_enable();       /* released lock => preemption allowed */
+```
+
+即：**`qspin_lock()` 只有进入 MCS 队列（慢路径）时才 `preempt_disable()`；无竞争的快路径
+是纯 `lock cmpxchg`，不关抢占**。当前之所以安全，唯一原因是**内核态从不抢占**——
+这个隐含假设正好被 L3′ 打破。
+
+**因此 L3′ 的正确顺序是四步，而不是一步"加个抢占点"**：
+
+| 步骤 | 内容 | 代价 / 判据 |
+|---|---|---|
+| 1 | `qspin_lock/unlock` 的**快路径也** `preempt_disable/enable`（或把 preempt_cnt 折进锁字） | 每次加锁多一对计数操作；实测手段：`fdbench`/`cpubench` 前后中位数、`qspin: acquire` 不变而墙钟变化 + soak |
+| 2 | 在 tick 的内核态返回路径上开抢占点：仅当 `preempt_cnt == 0` 且不在 BKL（BKL 现在本身是 spinlock，天然被第 1 步覆盖） | 判据：`pthread`/`aiotest` 不出现伪唤醒上升、soak 200 轮 ×2 |
+| 3 | 放宽 `kthread_poll()` 对用户 TCB `t_ksp == 0` 的 panic，并在抢占切走时保存内核栈现场 | 判据：恢复后**不得重放系统调用**（否则 `read` 会重复消费），用 `aiotest` 与 `pthread_join` 验证副作用次数 |
+| 4 | 抢占延迟测试（新增 monitor 命令：两个线程自旋 + 计时最长不间断片段） | 判据：最长片段从"整段系统调用"降到量子级 |
+
+**本轮为什么止步于此**：第 1 步会改动内核**最热的两条指令序列**（当前 `qspin: acquire`
+在矩阵里是 440 万次），它必须先单独编译、单独跑"中位数 ×3 + 120 轮 soak"才能确认代价；
+第 2、3 步任一处写错就是挂机或系统调用重放（S430 那类 triple fault 的同量级风险）。
+把第 1~3 步塞进同一轮改动，等于同时改锁语义与调度语义，出问题时无法二分定位。
+
+**记忆点（写给下次的自己）**：`kt_active[MAXCPU]` 是每核票据、`rq_lock` 保护 TCB 独占、
+通道睡眠原语齐全——L2/L3 的能力都在；**唯一真正缺的是"内核态可抢占"，
+而它的门槛不在调度器，在自旋锁快路径没关抢占**。
