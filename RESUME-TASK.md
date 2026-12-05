@@ -6454,3 +6454,39 @@ fdbench 的槽锁争抢本质是"短命 fd 反复抢最低几个槽"，属负载
 **这条更正对我的教训（第三次同类错误，写死）**：**判断能力缺失必须先 grep 代码、
 再决定是否引用文档文字**。前两次是 TLB shootdown 与 L2 票据，这次是 `tsleep`。
 文档里的历史结论可能描述的是"当时没有"，而不是"现在没有"。
+
+#### 7.14.33 S473：`thread_yield` 免 BKL（实测 2 万次变 0，bkl-free 98.98%→99.83%）
+
+**依据（上一轮的精确计数）**：`bkl: sys 444 acquires 20001`——`thread_yield()` 每次让出 CPU
+都要取 BKL，而同一轮 98.98% 的系统调用本来就不碰 BKL。"让出 CPU"这个动作把全部核串起来，
+与调用者意图相反。`yield` 只动每核运行队列与自己要切的 TCB，两者各有自己的锁，
+没有任何文件系统/设备状态要保护。
+
+**改动**：`syscall_bkl_free()` 加入 `case 444`。
+
+**实测（6 核、同一矩阵）**：
+
+| 指标 | 改动前 | 改动后 |
+|---|---|---|
+| `bkl: sys 444 acquires` | **20 001** | **不在列表里（0）** |
+| `bkl: type 0 acquires` | 21 916 | **1 903** |
+| `kern: bkl-free / entries` | 98.98% | **99.83%**（2 401 563 / 2 405 641） |
+| `qspin: contended` | 172 119 | 162 969 |
+| `kern: peak / overlap` | 6 / 2.38M | 6 / **2.38M** |
+| `kthread: bodies peak` | 6 | 3（负载不同） |
+| `intr: longest handler` | 1 ms | **2 ms** |
+
+**120 轮 soak**：`SOAK=0`，`pthread PASS 120 == aiotest PASS 120`，
+STACK OVERFLOW 0 / no prompt 0 / serial gaps 0。
+
+**S471 的缺页分桶（`pf: single/multi`）仍未取到，原因已定位**：`cow` 是合法的监视器命令
+（`mon.c:755`），但 qdrive 在打印 `[user exit 0]` 之后**就结束会话、不再发送后续命令**，
+所以 `exit → cow` 这类序列里的 `cow` 永远收不到。正确做法是**在 `shell` 之前**发 `cow`，
+或用内置测试（`aiotest` 等）在监视器上下文里制造缺页后再发 `cow`。
+这条与 §7.14.31(e) 的"监视器命令不能写在 shell 之后"是同一根因的两个表现，合并记为：
+**命令文件里凡是监视器命令，必须出现在任何 `shell`/`exit` 之前**。
+
+**L4/L3′ 的当前状态**：`pf:` 分桶未取到 → L4 的安全子集比例仍未知，因此**没有动
+`user_page_fault` 的 BKL**；L3′ 需要先让用户 TCB 的 `t_ksp` 合法（`kthread_poll()` 对
+`t_ksp == 0` 会 panic 报 "user TCB leaked into the kernel"），这是独立一步。
+两项都不带着未验证的改动留在树里。

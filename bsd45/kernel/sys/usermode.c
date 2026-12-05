@@ -5173,6 +5173,7 @@ cow_fault(unsigned va)
 /* EN: User page-fault entry: route not-present faults to zcomp/demand-zero/mmap handlers and handle COW write faults by taking ownership or copying, returning whether handled */
 static int user_page_fault_locked(unsigned, unsigned);
 
+static unsigned pf_single, pf_multi;	/* S473: fault buckets, see S471 block */
 int
 user_page_fault(unsigned va, unsigned err)
 {
@@ -5195,6 +5196,20 @@ user_page_fault(unsigned va, unsigned err)
 	 * BKL；嵌套会计数，系统调用内部缺页不额外加锁。P3（缺页离开 BKL）必须
 	 * 等那条分配路径 SMP 安全之后再做，见 §7.3。
 	 */
+	/*
+	 * S473: split the load by whether the faulting process has a sibling
+	 * thread.  Single-threaded is the only subset a BKL-free path could
+	 * take without first proving cross-CPU PTE invalidation, so the ratio
+	 * of these two counters bounds what P3 could ever buy.
+	 * 中文：按"缺页进程是否有兄弟线程"分桶。只有单线程这一子集才能在未证明
+	 * 跨核 PTE 失效之前做成免 BKL，所以这两个计数的比值就是 P3 的收益上界。
+	 */
+	if (cur != 0) {
+		if (cur->uk_p_nthreads <= 1)
+			pf_single++;
+		else
+			pf_multi++;
+	}
 	smp_bkl_enter();
 	in_fault = 1;
 	r = user_page_fault_locked(va, err);
@@ -5221,6 +5236,18 @@ user_page_fault(unsigned va, unsigned err)
  * zcomp 重缺页要解压器——三者前置条件完全不同。
  */
 static unsigned pf_notuser, pf_present_ro, pf_zcomp, pf_demand, pf_mmap, pf_cow;
+/*
+ * S473: how much of the fault load could even be *considered* for a BKL-free
+ * path.  A fault taken by a single-threaded process cannot race with another
+ * CPU in the same address space (only one CPU can be in that pd at a time), so
+ * it is the only subset that could be made safe without solving cross-CPU PTE
+ * invalidation first.  A multi-threaded process needs the full shootdown
+ * audit.  Splitting the counts here turns "is P3 worth it" into a number.
+ * 中文：S473——把缺页按"单线程进程 / 多线程进程"分桶。单线程进程的缺页不可能与
+ * 另一个核在同一地址空间竞争（同一 pd 同时只可能有一个核在跑），这是唯一
+ * 不需要先解决跨核 PTE 失效就能做安全子集的部分；多线程进程则必须等完整的
+ * shootdown 审计。分桶之后"P3 值不值得做"就是一个数字问题。
+ */
 
 void
 cow_print(void)
@@ -5228,8 +5255,10 @@ cow_print(void)
 
 	printf("cow: shared %d faults %d copies %d\n",
 	    cow_shared, cow_faults, cow_copies);
-	printf("pf: notuser %u present_ro %u zcomp %u demand %u mmap %u cow %u\n",
-	    pf_notuser, pf_present_ro, pf_zcomp, pf_demand, pf_mmap, pf_cow);
+	printf("pf: notuser %u present_ro %u zcomp %u demand %u mmap %u cow %u "
+	    "single %u multi %u\n",
+	    pf_notuser, pf_present_ro, pf_zcomp, pf_demand, pf_mmap, pf_cow,
+	    pf_single, pf_multi);
 }
 
 static int
@@ -6525,6 +6554,20 @@ syscall_bkl_free(unsigned n)
 	case 24: case 25: case 43: case 47:	/* uid/gid */
 	case 81:		/* getpgrp */
 	case 430:		/* getticks */
+	/*
+	 * S473: thread_yield(444).  Yielding touches scheduler state only: the
+	 * per-CPU run queues under their own lock, plus the TCB it switches to.
+	 * It has no filesystem or device state to protect, so taking the BKL
+	 * made a *yield* serialize every other core for nothing - measured as
+	 * "bkl: sys 444 acquires 20001" in a matrix that otherwise runs 98.98%
+	 * BKL-free.  A yield that queues on a machine-wide lock is the opposite
+	 * of what the caller asked for.
+	 * 中文：thread_yield(444) 只动调度器状态（每核运行队列与它要切的 TCB，
+	 * 各有自己的锁），没有任何文件系统/设备状态要保护。取 BKL 等于让"让出
+	 * CPU"这个动作把别的核全串起来——实测 "bkl: sys 444 acquires 20001"，
+	 * 而同一轮 98.98% 的系统调用本来就不碰 BKL。
+	 */
+	case 444:		/* thread_yield */
 		return (1);
 	default:
 		return (0);
