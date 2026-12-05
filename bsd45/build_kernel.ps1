@@ -1,4 +1,4 @@
-﻿# build_kernel.ps1 - cross-build the 4.5BSD-Lite2 i386 kernel as UNIX ELF
+# build_kernel.ps1 - cross-build the 4.5BSD-Lite2 i386 kernel as UNIX ELF
 # using the MSYS2 mingw32 (i686-w64-mingw32) gcc.
 param(
     [switch]$NoLink,
@@ -125,8 +125,8 @@ if (!(Test-Path $ga)) { throw "genassym link failed" }
 # M1: capture genassym output explicitly and write ASCII (no UTF-16 BOM).
 # Start-Process -RedirectStandardOutput yields an empty file under some hosts,
 # while PowerShell 5.1's ">" emits UTF-16LE which gcc rejects.
-# M1: 显式捕获输出并以 ASCII 写出（无 UTF-16 BOM）。Start-Process 的重定向在
-# 某些宿主下产出空文件，而 PowerShell 5.1 的 ">" 会写 UTF-16LE，gcc 不接受。
+# M1: ???????? ASCII ???? UTF-16 BOM??Start-Process ?????
+# ???????????? PowerShell 5.1 ? ">" ?? UTF-16LE?gcc ????
 # The freshly linked 32-bit helper can be locked/scanned briefly by Windows;
 # launching it immediately sometimes yields exit 0 with empty output.  Retry
 # with a short delay instead of silently writing a 0-byte assym.s.
@@ -221,7 +221,7 @@ function Compile-C([string]$file, [string]$out) {
     $log = & $GCC $args 2>&1
     if ($LASTEXITCODE -ne 0) {
         Write-Host "FAIL $file" -ForegroundColor Red
-        $log | Select-Object -First 40 | ForEach-Object { Write-Host "   $_" }
+        $log | ForEach-Object { Write-Host "   $_" }
         return $false
     }
     return $true
@@ -240,7 +240,7 @@ function Assemble([string]$file, [string]$out) {
     $log = & $GCC $args 2>&1
     if ($LASTEXITCODE -ne 0) {
         Write-Host "FAIL $file" -ForegroundColor Red
-        $log | Select-Object -First 40 | ForEach-Object { Write-Host "   $_" }
+        $log | ForEach-Object { Write-Host "   $_" }
         return $false
     }
     return $true
@@ -304,9 +304,9 @@ $c_sources = [ordered]@{
 # process per file, up to $env:BSD45_JOBS or the CPU count at a time).  The
 # old sequential loop was the whole reason a kernel build took two minutes on
 # a 16-core machine: 50 gcc runs, one after another, each ~1-2 s.
-# 中文：下面的编译改为并行（Invoke-CompileBatch，每个文件一个 gcc 进程，同时最多
-# $env:BSD45_JOBS 或 CPU 个数个）。原来的顺序循环就是 16 核机器上内核要编译两分钟
-# 的全部原因：50 次 gcc，一次一个，每次 1–2 秒。
+# ?????????????Invoke-CompileBatch??????? gcc ???????
+# $env:BSD45_JOBS ? CPU ?????????????? 16 ????????????
+# ??????50 ? gcc???????? 1?2 ??
 $asmflags = @(
     "-m32", "-c", "-x", "assembler-with-cpp",
     "-nostdinc", "-I", $bld, "-I", $inc, "-I", $gen, "-I", $src,

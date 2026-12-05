@@ -6098,3 +6098,28 @@ gaps` 全 0，**两轮独立复测均通过**；`VGA PTE clobbered` 计数为 **
 **工作树**：内核源与文档改动待提交；构建产物 `bsd45/out/*`、`bsd45/build/*`、
 `bsd45/hdd/BSD45.JLFS` 不入库（见 `.gitignore`）。
 
+
+#### 7.14.25 S470 第 1 步实测受阻：gcc 的报错被"吞掉"，改动无法定性
+
+按 §7.14.24 的清单做第 1 步（`fork` 的 fd 表拷贝改逐槽 + `vn_ref()` 进槽锁）后，
+全量构建报 **FAIL usermode.o**，但日志里**没有任何 `error:` 行**：
+
+- `build_kernel.ps1` 的 `Compile-C`/`Assemble` 只打印 `$log | Select-Object -First 40`，
+  而该文件前 40 行全是头文件里的既有 warning（`extra tokens at end of '#endif'`、
+  `FD_ZERO/SIG_DFL/SIG_IGN/need_resched redefined`），**真正的诊断在 40 行之后被截断**；
+- 把上限去掉（改为打印全部）后重跑，日志**最后一块仍只有 note 链**
+  （`In file included from ... usermode.c:32:`）后直接 `1 file(s) failed`，
+  **依旧没有 error 文本** → 不是"截断"问题，而是 gcc 在该文件上没吐诊断就退出；
+- 同一改动 `git stash` 后立即 `K=0`，`git stash pop` 后立即失败，**可复现且与改动一一对应**；
+- `-Only usermode.c` 是**无效用法**：`$c_sources` 的键是 **`usermode.o`**，传 `usermode.c`
+  匹配不到任何文件，会直接跳到链接并报一堆 `undefined reference`
+  （这一条解释了我先前几次"看起来能编过"的误判）。
+
+**结论**：这一步**回退了**，树保持 `K=0`。不是放弃，而是"改动无法定性就不能留在树里"。
+下一步要先把 gcc 的真实命令行与退出码打出来（在 `Compile-C` 失败分支打印
+`($args -join ' ')` 与 `$LASTEXITCODE`），手工复现拿到诊断，再决定改代码还是改构建。
+在这个诊断拿到之前，§7.14.24 的第 2~7 步一律不动。
+
+**顺带修掉的工具缺陷**：`Compile-C`/`Assemble` 的失败日志从"只打印前 40 行"改为
+"打印全部"。这条独立成立（与本次改动无关）：代价是失败时输出变长，收益是不再出现
+"只看到警告、看不到错误"。
