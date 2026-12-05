@@ -5203,31 +5203,70 @@ user_page_fault(unsigned va, unsigned err)
 	return (r);
 }
 
-static int
-user_page_fault_locked(unsigned va, unsigned err)
-{
+/*
+ * S471: fault-type profile, for sizing P3 (page faults off the BKL) instead of
+ * guessing which handler dominates.  Counters only - no behaviour change.
+ *
+ * Why this exists: P3 was attempted twice (§7.3, S430) and both attempts ended
+ * in triple faults, because the fault handlers reach page_alloc() -> pmap_enter()
+ * -> malloc(), which is only "interrupts masked", not SMP-safe.  Before touching
+ * the locking again we need to know what the faults actually are: a COW fault
+ * needs the COW table and a copy, a zero-fill needs a page from the allocator,
+ * a zcomp refault needs the decompressor - they have very different prerequisites.
+ *
+ * 中文：缺页类型画像，用来给 P3（缺页离开 BKL）定量，而不是靠猜。只加计数、不改行为。
+ * P3 在 §7.3/S430 试过两次都以 triple fault 收场，因为处理路径经 page_alloc() →
+ * pmap_enter() → malloc()，而那条分配路径只关中断、不是 SMP 安全的。再动锁之前要
+ * 先知道缺页到底是什么：COW 要 COW 表与一次拷贝，零页填充要向分配器要页，
+ * zcomp 重缺页要解压器——三者前置条件完全不同。
+ */
+static unsigned pf_notuser, pf_present_ro, pf_zcomp, pf_demand, pf_mmap, pf_cow;
 
-	if (cur == 0)
-		return (0);
-	if ((err & 4) == 0)		/* not a user access */
-		return (0);
-	if ((err & 1) == 0)		/* not present: compressed/heap/stack/mmap */
-		return (zcomp_refault(va) || demand_page(va) ||
-		    mmap_fault(va & ~(PAGE_SIZE - 1)));
-	if ((err & 7) != 7)		/* present + write + user */
-		return (0);
-	return (cow_fault(va));
-}
-
-/* 中文：打印 COW 统计信息：共享页数、缺页次数与私有复制次数 */
-/* EN: Print copy-on-write statistics: shared pages, fault count and private copy count */
 void
 cow_print(void)
 {
 
 	printf("cow: shared %d faults %d copies %d\n",
 	    cow_shared, cow_faults, cow_copies);
+	printf("pf: notuser %u present_ro %u zcomp %u demand %u mmap %u cow %u\n",
+	    pf_notuser, pf_present_ro, pf_zcomp, pf_demand, pf_mmap, pf_cow);
 }
+
+static int
+user_page_fault_locked(unsigned va, unsigned err)
+{
+
+	if (cur == 0)
+		return (0);
+	if ((err & 4) == 0) {		/* not a user access */
+		pf_notuser++;
+		return (0);
+	}
+	if ((err & 1) == 0) {		/* not present: compressed/heap/stack/mmap */
+		if (zcomp_refault(va)) {
+			pf_zcomp++;
+			return (1);
+		}
+		if (demand_page(va)) {
+			pf_demand++;
+			return (1);
+		}
+		if (mmap_fault(va & ~(PAGE_SIZE - 1))) {
+			pf_mmap++;
+			return (1);
+		}
+		return (0);
+	}
+	if ((err & 7) != 7) {		/* present + write + user */
+		pf_present_ro++;
+		return (0);
+	}
+	pf_cow++;
+	return (cow_fault(va));
+}
+
+/* S471: cow_print() now also reports the fault-type profile (moved up next to
+ * the counters it prints, so the two cannot drift apart). */
 
 /* 中文：为进程 p 生成用户态内核执行载体线程（主线程），初始化线程与线程链表指针 */
 /* EN: Spawn the main user-mode kernel thread for process p and initialize its thread list pointers */
