@@ -17,6 +17,7 @@
 #include "ffs/ffs.h"
 #include "jlfs/jlfs.h"
 #include "vfs.h"
+#include "thread/kthread.h"	/* preempt_disable(): the per-CPU path cache */
 
 extern void bcopy(const void *, void *, unsigned);
 extern void bzero(void *, unsigned);
@@ -117,6 +118,50 @@ static unsigned vn_next_id = 1;
 static struct vnode *dir_cache[NDCACHE];
 static int vnode_dcached[VNODES];
 static int dir_cache_next;
+
+/*
+ * S467: per-CPU path -> vnode cache for immutable paths.
+ *
+ * The probe after S466 pointed at this one lock: `qspin: hot
+ * <_vfs_lock> contended 249 343' in a matrix whose whole point was
+ * 6 threads doing open/lseek/read on /bin/ls.  Each open() walks two
+ * components, and *every* component - hit or miss - takes the global
+ * pool lock (namecache_lookup() must hold it between validating v_id
+ * and vn_ref_locked(), that is what keeps a reference-free cache entry
+ * from resurrecting a recycled slot).  Six threads therefore queue on
+ * one cache line per open, for a namespace that never changes.
+ *
+ * So cache the finished walk, per CPU, and hold a reference on the
+ * result: a hit is a strcmp plus `lock xadd', no lock at all.  Only
+ * v_key != 0 (ISO9660 keyed by LBA, FFS by inode) is cached: those
+ * backends cannot change their namespace, so no invalidation hook is
+ * needed.  tmpfs/JLFS are writable and deliberately excluded - there a
+ * create/unlink/rename must invalidate, and there is nothing here that
+ * could do it; they keep walking through the name cache.
+ *
+ * Why the pin is what makes this safe: the entry keeps a real reference
+ * (2 per CPU, so at most 32 of the 96 pool slots), so the vnode cannot
+ * be freed or recycled while the entry points at it.  That is also why
+ * the v_id check below is only defensive.
+ *
+ * Why preemption is disabled around the table: it is per CPU and has no
+ * lock, so a thread that migrated in the middle would read or write
+ * another CPU's slot - the same reason the SCRATCH windows are used
+ * with preemption off.  The window is a few dozen instructions.
+ */
+#define	VPC_SLOTS	2
+#define	VPC_PATHLEN	48
+
+struct vpc_ent {
+	char		vpc_path[VPC_PATHLEN];
+	struct vnode   *vpc_vp;
+	unsigned	vpc_id;
+};
+
+static struct vpc_ent vpc_slot[MAXCPU][VPC_SLOTS];
+static unsigned char vpc_next[MAXCPU];
+static int vpc_inited;
+static unsigned vpc_hits, vpc_misses;
 
 static void vn_free_locked(struct vnode *vp);
 
@@ -424,6 +469,103 @@ vn_put(struct vnode *vp)
 	qspin_unlock(&vfs_lock);
 }
 
+/* ---------------------------------------------------- S467: path cache */
+
+/*
+ * EN: Returns the vnode an immutable absolute path resolved to on this CPU,
+ * with a reference taken, or 0.  No lock is taken: the entry holds its own
+ * reference, so the vnode cannot be recycled while it points at it, and the
+ * table is per CPU with preemption off.
+ * 中文：返回本 CPU 上"不可变绝对路径"解析出的 vnode（已加引用），未命中返回 0。
+ * 全程不取锁：表项自己持有一个引用，所以它指向的 vnode 不会被回收；表是每 CPU
+ * 的，且访问期间关抢占。
+ */
+static struct vnode *
+vpc_lookup(const char *path)
+{
+	struct vpc_ent *e;
+	struct vnode *vp;
+	int c, i;
+
+	if (!vpc_inited || path == 0 || path[0] != '/')
+		return (0);
+	preempt_disable();
+	c = cpu_id() & (MAXCPU - 1);
+	vp = 0;
+	for (i = 0; i < VPC_SLOTS; i++) {
+		e = &vpc_slot[c][i];
+		if (e->vpc_vp == 0 || e->vpc_vp->v_id != e->vpc_id ||
+		    strcmp(e->vpc_path, path) != 0)
+			continue;
+		vn_ref(e->vpc_vp);
+		vp = e->vpc_vp;
+		break;
+	}
+	preempt_enable();
+	if (vp != 0)
+		atomic_fetch_add((atomic_t *)&vpc_hits, 1);
+	else if (vpc_inited)
+		atomic_fetch_add((atomic_t *)&vpc_misses, 1);
+	return (vp);
+}
+
+/*
+ * EN: Remembers that this CPU resolved an immutable path to vp (taking its own
+ * reference and dropping the entry it replaces); tmpfs/JLFS (v_key == 0),
+ * relative and over-long paths are ignored.
+ * 中文：记下本 CPU 把某个不可变路径解析成了 vp（自己再加一个引用，并释放被替换
+ * 表项的引用）；tmpfs/JLFS（v_key == 0）、相对路径与超长路径一律不缓存。
+ */
+static void
+vpc_enter(const char *path, struct vnode *vp)
+{
+	struct vpc_ent *e;
+	struct vnode *old;
+	unsigned len;
+	int c, i, n;
+
+	if (!vpc_inited || vp == 0 || vp->v_key == 0 || path == 0 ||
+	    path[0] != '/')
+		return;
+	len = strlen(path) + 1;
+	if (len > VPC_PATHLEN)
+		return;
+	old = 0;
+	/*
+	 * The CPU index and the table have to be read under the same
+	 * non-preemptable window (see vpc_lookup()).
+	 */
+	preempt_disable();
+	c = cpu_id() & (MAXCPU - 1);
+	n = vpc_next[c] % VPC_SLOTS;
+	for (i = 0; i < VPC_SLOTS; i++) {
+		int k = (n + i) % VPC_SLOTS;
+
+		if (vpc_slot[c][k].vpc_vp == 0 ||
+		    strcmp(vpc_slot[c][k].vpc_path, path) == 0) {
+			n = k;
+			break;
+		}
+	}
+	e = &vpc_slot[c][n];
+	if (e->vpc_vp != vp) {
+		vn_ref(vp);		/* the cache's own pin */
+		old = e->vpc_vp;
+		e->vpc_vp = 0;
+	}
+	bcopy(path, e->vpc_path, len);
+	e->vpc_id = vp->v_id;
+	e->vpc_vp = vp;
+	vpc_next[c] = (unsigned char)((n + 1) % VPC_SLOTS);
+	preempt_enable();
+	/*
+	 * A real put is the 1 -> 0 transition and takes vfs_lock, so it must
+	 * not run inside the per-CPU window above.
+	 */
+	if (old != 0)
+		vn_put(old);
+}
+
 /* EN: Counts used slots by summing vnode_used[], reports VNODES as *vtotal, that sum as *vused and the remainder as *vfree, then lets vfs_page_stats() fill *pnalloc/*pnfree/*pninuse. */
 /* 中文：累加 vnode_used[] 统计已用槽数，输出 *vtotal=VNODES、*vused=已用数、*vfree=剩余数，再由 vfs_page_stats() 填写 *pnalloc/*pnfree/*pninuse。 */
 void
@@ -728,6 +870,14 @@ vfs_init(void)
 		mount_add("/", &iso_rootv);
 	}
 	mount_add("/tmp", tmpfs_root());
+	/*
+	 * S467: arm the per-CPU path cache last, like pc_inited/bio_inited:
+	 * a namei() that runs before this point (there is none today) walks
+	 * normally, and no CPU can observe a half-built table.
+	 * 中文：S467：每 CPU 路径缓存最后才打开，与 pc_inited/bio_inited 同一做法：
+	 * 此前若有 namei()（目前没有）就照常遍历，也没有核会看到半成品表。
+	 */
+	vpc_inited = 1;
 }
 
 /*
@@ -782,6 +932,21 @@ vfs_namei(const char *path, struct vnode **vpp)
 	const char *p = path;
 	int rv;
 
+	/*
+	 * S467: a repeated walk of an immutable path stops here - no pool
+	 * lock, no name-cache lock, no component loop (see the cache block
+	 * above vn_free_locked()).  A hit comes back referenced, exactly
+	 * like the two normal success paths below.
+	 */
+	/* 中文：S467：重复解析同一条不可变路径在此直接结束——不取池锁、不取名字缓存锁、
+	 * 不再逐段遍历（见 vn_free_locked() 上方的缓存说明）。命中时已带回引用，
+	 * 与下面两条正常成功路径的约定一致。 */
+	vp = vpc_lookup(path);
+	if (vp != 0) {
+		*vpp = vp;
+		return (0);
+	}
+	vp = rootvnode;
 	while (*p == '/')
 		p++;
 	if (*p == 0) {
@@ -842,6 +1007,14 @@ vfs_namei(const char *path, struct vnode **vpp)
 		vp = next;
 		if (*slash == 0) {
 			*vpp = vp;
+			/*
+			 * S467: remember the finished walk for this CPU.  A
+			 * no-op for tmpfs/JLFS results (v_key == 0) and for
+			 * paths that do not fit the entry.
+			 */
+			/* 中文：S467：把这次解析结果记到本 CPU 的缓存里。tmpfs/JLFS 的结果
+			 * （v_key == 0）与放不下的路径都不缓存。 */
+			vpc_enter(path, vp);
 			return (0);
 		}
 		p = slash;
@@ -1162,6 +1335,30 @@ vfs_cache_report(char *buf, unsigned len)
 	o = app_str(buf, o, len, " misses ");
 	o = app_num(buf, o, len, nmiss);
 	o = app_str(buf, o, len, "\n");
+
+	/*
+	 * S467: the per-CPU path cache.  `hits' counts the namei() calls that
+	 * never touched the pool lock or the name cache; `slots' is how many
+	 * entries the CPUs hold right now (each one pins a vnode).
+	 * 中文：S467 每 CPU 路径缓存。hits 是完全没碰池锁与名字缓存的 namei 次数；
+	 * slots 是当前被各核占用的表项数（每项钉住一个 vnode）。
+	 */
+	{
+		int c, i;
+		unsigned u = 0;
+
+		for (c = 0; c < MAXCPU; c++)
+			for (i = 0; i < VPC_SLOTS; i++)
+				if (vpc_slot[c][i].vpc_vp != 0)
+					u++;
+		o = app_str(buf, o, len, "vpath: slots ");
+		o = app_num(buf, o, len, u);
+		o = app_str(buf, o, len, " hits ");
+		o = app_num(buf, o, len, vpc_hits);
+		o = app_str(buf, o, len, " misses ");
+		o = app_num(buf, o, len, vpc_misses);
+		o = app_str(buf, o, len, "\n");
+	}
 
 	o = app_str(buf, o, len, "page: total ");
 	o = app_num(buf, o, len, pt);

@@ -45,6 +45,13 @@
 >    **4.19–5.04 s → 0.31 s（13.5×）**，争抢 **220,207 → 0**；
 >    120 轮 soak 全绿（pthread == aiotest == 120），耗时 2m05s。
 >    下一层瓶颈已点名：`_pc_lock`（页缓存，327 158 次争抢），见 §7.14.18.6。
+> 5b. **S467（§7.14.22）已做掉 `_pc_lock` 之后的那一层**：按本机探针，`open()` 的
+>    `namei` 每走一级目录都要取全局 `vfs_lock`（`namecache_lookup()` 必须在
+>    "校验 v_id" 与 `vn_ref_locked()` 之间持池锁），6 线程一个 `fdbench` 矩阵就
+>    打出 249 343 次争抢。改成**每 CPU 的不可变路径缓存**后，命中只剩
+>    `strcmp` + `lock xadd`：`_vfs_lock` 从 `qspin: hot` 里彻底消失，
+>    `mode 0` 6 线程 4.60→**3.08 s**。剩余热点换到 fd 槽锁与 `_fd_tab_locks`
+>    （见 §7.14.22 末段）。
 > 6. 下一步：`build_kernel.ps1` → `build_iso.ps1` → `k1` →
 >    `bash tools/soak_p1.sh 200 8 3072 1 1`；判据与逐命令见 **§7.13.5**（旧的中断/构建速查仍看 §7.12.3）。
 > 6. 构建体系：Windows PowerShell（`build_kernel.ps1` / `build_sh.ps1` /
@@ -77,6 +84,7 @@
 | **§7.14.19（S464）** | **join 唤醒后复查 + 页缓存命中不再动 LRU（时钟淘汰）** | **已完成（mode 7 1.5×）** |
 | **§7.14.20（S465）** | **`pc_lock` 按桶分片 + 每 CPU 固定页无锁命中** | **已完成（mode 7 0.82–1.17 s，争抢 28 万→4 千）** |
 | **§7.14.21（S466）** | **BKL 计量修复 + open/close 重开 + fd 认领逐槽化** | **已完成（mode 0 7.67→3.47 s；P3/每核 rq/ISR 收尾按证据否决或暂缓）** |
+| **§7.14.22（S467）** | **每 CPU 不可变路径缓存：`open` 不再取全局 `vfs_lock`** | **代码已落地 + 冒烟全 PASS + 矩阵 A/B 已测（`_vfs_lock` 争抢 249 343→0，mode 0 4.60→3.08 s）；120 轮 soak 与 26 套待补** |
 | §7.14.18.7（S463b） | `pthread_join`/`wait4` 自旋改阻塞 | **部分完成（0.86→0.66 s，残留 20k 伪唤醒，已记录）** |
 
 > 规则：**只需要看这张表 + 附录 A 就能接手**。表里标"完成"的卡不必重读，
@@ -5552,6 +5560,99 @@ name cache / vnode 池的跨对象不变式，不能凭争抢数就拆。
 **回归**：最终代码（open/close 免 BKL + fd 逐槽）120 轮 soak ×2 全绿
 （`pthread == aiotest == 120`，TRAP / user fault / triple fault / STACK OVERFLOW /
 no prompt / serial gaps 全 0）。
+
+#### 7.14.22 S467：每 CPU 不可变路径缓存——`open` 不再排队取全局 `vfs_lock`（2026-12-06）
+
+**现象（本机实测，Windows 构建链）**：S466 收口后按 §7.14.5 的矩阵重测，整轮
+`qspin: hot` 的头名换成 `0xfe1ad5c0` = **`_vfs_lock` 249 343 次争抢**
+（`nm -n build/bsd45.elf` 对齐；同轮 `_pc_lock` 仅 1 次，说明 S465 的分片还在生效）。
+
+**归因（不靠猜，用 `fdbench` 的模式矩阵拆开）**：
+
+| 负载（6 线程 × 300 000 次等价工作量） | 1 vCPU | 6 vCPU | 判定 |
+|---|---|---|---|
+| `mode 3` 只 read | — | 0.36 s | 扩展正常 |
+| `mode 4` 只 lseek | — | 0.30 s | 扩展正常 |
+| `mode 5` 只 fstat | — | 0.41 s | 扩展正常 |
+| `mode 6` lseek（每线程独立 fd） | 0.66 s | 0.46 s | 扩展正常 |
+| `mode 7` lseek+read | 3.28 s | 0.81 s | 扩展正常 |
+| `mode 1` 只 open+close | 5.60 s | **9.86 s** | **0.57×，倒缩** |
+| `mode 2` open 一次 + fd 循环 | 6.01 s | **22.76 s** | **0.26×，倒缩** |
+
+结论：read/lseek/fstat 早就并行了，**唯一不扩展的是 `open`**。原因是每次
+`open` 的 `namei("/bin/ls")` 要走两级目录，而**无论命中还是未命中**，
+`namecache_lookup()` 都要先取全局池锁（它必须在"校验 `v_id`"与
+`vn_ref_locked()` 之间持锁，这正是"表项不持引用"仍然安全的前提），
+等于每次 open 取两次 `vfs_lock`，6 个线程全排在同一条 cache line 上——
+而这个命名空间（ISO9660）根本不变量。
+
+**改动（`kernel/fs/vfs.c`，+197 行）**：给 `namei` 加一层**每 CPU 的
+"完整路径 → vnode"缓存**，命中路径不带任何锁：
+
+- `vpc_slot[MAXCPU][2]`，键是绝对路径字符串（≤47 字节），值是**自己持有一个引用**的 vnode；
+  `vpc_next[]` 做轮转替换，`vpc_hits/vpc_misses` 计数；
+- `vpc_lookup()`：`strcmp` + `vn_ref()`（`lock xadd`）即返回；取 `cpu_id()` 与读写表都在
+  同一个 `preempt_disable()` 窗口内（表是每 CPU 且无锁，中途迁移会写到别人的槽——
+  与 SCRATCH 窗口同一条理由；本内核内核态 tick 只置 `need_resched`、不切换，所以这层是双保险）；
+- `vpc_enter()`：在 `vfs_namei()` 的成功返回处调用，**只缓存 `v_key != 0`**
+  （ISO9660 按 LBA、FFS 按 inode，命名空间不可变）→ **不需要任何失效钩子**；
+  tmpfs/JLFS（`v_key == 0`）与超长路径一律跳过，它们继续走名字缓存；
+- 表项自持引用（≤32 个 / 池 96），所以 vnode 不可能在表项指向它时被回收，
+  `v_id` 校验降级为防御性检查；被替换的旧表项在 `preempt_enable()` **之后**
+  才 `vn_put()`（真正的 put 会取 `vfs_lock`）；
+- `vpc_inited` 在 `vfs_init()` 末尾置位（与 `pc_inited`/`bio_inited` 同一做法）；
+- `/dev/vmstat` 增加一行 `vpath: slots N hits N misses N`，供以后直接从日志取证。
+
+**实施中自己抓到并修掉的一个 bug**：第一版把 `cpu_id()` 写在
+`preempt_disable()` 之前（`vpc_enter()` 里），语义上"读 CPU 号"与"用 CPU 号"不在
+同一个不可抢占窗口内；已把采样移进窗口后重编译。教训与 §7.8.2 的 `user_copy_noswitch()`
+一致：**每核窗口的"取号"和"用号"必须同窗**。
+
+**A/B（6 vCPU，`--affinity 0x0FFF` 仅 P 核，同一 ISO 前后两次独立引导）**：
+
+| 指标 | S466 | S467 |
+|---|---|---|
+| `fdbench t 1 300000 0`（完整周期） | 12.06 s | **10.54 s** |
+| `fdbench t 6 50000 0` | 4.60 s | **3.08 s**（加速比 2.6× → **3.4×**） |
+| `fdbench t 1/6 … 6`（lseek） | 0.66 / 0.46 s | 0.66 / 0.51 s（噪声内） |
+| `fdbench t 1/6 … 7`（lseek+read） | 3.28 / 0.81 s | 3.58 / 0.91 s（仍在历史带 0.82–1.17 内） |
+| `cpubench 1 40M / 6 7M` | 0.25 / 0.16 s | 0.25 / 0.15 s |
+| `qspin: acquire … contended` | 12 754 189 / **427 870** | 9 575 679 / **209 859**（第二轮 **135 226**） |
+| `qspin: … spins` | **6 970 608** | 1 222 814（第二轮 **600 559**） |
+| `qspin: hot` 里的 `_vfs_lock` | **249 343** | **不在列表内** |
+
+两轮独立镜像都复现"`_vfs_lock` 从 hot 列表消失"，不是单次抖动。
+
+**功能冒烟（6 vCPU，同一 ISO）**：`pthreadtest: PASS`、`pthpreempt: PASS`、
+`aiotest: PASS`、`rdstress: PASS`、`fdbench: PASS`、`ls/cat/ps/date/uname` 正常、
+`[user exit 0]`，0 `TRAP` / 0 `user fault` / 0 `not found`。
+
+**一处需要继续观察但不能当结论的现象**：某轮冒烟的收尾 `smpinfo` 显示
+`cpu1..cpu5 switches 0 syscalls 0`（活全在 cpu0），而同一天后面的矩阵轮次里
+`cpu1..5` 的 `syscalls` 是 75 万～285 万。所以"AP 不派发"没有成立，
+但**该冒烟轮为什么全落在 cpu0 还没解释**，下次开工第一件事是拿同一命令序列复跑
+两次并对照每核 `syscalls`，不要直接归因到 S467。
+
+**剩余热点（S468 的起点，已点名）**：
+
+```
+qspin: hot 0xfd0002c0 contended 52751      <- fd 槽锁（proc1 lane3）
+qspin: hot 0xfd000300 contended 30561      <- fd 槽锁（lane4）
+qspin: hot 0xfe182840 contended 26443      <- _fd_tab_locks
+qspin: hot 0xfd000380 contended 16591      <- fd 槽锁（lane6）
+```
+
+- 槽锁偏热的原因是**最低空槽优先**：6 个线程的 open/close 反复落在 fd 3..7，
+  于是总是同几条 lane 的锁。要拆就得改"扫描起点"，但那会改变 fd 分配顺序
+  （可能影响依赖"最低可用 fd"的用法），属于独立一张卡，**必须单独 A/B**。
+- `_fd_tab_locks` 的 26 443 次来自 `fd_close_common()` 仍"表锁 → 槽锁"两把都取
+  （`fd_alloc*` 在 S466 已只取槽锁）。**不能只改 close**：`fork` 的 fd 表拷贝是在
+  表锁下逐槽读的，close 若不再取表锁，拷贝可能拿到"已 `used=0`、`vp` 刚被
+  `vn_put`"的槽 → 复活已释放 vnode。要动就先把 fork 的表拷贝也改成"表 → 槽"顺序。
+
+**本卡未做完的两步（必须补，别把本卡当已验收）**：
+`bash tools/soak_p1.sh 120 6 3072 1 1` 两轮（`SOAK_AFFINITY=0x0FFF`）、
+`bash tools/all_tests.sh`（判据 24 PASS + 2 既有失效）。
 
 # 附录 A：SIGSEGV/eip==va 间歇故障的定位档案（新机器恢复用）
 
