@@ -1,29 +1,50 @@
 /*
- * kernel.ld - link the BSD45 kernel as a plain ELF at KERNBASE + 1 MB.
+ * kernel.ld - link the BSD45 kernel for the mips (MIPS32) port.
  *
- * mips port.  Same section layout as the i386 script so the generic kernel
- * C code and the ELF-loading stage-2 see the same _etext/_edata/_end symbols.
+ * Virtual base 0x80101000 in kseg0, i.e. physical 0x101000 through the fixed
+ * 0x80000000 kseg0 offset.  PHDRS plus AT() put that physical address in
+ * p_paddr so boot/mips/stage2.s copies segments without guessing KERNBASE.
+ *
+ * kseg0 is the cached unmapped window, which is why the kernel can run with
+ * the TLB off until arch/mips sets up its own mappings.
+ *
  * The entry point is `start` from arch/mips/locore.s.
  */
+
+#define	KBOFF	0x80000000
+
 ENTRY(start)
+PHDRS
+{
+	text PT_LOAD FLAGS(5);		/* R+X */
+	data PT_LOAD FLAGS(6);		/* R+W */
+}
 SECTIONS
 {
-    . = 0xFE101000;
-    .text : {
-        *(.text*)
-    }
-    _etext = .;
-    . = ALIGN(4096);
-    .data : {
-        *(.data*)
-        *(.rodata*)
-        *(.rdata*)
-    }
-    _edata = .;
-    . = ALIGN(4096);
-    .bss : {
-        *(.bss*)
-        *(COMMON)
-    }
-    _end = .;
+	. = 0x80101000;
+	.text : AT(ADDR(.text) - KBOFF) {
+		*(.text*)
+	} :text
+	_etext = .;
+
+	. = ALIGN(4096);
+	.data : AT(ADDR(.data) - KBOFF) {
+		*(.data*)
+		*(.rodata*)
+		*(.rdata*)
+	} :data
+	_edata = .;
+
+	. = ALIGN(4096);
+	.bss : AT(ADDR(.bss) - KBOFF) {
+		*(.bss*)
+		*(COMMON)
+	} :data
+
+	. = ALIGN(4096);
+	_bss = ADDR(.bss);
+	_ebss = .;
+	__bss_start = _bss;
+	__bss_end = _ebss;
+	_end = .;
 }
