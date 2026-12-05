@@ -9752,6 +9752,19 @@ bsd45_syscall(struct sysregs *r)
 				r->eax = (unsigned)-EMFILE;
 				break;
 			}
+			/*
+			 * S470 step 2 of §7.14.24: write the claimed slot under
+			 * its own lock, table -> slot, like fd_alloc() and like
+			 * close() will once it drops the table lock.  Without
+			 * this the bzero could land on a slot that another CPU
+			 * is installing into, leaving the caller holding an fd
+			 * number whose entry reads used == 0 (a phantom fd).
+			 * 中文：§7.14.24 第 2 步：认领的那个槽要在它自己的锁下写，
+			 * 顺序仍是 表 → 槽，与 fd_alloc() 及未来的 close() 一致。
+			 * 否则 bzero 可能落在另一个核正在安装的槽上，调用者拿到
+			 * 一个 used == 0 的 fd 号（幽灵 fd）。
+			 */
+			qspin_lock(fd_slot_lock(cur, fd));
 			bzero(&cur->uk_fds[fd], sizeof(cur->uk_fds[fd]));
 			cur->uk_fds[fd].used = 1;
 			cur->uk_fds[fd].type = t;
@@ -9759,6 +9772,7 @@ bsd45_syscall(struct sysregs *r)
 			cur->uk_fds[fd].pipeidx = -1;
 			cur->uk_fds[fd].node = -1;
 			cur->uk_fds[fd].vp = 0;
+			qspin_unlock(fd_slot_lock(cur, fd));
 			qspin_unlock(fd_lock_of(cur));
 			r->eax = (unsigned)fd;
 			break;
@@ -10478,6 +10492,7 @@ bsd45_syscall(struct sysregs *r)
 		/* 中文：§7.2.1 第 7 条：在 fd_lock 内认领（见 fd_alloc()）。 */
 		qspin_lock(fd_lock_of(cur));
 		for (i = 3; i < NFD && nfd < 2; i++) {
+			qspin_lock(fd_slot_lock(cur, i));
 			if (!cur->uk_fds[i].used) {
 				fds[nfd++] = i;
 				bzero(&cur->uk_fds[i], sizeof(cur->uk_fds[i]));
@@ -10492,6 +10507,7 @@ bsd45_syscall(struct sysregs *r)
 				cur->uk_fds[i].dpos = 0;
 				cur->uk_fds[i].rw = (nfd == 1) ? 1 : 2;
 			}
+			qspin_unlock(fd_slot_lock(cur, i));
 		}
 		qspin_unlock(fd_lock_of(cur));
 		if (nfd < 2) {

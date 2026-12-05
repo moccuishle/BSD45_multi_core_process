@@ -6167,3 +6167,43 @@ ipi: tlb sent 950 ack 923 timeout 0 stray 18
 **对本版本不成立**，据此推出的"TLB shootdown 是缺页并行的硬前置且完全缺失"也需要
 改口径：机制在，接下来要评估的是**它是否覆盖全部 PTE 改动路径**（尤其缺页/`mmap`/
 `exec` 的批量改动）以及 `stray 18` 这条小异常，而不是从零实现。
+
+#### 7.14.27 S470 第 2 步：`/dev` 与 `pipe` 的两处 fd 认领加槽锁（2026-12-06）
+
+**改动**（`kernel/sys/usermode.c`）：两处"只持表锁写槽"改为 **表 → 槽**
+
+| 位置 | 改动 | 挡住的具体问题 |
+|---|---|---|
+| `open("/dev/*")` 认领 | `bzero` 与 6 个字段写入放进 `fd_slot_lock(cur, fd)` | `bzero` 落在另一核刚装好的槽上 → 调用者拿到 `used == 0` 的 fd 号（**幽灵 fd**） |
+| `pipe()` 两槽认领 | 每个候选槽先取槽锁，再判 `used` 再写，写完放开 | 并发 close 抢同一槽 → 双占 |
+
+纯加锁、不改语义；close 仍持表锁，所以本步独立成立。
+
+**编译**：`K=0`、`I=0`，ISO `2026/12/6 3:25:18`（17,049,600 B）。
+
+**冒烟单核 vs 6 核**：
+
+| 命令 | 1 vCPU | 6 vCPU | 加速 |
+|---|---|---|---|
+| `fdbench t 6 20000 0` | 3.61 s | **1.41 s** | **2.56×** |
+| `cpubench 6 20000000` | 0.60 s | **0.26 s** | **2.31×** |
+| `pthpre` | 0.61 s | **0.21 s** | **2.90×** |
+| `rdstress` | 0.15 s | 0.26 s | 0.58×（单核本就快） |
+| 其余短命令 | 0.05–0.31 s | 0.05–0.31 s | 探测地板内 |
+
+（与本步改动无关的抖动：同为 6 核，本轮 cpubench 0.26 s 而上一轮 0.15 s，`fdbench` 1.41 s 对 1.26 s。
+说明这套冒烟的短时负载有 ±70% 的波动，**判据要看 soak，不看单次冒烟秒数**。）
+
+**120 轮 soak**：`SOAK=0`，`pthread PASS 120 == aiotest PASS 120`，
+TRAP / user fault / triple fault / STACK OVERFLOW / no prompt / serial gaps **全 0**；
+`kern entries 745386 bkl-free 720782`、`peak 6 overlap 720005`、`nofree 0 migrated 0`。
+
+**观察项（仍未定性，但已可排序）**：6 核轮里 `intr: longest handler 72ms on cpu2 (vec 20)`
+与 `console max 959ms` 再次出现（此前另两轮为 99 ms / 1775 ms、7 ms / 60 ms）。
+同一配置下从 0 ms 到 99 ms 都有，且**功能计数始终全 0**，因此更像宿主把 vCPU 线程
+饿死；但"72/99 ms 出现频率"需要在同一引导内 on/off 对照才能收口
+（`exit → smpinfo → smpbal → shell` 的正确写法见 §7.14.23）。
+
+**当前剩余热点（`qspin: hot`，本轮）**：fd 槽锁 30 863 / 19 313 / 12 581 / 6 772 / 2 409，
+`_fd_tab_locks` 16 813，`_tmpfs_lock` 621，`_console_lock` 74 ——
+所以第 3、4 步（`dup/dup2/fcntl` 两槽 + close 去表锁）仍是收益最直接的一层。
