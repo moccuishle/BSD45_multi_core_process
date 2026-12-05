@@ -6649,6 +6649,20 @@ ls /tmp                                                → x
 **`ls` 确实列出了它们**，只是 smp dump 是异步穿插的，把相邻两行拆开了。
 教训：**控制台输出与异步 dump 交错时，不能用肉眼读相邻行判断，要按关键字全文计数。**
 
-**未验证的一项（不隐瞒）**：`rmdir` 的用户态程序在这套 userland 里**不存在**
-（`rmdir: not found`），所以新增的"非空目录不可删"分支只经过代码审查，**没有运行时触发**。
-要闭环需要补一个 `libexec/rmdir.c`（与 `mkdir` 成对），这是独立一小步。
+**补充闭环（`libexec/rmdir.c` + 两处构建清单）**：这套 userland 原来**没有 `rmdir` 程序**，
+新增的"非空目录不可删"分支无法从命令行触发。已补上 33 行的 `libexec/rmdir.c`
+（与 `mkdir.c` 同构，错误经 `strerror(errno)` 打印），并在**两处**登记：
+`build_sh.ps1` 的工具清单负责**编译**，`build_iso.ps1` 的逐个文件复制清单负责**进镜像**。
+只改前者会得到"编译成功但 `execve /bin/rmdir` 0 次、报 not found"的假象——这一轮就是这么
+踩到的，已修正。
+
+**运行时验证（`C:\tmp\rmd2.log`，2 vCPU，ISO 4:57:54）**：
+
+```
+execve /bin/rmdir: via vnode (86580 bytes)      <- 程序确实进了 /bin
+rmdir: /tmp/p: Directory not empty              <- 非空检查生效，ENOTEMPTY 文本正确
+ls /tmp  -> p                                   <- 失败的 rmdir 没有破坏目录
+[user exit 0]
+```
+
+即"非空目录不可删 + 失败后结构保持原样"两条判据均满足，此前标注为"未验证"的这一项闭环。

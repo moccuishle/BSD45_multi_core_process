@@ -92,6 +92,8 @@ $ls = Join-Path $ws "out\userland\ls.elf"
 if (Test-Path $ls)    { Copy-Item $ls    "$isodir\bin\LS.ELF"     -Force }
 $mkdir = Join-Path $ws "out\userland\mkdir.elf"
 if (Test-Path $mkdir) { Copy-Item $mkdir "$isodir\bin\MKDIR.ELF" -Force }
+$rmdirb = Join-Path $ws "out\userland\rmdir.elf"
+if (Test-Path $rmdirb) { Copy-Item $rmdirb "$isodir\bin\RMDIR.ELF" -Force }
 $cat = Join-Path $ws "out\userland\cat.elf"
 if (Test-Path $cat)   { Copy-Item $cat   "$isodir\bin\CAT.ELF"    -Force }
 $echo = Join-Path $ws "out\userland\echo.elf"
