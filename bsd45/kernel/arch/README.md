@@ -20,6 +20,21 @@ Only `i386/` still carries the original 4.5BSD `config.mk` metadata; the seven p
 
 `cpu_relax()`, `cpu_wbinvd()`, `cpu_save_flags_cli()` and `cpu_restore_flags()` exist so generic code never has to open-code `pause`/`wbinvd`/`pushfl` — that assembly lives in each port's `x86.asm`, which is what `asmble.md` requires.
 
+### Machine headers
+
+`<machine/*.h>` is no longer a checked-in duplicate of `include/i386/`. The build
+assembles `build/inc/machine/` in three layers, later winning:
+
+```
+kernel/include/$ARCH/*.h                per-architecture base
+kernel/include/machine/*.h              arch-neutral (ansi, float, limits)
+kernel/arch/$ARCH/include/machine/*.h   per-port overrides
+```
+
+A port that needs one different header drops it in `arch/<port>/include/machine/`
+instead of forking all 23. That directory is empty for every port today, which is
+the honest state: they still share the x86 definitions.
+
 ## 中文
 
 本目录包含4.5BSD 内核的机器相关代码。
@@ -42,3 +57,18 @@ Only `i386/` still carries the original 4.5BSD `config.mk` metadata; the seven p
 `cpu_relax()`、`cpu_wbinvd()`、`cpu_save_flags_cli()`、`cpu_restore_flags()` 存在的
 原因是：通用代码不该自己写 `pause`/`wbinvd`/`pushfl`。这些指令收在各端口的
 `x86.asm` 里，符合 `asmble.md` 的要求。
+
+### 机器头文件
+
+`<machine/*.h>` 不再是 `include/i386/` 的仓库副本。构建时按三层组装
+`build/inc/machine/`，后面的覆盖前面的：
+
+```
+kernel/include/$ARCH/*.h                各架构基准
+kernel/include/machine/*.h              与架构无关（ansi、float、limits）
+kernel/arch/$ARCH/include/machine/*.h   端口覆盖层
+```
+
+某个端口只需要一个头不同时，把它放进 `arch/<port>/include/machine/`，不必复制
+整套 23 个。目前七个端口的这个目录都是空的，这才是如实的状态——它们仍在沿用
+x86 的定义。

@@ -69,7 +69,7 @@ struct	segment_descriptor	{
 	unsigned sd_def32:1 ;		/* default 32 vs 16 bit size */
 	unsigned sd_gran:1 ;		/* limit granularity (byte/page units)*/
 	unsigned sd_hibase:8 ;		/* segment base address  (msb) */
-} ;
+} __attribute__((packed)) ;
 
 /*
  * Gate descriptors (e.g. indirect descriptors)
@@ -83,7 +83,7 @@ struct	gate_descriptor	{
 	unsigned gd_dpl:2 ;		/* segment descriptor priority level */
 	unsigned gd_p:1 ;		/* segment descriptor present */
 	unsigned gd_hioffset:16 ;	/* gate offset (msb) */
-} ;
+} __attribute__((packed)) ;
 
 /*
  * Generic descriptor
@@ -177,7 +177,7 @@ extern sdtossd() ;	/* to encode a sd */
 struct region_descriptor {
 	unsigned rd_limit:16 ;		/* segment extent */
 	char *rd_base;			/* base address  */
-};
+} __attribute__((packed));	/* must be 6 bytes: lgdt/lidt read limit:16 base:32 */
 
 /*
  * Segment Protection Exception code bits

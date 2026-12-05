@@ -35,8 +35,10 @@ copy_missing() {
 
 # ---- headers
 copy_missing "$src/sys"          "$k/include/sys"
-copy_missing "$src/i386/include" "$k/include/machine"
-[ -d "$k/include/machine" ] && copy_missing "$k/include/machine" "$k/include/i386"
+# Machine headers live in the per-architecture include dir.  include/machine now
+# only holds the arch-neutral headers (ansi/float/limits); the build assembles
+# <machine/*.h> from include/$ARCH plus kernel/arch/$ARCH/include/machine.
+copy_missing "$src/i386/include" "$k/include/i386"
 copy_missing "$src/vm"           "$k/vm"
 
 # i386/include/{ansi,limits,float}.h are symlinks to ../../hp300/include in

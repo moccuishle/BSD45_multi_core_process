@@ -44,8 +44,23 @@ fail=0
 step "headers"
 cp -f "$src/include/sys/"*.h      "$inc/sys/"      2>/dev/null
 cp -f "$src/vm/"*.h               "$inc/vm/"       2>/dev/null
-cp -f "$src/include/machine/"*.h  "$inc/machine/"  2>/dev/null
-cp -f "$src/include/machine/"*.h  "$inc/i386/"     2>/dev/null
+
+# <machine/*.h> is assembled here rather than checked in as a second copy of
+# the x86 headers.  Three layers, later wins:
+#   1. kernel/include/$ARCH/              per-architecture base
+#   2. kernel/include/machine/            architecture-neutral (ansi/float/limits)
+#   3. kernel/arch/$ARCH/include/machine/ optional per-port overrides
+mach_base="$src/include/$ARCH"
+if [ ! -d "$mach_base" ]; then
+	echo "  note: kernel/include/$ARCH absent, using include/i386 for <machine/*.h>" >&2
+	mach_base="$src/include/i386"
+fi
+cp -f "$mach_base/"*.h                          "$inc/machine/" 2>/dev/null
+cp -f "$src/include/machine/"*.h                "$inc/machine/" 2>/dev/null
+cp -f "$src/arch/$ARCH/include/machine/"*.h     "$inc/machine/" 2>/dev/null
+mkdir -p "$inc/$ARCH"
+cp -f "$inc/machine/"*.h                        "$inc/$ARCH/"   2>/dev/null
+
 cp -f "$src/lib/libkern.h"        "$inc/lib/libkern.h" 2>/dev/null
 # 4.5BSD's <sys/systm.h> still includes <libkern/libkern.h>; keep a copy at
 # that old path, exactly like build_kernel.ps1.
@@ -266,7 +281,7 @@ sources=(
 	"asm:$arch_locore"
 	"c:$arch_pmap"
 	"c:$arch_machdep"
-	"asm:$arch_cons"
+	"c:$arch_cons"
 	"c:$src/lib/bcmp.c"
 	"c:$src/lib/strcmp.c"
 	"c:$src/lib/strlen.c"

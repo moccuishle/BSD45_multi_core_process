@@ -53,14 +53,23 @@ function Copy-Headers([string]$from, [string]$to) {
         }
     }
 }
-New-Item -ItemType Directory -Force -Path "$inc\sys", "$inc\vm", "$inc\machine", "$inc\i386" | Out-Null
+New-Item -ItemType Directory -Force -Path "$inc\sys", "$inc\vm", "$inc\machine", "$inc\$Arch" | Out-Null
 Copy-Headers "$src\include\sys" "$inc\sys"
 Copy-Headers "$src\vm" "$inc\vm"
+
+# <machine/*.h> is assembled rather than duplicated.  Later layers win:
+#   1. kernel/include/$Arch               per-architecture base
+#   2. kernel/include/machine             architecture-neutral (ansi/float/limits)
+#   3. kernel/arch/$Arch/include/machine  optional per-port overrides
+$machBase = "$src\include\$Arch"
+if (!(Test-Path $machBase)) {
+    Write-Host "  note: kernel/include/$Arch absent, using include\i386 for <machine/*.h>"
+    $machBase = "$src\include\i386"
+}
+Copy-Headers $machBase "$inc\machine"
 Copy-Headers "$src\include\machine" "$inc\machine"
-Copy-Headers "$src\include\machine" "$inc\i386"
-Copy-Item "$src\include\machine\ansi.h"  "$inc\machine\ansi.h"  -Force
-Copy-Item "$src\include\machine\limits.h" "$inc\machine\limits.h" -Force
-Copy-Item "$src\include\machine\float.h"  "$inc\machine\float.h"  -Force
+Copy-Headers "$src\arch\$Arch\include\machine" "$inc\machine"
+Copy-Headers "$inc\machine" "$inc\$Arch"
 New-Item -ItemType Directory -Force -Path "$inc\libkern" | Out-Null
 Copy-Item "$src\lib\libkern.h" "$inc\libkern\libkern.h" -Force
 if (!(Select-String -Path "$inc\machine\types.h" -Pattern 'typedef int register_t;' -Quiet)) {
