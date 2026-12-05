@@ -6359,6 +6359,8 @@ static volatile int	kern_peak;
 static unsigned		kern_nobkl;
 static unsigned		kern_entries;
 static unsigned		kern_overlap;	/* entries that started while another CPU was in */
+static unsigned		kern_t0[KERN_CPU_MAX];	/* S476: tick at kernel entry */
+static unsigned		kern_stretch_max, kern_stretch_slow;
 static unsigned		kern_level_hist[KERN_CPU_MAX];	/* entries per level */
 
 /*
@@ -6393,6 +6395,7 @@ kern_enter(void)
 	if (kern_depth[cid]++ != 0)
 		return;			/* nested entry: counted once */
 	kern_entries++;
+	kern_t0[cid] = clock_get_ticks();	/* S476: start of this kernel stretch */
 	others = kern_others(cid, &level);
 	if (level >= 1 && level <= KERN_CPU_MAX)
 		kern_level_hist[level - 1]++;
@@ -6418,6 +6421,29 @@ kern_leave(void)
 	 * 中文：不统计"重复离场"：离场本来就是幂等的，正常路径上本来就会发生两次
 	 * （系统调用出口 + 调度循环）。把它算成错误等于把设计当成错误。
 	 */
+	/*
+	 * S476: how long a CPU actually stayed inside the kernel.  This is the
+	 * yardstick for kernel preemption: without it, "preemption helps" is an
+	 * opinion.  A stretch of N ticks means that for N ticks no other thread
+	 * of this process (and, with the BKL, no filesystem call anywhere) could
+	 * make progress on this CPU.
+	 *
+	 * Measured only on the real leave: kern_leave() is idempotent and the
+	 * normal path calls it twice (syscall exit, then the scheduler loop), so
+	 * gating on kern_depth keeps the second call from turning a stale t0 into
+	 * a huge fake stretch.
+	 * 中文：记录本核真正在内核里待了多久——这是内核抢占的尺子，没有它就只是"感觉有用"。
+	 * 只在实际离场时测量：kern_leave() 是幂等的、正常路径会调两次（系统调用出口 + 调度
+	 * 循环），用 kern_depth 做门限，避免第二次把过期的 t0 算成一次巨大片段。
+	 */
+	if (kern_depth[cid] != 0) {
+		unsigned d = clock_get_ticks() - kern_t0[cid];
+
+		if (d > kern_stretch_max)
+			kern_stretch_max = d;
+		if (d >= 2)
+			kern_stretch_slow++;
+	}
 	kern_depth[cid] = 0;
 }
 
@@ -6480,6 +6506,9 @@ kern_concurrency_print(void)
 	printf("kern: entries %u bkl-free %u now %d peak %d overlap %u\n",
 	    kern_entries, kern_nobkl, kern_concurrent_now(), kern_peak,
 	    kern_overlap);
+	/* S476: longest in-kernel stretch, and how many stretched >= 2 ticks. */
+	printf("kern: stretch max %u ticks slow %u\n",
+	    kern_stretch_max, kern_stretch_slow);
 	/*
 	 * S443: one printf for the whole histogram line.
 	 *

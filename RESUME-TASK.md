@@ -6566,3 +6566,43 @@ STACK OVERFLOW 0 / no prompt 0 / serial gaps 0。
 **教训（第四次同类错误，这次连根因都一样）**：**看到注释里有 "fast path" 就当成结论，
 没有把函数从头读到尾。** 前三次是 TLB、`kt_active`、`tsleep`，这次是自旋锁快路径。
 规矩收紧为：**凡是"某机制不存在"的判断，必须给出函数完整控制流的行号，而不是某个注释片段。**
+
+#### 7.14.36 S476：内核态片段长度基线（L3′ 的尺子）——结论：抢占收益≈0
+
+**改动**（`kernel/sys/usermode.c`，只读探针）：`kern_enter()` 记 `kern_t0[cid]`，
+`kern_leave()` 在**真正离场**时（`kern_depth[cid] != 0`）算 `d = clock_get_ticks() - kern_t0[cid]`，
+更新 `kern_stretch_max` 与 `kern_stretch_slow`（`d >= 2`），输出：
+
+```
+kern: stretch max 6 ticks slow 21
+```
+
+**为什么用 `kern_depth` 做门限**：`kern_leave()` 是幂等的、正常路径会调两次（系统调用出口 +
+调度循环），不加门限就会用过期 `t0` 算出一个巨大的假片段。
+
+**实测（6 核，fdbench 300k + mode 7 + cat + rdstress + aiotest + pthread，三次 dump 一致）**：
+
+```
+kern: entries 2 422 199   bkl-free 2 416 755      ← 99.78% 免 BKL
+kern: stretch max 6 ticks slow 21                 ← 超过 2 ticks 的只有 21 次
+kern: peak 6 overlap 2 381 280
+smp: join calls 6 spurious 0                      ← L3′ 若改恢复语义，这条是回归判据
+qspin: acquire 4 440 708 contended 169 647
+qspin: hot 0xfd0002c0 71760 / 0xfd000300 45425 / 0xfd000340 28971 / 0xfd000380 16336 / 0xfd0003c0 6192
+bkl: type 0 acquires 1 865 queued-waits 362       ← 缺页导致的 BKL 极少
+```
+
+**结论（用数据否掉 L3′ 的收益，而不是靠判断）**：
+
+- 240 万次内核入口里，只有 **21 次**超过 2 ticks，**最长 6 ticks**——长片段占比 **0.00087%**；
+- 也就是说"内核态不可抢占"在这台机器上**几乎没有可观测代价**，做内核抢占的收益上限就是这个量级；
+- 而 `contended 169 647` 里 **168 684（99.4%）** 仍然是 fd 槽锁（5 条锁），与抢占无关。
+
+**因此 L3′ 的处置**：**不做**。理由不是风险，而是收益已被测量否定：
+`stretch max 6 ticks / slow 21` 意味着即使把抢占做到完美，能压缩的时间也是微秒级的少数片段，
+却要承担"恢复点从系统调用边界变成任意点、系统调用可能被重放"的语义风险。
+判据留档：若将来 `rdstress` 规模变大后 `stretch max` 升到数十 ticks、`slow` 到数千次，
+那时再做就值得——到那时本文档的探针会直接把数字摆出来。
+
+**这条也是本轮唯一还剩的热点指向**：fd 槽锁 99.4%。它的根因是"最低空槽优先"，
+不是锁粒度，改动会触及 fd 编号语义（`exec 3<file` 等），必须单独 A/B。
