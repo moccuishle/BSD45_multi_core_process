@@ -6719,3 +6719,59 @@ ls /tmp  -> p                                   <- 失败的 rmdir 没有破坏�
 
 **jlfs 容量约束（P4 打包前必须核算）**：单文件 ≤ 4.24 MB（12 直接块 + 1024 一级间接，
 块 4096）、路径分量 ≤ 47 字节、只有单级间接。`rootfs_overlay/src` 若放整套源码会超限。
+
+#### 7.14.39 S479：拓扑更正——四棵树全在 sysfs，其余全在 jlfs（§7.14.38 的映射作废）
+
+**更正后的归属**（按你的要求，以**后端**划分，不再按路径划分）：
+
+| 路径 | 后端 | user | super |
+|---|---|---|---|
+| `/src` | **sysfs** | r-x | rwx |
+| `/sbin` | **sysfs** | r-x | rwx |
+| `/sys` | **sysfs** | r-x | rwx |
+| `/include` | **sysfs** | r-x | rwx |
+| `/bin` `/etc` `/home` `/tmp` `/usr` `README.TXT` | **jlfs** | rwx | rwx |
+
+即：**sysfs = 系统半边（4 棵树），jlfs = 用户半边（其余全部）**，两者拼成同一个根。
+这比 §7.14.38 里"三棵在 jlfs、`/sys` 在 sysfs"更干净：保护策略可以退化成
+**"凡在 sysfs 里的对象都受保护"**，判定层不再需要维护名字白名单。
+
+**实现方式（不需要 union 根，也不需要 bind mount）**：
+
+`mount_add(path, root)` 接受任意 vnode 指针（`vfs.c:1222`），所以直接把 sysfs 的**子目录
+vnode**挂到对应路径即可：
+
+```c
+mount_add("/src",     sysfs_lookup_child("src"));
+mount_add("/sbin",    sysfs_lookup_child("sbin"));
+mount_add("/sys",     sysfs_lookup_child("sys"));
+mount_add("/include", sysfs_lookup_child("include"));
+```
+
+`sysfs_lookup_child()` 是新增的小函数：在 sysfs 根下按名字查一次，返回带引用的 vnode。
+之后 `/sbin/ls` 这类解析完全走 sysfs 自己的 `lookup`，**VFS 接口与 namei 主体都不用改**。
+
+**必须先改的一处硬限制**：`static struct vfs_mount mounts[2];`（`vfs.c:1216`）只有
+**2 个槽位**，现在 `/tmp` 已经占了一个。要挂 4 个 sysfs 子树必须扩表（建议 8 个槽），
+并把 `mount_add()` 的 `if (nmounts < 2)` 改成 `< 8`、`mount_add` 满表时**打印告警**而不是
+像现在这样静默忽略（静默忽略会让人以为挂上了，实际落在 jlfs 上——这类"看起来成功"的
+行为在本项目已经害过两次）。
+
+**保护标记怎么打**：给 `struct vfs_mount` 增加 `unsigned m_flags`，挂 sysfs 子树时传
+`VF_PROTECTED`；`vfs_namei()` 命中挂载点时把标记打到返回的 vnode 上，再按 §7.14.38 的
+继承规则传播给子树。这样"在 sysfs 里 = 受保护"成为唯一判据，不需要再判断路径名。
+
+**一个需要你决定的点：`/tmp`**。按"其余都是 jlfs"，`/tmp` 应落在 jlfs；但 jlfs 的单文件
+上限是 **4.24 MB**，而 `/tmp` 历来是临时大文件的落脚点，且现有 pthread/aio/soak 测试
+都依赖它可写。两个选择：
+
+- **A（按你的规格）**：`/tmp` 进 jlfs，可写但受 4.24 MB 限制；
+- **B（我的建议）**：`/tmp` 保留独立 tmpfs（内存盘，不受块数与间接层限制），
+  规格上视为"jlfs 里的一个挂载点"，其余路径仍全在 jlfs。
+
+我倾向 B，因为 `/tmp` 的语义就是"不持久、可大"，把它绑到 FFS 上会让 `rdstress`/`aio`
+那类测试在文件变大时突然撞上限。等你定，我不擅自保留 tmpfs。
+
+**容量约束仍然存在**：`/src` 虽然搬到了 sysfs，但 sysfs 是 jlfs 的副本，**共享同一套
+FFS/UFS1 实现**，因此单文件 4.24 MB、路径分量 47 字节、只有单级间接的限制对四棵树同样有效。
+要把整套源码放进 `/src`，必须先给 `sysfs.c`/`jlfs.c` 加二级间接（或换成只读的打包格式）。
