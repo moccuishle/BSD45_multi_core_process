@@ -5753,8 +5753,30 @@ console: takes 456 waits 73 total 20000ms max 1775ms cpu 2
 判据：若 off 轮同样出现 ~99 ms，则是宿主抖动/测量假象；若只在 on 轮出现，则为回归，
 **先把 `smp_bal` 退回 0** 再查。
 
-**本卡未验证项（不要当已验收）**：新 ISO、默认路径下的 120 轮 soak ×2 尚未跑。
-按 §7.14.23 的规矩，`smpbal` 默认值只有在这两轮通过后才能真正封板。
+**99 ms 中断的判别结果（2026-12-06，重复实验）**：同一 ISO、同为 6 核默认路径、
+同一 `fdbench t 6 20000 0`，复跑得到
+
+```
+intr: overlaps total 393 cross-cpu 392
+intr: longest handler 0ms on cpu2 (vec 40)
+console: takes 76 waits 0 total 0ms max 0ms cpu 0
+```
+
+即 **99 ms 没有复现**（同配置下变成 0 ms，`console max` 从 1775 ms 变 0 ms）。
+结合"上一轮四条 `smpinfo` 全都报 99 ms、这一轮全是 0 ms"，更符合 **TCG 宿主把这个
+vCPU 线程饿死** 的测量假象，而不是 `smp_bal` 路径上的内核缺陷。**但判据仍未走完**：
+设计里的"同引导内切 off 再跑"那一腿没执行——`smpinfo` 在 shell 里是 `smpinfo: not found`
+（那是监视器命令，不是用户程序），所以 `exit → smpbal → shell` 这套切法要重排成
+`exit → smpinfo → smpbal → shell`。结论按"高度疑似宿主抖动"记档，**保留待复验**，
+不据此回退 `smp_bal`（回退的触发条件仍是"只有 on 轮出现"，而 on 轮已经出现 0 ms）。
+
+**顺带记一条测试环境事实**：`smpinfo`/`vstat`/`qspin` 这类是**监视器命令**，
+写进 `shell` 之后的命令序列里会得到 `xxx: not found`；命令文件里它们能生效，
+是因为 qdrive 在那一步已经回到监视器提示符。以后写 A/B 脚本必须显式 `exit` 再发。
+
+**本卡未验证项（不要当已验收）**：新 ISO、默认路径下的 120 轮 soak ×2 正在跑
+（`SOAK_AFFINITY=0x0FFF`，`pthread == aiotest == 120` + 六项异常计数全 0 才算过）。
+按 §7.14.23 的规矩，`smpbal` 默认值只有这两轮通过后才能真正封板。
 
 #### 7.14.22.2 三处判据修正的取证过程（不是"改到变绿"）
 
