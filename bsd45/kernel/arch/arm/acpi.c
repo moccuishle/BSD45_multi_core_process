@@ -78,7 +78,9 @@ acpi_page(unsigned pa)
 		pte = &PTmap[ACPI_WIN >> PGSHIFT];
 		*pte = ((page >> PGSHIFT) << 12) | ACPI_PTE_P | ACPI_PTE_RW |
 		    ACPI_PTE_PCD;
-		__asm __volatile("invlpg (%0)" : : "r" (ACPI_WIN) : "memory");
+		/* ARMv7-A: invalidate the TLB entry for this VA (TLBIMVA). */
+		__asm __volatile("mcr p15, 0, %0, c8, c7, 1"
+		    : : "r" (ACPI_WIN) : "memory");
 		acpi_win_pa = page;
 	}
 	return ((unsigned char *)(ACPI_WIN + (pa & 0xfffu)));

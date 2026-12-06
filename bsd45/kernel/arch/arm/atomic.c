@@ -83,10 +83,10 @@ atomic_cmpxchg(atomic_t *v, int old, int new)
 {
 	unsigned t, s;
 	__asm __volatile(
-	    "1: ldrex %0, [%3]\n\t"
-	    "cmp %0, %4\n\t"
-	    "moveq %0, %5\n\t"
-	    "strexeq %1, %0, [%3]\n\t"
+	    "1: ldrex %0, [%2]\n\t"
+	    "cmp %0, %3\n\t"
+	    "moveq %0, %4\n\t"
+	    "strexeq %1, %0, [%2]\n\t"
 	    "cmp %1, #0\n\t"
 	    "bne 1b\n\t"
 	    "dmb sy"
@@ -101,8 +101,8 @@ atomic_xchg(atomic_t *v, int new)
 {
 	unsigned t, s;
 	__asm __volatile(
-	    "1: ldrex %0, [%3]\n\t"
-	    "strex %1, %4, [%3]\n\t"
+	    "1: ldrex %0, [%2]\n\t"
+	    "strex %1, %3, [%2]\n\t"
 	    "cmp %1, #0\n\t"
 	    "bne 1b\n\t"
 	    "dmb sy"

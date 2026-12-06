@@ -173,8 +173,15 @@ build_raw_stage() {   # build_raw_stage <src> <text> <name> <entry>
 	# their cross ld pick its own default instead of forcing elf_i386.
 	local emu=()
 	[ "$ARCH" = i386 ] && emu=(-m elf_i386)
+	# The raw stages are assembled before arch_cflags() is defined, so the
+	# per-port ISA flags have to be repeated here (arm/mips only).
+	local af=()
+	case "$ARCH" in
+	arm)  af=(-marm -march=armv7-a) ;;
+	mips) af=(-march=mips32 -mabi=32 -EL) ;;
+	esac
 
-	"$CC" "${CROSSBIN[@]}" "${TARGET32[@]}" -c -x assembler-with-cpp -o "$o" "$s" || return 1
+	"$CC" "${CROSSBIN[@]}" "${TARGET32[@]}" ${af[@]+"${af[@]}"} -c -x assembler-with-cpp -o "$o" "$s" || return 1
 	if [ "$TOOLCHAIN" = mingw ]; then
 		"$LD" -m i386pe -Ttext "$text" -e "$entry" --subsystem console \
 			--disable-reloc-section -o "$img" "$o" 2>/dev/null || return 1
@@ -332,7 +339,7 @@ compile_c() {
 assemble() {
 	local file="$1" out="$2" log
 	if [ ! -f "$file" ]; then echo "FAIL $file (missing)"; echo "$out" >> "$FAILED"; return 1; fi
-	log="$("$CC" "${TARGET32[@]}" "${CROSSBIN[@]}" -c -x assembler-with-cpp -nostdinc \
+	log="$("$CC" "${TARGET32[@]}" "${CROSSBIN[@]}" $(arch_cflags) -c -x assembler-with-cpp -nostdinc \
 		-I "$bld" -I "$inc" -I "$gen" -I "$src" -I "$src/arch" -I "$src/fs" \
 		-I "$src/driver" -I "$src/net" -I "$inc/sys" -DKERNEL -DLOCORE \
 		-o "$out" "$file" 2>&1)"
@@ -415,6 +422,19 @@ sources=(
 	"c:$src/vm/pagecache.c"
 	"c:$src/fs/vfs.c"
 )
+# S503: for the non-i386 ports arch_pmap/arch_machdep point at ctx.c/smp.c,
+# which are also listed explicitly below.  Deduplicate by path so those two
+# objects are compiled and linked once (duplicate definitions otherwise).
+declare -A _seen_src=()
+_dedup=()
+for _spec in "${sources[@]}"; do
+	_f="${_spec#*:}"
+	[ -n "${_seen_src[$_f]:-}" ] && continue
+	_seen_src[$_f]=1
+	_dedup+=("$_spec")
+done
+sources=("${_dedup[@]}")
+unset _seen_src _dedup _f _spec
 for spec in "${sources[@]}"; do
 	kind="${spec%%:*}"; file="${spec#*:}"
 	out="$obj/$(basename "${file%.*}").o"
@@ -510,7 +530,7 @@ else
 	# ld emulation; i386 keeps the historic elf_i386/boot/i386 layout.
 	case "$ARCH" in
 		amd64) ld_emu=elf_x86_64 ;;
-		arm)   ld_emu=elf32-arm ;;
+		arm)   ld_emu=armelf ;;
 		mips)  ld_emu=elf32-tradlittlemips ;;
 		riscv) ld_emu=elf32-littleriscv ;;
 		sparc) ld_emu=elf32-sparc ;;

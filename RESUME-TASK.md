@@ -8282,6 +8282,77 @@ cpu0..7 的 `switches / userticks / syscalls` 全部非 0（例：cpu7 syscalls 
 > `test_subsys` / `test_ipl` 继续作为"已知 2 项失败"的基线；
 > 全量跑的判据仍是 **24 PASSED / 2 FAILED（旧账）**，不要误报为回归。
 
+# 7.27 S503：ARM 端口从"只补头"推进到"真编译"（2026-12-07）
+
+> 用户明确要求：继续把端口改成**可编译**，不是只补 `machine/` 头。本轮用
+> MSYS2 的 `arm-none-eabi-gcc 16.2.0`（`C:\msys64\ucrt64\bin`）跑
+> `ARCH=arm bash build_kernel.sh`。判据：**所有 C/汇编目标文件生成成功**
+> （`--no-link` 返回 0）。链接与启动不在本轮范围（见 7.27.3）。
+
+## 7.27.1 结果
+
+| 项 | 修前 | 修后 |
+|---|---|---|
+| 编译失败文件 | 5 个（ctx/smp/acpi/ioapic/atomic） | **0** |
+| 报错条数 | 33+（非法指令 / 约束 / 操作数越界） | **0** |
+| 链接 | 未到达 | 到达；缺 25 个 i386 专属 HAL 符号 |
+| `--no-link` | rc=1 | **rc=0（objects built）** |
+
+复现（PowerShell）：
+
+```powershell
+$env:PATH='C:\msys64\usr\bin;C:\msys64\ucrt64\bin;C:\msys64\mingw32\bin;'+$env:PATH
+& 'C:\msys64\usr\bin\bash.exe' 'C:\...\bsd45\build\arm_try.sh' --no-link
+```
+
+## 7.27.2 改动清单
+
+先修的是"port 被 i386 假设绑死"的构建脚本/通用头（这些在 ARM/MIPS 上都会
+触发，不是头文件问题）：
+
+1. `tools-find.sh`：arm/mips 的 `TARGET32=(-m32)` → `()`；`-m32` 是 x86 的
+   拼法，交叉 gcc 直接报错。
+2. `build_kernel.sh` 的 `build_raw_stage()`：给 arm/mips 补 ISA 汇编旗标
+   （arm `-marm -march=armv7-a`，mips `-march=mips32 -mabi=32 -EL`）。
+3. `build_kernel.sh` 的 `assemble()`：补 `$(arch_cflags)`，否则 `.s` 不走
+   `-march=armv7-a`，`smc/dmb` 一类指令无法汇编。
+4. `kernel/include/sys/smp.h`：atomic 头改成无条件
+   `#include "arch/atomic.h"`（dispatcher 已按 ARCH 分派）。
+5. `build_kernel.sh`：非 i386 端口的 `arch_pmap/arch_machdep` 与显式列表都
+   指向 `ctx.c/smp.c`，按路径**去重**，消除 multiple definition。
+6. `boot/arm/kernel.ld`：`#define KBOFF` 在 ld 脚本里会被当成注释（ld 不跑
+   cpp），改为 ld 符号赋值 `KBOFF = 0xC0000000;`，`AT(ADDR(...) - KBOFF)`
+   才可计算。
+
+然后把 `arch/arm` 里的 x86 指令换成 ARMv7-A 等价物：
+
+| 位置 | 原（i386） | 现（AArch32） |
+|---|---|---|
+| `ctx.c` | `smc #0` | 前置 `.arch_extension sec`（binutils 不默认开 Security Extensions） |
+| `acpi.c` / `ioapic.c` / `smp.c` | `invlpg` | `mcr p15,0,%0,c8,c7,1`（TLBIMVA） |
+| `atomic.c` | `%3/%4/%5` 操作数越界 | 按输出/输入顺序改 `%2/%3/%4` |
+| `smp.c` `cpu_id()` | `str`（i386 TR） | `mrc p15,0,%0,c0,c0,5`（MPIDR） |
+| `smp.c` 关/开中断 | `pushfl/cli`、`sti` | `mrs cpsr; cpsid i`、`cpsie i` |
+| `smp.c` `intr_local_sp` | `movl %esp` | `mov %0, sp` |
+| `smp.c` `ltr`/`lldt` | 加载 TSS/LDT | ARM 无 TSS/LDT，改为显式空操作并注明 |
+| `smp.c` CPUID 拓扑 | `cpuid` 多 leaf | 读 MIDR，按单核报告（核数属设备树，本端口未解析） |
+| `smp.c` 自旋锁 | `xchgl` | 复用 `atomic_xchg()` |
+| `smp.c` | `pause` / `hlt` / `cli;hlt` | `yield` / `wfi` / `cpsid i; wfi` |
+| `kernel/arch/arm/ioapic.h`（新） | 缺失 | IOAPIC 寄存器偏移（设备属性，与 CPU 无关） |
+
+## 7.27.3 仍未做（本轮边界）
+
+链接阶段仍缺 25 个 i386 专属符号，属于真正的 ARM pmap/locore 层，本轮
+**没有用假桩骗过链接**：
+
+`PTmap`、`IdlePTD`、`kernel_pmap_store`、`pmap_map/pmap_pte/pmap_kmap_fast/
+pmap_map_nopv/pmap_bootstrap_alloc`、`virtual_avail/virtual_end`、
+`avail_start/avail_end`、`Maxmem/physmem`、`bcopy/bzero`、`atdevbase`、
+`setidt/rtcin/cpuid/tlbflush`，以及链接器报出的 `__aeabi_*div*`
+（库里有符号，但当前 link 行未解析；下一步查 link 变量顺序）。
+
+下一步：MIPS 端口按同一方法在 Ubuntu VM（`jialiang@192.168.112.129`）上验证。
+
 
 
 

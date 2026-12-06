@@ -228,11 +228,7 @@ void	console_stats_print(void);
  * header, so the ARCH gate lives here rather than in each caller.
  * 所有需要原子的编译单元都通过本头文件获得，因此 ARCH 选择放在这里。
  */
-#if defined(ARCH_i386)
 #include "arch/atomic.h"
-#else
-#error "smp.h: no atomic.h for this ARCH; add one under kernel/arch/<arch>/"
-#endif
 
 /* per-CPU current thread via GS: we store a small header at GS:0 */
 struct kthread *curthread_cpu(void);

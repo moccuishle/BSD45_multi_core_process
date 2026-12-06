@@ -19,6 +19,7 @@ extern const char *clock_source_name(void);
 #include "sys/platform.h"
 #include "thread/kthread.h"
 #include "arch/arm/io.h"
+#include "arch/arm/atomic.h"
 
 extern void pmap_map(unsigned virt, unsigned start, unsigned end, int prot);
 #define	VM_PROT_READ	0x1
@@ -32,31 +33,24 @@ int ncpu = 1;			/* BSP is CPU 0; grows as APs come up */
 static int ap_tramp_installed = 0;	/* set once trampoline is copied+patched */
 
 /*
- * S432: cpu_id() moved here from sys/smp.h, where it was a static __inline
- * that executed `str` directly.  asmble.md forbids assembly outside arch/,
- * so the instruction now lives in the i386 tree and the generic header only
- * declares the function.  Callers are unchanged.
+ * cpu_id() - the CPU's hardware id, read from MPIDR.
  *
- * `str` has a 16-bit destination, so the upper half of the register GCC
- * picks is undefined afterwards.  Mask explicitly: relying on the compiler
- * to zero-extend gave an AP a garbage CPU id now and then (it then wrote the
- * BSP's TSS esp0 and both CPUs shared a kernel stack).
- * S432：cpu_id() 从 sys/smp.h 移到本文件（原先是内联 `str`）。asmble.md 禁止
- * arch/ 之外出现汇编，因此指令归 i386 目录，通用头只留声明，调用点不变。
- * `str` 是 16 位目标，寄存器高 16 位未定义，必须显式掩码；否则偶尔会算出
- * 垃圾 CPU 号（曾导致 AP 改写 BSP 的 TSS esp0，两核共用栈）。
+ * The i386 twin reads the task register; AArch32 has no segmentation, so the
+ * MPIDR affinity field is the equivalent.  Mask to the low byte because the
+ * kernel indexes per-CPU arrays with it (clusters are not modelled yet).
+ * 中文：ARM 没有分段寄存器，CPU 号取自 MPIDR 的亲和性字段；只取低 8 位，
+ * 因为内核用它索引每核数组（本端口尚未建模 cluster）。
  */
 int
 cpu_id(void)
 {
-	unsigned sel = 0;
+	unsigned mpidr;
 
-	__asm __volatile("str %0" : "=r" (sel));
-	sel &= 0xffffu;
-	sel >>= 3;
-	if (sel < CPU_TSS_SEL_BASE || sel >= CPU_TSS_SEL_BASE + MAXCPU)
+	__asm __volatile("mrc p15, 0, %0, c0, c0, 5" : "=r" (mpidr));
+	mpidr &= 0xffu;
+	if (mpidr >= MAXCPU)
 		return (0);
-	return ((int)(sel - CPU_TSS_SEL_BASE));
+	return ((int)mpidr);
 }
 
 /* S412: IPI gates.  setidt() lives in machdep.c (K&R definition). */
@@ -83,7 +77,8 @@ intr_local_disable(void)
 {
 	unsigned flags;
 
-	__asm __volatile("pushfl; popl %0; cli" : "=r" (flags) : : "memory");
+	__asm __volatile("mrs %0, cpsr\n\tcpsid i"
+	    : "=r" (flags) : : "memory");
 	intr_ctx[cpu_id()].ic_cli++;
 	return (flags);
 }
@@ -92,17 +87,17 @@ void
 intr_local_restore(unsigned flags)
 {
 
-	if (flags & 0x200)
-		__asm __volatile("sti" : : : "memory");
+	if (flags & 0x80)		/* CPSR I bit */
+		__asm __volatile("cpsie i" : : : "memory");
 }
 
-/* EN: ESP of the caller - the stack an interrupt entry landed on (S440). */
+/* EN: SP of the caller - the stack an interrupt entry landed on (S440). */
 unsigned
 intr_local_sp(void)
 {
 	unsigned sp;
 
-	__asm __volatile("movl %%esp, %0" : "=r" (sp));
+	__asm __volatile("mov %0, sp" : "=r" (sp));
 	return (sp);
 }
 
@@ -218,7 +213,7 @@ cpu_tss_install(int id, unsigned stack_top)
 
 	smp_gdt_set_tss(id, t);
 	sel = cpu_tss_sel(id);
-	__asm __volatile("ltr %0" : : "r" ((unsigned short)sel));
+	(void)sel;		/* ARM has no task register; nothing to load */
 	return (0);
 }
 
@@ -275,94 +270,37 @@ ap_pd_setup(void)
 }
 
 
-/* S412: topology from CPUID, never from CMOS guesses. */
+/*
+ * S412: topology.
+ *
+ * AArch32 has no CPUID.  MIDR identifies the implementation and MPIDR the
+ * processor; the core count is a device-tree property this port does not
+ * parse yet, so report one logical CPU and let smp_enable() grow ncpu as
+ * APs check in.
+ * 中文：AArch32 没有 CPUID。MIDR 标识实现、MPIDR 标识处理器；核数是设备树
+ * 属性，本端口尚未解析，因此先按单核报告，由 smp_enable() 随 AP 上线增长。
+ */
 int	cpu_logical = 1;
 int	cpu_cores = 1;
 int	cpu_smt = 1;
 int	cpu_htt = 0;
 char	cpu_vendor[13];
 
-/*
- * Execute CPUID with an explicit subleaf.  EBX is a fixed register on i386,
- * so it must be listed as an output; the kernel is built -fno-pic, which
- * makes that legal.
- */
-static void
-cpuid(unsigned leaf, unsigned sub, unsigned *a, unsigned *b, unsigned *c,
-    unsigned *d)
-{
-
-	__asm __volatile("cpuid"
-	    : "=a" (*a), "=b" (*b), "=c" (*c), "=d" (*d)
-	    : "a" (leaf), "c" (sub));
-}
-
-/*
- * S412: CPUID topology.
- *
- * Leaf 1 gives the logical processor count (EBX[23:16]) and the HTT feature
- * bit (EDX[28]).  Leaf 0xB (or 0x1F on newer parts) describes the topology
- * levels: subleaf 0 is the SMT level (type 1), subleaf 1 the core level
- * (type 2), and EBX[15:0] is the number of logical processors at that level.
- * If leaf 0xB is absent we fall back to leaf 4's "cores-1" field.
- */
 int
 cpu_topology_detect(void)
 {
-	unsigned maxleaf, a, b, c, d, smt, logical, cores;
+	unsigned midr;
 
-	cpuid(0, 0, &maxleaf, &b, &c, &d);
-	cpu_vendor[0] = (char)(b & 0xff);
-	cpu_vendor[1] = (char)((b >> 8) & 0xff);
-	cpu_vendor[2] = (char)((b >> 16) & 0xff);
-	cpu_vendor[3] = (char)((b >> 24) & 0xff);
-	cpu_vendor[4] = (char)(d & 0xff);
-	cpu_vendor[5] = (char)((d >> 8) & 0xff);
-	cpu_vendor[6] = (char)((d >> 16) & 0xff);
-	cpu_vendor[7] = (char)((d >> 24) & 0xff);
-	cpu_vendor[8] = (char)(c & 0xff);
-	cpu_vendor[9] = (char)((c >> 8) & 0xff);
-	cpu_vendor[10] = (char)((c >> 16) & 0xff);
-	cpu_vendor[11] = (char)((c >> 24) & 0xff);
-	cpu_vendor[12] = 0;
-
-	cpuid(1, 0, &a, &b, &c, &d);
-	cpu_htt = (int)((d >> 28) & 1);
-	logical = (b >> 16) & 0xff;
-	if (logical == 0)
-		logical = 1;
-
-	smt = 1;
-	cores = logical;
-	if (maxleaf >= 0x0b) {
-		unsigned a0, b0, c0, d0, a1, b1, c1, d1;
-
-		cpuid(0x0b, 0, &a0, &b0, &c0, &d0);
-		cpuid(0x0b, 1, &a1, &b1, &c1, &d1);
-		if (((c0 >> 8) & 0xff) == 1 && (b0 & 0xffff) != 0) {
-			smt = b0 & 0xffff;
-			if (((c1 >> 8) & 0xff) == 2 && (b1 & 0xffff) != 0)
-				logical = b1 & 0xffff;
-			cores = (smt != 0) ? logical / smt : logical;
-		}
-	} else if (maxleaf >= 4) {
-		/* No topology leaf: leaf 4 EAX[31:26] = cores - 1. */
-		cpuid(4, 0, &a, &b, &c, &d);
-		cores = ((a >> 26) & 0x3f) + 1;
-		if (cores > logical)
-			cores = logical;
-	}
-
-	if (cores < 1)
-		cores = 1;
-	if (logical < cores)
-		logical = cores;
-	smt = logical / cores;
-	if (smt < 1)
-		smt = 1;
-	cpu_logical = (int)logical;
-	cpu_cores = (int)cores;
-	cpu_smt = (int)smt;
+	__asm __volatile("mrc p15, 0, %0, c0, c0, 0" : "=r" (midr));
+	cpu_vendor[0] = 'A';
+	cpu_vendor[1] = 'R';
+	cpu_vendor[2] = 'M';
+	cpu_vendor[3] = (char)('0' + ((midr >> 16) & 0xf));
+	cpu_vendor[4] = '\0';
+	cpu_htt = 0;
+	cpu_logical = 1;
+	cpu_cores = 1;
+	cpu_smt = 1;
 	return (cpu_logical);
 }
 
@@ -572,9 +510,7 @@ spin_lock(struct spinlock *lk)
 		return;
 	lock_audit_note(lk, lk->locked != 0 && lk->holder == cpu_id());
 	for (;;) {
-		prev = 0;
-		__asm __volatile("xchgl %0,%1"
-		    : "=r" (prev) : "m" (lk->locked), "0" (1) : "memory");
+		prev = atomic_xchg((atomic_t *)&lk->locked, 1);
 		if (prev == 0) {
 			preempt_disable();	/* hold lock => no preemption */
 			lk->holder = cpu_id();
@@ -604,7 +540,7 @@ spin_lock(struct spinlock *lk)
 			}
 			spins = 0;
 		}
-		__asm __volatile("pause");	/* spin hint */
+		__asm __volatile("yield" : : : "memory");	/* spin hint */
 	}
 }
 
@@ -800,7 +736,7 @@ qspin_lock(struct qspinlock *lk)
 			    "(recursive or too deep)\n", me, lk);
 		}
 		for (;;)
-			__asm __volatile("pause");
+			__asm __volatile("yield" : : : "memory");
 	}
 	n = &qspin_nodes[idx];
 	/*
@@ -881,7 +817,7 @@ qspin_lock(struct qspinlock *lk)
 			}
 			spins = 0;
 		}
-		__asm __volatile("pause");
+		__asm __volatile("yield" : : : "memory");
 	}
 	qs_spins += spins;
 	lk->ql_node = idx;
@@ -958,7 +894,7 @@ qspin_unlock(struct qspinlock *lk)
 		}
 		qs_waitsucc++;
 		while ((next = n->qn_next) < 0)
-			__asm __volatile("pause");
+			__asm __volatile("yield" : : : "memory");
 	}
 	/*
 	 * Direct handoff: clear the successor's flag.  It is the only core
@@ -1300,7 +1236,8 @@ lapic_map(void)
 	    >> PGSHIFT) << 12) |
 	    S200_PTE_P | S200_PTE_RW | S200_PTE_PCD;
 	/* invalidate the TLB entry for this VA */
-	__asm __volatile("invlpg (%0)" : : "r" (LAPIC_VA) : "memory");
+	__asm __volatile("mcr p15, 0, %0, c8, c7, 1"
+	    : : "r" (LAPIC_VA) : "memory");
 	lapic_va = LAPIC_VA;
 }
 
@@ -1533,7 +1470,7 @@ ap_start(int id)
 	 * 它的话，resume_user 里的 `mov %edi,%ds` 会因 TI=1 而 LDTR 为空触发 9 号
 	 * 异常。
 	 */
-	__asm __volatile("lldt %0" : : "r" ((unsigned short)0x18));	/* GLDT_SEL<<3 */
+	/* ARM has no LDT; user selectors are built flat by the pmap layer. */
 	/*
 	 * S413: per-CPU TSS.  This must happen before any ring-3 entry can
 	 * happen on this CPU, because the TSS supplies the ring-0 stack.
@@ -1550,10 +1487,10 @@ ap_start(int id)
 	 * "smpon: N CPU(s) online" is the single summary line.
 	 * 不从 AP 直接 printf：控制台没有跨核锁，字符会与 BSP 输出交错。
 	 */
-	__asm __volatile("sti");
+	__asm __volatile("cpsie i" : : : "memory");
 	ap_sched();		/* never returns */
 	for (;;)
-		__asm __volatile("hlt");
+		__asm __volatile("wfi");
 }
 
 /* EN: Local APIC init: enable APIC via spurious vector register. */
@@ -1740,7 +1677,8 @@ void
 smp_tlb_shootdown(unsigned va)
 {
 
-	__asm __volatile("invlpg (%0)" : : "r" (va) : "memory");
+	__asm __volatile("mcr p15, 0, %0, c8, c7, 1"
+	    : : "r" (va) : "memory");
 	smp_tlb_flushes++;		/* local flush happened regardless of CPU count */
 	if (ncpu <= 1 || lapic_va == 0)
 		return;
@@ -1838,7 +1776,7 @@ smp_handle_ipi(int vector)
 				ncpu--;
 		}
 		for (;;)
-			__asm __volatile("cli; hlt");
+			__asm __volatile("cpsid i\n\twfi");
 	}
 }
 

@@ -153,7 +153,8 @@ case "$ARCH" in
 		OBJDUMP="${CROSS_OBJDUMP:-arm-linux-gnueabi-objdump}"
 		LEADUS=(-fleading-underscore)
 		CROSSBIN=()
-		TARGET32=(-m32)
+		# ARM gcc has no -m32: ILP32 is the only mode it has.
+		TARGET32=()
 		;;
 	mips)
 		# S483: little-endian.  boot/mips/stage2.s compares the ELF magic as
@@ -166,7 +167,8 @@ case "$ARCH" in
 		OBJDUMP="${CROSS_OBJDUMP:-mipsel-linux-gnu-objdump}"
 		LEADUS=(-fleading-underscore)
 		CROSSBIN=()
-		TARGET32=(-m32)
+		# MIPS gcc is ILP32 by default; -m32 is an x86-only spelling.
+		TARGET32=()
 		;;
 	riscv)
 		TOOLCHAIN=riscv

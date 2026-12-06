@@ -13,7 +13,11 @@
  * The entry point is `start` from arch/arm/locore.s.
  */
 
-#define	KBOFF	0xC0000000
+/*
+ * KBOFF is a linker-script symbol, not a cpp macro: GNU ld does not run the
+ * preprocessor on -T scripts, and `#define' would be read as a comment.
+ */
+KBOFF = 0xC0000000;
 
 ENTRY(start)
 PHDRS

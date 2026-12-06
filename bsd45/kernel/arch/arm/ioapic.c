@@ -80,7 +80,9 @@ ioapic_map(void)
 		ioapic_pa = IOAPIC_PA_DEF;
 	pte = &PTmap[IOAPIC_VA >> PGSHIFT];
 	*pte = ((ioapic_pa >> PGSHIFT) << 12) | PTE_P | PTE_RW | PTE_PCD;
-	__asm __volatile("invlpg (%0)" : : "r" (IOAPIC_VA) : "memory");
+	/* ARMv7-A: invalidate the TLB entry for this VA (TLBIMVA). */
+	__asm __volatile("mcr p15, 0, %0, c8, c7, 1"
+	    : : "r" (IOAPIC_VA) : "memory");
 	ioapic_va = IOAPIC_VA;
 }
 
