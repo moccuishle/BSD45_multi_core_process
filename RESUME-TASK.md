@@ -7440,6 +7440,44 @@ S491 只搬了结构的**归属**，通用代码仍在写 `fp->eax = tf_sysno(r)
 **未验证**：没有编译。左右两侧都是同构宏，等价性可以逐字核对；风险与 S490 相同
 （若某处把 `sf_argN(fp)` 当指针用，类型会在第一次构建时露出来）。
 
+## 7.17.9 S493：耦合门禁（把 S486–S492 的数字钉住）
+
+**新增 `tools/check-x86-coupling.sh`**：8 条规则，每条都是某一轮改下来的数字，
+**只许不涨**。不编译，不需要工具链，Windows 的 bash 里也能跑。
+
+**本机实际输出（2026-12-07）**：
+
+```
+  PASS  inline asm outside arch/             0 (limit eq 0)
+  PASS  int 0x80 opcode bytes in C           0 (limit eq 0)
+  PASS  raw sysregs register access          0 (limit eq 0)
+  PASS  raw sigframe register access         0 (limit eq 0)
+  PASS  bare kernel window addresses         0 (limit eq 0)
+  PASS  frame structs defined outside machine/   0 (limit eq 0)
+  PASS  raw port I/O outside arch/           0 (limit eq 0)
+  PASS  machine/cpu.h includers             11 (limit le 11)
+
+coupling gate: OK (static only, nothing compiled)
+```
+
+**为什么值得单独一阶段**：前七个阶段都是"把数字降下来"，但没有东西阻止它涨回去。
+下一次谁顺手在通用文件里写一句 `r->eax` 或 `outb()`，代码照样能编，问题要到很久
+以后才暴露。这个门禁把"已解耦"变成**可回归**的事实。
+
+**已知的宽松处（写清楚，不假装严格）**：
+
+1. 注释行按"行首是 `*` / `/*` / `//`"跳过——块注释里不以 `*` 开头的续行会被算进来，
+   因此规则偶尔会**多算**（更保守的方向，不会漏）；
+2. `machine/cpu.h` 的上限定为 11（当前值），不是一个"正确值"；要涨就得改脚本里的
+   数字并在提交信息里说明理由；
+3. 门禁查的是**名字**，不是语义：把 `r->eax` 换个写法绕过去它是看不出来的。
+   它能防手滑，防不了刻意。
+
+**第一次跑就抓到一处**：`vm/zcomp.c` 的 `KVA_ZCOMP` 后面那行注释里还写着
+`0xFE300000`，被"裸窗口地址"规则数了进去——注释本身没害，但它会让"表外无裸地址"
+这句话变成假话。改成"used to alias the scratch group"（不重复数字）后 8 条全绿。
+
+
 
 
 

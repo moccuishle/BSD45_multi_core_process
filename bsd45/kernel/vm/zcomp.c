@@ -26,7 +26,7 @@
 #define	PAGE_SIZE	4096
 #endif
 
-#define	ZCOMP_VA	KVA_ZCOMP	/* S488: was 0xFE300000, aliased the scratch group */
+#define	ZCOMP_VA	KVA_ZCOMP	/* S488: used to alias the scratch group */
 #define	ZCOMP_POOL_PAGES	(ZCOMP_SLOT_COUNT / 2)
 
 struct zslot {

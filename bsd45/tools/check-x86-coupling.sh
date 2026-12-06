@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# check-x86-coupling.sh - regression gate for the x86 decoupling work.
+#
+#	bash tools/check-x86-coupling.sh          # gate: exit 1 on regression
+#	bash tools/check-x86-coupling.sh -v       # show the matching lines too
+#
+# Every rule below is a number that was brought to a known value by S486-S492.
+# The gate does not judge new code; it only refuses to let those numbers grow
+# back.  Nothing is compiled.
+#
+# A limit with a small allowance is written as "at most N" - when a check
+# legitimately needs to grow, raise the number here and say why in the commit.
+set -uo pipefail
+ws="$(cd "$(dirname "$0")/.." && pwd)"
+k="$ws/kernel"
+verbose=0
+[ "${1:-}" = "-v" ] && verbose=1
+
+fails=0
+row() { # row <name> <value> <limit> <op> [detail]
+	local name="$1" val="$2" lim="$3" op="$4" detail="${5:-}" ok=1
+	case "$op" in
+	eq) [ "$val" -eq "$lim" ] || ok=0 ;;
+	le) [ "$val" -le "$lim" ] || ok=0 ;;
+	esac
+	if [ "$ok" -eq 1 ]; then
+		printf '  PASS  %-34s %3d (limit %s %d)\n' "$name" "$val" "$op" "$lim"
+	else
+		printf '  FAIL  %-34s %3d (limit %s %d)\n' "$name" "$val" "$op" "$lim"
+		[ -n "$detail" ] && printf '%s\n' "$detail" | head -8 | sed 's/^/          /'
+		fails=$((fails+1))
+	fi
+}
+
+# 1. all assembly lives under arch/ (asmble.md)
+v=$(grep -rn --include=*.c --include=*.h -E "__asm__|asm[[:space:]]+volatile" "$k" \
+	--exclude-dir=arch 2>/dev/null | grep -v "/include/i386/" | wc -l)
+row "inline asm outside arch/" "$v" 0 eq
+
+# 2. no instruction encodings in generic C: `int 0x80` is cd 80
+v=$(grep -rn --include=*.c -E "0xcd,[[:space:]]*0x80" "$k" --exclude-dir=arch 2>/dev/null | wc -l)
+row "int 0x80 opcode bytes in C" "$v" 0 eq
+
+# 3. syscall/trap frame is addressed through tf_* only
+v=$(grep -rn --include=*.c -E "\br->(eax|ebx|ecx|edx|esi|edi|eip|uesp)\b" "$k" \
+	--exclude-dir=arch 2>/dev/null | grep -vE ':[0-9]+:[[:space:]]*(\*|/\*|//)' | wc -l)
+row "raw sysregs register access" "$v" 0 eq
+
+# 4. same for the user-visible signal frame
+v=$(grep -rn --include=*.c -E "\bfp->(eax|ebx|ecx|edx|esi|edi|eip|uesp)\b" "$k" \
+	--exclude-dir=arch 2>/dev/null | grep -v "isofs" | wc -l)
+row "raw sigframe register access" "$v" 0 eq
+
+# 5. kernel VA windows come from <machine/kva.h> only.  Comment lines are
+#    skipped; a stray `#define` or comparison would still count.
+v=$(grep -rn --include=*.c --include=*.h -E "0x(FE3|FE4|FE5|FE6|FE7|FE8|FE9|FC0)[0-9A-Fa-f]{4,}" "$k" \
+	--exclude-dir=arch 2>/dev/null | grep -v "/include/i386/" \
+	| grep -vE ':[0-9]+:[[:space:]]*(\*|/\*|//)' | wc -l)
+row "bare kernel window addresses" "$v" 0 eq "$(grep -rn --include=*.c -E "0x(FE3|FE4)" "$k" --exclude-dir=arch 2>/dev/null | grep -vE ':[0-9]+:[[:space:]]*(\*|/\*|//)' | head -8)"
+
+# 6. the machine-agnostic tree does not define the machine frame or the map
+v=$(grep -rn --include=*.h -E "^struct (sysregs|sigframe) \{" "$k" --exclude-dir=arch 2>/dev/null \
+	| grep -v "/include/i386/" | wc -l)
+row "frame structs defined outside machine/" "$v" 0 eq
+
+# 7. port I/O primitives stay inside arch/
+v=$(grep -rn --include=*.c --include=*.h -wE "inb|outb|inw|outw|inl|outl" "$k" \
+	--exclude-dir=arch 2>/dev/null | grep -v "/include/i386/" | grep -v "hal_out" | wc -l)
+row "raw port I/O outside arch/" "$v" 0 eq
+
+# 8. machine/cpu.h is a legacy header; its reach must not grow again
+v=$(grep -rl --include=*.c --include=*.h "<machine/cpu.h>" "$k" --exclude-dir=arch 2>/dev/null \
+	| grep -v "/include/i386/" | wc -l)
+row "machine/cpu.h includers" "$v" 11 le
+
+echo
+if [ "$fails" -eq 0 ]; then
+	echo "coupling gate: OK (static only, nothing compiled)"
+	exit 0
+fi
+echo "coupling gate: $fails check(s) regressed"
+exit 1
