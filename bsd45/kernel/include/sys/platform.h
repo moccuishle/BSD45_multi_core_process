@@ -42,6 +42,17 @@ void	hal_cpu_idle(void);		/* S432: sti+hlt for the idle loop */
 void	hal_syscall_gate_init(void);
 
 /*
+ * ---- machine actions (S489) ----
+ * The monitor used to poke PC ports itself: 0xE9 for the Bochs/QEMU debug
+ * console, 0x64/0xFE to reset the machine through the keyboard controller.
+ * Those two are the last hardware constants in the generic layer, so they
+ * became hooks.  A port implements them however its firmware expects; on a
+ * port without a debug console hal_debug_putc() is a no-op.
+ */
+void	hal_debug_putc(int c);
+void	hal_machine_reset(void);
+
+/*
  * Preemption threshold used by kthread's t_base_ipl field (formerly an
  * IPL level).  Kept so a thread can still mark itself non-preemptable.
  */

@@ -1268,3 +1268,21 @@ copystr(fromaddr, toaddr, maxlength, lencopied) u_int *lencopied, maxlength;
 	if(lencopied) *lencopied = tally;
 	return(ENAMETOOLONG);
 }
+
+/*
+ * S489: the two machine actions the generic code used to open-code.
+ * 0xE9 is the Bochs/QEMU debug console port (one byte per write, no status to
+ * poll); the keyboard controller's 0xFE command asks the chipset for a reset.
+ * The triple-fault fallback stays in the caller (reboot_now()).
+ */
+void
+hal_debug_putc(int c)
+{
+	hal_outb(0xE9, c);
+}
+
+void
+hal_machine_reset(void)
+{
+	hal_outb(0x64, 0xfe);
+}

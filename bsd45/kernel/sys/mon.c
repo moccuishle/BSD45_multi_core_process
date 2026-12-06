@@ -302,7 +302,7 @@ cmd_map(void)
 		printf("pmap_bootstrap_alloc failed\n");
 		return;
 	}
-	outb(0xE9, 'm');
+	hal_debug_putc('m');
 	printf("mapped page at %p\n", p);
 	printf("pte new page: %x\n", *(int *)pmap_pte(kernel_pmap, (vm_offset_t)p));
 	((int *)p)[0] = 0x4f534442;	/* "BSDO" */
@@ -321,7 +321,7 @@ reboot_now(void)
 	printf("rebooting...\n");
 	for (i = 0; i < 100000; i++)
 		;
-	outb(0x64, 0xfe);
+	hal_machine_reset();
 	for (i = 0; i < 100000; i++)
 		;
 	*(int *)0 = 0;		/* triple fault fallback */
