@@ -1,61 +1,45 @@
-/*-
- * Copyright (c) 1990, 1993
- *	The Regents of the University of California.  All rights reserved.
- *
- * This code is derived from software contributed to Berkeley by
- * William Jolitz.
- *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions
- * are met:
- * 1. Redistributions of source code must retain the above copyright
- *    notice, this list of conditions and the following disclaimer.
- * 2. Redistributions in binary form must reproduce the above copyright
- *    notice, this list of conditions and the following disclaimer in the
- *    documentation and/or other materials provided with the distribution.
- * 3. All advertising materials mentioning features or use of this software
- *    must display the following acknowledgement:
- *	This product includes software developed by the University of
- *	California, Berkeley and its contributors.
- * 4. Neither the name of the University nor the names of its contributors
- *    may be used to endorse or promote products derived from this software
- *    without specific prior written permission.
- *
- * THIS SOFTWARE IS PROVIDED BY THE REGENTS AND CONTRIBUTORS ``AS IS'' AND
- * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED.  IN NO EVENT SHALL THE REGENTS OR CONTRIBUTORS BE LIABLE
- * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
- * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
- * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
- * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
- * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
- * SUCH DAMAGE.
- *
- *	@(#)psl.h	8.1 (Berkeley) 6/11/93
- */
-
 /*
- * 386 processor status longword.
+ * Copyright (c) 2026 jialiang.  All rights reserved.
+ *
+ * psl.h - ARMv7-A program status (CPSR) bits.
+ *
+ * P2: CPSR is not EFLAGS.  The mode field is bits[4:0], the interrupt masks
+ * are A/I/F, and the condition flags sit in the top four bits.  There is no
+ * PSL_ALLCC here: the 4.3BSD wait compatibility path that needs it is guarded
+ * by #ifdef PSL_ALLCC in sys/kern_exit.c, so leaving it undefined is correct
+ * for this port.
  */
-#define	PSL_C		0x00000001	/* carry bit */
-#define	PSL_PF		0x00000004	/* parity bit */
-#define	PSL_AF		0x00000010	/* bcd carry bit */
-#define	PSL_Z		0x00000040	/* zero bit */
-#define	PSL_N		0x00000080	/* negative bit */
-#define	PSL_ALLCC	0x000000d5	/* all cc bits - unlikely */
-#define	PSL_T		0x00000100	/* trace enable bit */
-#define	PSL_I		0x00000200	/* interrupt enable bit */
-#define	PSL_D		0x00000400	/* string instruction direction bit */
-#define	PSL_V		0x00000800	/* overflow bit */
-#define	PSL_IOPL	0x00003000	/* i/o priviledge level enable */
-#define	PSL_NT		0x00004000	/* nested task bit */
-#define	PSL_RF		0x00010000	/* restart flag bit */
-#define	PSL_VM		0x00020000	/* virtual 8086 mode bit */
+#ifndef _MACHINE_PSL_H_
+#define _MACHINE_PSL_H_
 
-#define	PSL_MBZ		0xfffc7fb7	/* must be zero bits */
-#define	PSL_MBO		0x00000002	/* must be one bits */
+/* mode field, bits[4:0] */
+#define	PSR_MODE_MASK	0x0000001f
+#define	PSR_MODE_USR	0x00000010
+#define	PSR_MODE_FIQ	0x00000011
+#define	PSR_MODE_IRQ	0x00000012
+#define	PSR_MODE_SVC	0x00000013
+#define	PSR_MODE_ABT	0x00000017
+#define	PSR_MODE_UND	0x0000001b
+#define	PSR_MODE_SYS	0x0000001f
 
-#define	PSL_USERSET	(PSL_IOPL)
-#define	PSL_USERCLR	(PSL_I|PSL_NT)
+/* control bits */
+#define	PSR_T		0x00000020	/* Thumb execution state */
+#define	PSR_F		0x00000040	/* FIQ mask */
+#define	PSR_I		0x00000080	/* IRQ mask */
+#define	PSR_A		0x00000100	/* asynchronous abort mask */
+#define	PSR_E		0x00000200	/* endianness (0 = little) */
+#define	PSR_IT_MASK	0x0600fc00	/* IT state (Thumb) */
+#define	PSR_JAZELLE	0x01000000	/* Jazelle state */
+#define	PSR_Q		0x08000000	/* sticky saturation */
+#define	PSR_V		0x10000000	/* overflow */
+#define	PSR_C		0x20000000	/* carry / borrow */
+#define	PSR_Z		0x40000000	/* zero */
+#define	PSR_N		0x80000000	/* negative */
+
+#define	PSR_CC_MASK	(PSR_N|PSR_Z|PSR_C|PSR_V)	/* all condition flags */
+#define	PSR_INT_MASK	(PSR_A|PSR_I|PSR_F)
+
+/* "interrupts enabled" means both IRQ and FIQ unmasked */
+#define	PSR_INT_ENABLE	0
+
+#endif /* _MACHINE_PSL_H_ */

@@ -8556,3 +8556,59 @@ bash build_kernel.sh --no-link
 
 
 
+
+
+## 7.31 S507 P2 第一步：trap 下沉 + ARM/MIPS 部分真实头
+
+### 7.31.1 为什么不是“直接换掉 26 个头”
+
+盘点发现通用代码仍直接读 x86 数据结构，单独换头会直接编译失败：
+
+- `sys/glue.c` 的 `trap()` 读 `tf_eax/tf_cs/tf_eip`，并调用 `rcr2()`；
+- `sys/usermode.c` 本身就是 x86 页表管理器（120 处 `pm_pdir`/`PG_*`）；
+- `sys/mon.c`、`vm/pagecache.c` 直接读 `PG_*` PTE 位。
+
+因此先下沉 trap 边界，再替换通用代码不直接消费的头；pmap/frame 系留待 P3。
+
+### 7.31.2 trap 入口下沉到 arch
+
+- 新增 `arch/{i386,arm,mips}/trap.c`。i386 版逐行搬自 `glue.c`；
+  arm/mips 版只打印本端口信息后停机，不借用任何 x86 寄存器名。
+- `sys/glue.c` 删除 `trap()` 及 `machine/frame.h`、`machine/trap.h` 包含；
+  `console_emergency()` 由 `static` 改为外部可见（arch trap 调用）。
+- `build_kernel.sh`、`build_kernel.ps1`、`arch/*/config.mk` 都加入 `trap.c`。
+- 结果：`kernel/`（除 arch）不再出现 `tf_*`、`rcr2`、T_* 陷阱码。
+
+### 7.31.3 ARM/MIPS 真实头（本轮已换）
+
+| 头 | ARM | MIPS |
+|---|---|---|
+| `param.h` | 4KB 页、1MB L1 段、`KERNBASE 0xC0000000` | 4KB 页、`KERNBASE 0x80000000`（kseg0） |
+| `vmparam.h` | 3GiB/1GiB 划分 | 2GiB 用户 + kseg0/1/2/3 |
+| `trap.h` | reset/undef/SVC/abort/IRQ/FIQ、DFSR/IFSR | CP0 Cause.ExcCode |
+| `psl.h` | CPSR 模式/AIF/NZCV/Q | CP0 Status IE/EXL/ERL/KSU/IM/BEV/CU |
+| `reg.h` | r0..r15、CPSR、SPSR | o32 寄存器名、HI/LO/PC |
+
+`KERNBASE` 与 `boot/arm/kernel.ld`、`boot/mips/kernel.ld` 的 `KBOFF`
+（0xC0000000 / 0x80000000）一致，`VA = PA + KERNBASE` 的恒等窗口成立。
+
+`sysregs.h` 保持 16 字跨端口 syscall ABI 不变：`usermode_asm.s` 按该布局
+保存/恢复寄存器，这是有意设计，不是“未改”。
+
+仍为 i386 副本、待 P3 的头：`pmap.h`、`pte.h`、`frame.h`、`cpu.h`、`pcb.h`、
+`kva.h`、`segments.h`、`tss.h`、`npx.h`、`specialreg.h`、`types.h` 等。
+
+### 7.31.4 验证
+
+- i386 全量链接：`bsd45.elf` 271784 B，exit 0（较 S506 的 271668 B 增加 116 B，
+  来自 trap 独立成对象后的对齐差异）；
+- ARM：`tools/build_cross.ps1 -Arch arm` → `objects built`，exit 0；
+- MIPS：Ubuntu VM `bash tools/build_cross.sh mips` → `objects built`，exit 0；
+- `tools/check-x86-coupling.sh`：9 项全 PASS（`machine/cpu.h` 包含者 4）。
+
+### 7.31.5 下一步（P3）
+
+1. 把 `sys/mon.c` 的 `cmd_pte`、`vm/pagecache.c` 的 PTE 探测、
+   `glue.c` 的 `IdlePTD/pm_pdir` 调试读移到 arch 接口。
+2. 把 `sys/usermode.c` 的 x86 页表管理下沉到 `arch/i386` 或抽象 pmap 接口。
+3. 之后再写真实 `frame.h`/`pmap.h`/`pte.h`/`cpu.h`/`pcb.h`/`kva.h`。

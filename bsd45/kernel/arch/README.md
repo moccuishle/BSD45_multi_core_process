@@ -87,17 +87,19 @@ kernel/include/machine/*.h              架构无关（ansi、float、limits、
 | 端口 | 文件集 | 引导链 | manifest | ELF 字节序 | 机器头 | 交叉工具链 |
 |---|---|---|---|---|---|---|
 | amd64 | 19/19 | `stage1`+`stage1_hdd`+`stage2`+`kernel.ld` | ok/3 | 小端 | 未分叉 | 需 `x86_64-linux-gnu-*` |
-| arm | 19/19 | `stage1`+`stage2`+`kernel.ld` | ok/3 | 小端 | P1 基线（i386 副本） | 需 `arm-none-eabi-*` |
-| mips | 19/19 | 同上 | ok/3 | **小端** | P1 基线（i386 副本） | 需 `mipsel-linux-gnu-*` |
+| arm | 19/19 | `stage1`+`stage2`+`kernel.ld` | ok/3 | 小端 | P2：param/vmparam/trap/psl/reg 已 ARM 化 | 需 `arm-none-eabi-*` |
+| mips | 19/19 | 同上 | ok/3 | **小端** | P2：param/vmparam/trap/psl/reg 已 MIPS 化 | 需 `mipsel-linux-gnu-*` |
 | riscv | 19/19 | 同上 | ok/3 | 小端 | 未分叉 | 需 `riscv64-linux-gnu-*` |
 | sparc | 19/19 | 同上 | ok/3 | **大端** | 未分叉 | 需 `sparc-linux-gnu-*` |
 | tahoe | 19/19 | 同上 | ok/3 | 小端 | 未分叉 | **无（构建时拒绝）** |
 | vax | 19/19 | 同上 | ok/3 | 小端 | 未分叉 | **无（构建时拒绝）** |
 
 S506 的 P1 只给 **i386（原型）和 arm/mips（可编译目标）** 建了
-`arch/<port>/include/machine/`；arm/mips 里的 26 个头目前是 i386 ABI 的显式
-副本，P2 会换成真实定义。其余五个端口没有该目录，构建会在 headers 步骤明确
-失败——这是有意的：不再用 `include/i386` 回落掩盖它们还没分叉的事实。
+`arch/<port>/include/machine/`。S507 的 P2 已把 arm/mips 的
+`param.h`、`vmparam.h`、`trap.h`、`psl.h`、`reg.h` 换成真实的
+ARMv7-A / MIPS32 定义；`pmap.h`/`pte.h`/`frame.h`/`cpu.h`/`pcb.h`/`kva.h`
+等仍等通用代码解耦后再改。其余五个端口没有该目录，构建会在 headers 步骤
+明确失败——这是有意的：不再用 `include/i386` 回落掩盖它们还没分叉的事实。
 
 端口要在目标上真正跑起来，第一批必须分叉的头仍是 `param.h`（页大小/
 `KERNBASE`）、`pmap.h`/`pte.h`（页表项格式）、`vmparam.h`（地址划分）。

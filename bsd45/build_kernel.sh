@@ -207,6 +207,8 @@ sources=(
 	"c:$src/driver/pc/pccon.c"
 	"c:$src/sys/stubs.c"
 	"c:$src/sys/glue.c"
+	# trap entry is machine-dependent and lives under arch/<port>/trap.c
+	"c:$src/arch/$ARCH/trap.c"
 	"c:$src/sys/mon.c"
 	"c:$src/sys/intr.c"
 	"c:$src/sys/ipi.c"

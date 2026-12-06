@@ -141,6 +141,8 @@ $c_sources = [ordered]@{
     "pccon.o"    = @("c",   "$ws\kernel\driver\pc\pccon.c")
     "stubs.o"    = @("c",   "$ws\kernel\sys\stubs.c")
     "glue.o"     = @("c",   "$ws\kernel\sys\glue.c")
+    # trap entry is machine-dependent and lives under arch/<port>/trap.c
+    "trap.o"     = @("c",   "$ws\kernel\arch\$Arch\trap.c")
     "mon.o"      = @("c",   "$ws\kernel\sys\mon.c")
     "intr.o"     = @("c",   "$ws\kernel\sys\intr.c")
     "ipi.o"      = @("c",   "$ws\kernel\sys\ipi.c")

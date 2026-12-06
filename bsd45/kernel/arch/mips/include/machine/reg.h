@@ -1,93 +1,53 @@
-/*-
- * Copyright (c) 1990, 1993
- *	The Regents of the University of California.  All rights reserved.
- *
- * This code is derived from software contributed to Berkeley by
- * William Jolitz.
- *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions
- * are met:
- * 1. Redistributions of source code must retain the above copyright
- *    notice, this list of conditions and the following disclaimer.
- * 2. Redistributions in binary form must reproduce the above copyright
- *    notice, this list of conditions and the following disclaimer in the
- *    documentation and/or other materials provided with the distribution.
- * 3. All advertising materials mentioning features or use of this software
- *    must display the following acknowledgement:
- *	This product includes software developed by the University of
- *	California, Berkeley and its contributors.
- * 4. Neither the name of the University nor the names of its contributors
- *    may be used to endorse or promote products derived from this software
- *    without specific prior written permission.
- *
- * THIS SOFTWARE IS PROVIDED BY THE REGENTS AND CONTRIBUTORS ``AS IS'' AND
- * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED.  IN NO EVENT SHALL THE REGENTS OR CONTRIBUTORS BE LIABLE
- * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
- * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
- * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
- * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
- * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
- * SUCH DAMAGE.
- *
- *	@(#)reg.h	8.1 (Berkeley) 6/11/93
- */
-
 /*
- * Location of the users' stored
- * registers within appropriate frame of 'trap' and 'syscall', relative to
- * base of stack frame.
- * Normal usage is u.u_ar0[XX] in kernel.
+ * Copyright (c) 2026 jialiang.  All rights reserved.
+ *
+ * reg.h - MIPS32 register numbering for saved trap/context frames.
+ *
+ * P2: there is no eax/ebx/eflags on MIPS.  The 32 general registers use the
+ * standard o32 names; HI/LO and the PC are indexed after them.  The cross-port
+ * syscall ABI (struct sysregs) is a separate, shared layout and lives in
+ * <machine/sysregs.h>; this file numbers the hardware registers.
  */
+#ifndef _MACHINE_REG_H_
+#define _MACHINE_REG_H_
 
-/* When referenced during a trap/exception, registers are at these offsets */
+#define	rZERO	0
+#define	rAT	1
+#define	rV0	2
+#define	rV1	3
+#define	rA0	4
+#define	rA1	5
+#define	rA2	6
+#define	rA3	7
+#define	rT0	8
+#define	rT1	9
+#define	rT2	10
+#define	rT3	11
+#define	rT4	12
+#define	rT5	13
+#define	rT6	14
+#define	rT7	15
+#define	rS0	16
+#define	rS1	17
+#define	rS2	18
+#define	rS3	19
+#define	rS4	20
+#define	rS5	21
+#define	rS6	22
+#define	rS7	23
+#define	rT8	24
+#define	rT9	25
+#define	rK0	26
+#define	rK1	27
+#define	rGP	28
+#define	rSP	29
+#define	rFP	30
+#define	rRA	31
 
-#define	tES	(0)
-#define	tDS	(1)
-#define	tEDI	(2)
-#define	tESI	(3)
-#define	tEBP	(4)
+#define	rHI	32
+#define	rLO	33
+#define	rPC	34
 
-#define	tEBX	(6)
-#define	tEDX	(7)
-#define	tECX	(8)
-#define	tEAX	(9)
+#define	NMIPSREG	35
 
-#define	tEIP	(12)
-#define	tCS	(13)
-#define	tEFLAGS	(14)
-#define	tESP	(15)
-#define	tSS	(16)
-
-/* During a system call, registers are at these offsets instead of above. */
-
-#define	sEDI	(0)
-#define	sESI	(1)
-#define	sEBP	(2)
-
-#define	sEBX	(4)
-#define	sEDX	(5)
-#define	sECX	(6)
-#define	sEAX	(7)
-#define	sEFLAGS	(8)
-#define	sEIP	(9)
-#define	sCS	(10)
-#define	sESP	(11)
-#define	sSS	(12)
-
-#define	PC	sEIP
-#define	SP	sESP
-#define	PS	sEFLAGS
-#define	R0	sEDX
-#define	R1	sECX
-/*
- * Registers accessible to ptrace(2) syscall for debugger
- */
-#ifdef IPCREG
-#define	NIPCREG 14
-int ipcreg[NIPCREG] =
-  { tES,tDS,tEDI,tESI,tEBP,tEBX,tEDX,tECX,tEAX,tEIP,tCS,tEFLAGS,tESP,tSS };
-#endif
+#endif /* _MACHINE_REG_H_ */

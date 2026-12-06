@@ -12,7 +12,7 @@ $(shell mkdir -p ${arch_i386_OBJ_DIR})
 CPPFLAGS := $(CPPFLAGS) -I$(MAKEFILE_DIR_arch_i386_mk)
 
 # C sources (explicit; 4.5BSD tree has legacy files that must not build)
-arch_i386_CSRCS := smp.c atomic.c ctx.c timer.c
+arch_i386_CSRCS := smp.c atomic.c ctx.c timer.c trap.c
 arch_i386_COBJS := $(patsubst %.c,$(arch_i386_OBJ_DIR)/%.o,$(arch_i386_CSRCS))
 # All kernel assembly lives under arch/ (asmble.md):
 #   x86.asm         port I/O + CPU control
