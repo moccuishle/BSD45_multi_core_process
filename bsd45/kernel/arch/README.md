@@ -72,3 +72,24 @@ kernel/arch/$ARCH/include/machine/*.h   端口覆盖层
 某个端口只需要一个头不同时，把它放进 `arch/<port>/include/machine/`，不必复制
 整套 23 个。目前七个端口的这个目录都是空的，这才是如实的状态——它们仍在沿用
 x86 的定义。
+
+### 端口状态表（S485，静态核对，未编译）
+
+`bash tools/check_ports.sh` 的输出就是下表；它不编译任何东西，只回答"骨架是否
+自洽"。**"文件集 19/19"只说明文件齐，不说明能编译。**
+
+| 端口 | 文件集 | 引导链 | manifest | ELF 字节序 | 机器头来源 | 交叉工具链 |
+|---|---|---|---|---|---|---|
+| amd64 | 19/19 | `stage1`+`stage1_hdd`+`stage2`+`kernel.ld` | ok/3 | 小端 | `include/i386` 回落 | 需 `x86_64-linux-gnu-*` |
+| arm | 19/19 | `stage1`+`stage2`+`kernel.ld` | ok/3 | 小端 | `include/i386` 回落 | 需 `arm-linux-gnueabi-*` |
+| mips | 19/19 | 同上 | ok/3 | **小端** | `include/i386` 回落 | 需 `mipsel-linux-gnu-*` |
+| riscv | 19/19 | 同上 | ok/3 | 小端 | `include/i386` 回落 | 需 `riscv64-linux-gnu-*` |
+| sparc | 19/19 | 同上 | ok/3 | **大端** | `include/i386` 回落 | 需 `sparc-linux-gnu-*` |
+| tahoe | 19/19 | 同上 | ok/3 | 小端 | `include/i386` 回落 | **无（构建时拒绝）** |
+| vax | 19/19 | 同上 | ok/3 | 小端 | `include/i386` 回落 | **无（构建时拒绝）** |
+
+"机器头来源 = `include/i386` 回落"是当前唯一真实的答案：七个端口都还没有自己的
+`include/<port>/`，构建时 `build_kernel.sh` 会打一行 note 然后拿 i386 的 23 个
+`<machine/*.h>` 当基准。任何端口要在目标上真正跑起来，这一层必须逐个换掉——
+`param.h`（页大小/`KERNBASE`）、`pmap.h`/`pte.h`（页表项格式）、`vmparam.h`
+（地址划分）是第一批必须分叉的头。

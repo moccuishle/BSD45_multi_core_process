@@ -274,6 +274,12 @@ arch_cflags() {
 	sparc)
 		echo "-mcpu=v8 -fno-strict-aliasing"
 		;;
+	tahoe|vax)
+		# Unreachable in practice: tools-find.sh refuses these two where the
+		# toolchain is chosen.  Listed so tools/check_ports.sh can see that
+		# every port is accounted for.
+		echo ""
+		;;
 	esac
 }
 

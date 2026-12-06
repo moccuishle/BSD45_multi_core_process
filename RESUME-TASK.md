@@ -7066,5 +7066,75 @@ stage2 和工具链对字节序的判断相反，任何一边都不可能跑通�
 4. `-mcpu=v8`、`-march=armv7-a` 这些值与本项目 `kernel/arch/<port>/` 里汇编用的是否
    同一代指令集，**没有逐条比对**。
 
+## 7.16.3 S485：端口静态自检 + 文档收口
+
+**新增 `tools/check_ports.sh`**（不编译，只回答"骨架是否自洽"）。每个端口查 7 项：
+文件集（19 个条目）、引导链文件、`BDMF` manifest 及三个字段、stage2 期望的 ELF
+字节序与端口字节序是否一致、`<machine/*.h>` 基准来自哪里 + 覆盖层数量、构建接线
+（`arch_cflags()` / blob 表 / ISO 分派是否都有这个端口）、交叉工具链是否在 PATH。
+
+**本机实际输出（2026-12-07，原样抄录）**：
+
+```
+port    arch      boot      manifest elfmag    machine toolchain
+amd64   19/19     ok        ok/3    le        i386/0ov absent
+arm     19/19     ok        ok/3    le        i386/0ov absent
+mips    19/19     ok        ok/3    le        i386/0ov absent
+riscv   19/19     ok        ok/3    le        i386/0ov absent
+sparc   19/19     ok        ok/3    be        i386/0ov absent
+tahoe   19/19     ok        ok/3    le        i386/0ov none(refused)
+vax     19/19     ok        ok/3    le        i386/0ov none(refused)
+
+ports: all checks passed (static only - nothing was compiled)
+```
+
+**"all checks passed" 的正确读法**：文件齐、常量对得上、脚本解析得到；**不等于
+能编译、能链接、能启动**。`machine` 列的 `i386/0ov` 说明 7 个端口至今仍在用
+i386 的机器头，覆盖层一个都没有——这是本表最有信息量的一格。
+
+**自检当场抓到的一条**：`arch_cflags()` 没有 `tahoe`/`vax` 分支（这两个端口在
+`tools-find.sh` 就被拒，走不到这里）。已补上空分支并注明"不可达"，让自检能把
+"端口登记齐"与"端口真做了"分开。
+
+**同一阶段改的文档**：
+
+| 文件 | 改动 |
+|---|---|
+| `toolchains/README.md`（新） | 每个端口的 Ubuntu 包名与默认前缀、`CROSS_CC` 覆盖用法、mips 为什么必须是 `mipsel`、tahoe/vax 为什么没有 |
+| `kernel/arch/README.md` | 加"端口状态表"：7 个端口 × 文件集/引导链/manifest/字节序/机器头来源/工具链，并写清"机器头回落"是唯一真实答案、第一批必须分叉的是 `param.h`/`pmap.h`/`pte.h`/`vmparam.h` |
+| `boot/README.md` | "构建接线现状"整段重写：x86 走 El Torito（amd64 混合位宽）、六端口走 `tools/build_blob.sh`，并明写"这条链一次都没跑过" |
+
+## 7.16.4 本节未完成项与下一步（**不谎报**）
+
+### （A）本轮明确没做
+
+| 项 | 为什么 |
+|---|---|
+| 用真编译器编任何一个非 i386 端口 | 本机没有交叉工具链；用户也指示"先做不要验证" |
+| `include/<port>/` 七个机器头基准 | 盲写 23 个头的架构值会造出"看起来对"的假代码；正确做法是拿到目标或手册后逐个分叉，先从 `param.h`/`pmap.h`/`pte.h`/`vmparam.h` 起 |
+| `genassym` 的跨架构偏移 | 现在只在非 x86 端口打告警：`assym.s` 仍是宿主 ILP32 布局算的。真解法是目标机上跑一遍或在 QEMU 里跑交叉产物 |
+| amd64 的 ISO 实跑 | `stage1.s` 16 位 + `stage2.s` 64 位的混合路径已在脚本里，但没执行过 |
+| 六个端口的 `ld` emulation 名称核对 | `build_blob.sh` 现在**不传 `-m`**，让各交叉 `ld` 用自己默认的 emulation，绕开"名字写错"的风险；`build_kernel.sh` 里那张 `ld_emu` 表仍可能有个别名字不被某版本 binutils 接受（如 `elf32-arm`） |
+| userland 多架构 | libc 与 `/bin` 工具是 i386 ELF32，非 x86 端口只能跑内核；这是设计现状，不是遗漏 |
+
+### （B）下一步（有先后依赖）
+
+1. **在一台有交叉工具链的 Ubuntu 上先跑 `ARCH=amd64 bash build_all.sh`**——它是唯一
+   一个"混合位宽 + 有现成工具链"的端口，最可能第一个跑通；
+2. 再跑 `ARCH=arm`/`riscv`：只需 `build_blob.sh`，QEMU 上有 `virt` 机器；
+3. 任一端口跑通启动后，才轮到 `include/<port>/` 的机器头分叉——顺序不能反，否则
+   分叉出来的头没有验证手段；
+4. mips/sparc/tahoe/vax 排在最后（mips 需要 mipsel 工具链、sparc 需要
+   `binutils-sparc-linux-gnu`、tahoe/vax 只能靠目标汇编器）。
+
+### （C）本轮 3 个提交
+
+| 提交 | 内容 |
+|---|---|
+| `e1f91d5` | S483 ARCH 贯穿构建链 + `tools/build_blob.sh` |
+| `185fa24` | S484 每架构编译旗标 + PS 路径收窄到 i386 |
+| （随本提交） | S485 `tools/check_ports.sh` + `toolchains/README.md` + 文档收口 |
+
+
 
 

@@ -57,15 +57,24 @@ x86 那条链（`i386/`）是这个目录的参考实现：
 | 控制台 | sparc 用 ZS8530（sun4c `0xF1000000` / sun4m `0xFB000000`）；arm/mips/riscv 用 PL011 或 16550；**tahoe/vax 没有统一的控制台 CSR**，代码里收在 `CONSOLE_DATA`/`CONSOLE_CTRL` 后面，默认只在 0x2000 留进度标记 |
 | 工具链 | amd64/arm/mips/riscv 有现成交叉工具链；sparc 有 `binutils-sparc-linux-gnu`；**tahoe 和 vax 没有主流交叉工具链**，文件用通用子集编写，指令编码以目标汇编器为准 |
 
-## 构建接线现状
+## 构建接线现状（S483 起已接线，仍未跑通）
 
-今天只有 `i386/` 接进了构建：`build_iso.ps1` / `build_iso.sh` 汇编
-`boot/i386/stage1.s` 与 `stage2.s`，`build_kernel.sh` 用 `boot/i386/kernel.ld`。
+`i386/` 与 `amd64/` 走 El Torito：`build_iso.sh` 用 `boot/$ARCH/stage1.s` +
+`stage2.s`，`build_kernel.sh` 用 `boot/$ARCH/kernel.ld`。amd64 是**混合位宽**——
+`stage1.s` 仍按 16 位汇编（`-m32` + `elf_i386`），只有 `stage2.s` 是 64 位
+（`-m64` + `elf_x86_64`、入口 `_start64`）。
 
-`amd64/` 的 `stage1.s` / `stage1_hdd.s` / `stage2.s` 与 i386 的构建规则一一对应，
-可以直接复用同一套 `build_raw_stage`（换 `ld` emulation 与 `-Ttext`）。
-`arm/`、`mips/`、`riscv/`、`sparc/`、`tahoe/`、`vax/` 的 blob 需要一个额外的拼接
-步骤（stage1 补齐 → stage2 → 内核，再回填 manifest），这一步还没写进构建脚本。
+`arm/`、`mips/`、`riscv/`、`sparc/`、`tahoe/`、`vax/` 的 blob 拼接已经写进脚本：
+`tools/build_blob.sh` 负责 `stage1（补齐）‖ stage2（补齐到 4 KiB）‖ 内核`，并按
+端口字节序回填 manifest 的三个字段。`build_iso.sh` 遇到这六个 ARCH 会直接转交给
+它，产物是 `out/BSD45-ELF-<arch>.img`；`build_all.sh --arch <port>` 同样直达。
+
+**但这条链一次都没有真正跑过**：本机没有 amd64/arm/mips/riscv/sparc 的交叉工具链，
+所以上面所有"已接线"都只到"脚本能解析到正确的源文件与常量"为止，不代表能编译、
+能链接或能启动。tahoe/vax 会在选工具链那一步就被明确拒绝（`tools-find.sh`）。
+
+自检：`bash tools/check_ports.sh` 会静态核对每个端口的文件集、引导链、manifest
+字段、ELF 字节序、机器头来源与构建接线，不编译。
 
 ## 与内核端口的关系
 
