@@ -11,12 +11,15 @@
 /*
  * Saved user context, filled by syscall_entry/resume_user and built by the
  * irq0 trap frame.  Formerly in subsys/subsys.h, moved here when subsys/ was
- * removed.  Field order must match usermode_asm.s push order exactly.
+ * removed.
+ *
+ * S487: the definition itself is machine-dependent (field order = that port's
+ * push order), so it moved to <machine/sysregs.h>.  Each port ships its own;
+ * until a port forks the file it inherits the i386 one, which is the honest
+ * state of the tree today.  Generic code keeps writing `struct sysregs` and
+ * never sees the layout.
  */
-struct sysregs {
-	unsigned ds, es, edi, esi, ebp, esp, ebx, edx, ecx, eax;
-	unsigned eip, cs, eflags, uesp, ss;
-};
+#include <machine/sysregs.h>
 
 /* ---- clock / timer (arch/i386/timer.c) ---- */
 void	clock_init(void);

@@ -7221,6 +7221,35 @@ typedef / 函数 / 文件级变量）有没有在该文件中出现。**不跟�
 `build_kernel.ps1`（Windows）或 `build_kernel.sh`（Ubuntu）时会暴露，届时按报错
 把对应行恢复即可（每处都留了 `/* S486: xxx.h unused */` 注释，恢复只需把注释换回 include）。
 
+## 7.17.2 S487：`struct sysregs` 的定义交给 arch（帧边界第一刀）
+
+**为什么先动它**：`struct sysregs` 是 syscall/trap 边界的数据类型，原来**直接写在
+通用头** `<sys/platform.h>` 里，字段是 x86 的寄存器序
+（`ds, es, edi, esi, ebp, esp, ebx, edx, ecx, eax, eip, cs, eflags, uesp, ss`）。
+只要它在通用层，任何端口都必须长成 i386 的样子。
+
+**为什么只搬定义、不改用法**：全树 `sysregs` 字段访问 **366 处**（`eax` 199、
+`ebx` 76、`ecx` 40…）。改成访问器（`tf_pc()`/`tf_retval()`）是第二步，先把
+**"谁定义"** 换掉，代码零改动，风险最小。
+
+**改动**：
+
+| 文件 | 改动 |
+|---|---|
+| `kernel/include/i386/sysregs.h`（新） | `struct sysregs` 的 i386 定义 + 字段顺序必须与 `usermode_asm.s` 的 push 顺序一致（`resume_user()` 按此 pop） |
+| `kernel/include/sys/platform.h` | 删掉内联定义，改成 `#include <machine/sysregs.h>`，并注明"端口各供一份，未分叉时继承 i386" |
+| `kernel/include/machine/README.md` | 记录这是**第一个从通用层搬下来的机器头**，以及七个端口仍继承 i386 的事实 |
+
+**依赖链没变**：`build_kernel.sh` / `build_kernel.ps1` 都把 `include/$ARCH/*.h`
+拷进 `build/inc/machine/`，所以 `<machine/sysregs.h>` 在两个构建系统里都能解析；
+端口没有自己的 `include/<port>/` 时回落 `include/i386/`（一行 note 提示），行为与其余
+23 个机器头完全一致。
+
+**未验证**：没有编译。风险点是"某个文件以前靠 platform.h 里的定义，现在要靠
+`<machine/sysregs.h>` 被拷进 `inc/machine/`"——拷目录这一步两个脚本都有，属于
+静态可确认；真正的验证是无改动通过构建。
+
+
 
 
 

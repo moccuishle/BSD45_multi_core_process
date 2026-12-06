@@ -61,3 +61,18 @@ build/inc/machine/  =  kernel/include/$ARCH/*.h              （各架构基准�
 
 不要往这里放 x86 的头。x86 的放 `include/i386/`，端口自己的放
 `kernel/arch/<port>/include/machine/`。
+
+## 第一个从通用层搬下来的机器头：`sysregs.h`（S487）
+
+`struct sysregs`（保存的用户上下文）原来直接写在通用头 `<sys/platform.h>` 里，
+等于把 syscall/trap 边界的**数据布局**钉成 x86：`ds, es, edi, esi, ebp, esp,
+ebx, edx, ecx, eax, eip, cs, eflags, uesp, ss`。
+
+现在它的定义在 `kernel/include/i386/sysregs.h`，`<sys/platform.h>` 只做
+`#include <machine/sysregs.h>`。通用代码继续写 `struct sysregs *`，看不到布局；
+一个端口要换帧格式，只需提供自己的 `machine/sysregs.h`（字段顺序必须与该端口
+`usermode_asm.s` 的 push 顺序一致，`resume_user()` 按这个顺序 pop）。
+
+七个新端口目前**仍然继承 i386 的这个文件**——和它们继承其余机器头是同一个状态，
+写在这里是为了别让人误以为已经分叉。
+
