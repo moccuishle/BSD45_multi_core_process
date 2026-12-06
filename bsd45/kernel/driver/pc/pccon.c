@@ -19,14 +19,16 @@
 
 #include "arch/cons.h"
 
+#include <machine/kva.h>	/* S494: VGA text windows */
+
 #include "arch/io.h"
 
 #define	COM1		0x3f8
 #define	COM1_LSR	(COM1 + 5)
 #define	COM1_SCR	(COM1 + 7)
 
-#define	VGA_COLOR	((u_short *)0xFE0B8000)
-#define	VGA_MONO	((u_short *)0xFE0B0000)
+#define	VGA_COLOR	((u_short *)KVA_VGA_TEXT_COLOR)
+#define	VGA_MONO	((u_short *)KVA_VGA_TEXT_MONO)
 
 #define	COL		80
 #define	ROW		25

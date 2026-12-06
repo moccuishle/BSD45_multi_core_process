@@ -7477,6 +7477,38 @@ coupling gate: OK (static only, nothing compiled)
 `0xFE300000`，被"裸窗口地址"规则数了进去——注释本身没害，但它会让"表外无裸地址"
 这句话变成假话。改成"used to alias the scratch group"（不重复数字）后 8 条全绿。
 
+## 7.17.10 S494：PC 专属驱动下沉到 `driver/pc/`
+
+**问题**：`kernel/driver/` 里躺着三个**只有 PC 才有**的驱动——VGA 文本控制台
+（`0xFE0B8000`）+ COM1（`0x3f8`）、ATA PATA 任务文件寄存器（`0x1f0`/`0x3f6`）。
+不是 PC 的端口没有这些设备，却被迫一起编译。
+
+**改动**：
+
+| 动作 | 细节 |
+|---|---|
+| `git mv` | `driver/pccon.c` → `driver/pc/pccon.c`；`ata.c`、`atapi.c` 同样 |
+| 保留原位 | `ata.h`、`atapi.h` 是文件系统与 `usermode.c` 的**契约**，留在 `driver/`，调用方仍用 `-I kernel/driver` |
+| 两套构建清单 | `build_kernel.sh` 与 `build_kernel.ps1` 的源路径同步改成 `driver/pc/*.c`（两处都改，这是本项目最容易漏的地方） |
+| `driver/config.mk` | `driver_CSRCS := pc/pccon.c pc/atapi.c pc/ata.c`，并注明它是参考元数据、真正生效的是两个构建脚本 |
+| 新增 `driver/pc/README.md` | 逐个说清"为什么只有 PC 才有"、哪些接口留在一层之外、硬件访问仍然走 `arch/io.h` |
+| `kva.h` | 新增 `KVA_VGA_TEXT_COLOR/MONO`（`0xFE0B8000`/`0xFE0B0000`）——`pccon.c` 里原来直接写死的两个内核 VA |
+
+**门禁加了两条规则**（现在是 9 条）：
+
+- 规则 5 从"只看 `0xFE3..0xFE9`"扩成**所有 `0xFE*/0xFC*` 窗口地址**，并且先剥掉
+  行尾 `/* */` 与 `//` 注释再匹配——试运行时它先误报 `include/sys/acpi.h` 一行
+  `unsigned lapic_pa; /* 0 = use the 0xFEE00000 default */`，说明"注释里的地址"
+  和"代码里的地址"必须分开判；
+- 新规则 9：`0xB8000/B0000/0x3f8/0x1f0/0x3f6` **只许出现在 `driver/pc/`**。
+
+**未验证**：没有编译。这一步的风险比前几轮高一档，因为它动了**构建清单**：
+- 路径写错的表现是"缺文件/缺符号"，不是静默错误，代价是把编译错误，可接受；
+- 已静态核对：全树没有残留的 `driver/pccon.c`/`ata.c`/`atapi.c` 引用；
+  三个源文件的本地 `#include "..."` 只引用 `atapi.h`/`arch/io.h`/`arch/cons.h`，
+  全部由现有的 `-I kernel`、`-I kernel/driver` 解析，不需要新的 `-I`。
+
+
 
 
 

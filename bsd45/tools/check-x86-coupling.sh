@@ -51,12 +51,18 @@ v=$(grep -rn --include=*.c -E "\bfp->(eax|ebx|ecx|edx|esi|edi|eip|uesp)\b" "$k" 
 	--exclude-dir=arch 2>/dev/null | grep -v "isofs" | wc -l)
 row "raw sigframe register access" "$v" 0 eq
 
-# 5. kernel VA windows come from <machine/kva.h> only.  Comment lines are
-#    skipped; a stray `#define` or comparison would still count.
-v=$(grep -rn --include=*.c --include=*.h -E "0x(FE3|FE4|FE5|FE6|FE7|FE8|FE9|FC0)[0-9A-Fa-f]{4,}" "$k" \
-	--exclude-dir=arch 2>/dev/null | grep -v "/include/i386/" \
-	| grep -vE ':[0-9]+:[[:space:]]*(\*|/\*|//)' | wc -l)
-row "bare kernel window addresses" "$v" 0 eq "$(grep -rn --include=*.c -E "0x(FE3|FE4)" "$k" --exclude-dir=arch 2>/dev/null | grep -vE ':[0-9]+:[[:space:]]*(\*|/\*|//)' | head -8)"
+# 5. kernel VA windows come from <machine/kva.h> only.  Trailing /* ... */ and
+#    // comments are stripped before the address is looked for, so prose in a
+#    comment cannot trip the rule and code cannot hide behind one.
+strip_c() { sed 's:/[/*].*::'; }
+scan_win() {
+	grep -rn --include=*.c --include=*.h -E "0x(FE|FC)[0-9A-Fa-f]{6,}" "$k" --exclude-dir=arch 2>/dev/null \
+		| grep -v "/include/i386/" \
+		| grep -vE ':[0-9]+:[[:space:]]*(\*|/\*|//)' \
+		| strip_c | grep -E "0x(FE|FC)[0-9A-Fa-f]{6,}"
+}
+v=$(scan_win | wc -l)
+row "bare kernel window addresses" "$v" 0 eq "$(scan_win | head -8)"
 
 # 6. the machine-agnostic tree does not define the machine frame or the map
 v=$(grep -rn --include=*.h -E "^struct (sysregs|sigframe) \{" "$k" --exclude-dir=arch 2>/dev/null \
@@ -72,6 +78,13 @@ row "raw port I/O outside arch/" "$v" 0 eq
 v=$(grep -rl --include=*.c --include=*.h "<machine/cpu.h>" "$k" --exclude-dir=arch 2>/dev/null \
 	| grep -v "/include/i386/" | wc -l)
 row "machine/cpu.h includers" "$v" 11 le
+
+# 9. PC device constants live in driver/pc and nowhere else: VGA text pages,
+#    COM1, the PATA task-file registers.
+v=$(grep -rn --include=*.c --include=*.h -E "0x(B8000|B0000|3[fF]8|1[fF]0|3[fF]6)\b" "$k" \
+	--exclude-dir=arch 2>/dev/null | grep -v "/include/i386/" | grep -v "/driver/pc/" \
+	| grep -vE ':[0-9]+:[[:space:]]*(\*|/\*|//)' | wc -l)
+row "PC device constants outside driver/pc" "$v" 0 eq
 
 echo
 if [ "$fails" -eq 0 ]; then

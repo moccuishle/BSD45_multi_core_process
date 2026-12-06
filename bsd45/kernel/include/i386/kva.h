@@ -59,6 +59,15 @@
  */
 #define	KVA_ZCOMP		0xFE370000u
 
+/*
+ * VGA text pages: the identity map above KERNBASE covers them, so the kernel
+ * VA is simply KERNBASE + physical.  S494: these two constants were written
+ * directly in driver/pc/pccon.c; the map belongs in one place even when the
+ * only user is a PC driver.
+ */
+#define	KVA_VGA_TEXT_COLOR	0xFE0B8000u	/* KERNBASE + 0xB8000 */
+#define	KVA_VGA_TEXT_MONO	0xFE0B0000u	/* KERNBASE + 0xB0000 */
+
 #define	KVA_CD_IMAGE		0xFE400000u	/* up to 4 MB */
 #define	KVA_AIO			0xFE500000u
 #define	KVA_TMPFS		0xFE600000u

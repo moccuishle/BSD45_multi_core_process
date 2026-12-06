@@ -6,9 +6,10 @@
 
 This directory contains device drivers used by this port.
 
-`config.mk` records 2 source file(s) here: `atapi.c`, `pccon.c`.
+`config.mk` records 3 source file(s) here: `pc/atapi.c`, `pc/ata.c`, `pc/pccon.c`.
+The PC-specific ones live in `pc/` (S494): VGA/COM1 console and PATA/ATAPI.
 
-Subdirectories: `dev/`.
+Subdirectories: `dev/`, `pc/`.
 
 These `config.mk` lists are reference metadata from the 4.5BSD tree; the BSD45 build scripts (`build_kernel.ps1` / `build_kernel.sh`) select the files that are actually compiled.
 
@@ -16,8 +17,9 @@ These `config.mk` lists are reference metadata from the 4.5BSD tree; the BSD45 b
 
 本目录包含本端口使用的设备驱动。
 
-`config.mk` 记录了 2 个源文件：`atapi.c`、`pccon.c`。
+`config.mk` 记录了 3 个源文件：`pc/atapi.c`、`pc/ata.c`、`pc/pccon.c`。
+PC 专属的放在 `pc/`（S494）：VGA/COM1 控制台与 PATA/ATAPI。
 
-子目录：`dev/`。
+子目录：`dev/`、`pc/`。
 
 这些 `config.mk` 清单来自 4.5BSD 源码树，是参考元数据；BSD45 的构建脚本（`build_kernel.ps1` / `build_kernel.sh`）会显式选择实际参与编译的文件。
