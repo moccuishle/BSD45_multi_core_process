@@ -79,11 +79,19 @@ row "raw port I/O outside arch/" "$v" 0 eq
 #    in glue.c explaining why cpu.h became frame.h, and that note spelled the
 #    header name, which made this rule report 12 instead of 11.  A comment is
 #    not an include, so the line is dropped before matching, same as rule 5.
+#    S500: the four includes listed as dead were only two.  init_main.c really
+#    uses cpu_set_init_frame() and kern_lock.c really uses BACKTRACE(), so the
+#    baseline dropped 11 -> 9, not to 7.
+#    S501: the port-neutral hooks moved to <sys/cpu_generic.h>, so the five
+#    generic users (kern_sig, kern_synch, kern_time, vm_glue, stubs) no longer
+#    include machine/cpu.h.  What remains is genuinely machine-bound:
+#    init_main (cpu_set_init_frame), kern_lock (BACKTRACE), kern_clock
+#    (clockframe/CLKF_*) and usermode (tf_* through frame.h).
 v=$(grep -rn --include=*.c --include=*.h "<machine/cpu.h>" "$k" --exclude-dir=arch 2>/dev/null \
 	| grep -v "/include/i386/" \
 	| grep -vE ':[0-9]+:[[:space:]]*(\*|/\*|//)' \
 	| awk -F: '{print $1}' | sort -u | wc -l)
-row "machine/cpu.h includers" "$v" 11 le
+row "machine/cpu.h includers" "$v" 4 le
 
 # 9. PC device constants live in driver/pc and nowhere else: VGA text pages,
 #    COM1, the PATA task-file registers.

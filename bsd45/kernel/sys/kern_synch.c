@@ -50,7 +50,7 @@
 #include <sys/ktrace.h>
 #endif
 
-#include <machine/cpu.h>
+#include <sys/cpu_generic.h>	/* S501: need_resched() */
 
 u_char	curpriority;		/* usrpri of curproc */
 int	lbolt;			/* once a second sleep address */

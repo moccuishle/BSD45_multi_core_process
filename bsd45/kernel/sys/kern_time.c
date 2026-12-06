@@ -43,7 +43,7 @@
 #include <sys/mount.h>
 #include <sys/syscallargs.h>
 
-#include <machine/cpu.h>
+#include <sys/cpu_generic.h>	/* S501: resettodr() */
 
 /* 
  * Time of day and interval timer support.

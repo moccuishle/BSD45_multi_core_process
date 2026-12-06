@@ -43,7 +43,7 @@
 #include <sys/socketvar.h>
 #include <sys/errno.h>
 
-#include <machine/cpu.h>	/* before tcp_seq.h, for tcp_random18() */
+/* S500: cpu.h unused - tcp_random18() comes from tcp_seq.h */
 
 #include <net/if.h>
 #include <net/route.h>

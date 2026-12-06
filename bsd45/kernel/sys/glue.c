@@ -859,8 +859,8 @@ main(vm_offset_t firstaddr)
 	}
 
 printf("\n");
-	printf("4.5BSD-Lite2 (i386) ELF kernel\n");
-	printf("Kernel: ELF32 i386, KERNBASE %x, first free page %x\n",
+	printf("4.5BSD-Lite2 ELF kernel\n");
+	printf("Kernel: KERNBASE %x, first free page %x\n",
 	    KERNBASE, firstaddr);
 	printf("Memory: maxmem %x, physmem %x, avail %x-%x\n",
 	    ctob(Maxmem), ctob(physmem), avail_start, avail_end);

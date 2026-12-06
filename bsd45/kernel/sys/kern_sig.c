@@ -60,7 +60,7 @@
 #include <sys/mount.h>
 #include <sys/syscallargs.h>
 
-#include <machine/cpu.h>
+#include <sys/cpu_generic.h>	/* S501: signotify() */
 
 #include <vm/vm.h>
 #include <sys/user.h>		/* for coredump */

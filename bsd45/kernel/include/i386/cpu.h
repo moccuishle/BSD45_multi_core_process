@@ -42,6 +42,9 @@
 #include <machine/frame.h>
 #include <machine/segments.h>
 
+/* S501: port-neutral CPU hooks (cpu_swapin/resettodr/need_resched/...) */
+#include <sys/cpu_generic.h>
+
 /*
  * definitions of cpu-dependent requirements
  * referenced in generic code
@@ -49,7 +52,6 @@
 #undef	COPY_SIGCODE	/* don't copy sigcode above user stack in exec */
 
 #define	cpu_exec(p)			/* nothing */
-#define	cpu_swapin(p)			/* nothing */
 #define cpu_setstack(p, ap)		(p)->p_md.md_regs[SP] = ap
 #define cpu_set_init_frame(p, fp)	(p)->p_md.md_regs = fp
 #define	BACKTRACE(p)			/* not implemented */
@@ -67,31 +69,12 @@ struct clockframe {
 #define	CLKF_BASEPRI(framep)	((framep)->cf_if.if_ppl == 0)
 #define	CLKF_PC(framep)		((framep)->cf_if.if_eip)
 
-#define	resettodr()	/* no todr to set */
-
-/*
- * Preempt the current process if in interrupt from user mode,
- * or after the current trap/syscall if in system mode.
- */
-#define	need_resched()	{ want_resched++; aston(); }
-
 /*
  * Give a profiling tick to the current process from the softclock
  * interrupt.  On tahoe, request an ast to send us through trap(),
  * marking the proc as needing a profiling tick.
  */
 #define	profile_tick(p, framep)	{ (p)->p_flag |= P_OWEUPC; aston(); }
-
-/*
- * Notify the current process (p) that it has a signal pending,
- * process as soon as possible.
- */
-#define	signotify(p)	aston()
-
-#define aston() (astpending++)
-
-int	astpending;		/* need to trap before returning to user mode */
-int	want_resched;		/* resched() was called */
 
 /*
  * Kinds of processor

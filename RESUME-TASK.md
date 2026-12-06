@@ -6,8 +6,9 @@
 >   是历史记录，与 §7.23 冲突时以 §7.23 为准）
 > - **"换台新机器怎么开工" → §7.24**（五步：clone → 静态自检 → 构建 → 启动 → 验收，
 >   含 5 个已踩过的坑）
-> - **当前快照**：`S499`（验收 24/26）；`out/BSD45.ELF` 271 668 B、`out/BSD45-ELF-x86.iso`
->   17 049 600 B；耦合门禁 9 条全 PASS；`check-asm` PASS；**未跑 soak / SMP / 性能重测**
+> - **当前快照**：`S501`（验收 24/26，与 S499 一致）；`out/BSD45.ELF` 271 668 B、
+>   `out/BSD45-ELF-x86.iso` 17 049 600 B；耦合门禁 9 条全 PASS（`machine/cpu.h`
+>   包含者 **4**，S501 从 11 降下来）；`check-asm` PASS；**未跑 soak / SMP / 性能重测**
 >
 > 下面这段"新机器 10 行版（2026-12-03）"保留作历史：它只讲构建与已封板范围，
 > **状态已过时**（那时还没做多架构骨架、解耦、真构建、ISO 启动、全套验收）。
@@ -98,6 +99,8 @@
 | **§7.14.21（S466）** | **BKL 计量修复 + open/close 重开 + fd 认领逐槽化** | **已完成（mode 0 7.67→3.47 s；P3/每核 rq/ISR 收尾按证据否决或暂缓）** |
 | **§7.14.22（S467）** | **每 CPU 不可变路径缓存：`open` 不再取全局 `vfs_lock`** | **代码已落地 + 冒烟全 PASS + 矩阵 A/B 已测（`_vfs_lock` 争抢 249 343→0，mode 0 4.60→3.08 s）；两轮 120 轮 soak 与 26 套均已通过（见 §7.15）** |
 | §7.14.18.7（S463b） | `pthread_join`/`wait4` 自旋改阻塞 | **已完成（join/wait4 已走 kthread_block_tcb()/sched_unrunnable()+proc_sched() 真阻塞；实测 join calls 6 spurious 0）** |
+| **§7.23（S500）** | **全量复核：文档与实际系统对齐 + 冷启动指南** | **已完成（`856452b`）** |
+| **§7.25（S501）** | **中性符号迁出 i386 头 + 启动横幅去端口名（§7.23.6）** | **已完成（`cpu.h` 包含者 11→4；Windows 构建 exit 0；26 套仍 24/26，与 S499 一致）** |
 
 > 规则：**只需要看这张表 + 附录 A 就能接手**。表里标"完成"的卡不必重读，
 > 标"实验，已回退"的只读结论、不要重做。
@@ -8059,13 +8062,16 @@ check-asm: PASS
 | SMP（`-smp 2` 以上） | **未跑**（日志 `1 CPU (SMP disabled)`） |
 | 性能/争抢（`fdbench`、`qspininfo`、`stretch`） | **未重测**，数字仍是 S470–S476 的 |
 
-## 7.23.6 代码层"可以顺手做"的小额欠账
+## 7.23.6 代码层"可以顺手做"的小额欠账（**S501 已全部处理**）
 
-| 项 | 说明 | 风险 |
+| 项 | 说明 | 状态 |
 |---|---|---|
-| 4 个死 include | `tcp_input.c` / `tcp_timer.c` / `init_main.c` / `kern_lock.c` 里 `<machine/cpu.h>` 一个符号都没用到；删掉后 `cpu.h` 包含者 11 → 7 | 零（已逐个 grep 过） |
-| 7 个中性符号借宿在 `cpu.h` | `need_resched` / `clockframe` / `signotify` / `resettodr` / `want_resched` / `astpending` / `cpu_swapin`——都是各端口共有的概念，却声明在 `include/i386/cpu.h` | 低（动头文件） |
-| 启动横幅写死 "ELF32 i386" | `sys/glue.c:863`、`sys/mon.c:789` 的 printf 在通用代码里打印端口名 | 低 |
+| ~~4 个死 include~~ → **实为 2 个** | **S501 复核推翻**：`init_main.c` 真的用了 `cpu_set_init_frame()`、`kern_lock.c` 真的用了 `BACKTRACE()`；只有 `tcp_input.c` / `tcp_timer.c` 是真死（`tcp_random18()` 来自 `tcp_seq.h`）。删掉 2 个后包含者 11 → 9 | **已完成（S501）** |
+| ~~7 个中性符号借宿在 `cpu.h`~~ | **S501**：`need_resched` / `signotify` / `resettodr` / `want_resched` / `astpending` / `cpu_swapin`（含 `aston`）搬进新头 `include/sys/cpu_generic.h`；`include/i386/cpu.h` 反过来包含它。`clockframe` **不是中性**（内含 `struct intrframe`），留在机器层 | **已完成（6 个迁移，1 个判定不该迁）** |
+| 启动横幅写死 "ELF32 i386" | **S501**：`sys/glue.c:862-863`、`sys/mon.c:789` 去掉端口名，保留 KERNBASE / 首空闲页等信息 | **已完成** |
+
+> 结果：`machine/cpu.h` 包含者 **11 → 4**（只剩 `init_main.c`、`kern_lock.c`、
+> `kern_clock.c`、`usermode.c`，每一个都确有机器依赖）。详见 §7.25。
 
 # 7.24 新机器冷启动（换机/新会话照这个走）
 
@@ -8131,19 +8137,88 @@ C:/msys64/ucrt64/bin/qemu-system-i386.exe \
 | 解耦做了什么、凭什么说没改语义 | §7.17 全节 + §7.18.4（基线对照） |
 | 多架构剩下什么 | §7.23.4 + `bsd45/toolchains/README.md` |
 
-## 7.24.5 当前快照（2026-12-07 04:10，换机后先对一遍）
+## 7.24.5 当前快照（2026-12-07 S501，换机后先对一遍）
 
 ```
-HEAD            S499 全套验收（24/26）
+HEAD            S501 中性符号迁出 i386 头（验收 24/26，与 S499 一致）
 内核            out/BSD45.ELF            271 668 B   elf32-i386
 ISO             out/BSD45-ELF-x86.iso    17 049 600 B  El Torito / BSD45_ELF_X86
 userland        out/userland/*.elf       43 个
-耦合门禁        9 条全 PASS（cpu.h 包含者 11）
+耦合门禁        9 条全 PASS（cpu.h 包含者 4）
 端口自检        8 个端口全 ok（machine 头覆盖 0）
 asmble          50 个汇编源在 arch/，arch/ 外 0
 验收            24 PASSED / 2 FAILED（旧账）
+构建            本轮只跑 Windows（build_all.ps1）
 未跑            soak、SMP、性能重测
 ```
+
+# 7.25 S501：中性符号迁出 i386 头 + 启动横幅去端口名（2026-12-07）
+
+> 范围＝§7.23.6 的三条小额欠账。**先纠正文档的一处错判**：原文写"4 个死
+> include，一个符号都没用到"，逐文件核对后只有 2 个成立。
+
+## 7.25.1 死 include 只有 2 个
+
+工具：`python tools/check-x86-includes.py`（用真实解释器
+`C:\msys64\ucrt64\bin\python.exe`，`WindowsApps\python.exe` 是 Store 存根）。
+
+| 文件 | 脚本判定 | 结论 |
+|---|---|---|
+| `net/netinet/tcp_input.c` | 0 个符号 | 真死；`tcp_random18()` 来自 `tcp_seq.h`，已删 |
+| `net/netinet/tcp_timer.c` | 0 个符号 | 真死，同上 |
+| `sys/init_main.c` | `cpu_set_init_frame` | **不是死 include**，保留 |
+| `sys/kern_lock.c` | `BACKTRACE` | **不是死 include**，保留 |
+
+所以包含者先 **11 → 9**（不是 7）。
+
+## 7.25.2 6 个中性符号搬进 `include/sys/cpu_generic.h`
+
+新头 `kernel/include/sys/cpu_generic.h` 收纳 `cpu_swapin`、`resettodr`、
+`need_resched`、`signotify`、`aston`、`astpending`、`want_resched`。
+`include/i386/cpu.h` 改为包含它，自己只留真正机器相关的
+`clockframe`（内含 `struct intrframe`）、`CLKF_*`、`cpu_set_init_frame`、
+`BACKTRACE`、`profile_tick`、`CPU_*`。
+
+**`clockframe` 判定不该迁**：它直接嵌入机器帧，不是端口中立概念（原表把它算作
+中性符号，是错的）。
+
+改包含的 5 个通用文件与理由：
+
+| 文件 | 用到的符号 |
+|---|---|
+| `sys/kern_sig.c` | `signotify()` |
+| `sys/kern_synch.c` | `need_resched()` |
+| `sys/kern_time.c` | `resettodr()` |
+| `vm/vm_glue.c` | `cpu_swapin()` |
+| `sys/stubs.c` | `astpending` / `want_resched` 的定义 |
+
+剩下 4 个 `machine/cpu.h` 包含者都确有机器依赖：`init_main.c`
+（`cpu_set_init_frame`）、`kern_lock.c`（`BACKTRACE`）、`kern_clock.c`
+（`clockframe`/`CLKF_*`）、`usermode.c`（`tf_*`，经 `frame.h`）。
+
+## 7.25.3 启动横幅
+
+`glue.c:862-863`、`mon.c:789` 去掉写死的端口名，保留 KERNBASE / 首空闲页：
+
+```
+4.5BSD-Lite2 ELF kernel
+Kernel: KERNBASE fe100000, first free page ...
+4.5BSD-Lite2 ELF kernel, KERNBASE fe100000
+```
+
+## 7.25.4 验证（本轮只构建 Windows）
+
+| 项 | 结果 |
+|---|---|
+| `build_all.ps1` | exit 0；`out/BSD45.ELF` **271 668 B**、ISO **17 049 600 B**（与 S499 一字节不差） |
+| `check-x86-coupling.sh` | 9 条全 PASS；`machine/cpu.h includers 4`（基线同步收紧 11 → 9 → 4） |
+| `check-asm.sh` | PASS；`arch/` 内 50 个汇编源、`arch/` 外 0 |
+| 26 套验收 | **24 PASSED / 2 FAILED**，失败仍是 `test_subsys`、`test_ipl` 的旧账（`36a84a1`），与 S499 完全一致 → **S501 零行为变化** |
+
+## 7.25.5 没做
+
+- soak / SMP / 性能重测（与 §7.23.5 相同）
+- Ubuntu bash 构建链本轮未跑（用户限定本次只构建 Windows）
 
 ### 7.22.6 需要拍板的一件事（未擅自处理）
 

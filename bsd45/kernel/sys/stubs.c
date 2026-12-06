@@ -14,7 +14,7 @@
 #include <vm/vm_page.h>
 #include <vm/vm_kern.h>
 
-#include <machine/cpu.h>
+#include <sys/cpu_generic.h>	/* S501: astpending/want_resched */
 /* S486: pmap.h unused */
 
 int	bootdev;
