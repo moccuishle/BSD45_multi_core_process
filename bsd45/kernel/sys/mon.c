@@ -17,7 +17,7 @@
 #include <vm/vm_page.h>
 #include <vm/vm_kern.h>
 
-#include <machine/cpu.h>
+/* S486: cpu.h unused */
 #include <machine/pmap.h>
 
 #include "ata.h"

@@ -23,8 +23,8 @@
 #include <vm/vm_kern.h>
 #include <vm/mem_plan.h>
 
-#include <machine/cpu.h>
-#include <machine/psl.h>
+/* S486: cpu.h unused */
+/* S486: psl.h unused */
 #include <machine/pmap.h>
 #include <machine/trap.h>
 #include "sys/intr.h"		/* S444: intr_local_disable/restore */

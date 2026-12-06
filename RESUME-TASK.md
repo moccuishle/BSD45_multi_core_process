@@ -7167,6 +7167,61 @@ S484 之后三个 `.ps1` 都做过 PowerShell 解析校验（`Parser::ParseFile`
 - 不改写、不翻译、不省略第二行的反斜杠；
 - 只看 `git log -1` 就能分辨"哪条是人写的、哪条是模型代提交的"。
 
+# 7.17 解耦 x86（2026-12-07）
+
+> 目标是让 `kernel/`（不含 `arch/`）不再假设自己是 i386。用户指示**先做、不要测试**，
+> 所以本节的判据全部是**静态证据**（grep / 清单工具），没有编译也没有跑测试。
+
+## 7.17.0 耦合度体检结论（先量化再动手）
+
+| 项 | 数字 | 结论 |
+|---|---|---|
+| `arch/` 之外的内联汇编 | **0 处** | `asmble.md` 守住了，机制层已解耦 |
+| 通用层规模 | 209 个 `.c` / **67 991 行**（`sys` 59、`vm` 20、`fs` 6、`thread` 4、`driver` 3、`lib` 34） | 面很大，改动必须有白名单 |
+| `pmap_*` 调用点 | **201 处** | 这是**合法接缝**（VM 的机器相关层），不动 |
+| `struct sysregs` 在 `usermode.c` 里的函数签名 | **22 处** | **最要命**：syscall/trap 边界的类型是 x86 寄存器序 |
+| 写死的 x86 内核窗口 | `SCRATCH_* 0xFE30xxxx`、`PAGE_REF_VA 0xFEC00000`、`CD_IMAGE_VA 0xFE400000`、`AIO_VA 0xFE500000`、`URING_KVA 0xFE700000` | 挡第二个架构（各端口 KVA 切分不同） |
+| PC 硬件在通用 `driver/` | `pccon.c` 18、`ata.c` 17、`atapi.c` 13、`mon.c` 7 处 | 不挡启动，挡非 PC 机器 |
+| 真实耦合代码行合计 | ≈130 行（占 0.2%），集中在 `usermode.c`/`glue.c`/`pccon.c`/`ata.c`/`atapi.c` | 不是"烂到重写"，是"5 个文件里硬编码" |
+
+四类泄漏的修法与先后见 §7.17.4。
+
+## 7.17.1 S486：清掉 13 处死 include（静态证据）
+
+**新增 `tools/check-x86-includes.py`**（只读清单）：扫 `kernel/` 里每个
+`#include <machine/NAME.h>`，判断 `NAME.h` **自身定义**的符号（宏 / 结构体标签 /
+typedef / 函数 / 文件级变量）有没有在该文件中出现。**不跟随传递包含**——所以
+"0 命中"只是证据，不是证明。
+
+**本阶段删掉的 13 处**（原行替换为一行注释，防止以后被误加回来）：
+
+| 文件 | 删掉的头 | 依据 |
+|---|---|---|
+| `net/net/if_ethersubr.c`、`if_loop.c`、`if_sl.c` | `machine/cpu.h` | 三个文件都没有用到 `want_resched`/`need_resched`/`aston`/`CLKF_*` |
+| `sys/glue.c` | `machine/cpu.h`、`machine/psl.h` | 全文件 0 个 `PSL_*`/`IPL_*`/`SEL_*`，也 0 个 cpu.h 符号 |
+| `sys/mon.c` | `machine/cpu.h` | 只用到 `pmap` 系（`PG_RW`/`PG_V`/`kernel_pmap`），cpu.h 符号为 0 |
+| `sys/subr_xxx.c` | `machine/cpu.h` | 0 |
+| `sys/kern_exit.c` | `machine/cpu.h`、`machine/frame.h` | 0 个 `intrframe`/`trapframe`；**保留** `psl.h`（`PSL_ALLCC`）与 `reg.h`（`PS`/`R0`/`R1`） |
+| `sys/subr_prof.c` | `machine/cpu.h` | 0 |
+| `sys/stubs.c` | `machine/pmap.h` | 0 个 `pmap_*`/`PG_*`；**保留** `cpu.h`（它在第 25–26 行定义了 `astpending`/`want_resched`） |
+| `net/netiso/if_eon.c`、`net/netinet/ip_output.c` | `machine/mtpr.h` | 0 个 `mtpr`/`mfpr` |
+
+**效果**：`<machine/cpu.h>` 的包含者 19 → **11** 个文件；x86 头包含总数 40 → **37**，
+无符号使用的从 17 → **13**（剩下 13 个全是"头包含头"的传递型）。
+
+**保守保留的（有理由，不是漏做）**：
+
+| 保留项 | 为什么 |
+|---|---|
+| `net/netinet/tcp_input.c`、`tcp_timer.c` 的 `machine/cpu.h` | 原注释写明"before tcp_seq.h, for tcp_random18()"，是**顺序依赖**，删了要重新论证 |
+| `include/sys/types.h` → `machine/endian.h`；`include/sys/param.h` → `machine/limits.h`；`include/sys/exec.h`→`machine/exec.h`；`include/sys/signal.h`→`machine/signal.h`；`include/sys/ptrace.h`→`machine/ptrace.h`；`include/sys/gmon.h`→`machine/profile.h`；`sys/subr_prf.c`/`vm/vm_glue.c`→`machine/stdarg.h`；`sys/subr_prf.c`→`machine/kdbparam.h`；`vm/vm_param.h`→`machine/vmparam.h` | 这些是**机制型包含**（`<machine/stdarg.h>` 只是转发到 `<stdarg.h>`；`limits.h`/`endian.h` 给的是宏与类型），删掉要靠"每个包含者自己再包含"，属于 S487 之后的事 |
+
+**未验证（按用户"先做不要测试"）**：13 处删除**没有编译**。静态依据是"该头自身
+定义的符号一个都没用到"，但**传递包含**可能被依赖——下一次跑
+`build_kernel.ps1`（Windows）或 `build_kernel.sh`（Ubuntu）时会暴露，届时按报错
+把对应行恢复即可（每处都留了 `/* S486: xxx.h unused */` 注释，恢复只需把注释换回 include）。
+
+
 
 
 

@@ -15,7 +15,7 @@
 #include <vm/vm_kern.h>
 
 #include <machine/cpu.h>
-#include <machine/pmap.h>
+/* S486: pmap.h unused */
 
 int	bootdev;
 int	page_shift = 12;

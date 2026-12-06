@@ -81,7 +81,7 @@
 #include <sys/kernel.h>
 #include <sys/conf.h>
 
-#include <machine/cpu.h>
+/* S486: cpu.h unused */
 
 #include <net/if.h>
 #include <net/if_types.h>

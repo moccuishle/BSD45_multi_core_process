@@ -40,7 +40,7 @@
 #include <sys/param.h>
 #include <sys/systm.h>
 
-#include <machine/cpu.h>
+/* S486: cpu.h unused */
 
 /*
  * Unsupported device function (e.g. writing to read-only device).

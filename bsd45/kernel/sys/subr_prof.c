@@ -42,7 +42,7 @@
 #include <sys/mount.h>
 #include <sys/syscallargs.h>
 
-#include <machine/cpu.h>
+/* S486: cpu.h unused */
 
 #ifdef GPROF
 #include <sys/malloc.h>

@@ -56,7 +56,7 @@
 #include <sys/resourcevar.h>
 #include <sys/ptrace.h>
 
-#include <machine/cpu.h>
+/* S486: cpu.h unused */
 #ifdef COMPAT_43
 #include <machine/reg.h>
 #include <machine/psl.h>
@@ -275,7 +275,7 @@ struct wait_args {
 
 #ifdef COMPAT_43
 #if defined(hp300) || defined(luna68k)
-#include <machine/frame.h>
+/* S486: frame.h unused */
 #define GETPS(rp)	((struct frame *)(rp))->f_sr
 #else
 #define GETPS(rp)	(rp)[PS]

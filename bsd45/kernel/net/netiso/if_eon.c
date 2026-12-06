@@ -90,7 +90,7 @@ SOFTWARE.
 #include <net/if_dl.h>
 #include <net/netisr.h>
 #include <net/route.h>
-#include <machine/mtpr.h>
+/* S486: mtpr.h unused */
 
 #include <netinet/in.h>
 #include <netinet/in_systm.h>

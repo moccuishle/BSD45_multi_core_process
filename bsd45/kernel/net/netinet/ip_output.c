@@ -52,7 +52,7 @@
 #include <netinet/ip_var.h>
 
 #ifdef vax
-#include <machine/mtpr.h>
+/* S486: mtpr.h unused */
 #endif
 
 static struct mbuf *ip_insertoptions __P((struct mbuf *, struct mbuf *, int *));
