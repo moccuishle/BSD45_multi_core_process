@@ -8032,14 +8032,14 @@ check-asm: PASS
 | 6 | `sysfs` 参与构建 | `grep -c "sysfs" build_kernel.sh build_kernel.ps1` → **0 / 0** | 未做（源码副本，未编入） |
 | 7 | L3′ 内核抢占 | `kthread_poll()` 对用户 TCB `t_ksp == 0` 直接 panic；tick 只在用户返回时切换 | **判定不做**（§7.15.3A：240 万次入口只有 21 次超 2 ticks） |
 
-## 7.23.3 待你拍板（阻塞后续）
+## 7.23.3 待你拍板（**2026-12-07 已全部拍板**）
 
-| 项 | 现状 | 需要你选 |
+| 项 | 现状 | 拍板结果 |
 |---|---|---|
-| `/tmp` 归属 | 未定 | A 并进 jlfs（受 4.24 MB 单文件限）/ B 保留独立 tmpfs |
-| 过期套件 `test_subsys` / `test_ipl` | 对着已删功能断言（`36a84a1`，2026-11-18），`all_tests.sh` 因此**永远无法 ALL SUITES PASSED** | **已拍板：留红（2026-12-07）**；判据固定为 24/2，勿当回归 |
-| sysfs/jlfs 角色化（`uk_uid` + `vfs_may_write` + 挂四树 + `mounts[]` 扩到 8） | 你此前明确"暂时不要改动" | 现在做 / 继续搁置 |
-| fd 槽锁争抢优化（"最低空槽优先"） | `F_DUPFD: lowest free fd >= arg`（`usermode.c:10518`）语义未动 | 做 A/B / 不做 |
+| `/tmp` 归属 | 未定 | **B 保留独立 tmpfs**（2026-12-07）：不受 jlfs 4.24 MB 单文件限，零改动 |
+| 过期套件 `test_subsys` / `test_ipl` | 对着已删功能断言（`36a84a1`，2026-11-18），`all_tests.sh` 因此**永远无法 ALL SUITES PASSED** | **留红（2026-12-07）**；判据固定为 24/2，勿当回归 |
+| sysfs/jlfs 角色化（`uk_uid` + `vfs_may_write` + 挂四树 + `mounts[]` 扩到 8） | 你此前明确"暂时不要改动" | **继续搁置（2026-12-07）** |
+| fd 槽锁争抢优化（"最低空槽优先"） | `F_DUPFD: lowest free fd >= arg`（`usermode.c:10518`）语义未动 | **不做（2026-12-07）** |
 
 ## 7.23.4 多架构端口现状（未变）
 
