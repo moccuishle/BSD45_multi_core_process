@@ -8037,7 +8037,7 @@ check-asm: PASS
 | 项 | 现状 | 需要你选 |
 |---|---|---|
 | `/tmp` 归属 | 未定 | A 并进 jlfs（受 4.24 MB 单文件限）/ B 保留独立 tmpfs |
-| 过期套件 `test_subsys` / `test_ipl` | 对着已删功能断言（`36a84a1`，2026-11-18），`all_tests.sh` 因此**永远无法 ALL SUITES PASSED** | 退役到 `tools/legacy/` / 重写 `test_ipl` 驱动 `kthreadtest` / 留红 |
+| 过期套件 `test_subsys` / `test_ipl` | 对着已删功能断言（`36a84a1`，2026-11-18），`all_tests.sh` 因此**永远无法 ALL SUITES PASSED** | **已拍板：留红（2026-12-07）**；判据固定为 24/2，勿当回归 |
 | sysfs/jlfs 角色化（`uk_uid` + `vfs_may_write` + 挂四树 + `mounts[]` 扩到 8） | 你此前明确"暂时不要改动" | 现在做 / 继续搁置 |
 | fd 槽锁争抢优化（"最低空槽优先"） | `F_DUPFD: lowest free fd >= arg`（`usermode.c:10518`）语义未动 | 做 A/B / 不做 |
 
@@ -8232,6 +8232,10 @@ Kernel: KERNBASE fe100000, first free page ...
 3. **留着红**：当作"已知 2 项失败"的基线，但那样每次全量跑都无法自动判定。
 
 我倾向 1（诚实且能恢复自动判定），但这会改动验收清单，等你点头。
+
+> **2026-12-07 已拍板：选 3「留着红」**。用户明确要求不改验收清单，
+> `test_subsys` / `test_ipl` 继续作为"已知 2 项失败"的基线；
+> 全量跑的判据仍是 **24 PASSED / 2 FAILED（旧账）**，不要误报为回归。
 
 
 
