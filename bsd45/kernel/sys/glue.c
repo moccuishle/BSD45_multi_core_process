@@ -26,6 +26,7 @@
 /* S486: cpu.h unused */
 /* S486: psl.h unused */
 #include <machine/pmap.h>
+#include <machine/kva.h>	/* S489b: layout guards use the VA table */
 #include <machine/trap.h>
 #include "sys/intr.h"		/* S444: intr_local_disable/restore */
 #include "arch/io.h"		/* cpu_relax/cpu_halt, resolved per port */
@@ -826,9 +827,9 @@ main(vm_offset_t firstaddr)
 	 * （atdevbase 0xFE1F0000，宽 1MB）里，使 cpu1 的 SCRATCH_PAGE 正好压在
 	 * 0xFE208000 的 VGA 文本页上。详见 sys/usermode.c 中 SCRATCH_GRP 的说明。
 	 */
-	if (((unsigned)firstaddr - 7 * NBPG) >= 0xFE300000)
-		panic("kernel image ends %x, overlaps scratch window 0xFE300000",
-		    (unsigned)firstaddr - 7 * NBPG);
+	if (((unsigned)firstaddr - 7 * NBPG) >= KVA_SCRATCH_BASE)
+		panic("kernel image ends %x, overlaps scratch window %x",
+		    (unsigned)firstaddr - 7 * NBPG, KVA_SCRATCH_BASE);
 
 	/*
 	 * S462: both scratch groups now live at 0xFE300000..0xFE360000 and are
@@ -845,10 +846,10 @@ main(vm_offset_t firstaddr)
 	{
 		extern vm_offset_t atdevbase;
 
-		if (0xFE300000u < (unsigned)atdevbase + 0x100000u)
-			panic("device window %x..%x overlaps scratch 0xFE300000",
+		if (KVA_SCRATCH_BASE < (unsigned)atdevbase + 0x100000u)
+			panic("device window %x..%x overlaps scratch %x",
 			    (unsigned)atdevbase,
-			    (unsigned)atdevbase + 0x100000u);
+			    (unsigned)atdevbase + 0x100000u, KVA_SCRATCH_BASE);
 	}
 
 printf("\n");
