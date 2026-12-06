@@ -7384,6 +7384,40 @@ sysregs）。所以这是一次**单文件**的机械改造，不是全树手术
   上下文中（比如指针参数），类型会露出来，那是第一次构建时唯一可能的新错误；
 - 若构建报错，恢复办法是按文件回滚本提交（改动集中在一个文件，diff 干净）。
 
+## 7.17.7 S491：信号帧与返回跳板搬进 machine 层
+
+**问题**：`sys/usermode.c` 里有 `struct sigframe`（16 个 `unsigned`，字段名就是
+`eax/ebx/…/eip/cs/eflags/uesp/ss`）、`SIGFRAME_SIZE`、以及**八个字节的机器码**：
+
+```c
+static const unsigned char tramp[8] = {
+	0xb8, 0x67, 0x00, 0x00, 0x00,	/* movl $103,%eax	*/
+	0xcd, 0x80,			/* int $0x80		*/
+	0xf4				/* hlt			*/
+};
+```
+
+指令编码出现在 C 文件里，比字段名更硬：换个没有 `int 0x80` 的端口，这八个字节
+一个都不能用。
+
+**改动**：
+
+| 文件 | 改动 |
+|---|---|
+| `kernel/include/i386/sigframe.h`（新） | `struct sigframe`、`SIGFRAME_MAGIC`（`"SIGF"`，故意做成与端口无关）、`SIGFRAME_SIZE`、`SIGTRAMP_LEN`、`SIGTRAMP_BYTES`（八字节编码 + 注释说明它是什么） |
+| `sys/usermode.c` | 删掉本地定义与字节数组，改成 `#include <machine/sigframe.h>`、`#define SIGTRAMP SIGTRAMP_LEN`、`static const unsigned char tramp[SIGTRAMP_LEN] = SIGTRAMP_BYTES;` |
+
+**没做到的（写清楚）**：通用代码里仍然有 `fp->eax = tf_sysno(r);` 这类**逐字段搬运**
+（写入约 15 处、`sigreturn` 读回约 15 处）。原因是信号帧的字段名现在由端口头文件
+定义，但**通用代码还在点名字**——这与 S490 之前的 `sysregs` 是同一个毛病，属于
+下一次机械改造（`sf_arg1..5` 之类）。本轮只搬了"结构的归属"和"机器码的归属"。
+
+**未验证**：没有编译。风险点：`SIGTRAMP_BYTES` 是花括号初始化宏，展开成
+`{ ... }`，必须只用在**初始化**位置（当前唯一用法是 `static const unsigned char
+tramp[...] = SIGTRAMP_BYTES;`，符合）；若以后有人拿它赋值会报语法错——这比静默
+用错字节安全。
+
+
 
 
 

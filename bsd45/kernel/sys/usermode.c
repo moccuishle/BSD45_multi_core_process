@@ -31,7 +31,8 @@
 
 #include <machine/cpu.h>
 #include <machine/pmap.h>
-#include <machine/kva.h>		/* S488: kernel VA windows */
+#include <machine/kva.h>	/* S488: kernel VA windows */
+#include <machine/sigframe.h>	/* S491: signal frame + sigreturn trampoline */
 #include "arch/io.h"		/* cpu_relax/cpu_halt, resolved per port */
 
 #include "atapi.h"
@@ -7996,18 +7997,13 @@ user_fault(int sig, unsigned eip, unsigned va, unsigned usp, unsigned err)
 
 static int	console_fg_pgrp = 1;
 
-struct sigframe {
-	unsigned	magic;
-	unsigned	sig;
-	unsigned	mask;
-	unsigned	eax, ebx, ecx, edx, esi, edi, ebp;
-	unsigned	ds, es;
-	unsigned	eip, cs, eflags, uesp, ss;
-};
-
-#define	SIGFRAME_MAGIC	0x53494746	/* "SIGF" */
-#define	SIGFRAME_SIZE	(sizeof(struct sigframe))
-#define	SIGTRAMP		8	/* movl $103,%eax ; int $0x80 ; hlt */
+/*
+ * S491: struct sigframe, SIGFRAME_MAGIC/SIZE and the eight-byte sigreturn
+ * trampoline moved to <machine/sigframe.h> - the struct layout follows this
+ * port's saved-register order and the trampoline is instruction encodings.
+ * The generic code below only knows SIGTRAMP_LEN and SIGTRAMP_BYTES.
+ */
+#define	SIGTRAMP		SIGTRAMP_LEN
 
 /* 0 = ignore, 1 = terminate, 2 = stop */
 /* 中文：返回信号的默认动作：忽略、终止(1)或停止(2)，SIGCHLD/SIGCONT 等忽略，停止类信号返回 2 */
@@ -8091,11 +8087,7 @@ sig_send_pid(int pid, int sig)
 static int
 sig_setup(struct process *p, struct sysregs *r, int sig)
 {
-	static const unsigned char tramp[8] = {
-		0xb8, 0x67, 0x00, 0x00, 0x00,	/* movl $103,%eax	*/
-		0xcd, 0x80,			/* int $0x80		*/
-		0xf4				/* hlt			*/
-	};
+	static const unsigned char tramp[SIGTRAMP_LEN] = SIGTRAMP_BYTES;
 	struct sigframe *fp;
 	unsigned sp = tf_sp(r) & ~3u;
 	unsigned stub;
