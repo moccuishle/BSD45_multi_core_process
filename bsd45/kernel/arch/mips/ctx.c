@@ -105,8 +105,48 @@ hal_cpu_idle(void)
 void
 hal_syscall_gate_init(void)
 {
-	/* /* syscall exception vector installed by locore.s */ */
+	/* syscall exception vector installed by locore.s */
 }
 
 /* Per-CPU kernel stack tops (replaces the i386 TSS esp0 slot). */
 static unsigned cur_stack_top[MAXCPU];
+
+/*========================================================================
+ * S496: hal_debug_putc / hal_machine_reset.
+ * These are the two hooks every port owes the generic code since S489
+ * (sys/mon.c no longer knows a port number).  Each port implements them with
+ * whatever that architecture actually provides - and where nothing is known,
+ * it says so instead of pretending.
+ * 中文：S489 之后通用代码依赖这两个钩子（sys/mon.c 不再认识端口号）。各端口
+ * 按本架构实际提供的能力实现；确实没有的，写明没有，而不是假装有。
+ *========================================================================*/
+
+/*
+ * EN: The debug byte goes straight into the 16550 transmit register the boot
+ * chain already writes to.  0xBF000900 is in kseg1, which the MIPS TLB does
+ * not translate, so this works before pmap_init() and needs no mapping.
+ * 中文：调试字节直接写进引导链已在用的 16550 发送寄存器。0xBF000900 位于
+ * kseg1，MIPS 的 TLB 不翻译该段，因此 pmap_init() 之前就能用，不需要映射。
+ */
+void
+hal_debug_putc(int c)
+{
+
+	*(volatile unsigned char *)0xBF000900 = (unsigned char)(c & 0xff);
+}
+
+/*
+ * EN: Jumping to 0xBFC00000 restarts the CPU from its architectural reset
+ * vector.  Without knowing this board's watchdog registers that is the only
+ * reset path available, and it is an architectural one rather than a guess.
+ * 中文：跳到 0xBFC00000 让 CPU 从体系结构复位向量重新开始。在不知道板级看门狗
+ * 寄存器的情况下这是唯一可用的复位路径，而且它属于体系结构约定，不是猜的。
+ */
+void
+hal_machine_reset(void)
+{
+
+	((void (*)(void))0xBFC00000)();
+	for (;;)
+		;
+}

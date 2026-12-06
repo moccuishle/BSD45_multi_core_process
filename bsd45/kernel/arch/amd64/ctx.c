@@ -154,3 +154,43 @@ hal_syscall_gate_init(void)
 
 	setidt(0x80, (char *)&syscall_entry, SDT_SYS386TGT, SEL_UPL);
 }
+
+/*========================================================================
+ * S496: hal_debug_putc / hal_machine_reset.
+ * These are the two hooks every port owes the generic code since S489
+ * (sys/mon.c no longer knows a port number).  Each port implements them with
+ * whatever that architecture actually provides - and where nothing is known,
+ * it says so instead of pretending.
+ * 中文：S489 之后通用代码依赖这两个钩子（sys/mon.c 不再认识端口号）。各端口
+ * 按本架构实际提供的能力实现；确实没有的，写明没有，而不是假装有。
+ *========================================================================*/
+
+/*
+ * EN: The PC debug console.  0xE9 is the Bochs/QEMU one-byte port: nothing to
+ * poll, no buffering, and it exists before any console driver has attached -
+ * which is exactly when a debug hook is worth having.  Same mechanism as i386
+ * because amd64 is the same machine.
+ * 中文：PC 调试口。0xE9 是 Bochs/QEMU 的单字节端口：不用探状态、不缓冲，且在
+ * 任何控制台驱动挂上之前就可用——正是调试钩子最有价值的时刻。amd64 与 i386 是
+ * 同一类机器，故实现相同。
+ */
+void
+hal_debug_putc(int c)
+{
+
+	hal_outb(0xE9, c & 0xff);
+}
+
+/*
+ * EN: Reset by asking the keyboard controller (command 0xFE), which drives the
+ * CPU reset line.  Boards without a KBC fall through to the caller's own
+ * fallback path, as on i386.
+ * 中文：向键盘控制器发命令 0xFE 复位（它拉低 CPU 复位线）。没有 KBC 的板子会
+ * 落到调用方已有的兜底路径上，与 i386 一致。
+ */
+void
+hal_machine_reset(void)
+{
+
+	hal_outb(0x64, 0xfe);
+}

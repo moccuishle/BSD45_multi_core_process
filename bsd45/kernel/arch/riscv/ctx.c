@@ -105,8 +105,72 @@ hal_cpu_idle(void)
 void
 hal_syscall_gate_init(void)
 {
-	/* /* stvec installed by locore.s */ */
+	/* stvec installed by locore.s */
 }
 
 /* Per-CPU kernel stack tops (replaces the i386 TSS esp0 slot). */
 static unsigned cur_stack_top[MAXCPU];
+
+/*========================================================================
+ * S496: hal_debug_putc / hal_machine_reset.
+ * These are the two hooks every port owes the generic code since S489
+ * (sys/mon.c no longer knows a port number).  Each port implements them with
+ * whatever that architecture actually provides - and where nothing is known,
+ * it says so instead of pretending.
+ * 中文：S489 之后通用代码依赖这两个钩子（sys/mon.c 不再认识端口号）。各端口
+ * 按本架构实际提供的能力实现；确实没有的，写明没有，而不是假装有。
+ *========================================================================*/
+
+/*
+ * EN: SBI call trampoline.  a7 = extension id, a6 = function id, a0/a1 = args,
+ * result in a0.  That is the SBI calling convention, not a local convention.
+ * 中文：SBI 调用跳板。a7 = 扩展号，a6 = 功能号，a0/a1 = 参数，返回值在 a0。
+ * 这是 SBI 的调用约定，不是本项目自定的。
+ */
+static long
+sbi_call(long eid, long fid, long a0, long a1)
+{
+	register long r_a0 __asm__("a0") = a0;
+	register long r_a1 __asm__("a1") = a1;
+	register long r_a6 __asm__("a6") = fid;
+	register long r_a7 __asm__("a7") = eid;
+
+	__asm__ volatile ("ecall"
+	    : "+r" (r_a0)
+	    : "r" (r_a1), "r" (r_a6), "r" (r_a7)
+	    : "memory");
+	return (r_a0);
+}
+
+/*
+ * EN: SBI console_putchar (EID 1).  Before the kernel maps it, S-mode cannot
+ * touch the 16550 that the boot chain used at 0x10000000, and we are entered
+ * from OpenSBI - so the SBI call is the one output channel that exists at every
+ * point in the kernel's life.
+ * 中文：用 SBI 的 console_putchar（EID 1）。内核建好映射之前，S 态碰不到引导链
+ * 在 0x10000000 用的 16550；而内核是从 OpenSBI 进来的——所以 SBI 调用是内核生命
+ * 周期任何时刻都存在的输出通道。
+ */
+void
+hal_debug_putc(int c)
+{
+
+	(void)sbi_call(0x01, 0, c & 0xff, 0);
+}
+
+/*
+ * EN: SBI SRST (EID 0x53525354, FID 0 = SYSTEM_RESET) with reset_type 1 (cold)
+ * and reason 0.  It returns only if the extension is not implemented, so the
+ * spin below is the "reset did not happen" case, not an optimistic wait.
+ * 中文：SBI SRST（EID 0x53525354，FID 0 = SYSTEM_RESET），reset_type=1（冷复位），
+ * reason=0。只有该扩展未实现时调用才会返回，故下面的死循环是"复位没发生"的
+ * 情形，不是乐观等待。
+ */
+void
+hal_machine_reset(void)
+{
+
+	(void)sbi_call(0x53525354, 0, 1, 0);
+	for (;;)
+		;
+}

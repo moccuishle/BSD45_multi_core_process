@@ -122,3 +122,41 @@ hal_syscall_gate_init(void)
 {
 	/* chmk entry installed by locore.s */
 }
+
+/*========================================================================
+ * S496: hal_debug_putc / hal_machine_reset.
+ * These are the two hooks every port owes the generic code since S489
+ * (sys/mon.c no longer knows a port number).  Each port implements them with
+ * whatever that architecture actually provides - and where nothing is known,
+ * it says so instead of pretending.
+ * 中文：S489 之后通用代码依赖这两个钩子（sys/mon.c 不再认识端口号）。各端口
+ * 按本架构实际提供的能力实现；确实没有的，写明没有，而不是假装有。
+ *========================================================================*/
+
+/*
+ * EN: Deliberately silent.  This port has no known console register - the boot
+ * chain writes progress marks to a staging page instead of a UART (see
+ * boot/vax/README.md) - so there is nothing truthful to write to.
+ * 中文：有意静默。本端口没有已知的控制台寄存器——引导链是把进度标记写进暂存页
+ * 而不是串口（见 boot/vax/README.md）——所以没有可以诚实写入的目标。
+ */
+void
+hal_debug_putc(int c)
+{
+
+	(void)c;
+}
+
+/*
+ * EN: No reset path is known yet: neither the firmware entry point nor the
+ * board's reset register is documented in this tree.  Halt, and let the note
+ * above say why.
+ * 中文：暂无已知复位路径：固件入口与本板复位寄存器在本树里都没有记载。停住 CPU，
+ * 理由见上面的注释。
+ */
+void
+hal_machine_reset(void)
+{
+
+	hal_cpu_halt();
+}

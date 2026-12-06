@@ -131,3 +131,42 @@ hal_syscall_gate_init(void)
 {
 	/* ta 0 trap entry installed by locore.s */
 }
+
+/*========================================================================
+ * S496: hal_debug_putc / hal_machine_reset.
+ * These are the two hooks every port owes the generic code since S489
+ * (sys/mon.c no longer knows a port number).  Each port implements them with
+ * whatever that architecture actually provides - and where nothing is known,
+ * it says so instead of pretending.
+ * 中文：S489 之后通用代码依赖这两个钩子（sys/mon.c 不再认识端口号）。各端口
+ * 按本架构实际提供的能力实现；确实没有的，写明没有，而不是假装有。
+ *========================================================================*/
+
+/*
+ * EN: Deliberately silent.  The console is a ZS8530 whose data register sits at
+ * 0xF1000006, and this kernel can only reach it through the OBP mapping that
+ * pmap has to set up; a debug byte written from here would interleave with
+ * console output and corrupt both.
+ * 中文：有意静默。控制台是 ZS8530，数据寄存器在 0xF1000006，而本内核只能通过
+ * pmap 建立起来的 OBP 映射访问它；从这里写调试字节会与控制台输出交错，两边都被打乱。
+ */
+void
+hal_debug_putc(int c)
+{
+
+	(void)c;
+}
+
+/*
+ * EN: No reset path is known yet.  sparc V8 has no architectural reset, and the
+ * OpenBoot `reset` entry is board firmware - stopping the CPU is the honest
+ * behaviour, because a reset that silently continues would be worse.
+ * 中文：暂无已知复位路径。sparc V8 没有体系结构级复位，OpenBoot 的 `reset`
+ * 入口属于板级固件。停住 CPU 是诚实的做法——假装复位然后继续跑更糟。
+ */
+void
+hal_machine_reset(void)
+{
+
+	hal_cpu_halt();
+}

@@ -7649,6 +7649,55 @@ grep -rn "<machine/cpu.h>" ... | grep -vE ':[0-9]+:[[:space:]]*(\*|/\*|//)' \
 最后又用**提交版源码**重建了一次（glue.c 只改了注释，目标码理论上不变）：
 退出码 0，产物 **仍是 271 668 字节**，与对照构建的结论一致。
 
+## 7.19 完整构建与 ISO（`build_all.ps1` 一次跑通）
+
+`build_kernel.ps1` 只证明了内核；ISO 还要 userland（`init.elf`/`sh.elf`/`hello.elf`）
+和 JLFS 镜像。直接跑 `build_all.ps1`：
+
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File bsd45/build_all.ps1
+```
+
+**退出码 0，耗时 4 分 06 秒**，产物：
+
+| 产物 | 大小 |
+|---|---|
+| `out/BSD45-ELF-x86.iso` | **17 049 600** 字节 |
+| `out/BSD45.ELF` | 271 668 字节 |
+| `out/userland/*.elf` | 52 个（`sh.elf` 187 780、`test.elf` 87 276 …） |
+
+### 7.19.1 ISO 做了三项不启动的校验
+
+1. **内核位置逐字节相同**：从 LBA 8192 起抽 271 668 字节，与 `build/bsd45.elf`
+   做 `cmp` → **IDENTICAL**。这验证了 `-append` 式布局（内核不在文件系统树里，
+   stage2 按固定 LBA 读）没错位。
+2. **可引导结构存在**：ISO 里有 `EL TORITO SPECIFICATION` 串，卷标 `BSD45_ELF_X86`，
+   引导镜像 `build/boot.img` 正好 **4096** 字节（`-boot-load-size 8`），
+   与 `stage1 512 + stage2 388` 补齐到 4 KiB 一致。
+3. **userland 与 JLFS 都就位**：`make_install_jlfs.ps1` 这次没有报 missing
+   （第一次直接跑 `build_iso.ps1` 就是因为 `out/userland` 空而失败的，见 §7.19.2）。
+
+### 7.19.2 顺序依赖：`build_iso.ps1` 不能单独跑
+
+```
+make_install_jlfs.ps1: WARNING missing out\userland\init.elf
+make_install_jlfs.ps1: WARNING missing out\userland\sh.elf
+make_install_jlfs.ps1 failed            <- ISO 构建在此中止，exit 1
+```
+
+**这是设计如此，不是 bug**：ISO 里要装 userland，就必须先有 userland。但报错发生在
+JLFS 组装那一步，而不是入口处提示"先跑 build_userland"——下一会话若只跑
+`build_iso.ps1` 会先撞这个墙。记在这里省一次排查。
+
+### 7.19.3 `hdd/BSD45.JLFS` 是被跟踪的二进制产物
+
+构建重写了 `hdd/BSD45.JLFS`（3 MB，内容随 userland 变，大小不变）。历史上
+（`486a464`/`bc3b144`/`9007944`/`e432601`）它就是**跟着构建一起提交**的，所以本轮
+也提交——但要知道：**每次构建都会让工作区变脏**，`git status` 出现它属于正常。
+
+**仍未启动**：没有 QEMU、没有真机、没有 26 套验收、没有 soak。ISO 只是"做得出来"，
+不是"能跑起来"。
+
 
 
 
