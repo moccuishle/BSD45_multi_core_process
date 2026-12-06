@@ -7765,6 +7765,88 @@ mips/riscv 直接继承了它，sparc 与 vax 家族已各自改过。这不是 
 真到 Ubuntu 上跑 `ARCH=riscv bash build_kernel.sh` 时，最先要看的不是这两个钩子，
 而是 §7.16.4 里列的 `genassym` 宿主 ILP32 偏移和缺失的端口机器头。
 
+## 7.21 第一次真正启动（QEMU，2026-12-07 03:50）
+
+**这是 S486–S494 那 10 个解耦阶段的最终验证**：一张能做的 ISO，不等于一张能跑的
+ISO——现在跑到了 monitor 提示符，并且执行了一条命令。
+
+### 7.21.1 QEMU 一直装着，只是不在 PATH 上
+
+```
+C:\msys64\ucrt64\bin\qemu-system-i386.exe     QEMU emulator version 11.1.4
+```
+
+`Get-Qemu`（`tools-find.ps1:260`）的候选列表本来就含 `ucrt64\bin\`，所以**不需要装
+任何东西**。但 `Get-Command qemu-system-i386` 找不到它（不在 PATH），第一次排查时
+容易误判成"机器上没有 QEMU"。**先试 `Get-Qemu`，不要试 PATH。**
+
+### 7.21.2 启动命令（headless，串口落文件）
+
+```sh
+qemu-system-i386.exe \
+  -cdrom out/BSD45-ELF-x86.iso -boot d -m 64 \
+  -display none -serial file:build/serial.log \
+  -monitor tcp:127.0.0.1:4480,server=on,nowait -no-reboot
+```
+
+`-monitor tcp` 是为了之后能用 `sendkey` 真敲键（`-monitor none` 就只能看启动）。
+
+### 7.21.3 结果：约 10 秒到提示符，33 行日志
+
+```
+S2: protected mode, ELF staged
+S2: ELF loaded, jumping to kernel
+4.5BSD-Lite2 (i386) ELF kernel
+Kernel: ELF32 i386, KERNBASE fe000000, first free page 1fa000
+Memory: maxmem 3fe0000, physmem 3fdf000, avail 100000-3fde000
+pmap: kernel_pmap 0xfe131010 pdir 0xfe1f3000 IdlePTD 1f3000
+VM: virtual_avail fe267000 virtual_end ff7ff000
+Console: VGA 80x25, COM1 present
+ata: no ATA disk
+atapi: QEMU     QEMU DVD-ROM
+atapi: capacity 8325 sectors
+root: ISO9660 on ATAPI CD, lba 24, 2048 bytes
+zcomp: 128 slots x 2048 bytes (256 KB pool)
+kthread: 32 thread slots at fc000000 (16 KB stacks)
+usermode: 1024 proc slots at fb000000 (1760 KB)
+usermode: fd slot locks at fd000000 (512 KB)
+smp: per-CPU ready, 1 CPU (SMP disabled)
+clock: 100 Hz, IRQ0 enabled, quantum 2 ticks
+
+BSD/386 monitor - type 'help' for commands
+bsd45>
+```
+
+`sendkey` 键入 `banner` + 回车后：
+
+```
+bsd45> banner
+4.5BSD-Lite2 i386 ELF kernel, KERNBASE fe000000
+bsd45>
+```
+
+**键盘→PS/2 中断→行编辑→命令分派**这条链是通的，不是只有启动能打印。
+
+### 7.21.4 这次启动顺带证实的几件事
+
+| 观察 | 意义 |
+|---|---|
+| `root: ISO9660 on ATAPI CD, lba 24` | ISO9660 根挂上了；S494 把 `ata/atapi` 搬进 `driver/pc/` 后，构建清单的路径改对了 |
+| `zcomp: 128 slots x 2048 bytes` | **S488 那个地址别名（zcomp 曾与 scratch 同址 `0xFE300000`）修复后第一次真正初始化**，没有 panic、没有覆盖症状——但"没坏"不等于"证明以前坏了"，见 §7.17.3 |
+| `usermode: COW refcount … at fec00000` | S488 的 `KVA_PAGE_REF` 表值与运行值一致 |
+| `pdir 0xfe1f3000` / `first free page 1fa000` | 与 §7.18.1 里 `.bss` 落在 `fe131000`+`0xc0e08` 的布局相符，镜像没有越界到 pd 区 |
+| 符号级"零变化"结论（§7.18.4） | 现在有了**运行期**背书：同样的镜像真的跑到提示符 |
+
+### 7.21.5 明确没做
+
+- **没有跑 26 套验收**，`/test`、`proctest`、`mmaptest`、`fdbench` 一个没跑；
+- **没有 soak**（120 轮那种），没有 SMP（`-smp` 默认 1，日志自己写 `SMP disabled`）；
+- 没有 `make_install` 到虚拟磁盘（ISO 直接启动，走的是 ISO9660 根，不是 JLFS 安装盘）；
+- 没有响应性/性能数据。
+
+所以这次的结论只有一句：**解耦后的内核能从这张 ISO 启动、认得出光盘、进 monitor、
+接受键盘命令**。性能与并发仍是 S470 之前的数字，没有重测。
+
 
 
 
