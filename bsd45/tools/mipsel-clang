@@ -1,0 +1,26 @@
+#!/bin/bash
+#
+# mipsel-clang - clang driver standing in for mipsel-linux-gnu-gcc.
+#
+# Ubuntu 26.04 has binutils-mipsel-linux-gnu but no MIPS gcc package, so the
+# MIPS port is compiled with clang.  Two differences matter here:
+#
+#   * clang 21 removed -fleading-underscore (and has no cc1 equivalent), and
+#     it does not know GCC's -fno-tree-loop-distribute-patterns.  Both are
+#     dropped from the command line.
+#   * The BSD 4.5 sources rely on implicit int declarations and K&R bare
+#     returns; GCC only warns, clang treats the two conversions as errors.
+#
+# Note: dropping -fleading-underscore means C symbols are emitted without the
+# leading underscore that arch/mips/*.s uses.  Compilation succeeds; linking
+# would still need a real mipsel-gcc or symbol aliases on the assembly side.
+#
+args=()
+for a in "$@"; do
+	case "$a" in
+	-fleading-underscore|-fno-tree-loop-distribute-patterns) continue ;;
+	esac
+	args+=("$a")
+done
+exec clang --target=mipsel-linux-gnu \
+	-Wno-int-conversion -Wno-return-mismatch "${args[@]}"

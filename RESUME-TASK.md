@@ -8440,6 +8440,35 @@ bash build_kernel.sh --no-link
   或在汇编侧加符号别名。
 - `-Wno-int-conversion` 只影响 clang 包装脚本，不写进仓库的通用 CFLAGS。
 
+# 7.29 S505：把跨端口构建入口纳入仓库（2026-12-07）
+
+> 用户要求把 Windows 构建系统的 PowerShell 脚本和 Ubuntu 构建系统的 bash
+> 脚本都提交上库。主构建脚本（`build_all` / `build_kernel` / `build_iso`、
+> `tools-find`）本来就在库里；本轮把此前只存在于 `build/`（被 .gitignore
+> 忽略）和 Ubuntu VM 上的跨端口辅助脚本收进 `tools/`。
+
+新增：
+
+- `tools/build_cross.sh`：跨端口 bash 驱动，按平台自动选工具链
+  （Windows/MSYS 用 `arm-none-eabi-gcc` + `i686-w64-mingw32-gcc` 作 HOSTCC；
+  Ubuntu 用 `tools/mipsel-clang` + `binutils-mipsel-linux-gnu`）。
+  默认 `--no-link`，设 `CROSS_LINK=1` 才尝试链接；其余参数原样传给
+  `build_kernel.sh`。
+- `tools/build_cross.ps1`：Windows PowerShell 入口，调用同一个 bash 驱动。
+  `-Arch arm` 本地构建；`-Arch mips` 明确提示到 Ubuntu 上跑。
+- `tools/mipsel-clang`：Ubuntu 上的 clang 驱动，替代仓库里没有的
+  `mipsel-linux-gnu-gcc`，过滤 `-fleading-underscore` 等 GCC 专属旗标，
+  并把两个 clang 硬错误降级。
+
+验证：
+
+| 平台 | 命令 | 结果 |
+|---|---|---|
+| Windows | `powershell tools/build_cross.ps1 -Arch arm` | exit 0，`objects built` |
+| Ubuntu | `bash tools/build_cross.sh mips` | exit 0，`objects built` |
+
+两个入口都只负责"选工具链 + 调 build_kernel.sh"，不复制任何编译规则。
+
 
 
 
