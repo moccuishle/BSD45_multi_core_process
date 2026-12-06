@@ -41,4 +41,23 @@ struct sigframe {
 			  0xcd, 0x80,			/* int $0x80      */ \
 			  0xf4 }			/* hlt            */
 
+/*
+ * S492: the same vocabulary as sysregs.h, for the frame as the *user handler*
+ * sees it.  Generic code saves the running context into a sigframe and reads
+ * it back on sigreturn; it should not have to know that the saved "argument 3"
+ * happens to live in the word after "argument 2".
+ *
+ * Segment selectors and flags (ds, es, cs, ss, eflags, ebp) stay direct: they
+ * are not part of the neutral up-to-5-arguments model, and a port without
+ * segments usually drops them from its frame instead of renaming them.
+ */
+#define	sf_ret(f)	((f)->eax)	/* saved return value / call number */
+#define	sf_arg1(f)	((f)->ebx)
+#define	sf_arg2(f)	((f)->ecx)
+#define	sf_arg3(f)	((f)->edx)
+#define	sf_arg4(f)	((f)->esi)
+#define	sf_arg5(f)	((f)->edi)
+#define	sf_pc(f)	((f)->eip)	/* where the handler returns to */
+#define	sf_sp(f)	((f)->uesp)	/* user stack the handler runs on */
+
 #endif /* !_MACHINE_SIGFRAME_H_ */

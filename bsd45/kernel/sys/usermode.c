@@ -8100,11 +8100,11 @@ sig_setup(struct process *p, struct sysregs *r, int sig)
 	fp->magic = SIGFRAME_MAGIC;
 	fp->sig = sig;
 	fp->mask = p->uk_p_sigmask;
-	fp->eax = tf_sysno(r); fp->ebx = tf_arg1(r); fp->ecx = tf_arg2(r); fp->edx = tf_arg3(r);
-	fp->esi = tf_arg4(r); fp->edi = tf_arg5(r); fp->ebp = r->ebp;
+	sf_ret(fp) = tf_sysno(r); sf_arg1(fp) = tf_arg1(r); sf_arg2(fp) = tf_arg2(r); sf_arg3(fp) = tf_arg3(r);
+	sf_arg4(fp) = tf_arg4(r); sf_arg5(fp) = tf_arg5(r); fp->ebp = r->ebp;
 	fp->ds = r->ds; fp->es = r->es;
-	fp->eip = tf_pc(r); fp->cs = r->cs; fp->eflags = r->eflags;
-	fp->uesp = tf_sp(r); fp->ss = r->ss;
+	sf_pc(fp) = tf_pc(r); fp->cs = r->cs; fp->eflags = r->eflags;
+	sf_sp(fp) = tf_sp(r); fp->ss = r->ss;
 
 	sp -= SIGTRAMP;
 	stub = sp;
@@ -10141,11 +10141,11 @@ bsd45_syscall(struct sysregs *r)
 			tf_ret(r) = (unsigned)-EINVAL;
 			break;
 		}
-		tf_ret(r) = fp->eax; tf_arg1(r) = fp->ebx; tf_arg2(r) = fp->ecx;
-		tf_arg3(r) = fp->edx; tf_arg4(r) = fp->esi; tf_arg5(r) = fp->edi;
+		tf_ret(r) = sf_ret(fp); tf_arg1(r) = sf_arg1(fp); tf_arg2(r) = sf_arg2(fp);
+		tf_arg3(r) = sf_arg3(fp); tf_arg4(r) = sf_arg4(fp); tf_arg5(r) = sf_arg5(fp);
 		r->ebp = fp->ebp; r->ds = fp->ds; r->es = fp->es;
-		tf_pc(r) = fp->eip; r->cs = fp->cs; r->eflags = fp->eflags;
-		tf_sp(r) = fp->uesp; r->ss = fp->ss;
+		tf_pc(r) = sf_pc(fp); r->cs = fp->cs; r->eflags = fp->eflags;
+		tf_sp(r) = sf_sp(fp); r->ss = fp->ss;
 		cur->uk_p_sigmask = fp->mask;
 		break;
 	}
