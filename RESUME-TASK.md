@@ -1,203 +1,80 @@
-# BSD45-ELF-x86 任务恢复文本（**全项目唯一恢复入口**）
+# BSD45 任务恢复文本（全项目唯一恢复入口）
 
-> ## ★ 2026-12-07 最新入口（先读这三行，再决定往下读什么）
+> ## ★ 唯一恢复入口（2026-12-07，S507）
 >
-> - **"现在到底完成到哪" → §7.23**（全量复核表，唯一权威；上面各节的"未完成/未验证"
->   是历史记录，与 §7.23 冲突时以 §7.23 为准）
-> - **"换台新机器怎么开工" → §7.24**（五步：clone → 静态自检 → 构建 → 启动 → 验收，
->   含 5 个已踩过的坑）
-> - **当前快照**：`S501`（验收 24/26，与 S499 一致）；`out/BSD45.ELF` 271 668 B、
->   `out/BSD45-ELF-x86.iso` 17 049 600 B；耦合门禁 9 条全 PASS（`machine/cpu.h`
->   包含者 **4**，S501 从 11 降下来）；`check-asm` PASS；**未跑 soak / SMP / 性能重测**
->
-> 下面这段"新机器 10 行版（2026-12-03）"保留作历史：它只讲构建与已封板范围，
-> **状态已过时**（那时还没做多架构骨架、解耦、真构建、ISO 启动、全套验收）。
+> 新机器只读这一节即可恢复；从 §0 起都是历史记录，与本节冲突时以本节为准。
+> 本节是**全文件唯一的恢复入口**，其余标“历史参考”的小节只用于查细节。
 
-> **文末「附录 A」的 `sig 11 (eip == va)` 间歇故障已定位并修复（S462，2026-12-05）。**
-> 真因不是 `cow_fault`、也不是核迁移：第二组每核 scratch 窗口 `SCRATCH2_*`
-> 仍留在 1MB 设备窗口内，CPU2 的 `SCRATCH2_PD`（`0xFE20F000`）正好压在 VGA
-> 文本页；fork 的 `map_page(SCRATCH2_PD, ...)` 把控制台 PTE 改指子进程页目录，
-> 之后任何核的 `printf` 都把文字写进该页目录/页表 → 子进程入口取指缺页
-> （`err=4`、`cr3==ukpd`、`no page table`）。修复见 **附录 A.6**，验收见 **A.8**
-> （6 核 P 核绑核 120 轮 soak ×2，pthread==aiotest==120，全绿）。
-> 状态见《任务卡状态总表》：标"完成"的不必重读，标"已回退"的只读结论。
+### 一、当前状态
 
-> **★ 新机器 10 行版（2026-12-03，只有这一个文件也要能开工）**
->
-> 1. 只拉两个仓：`git@github.com:moccuishle/BSD45_multi_core_process.git`（主，`origin`）
->    与 `.../BSD45_multiprocess_allocation.git`（镜像，`alloc`）。其余 3 个镜像仓本轮不同步。
->    **每阶段上库只敲一次 `git push origin main`**：`origin` 挂了两个 pushurl，
->    会同时推到主仓和镜像仓（见 §7.13.7）。
-> 2. 最新提交用 `git log -1` 看（本文件每次阶段收尾都随它一起提交，所以
->    `git log -1 --stat` 一定包含它）；工作区除构建产物外应为干净。
-> 3. 已封板：S0–S17、§7.8.0 全系列、§7.8.1–7.8.3、**§7.10（S440 多核中断六步
->    中的 1–5，ACPI/IOAPIC 路由层 + IPI 握手 + 8 核 `timer lapic`）**、§7.11（S441）、
->    §7.12（S442 tmpfs 节点 vnode 钉住 + unlinked 延迟回收）、
->    **§7.13（S443 每核内核线程票据 + 第三条免 BKL 通路 + `no prompt` 真因）**、
->    **§7.14（S444 第 6 步落地：锁审计 + ISR 关中断时长 + 首份多核吞吐对照表）**、
->    **§7.14.7–§7.14.16（S445–S457：kmem 真锁、MCS 化、vnode 驻留、票据锁 A/B、
->    让出重试、探针与每核归因、`vn_put` 无锁快路径、fd 分片及其回退）**。
->    其中 S450（让出重试）、S454/S457（fd 分片）、S458（重置槽锁）、
->    S460（exec 绑定）、S461（PTE 转储）都是**已回退**的实验，
->    结论见对应小节，**不要再重复走**。
-> 4. **附录 A（`sig 11 (eip == va)`）已闭环（S462，2026-12-05）**：真因是
->    `SCRATCH2_*`（第二组每核 scratch 窗口）留在 1MB 设备窗口内，CPU2 的
->    `SCRATCH2_PD=0xFE20F000` 与 VGA 文本页冲突，fork 改写控制台 PTE → 控制台
->    文字覆盖子进程页表 → 入口取指 `err=4` 缺页。**不是** cow_fault、**不是**
->    迁移、与锁/分片无关。修复 = 把 `SCRATCH2_*` 移进同组空闲后 3 页
->    （`0xFE303000/40/50`）+ 启动护栏；120 轮 soak ×2 全绿（见 A.6/A.8）。
->    （§7.14.5 的吞吐目标见 **表 2**：`fdbench t 8` 需回到 >2×；当前 6 核
->    实测 mode 6 已从 5.44 s 降到 2.72 s，现在本 bug 已修，可把
->    fd 分片（§7.14.14）原样合回，两者不冲突。）
-> 5. **多核真并行的真因已查明并修好（S463，2026-12-05，§7.14.18）**：
->    「6 核比 1 核慢」不是调度、不是 BKL、不是 fd 分片，而是
->    `softirq_dispatch()` 在**每个核的每次系统调用出口**都取一次全局
->    `_defer_lock`（哪怕延迟队列是空的）：6 线程 6 核 → 22 万次争抢、
->    2440 万次自旋，把 2.9us 的 lseek 抬到 84us。修法 = 空队列无锁返回
->    （`kernel/thread/softirq.c`）。`fdbench t 6 50000 6`：
->    **4.19–5.04 s → 0.31 s（13.5×）**，争抢 **220,207 → 0**；
->    120 轮 soak 全绿（pthread == aiotest == 120），耗时 2m05s。
->    下一层瓶颈已点名：`_pc_lock`（页缓存，327 158 次争抢），见 §7.14.18.6。
-> 5b. **S467（§7.14.22）已做掉 `_pc_lock` 之后的那一层**：按本机探针，`open()` 的
->    `namei` 每走一级目录都要取全局 `vfs_lock`（`namecache_lookup()` 必须在
->    "校验 v_id" 与 `vn_ref_locked()` 之间持池锁），6 线程一个 `fdbench` 矩阵就
->    打出 249 343 次争抢。改成**每 CPU 的不可变路径缓存**后，命中只剩
->    `strcmp` + `lock xadd`：`_vfs_lock` 从 `qspin: hot` 里彻底消失，
->    `mode 0` 6 线程 4.60→**3.08 s**。剩余热点换到 fd 槽锁与 `_fd_tab_locks`
->    （见 §7.14.22 末段）。
-> 6. 下一步：`build_kernel.ps1` → `build_iso.ps1` → `k1` →
->    `bash tools/soak_p1.sh 200 8 3072 1 1`；判据与逐命令见 **§7.13.5**（旧的中断/构建速查仍看 §7.12.3）。
-> 6. 构建体系：Windows PowerShell（`build_kernel.ps1` / `build_sh.ps1` /
->    `build_iso.ps1`，或一把梭 `build_all.ps1`）；gcc→PE→COFF→objcopy→ELF。
-> 7. 跑测试：`tools/qdrive.py`（串口驱动，必须 `--sync` 且
->    `export MSYS_NO_PATHCONV=1`）、`tools/soak_p1.sh <loops> <smp> <mem> <smpuser> <smpbal>`。
-> 8. 每完成一个阶段：更新本文件对应小节 → 提交 → 只推上面两个仓。
-> 9. 本文件之外没有别的"记忆"：**新机器上的一切状态都以这里为准**（会话记忆、
->    临时日志、`/c/tmp/*.log` 都不会跟过来，所以结论必须落到这里）。
-> 10. 找不到某个细节时按下表跳：任务卡看板 §7 → 中断体系 §7.10 → 当前暂停点 §7.11
->     → 构建/测试速查 §7.8.7 → 新机器拉代码 §0.4。
+- 最新提交：`628603e`（S507）。`origin` 配了两个 pushurl，`git push origin main`
+  一次同时更新主仓与镜像仓。
+- 基线：i386 内核可全量构建并链接；ARM、MIPS 可交叉编译（默认 `--no-link`）；
+  x86 耦合门禁 9 项 PASS。
+- **S506（P1，`2712d34`）**：构建不再脚本生成头/源。`<machine/*.h>`、
+  `assym.s`、`vector.s`、`embed.c` 都是各端口签入的真实文件，构建只做存在性检查。
+- **S507（P2 第一步）**：
+  - x86 trap 入口从 `sys/glue.c` 下沉到 `arch/{i386,arm,mips}/trap.c`，
+    通用代码不再出现 `tf_*`、`rcr2`、T_* 陷阱码；
+  - ARM/MIPS 的 `param.h`、`vmparam.h`、`trap.h`、`psl.h`、`reg.h` 已换成
+    真实 ARMv7-A / MIPS32 定义；
+  - `KERNBASE` 与 `boot/<port>/kernel.ld` 的 `KBOFF` 对齐
+    （ARM `0xC0000000`、MIPS `0x80000000`），`VA = PA + KERNBASE` 恒等窗口成立；
+  - `sysregs.h` 保持 16 字跨端口 syscall ABI（`usermode_asm.s` 依赖），这是
+    有意设计，不是“未改”。
 
-### 任务卡状态总表（本表是**唯一**的状态口径；只在这里判断"完成/进行中"）
+### 二、下一步（P3，按顺序执行）
 
-| 卡 | 内容 | 状态 |
-|---|---|---|
-| S0–S17、§7.8.0 全系列、§7.8.1–7.8.3 | 基础内核、进程/线程、SMP 起步 | **完成（已封板）** |
-| §7.10（S440）、§7.11（S441）、§7.12（S442）、§7.13（S443） | 多核中断、每核内核线程票据、tmpfs 延迟回收、免 BKL 第三通路 | **完成（已封板）** |
-| §7.14（S444–S448） | 锁审计、kmem 真锁、MCS 化、vnode 驻留、票据锁 A/B | **完成** |
-| §7.14.9–§7.14.10（S449/S450） | 每核归因探针、让出并重试 | **完成（实验，结论已回退）** |
-| §7.14.11（S451） | `vn_put` 只对末次引用取池锁 + P 核绑定 | **完成（已上库）** |
-| §7.14.12（S452） | open/close 免 BKL | **完成（实验，已回退）** |
-| §7.14.13（S453） | fdbench 分模式测量，锁定 fd_lock 为串行点 | **完成（已上库）** |
-| §7.14.14（S454/S463）fd 分片 | 表按槽分片 | **完成（S463 回归：mode6 5.45×、120 轮 soak 全绿、无挂死）** |
-| §7.14.15/§7.14.16（S455–S457） | 看门狗、`tcb_in_range()` 断言、分片复测 | **完成（断言已上库）** |
-| §7.14.17（S458–S461） | 重置槽锁 / exec 绑定 / PTE 转储 | **完成（全部回退，结论在附录 A.4/A.5）** |
-| **附录 A（S462）** | **`sig 11 (eip == va)` 间歇故障** | **完成（S462：SCRATCH2 窗口移出设备窗口，120×2 全绿）** |
-| §7.14.14（S454/S457）fd 分片 | 2× 收益，此前因本 bug 回退 | **已回归（S463，反馈 5.45×，120 轮全绿）** |
-| **§7.14.18（S463）** | **多核「越轻越亏」：`_defer_lock` 每系统调用一取** | **已完成（13.5×，120 轮全绿）** |
-| **§7.14.19（S464）** | **join 唤醒后复查 + 页缓存命中不再动 LRU（时钟淘汰）** | **已完成（mode 7 1.5×）** |
-| **§7.14.20（S465）** | **`pc_lock` 按桶分片 + 每 CPU 固定页无锁命中** | **已完成（mode 7 0.82–1.17 s，争抢 28 万→4 千）** |
-| **§7.14.21（S466）** | **BKL 计量修复 + open/close 重开 + fd 认领逐槽化** | **已完成（mode 0 7.67→3.47 s；P3/每核 rq/ISR 收尾按证据否决或暂缓）** |
-| **§7.14.22（S467）** | **每 CPU 不可变路径缓存：`open` 不再取全局 `vfs_lock`** | **代码已落地 + 冒烟全 PASS + 矩阵 A/B 已测（`_vfs_lock` 争抢 249 343→0，mode 0 4.60→3.08 s）；两轮 120 轮 soak 与 26 套均已通过（见 §7.15）** |
-| §7.14.18.7（S463b） | `pthread_join`/`wait4` 自旋改阻塞 | **已完成（join/wait4 已走 kthread_block_tcb()/sched_unrunnable()+proc_sched() 真阻塞；实测 join calls 6 spurious 0）** |
-| **§7.23（S500）** | **全量复核：文档与实际系统对齐 + 冷启动指南** | **已完成（`856452b`）** |
-| **§7.25（S501）** | **中性符号迁出 i386 头 + 启动横幅去端口名（§7.23.6）** | **已完成（`cpu.h` 包含者 11→4；Windows 构建 exit 0；26 套仍 24/26，与 S499 一致）** |
+1. 把 `sys/mon.c` 的 `cmd_pte`、`vm/pagecache.c` 的 PTE 探测、
+   `sys/glue.c` 的 `IdlePTD/pm_pdir` 调试读移到 arch 接口（`hal_pmap_*`）。
+2. 把 `sys/usermode.c` 的 x86 页表管理下沉到 `arch/i386` 或抽象 pmap 接口。
+   这是最大的一块：该文件是 x86 页目录/PTE 管理器（约 120 处 `pm_pdir`/`PG_*`）。
+3. 之后再写真实 `frame.h`、`pmap.h`、`pte.h`、`cpu.h`、`pcb.h`、`kva.h`
+   （ARMv7-A 短描述符 / MIPS32 TLB），以及 `specialreg.h`、`types.h` 等剩余头。
+4. 每阶段收尾：更新本文件 → 提交（带下方签名）→ `git push origin main`。
 
-> 规则：**只需要看这张表 + 附录 A 就能接手**。表里标"完成"的卡不必重读，
-> 标"实验，已回退"的只读结论、不要重做。
+### 三、构建与验证（判据）
 
-更新时间：2026-12-05（Asia/Shanghai）
-状态（2026-12-05，S462）：附录 A 的 `sig 11 (eip == va)` 已定位并修复——
-`SCRATCH2_*` 第二组 scratch 窗口仍留在设备窗口，CPU2 `SCRATCH2_PD=0xFE20F000`
-与 VGA 文本页冲突，fork 改写控制台 PTE 后被 `printf` 覆盖页表；已把
-`SCRATCH2_*` 移到同组空闲后 3 页并加启动护栏，6 核 120 轮 soak ×2 全绿
-（pthread==aiotest==120、TRAP/user fault/no prompt/serial gaps=0、VGA clobber=0）。
-状态：**S0–S17 全部落地**；P0（aio 应答丢失）已收口；P1（8 核 soak +
-`smp_user_dispatch` 默认 1）已收口；P2（BKL 拆分）已收口；
-S433（15 把表锁换排队锁）已上库；**S434（§7.8.0 空闲核唤醒/工作窃取）
-完成调查与三处修复，负载均衡部分在 `smpbal` 开关后（默认关）**；
-**S435（TCB 状态拆分：`KT_RUNNABLE` / `KT_RUNNING` / `KT_CRITICAL_SECTION` 位）
-已收口（2026-12-01）**：两处漏掉的迁移已修（§7.8.0.1）；随后 200 轮
-默认路径 soak 暴露的"BSP 属主 / 离线核"丢唤醒也已修（**S436**，§7.8.0.2）；
-**S437（§7.8.0.3）修掉 qspin 解锁窗口与派发原子性后，`smpbal=1` 已能跑完
-`fdbench 8 20000`、pthread 全中、20 轮 soak 无 TRAP**；**S438（§7.8.0.4）
-补上用户态 stdio 流锁并修掉"让出线程被按主线程寄存器恢复"的真并行崩溃**，
-`pthmain` 在 `smpbal=1` 下 6/6 双 worker 全打印、0 user fault。
-吞吐仍未达 4×，所以 `smpbal` 保持默认关。
-**S439（§7.8.0.5）把 fd 锁拆成每进程一把（并修掉 `fd_alloc_vnode` 满表漏
-解锁）、vnode 引用改无锁原子、panic/trap 走无锁控制台，同时去掉了
-`sched_trace` 的 `tid<100` 盲区**；`qspin` 取锁次数减半，`fdbench` 8 进程
-5925→7272 cycles/s。
-**S439c（§7.8.0.6）用 `t_last_*` 迁移快照把幽灵线程与卡死线程分开**；
-**S439d/e（§7.8.0.7，`ec0d8bf`）根治两类幽灵**（`t_oncpu` 只做 claim、栈保护
-交 `t_reap_cpu`；`sched_rq_sweep` 补所有脱队 RUNNABLE）。修复后 26 套验收 ×3
-为 24 PASS + 2 套既有失效；默认路径 200 轮 soak ×2 全绿（0 TRAP / 0 fault /
-0 STACK OVERFLOW / 0 no-prompt / 0 幽灵）。`pthpre` 的卡死已被此根治，不再是主线。
-微内核路线已放弃并删除实现（§6.2.18）；`kernel/` 下的 x86 汇编（含内联）
-已全部收进 `kernel/arch/i386/`（§6.2.19）。
+```powershell
+# Windows：i386 全量构建 + 链接
+cd C:\Users\Administrator\Desktop\work\bsd45
+powershell -NoProfile -ExecutionPolicy Bypass -File .\build_kernel.ps1
+# Windows：ARM，仅目标文件（默认 --no-link）
+powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\build_cross.ps1 -Arch arm
+```
 
-**§7.8.1 已完成（2026-12-02，`c106703`）**：给 `pmap_enter` 加 `nopv` 通道
-（`pmap_enter_internal`/`pmap_enter_nopv`/`pmap_map_nopv`），`map_page()` 的 SCRATCH
-窗口不再建 pv 项、不进 `malloc()`；`pmap_remove` 对无 pv 项安全跳过。实际编译文件是
-`arch/i386/isa/pmap.c`（不是旧文档写的 `i386/i386/pmap.c`）。门禁：16 核构建 0、
-8 核回归全 PASS、26 套 24 PASS + 2 既有失效、200 轮 soak ×2 全绿（每 30 秒巡检）。
+```bash
+# Ubuntu VM：MIPS
+cd ~/bsd45 && bash tools/build_cross.sh mips
+# 耦合门禁（必须 9 项 PASS）
+bash tools/check-x86-coupling.sh
+```
 
-**§7.8.2 已完成（2026-12-02）：4/4 个数据访问点摘掉 CR3**。`user_copy_noswitch()`
-经 SCRATCH 窗口按物理地址读写别的地址空间，不切 CR3，已用于 `pipe_copy`、uring
-完成回调、`sig_stop`、`proc_exit`。两道配套机制缺一不可：`pmap_kmap_fast()`
-（`arch/i386/isa/pmap.c`：改窗口 PTE + `invlpg` 单页，绕开 `pmap_enter` 的
-`splimp/splx`——本端口 spl 写全局 8259 PIC 掩码且以 `sti` 收尾）和全程
-`preempt_disable()`（SCRATCH 是**每核**暂存区，map 与 copy 之间若被抢占，
-窗口会被别的线程改指，4 字节就写到无关物理页——这才是前两次失败的真因）。
-**§7.8.3 已完成（2026-12-02）**：`console_emergency()` 改为**原子认主**——紧急态下
-只有属主核能输出，其它核沉默，panic 文本完整送达（`panicsmp`：3 个满速打行的内核
-线程 + 本核 panic，实测无插字）。"有界获取 `console_lock`"试过并撤销（把 soak 从
-0 次 aiotest 失败变成 64/200），原因与数据记在 §7.8.3.1。
-**当前主线**：§7.8.5。**2026-12-03 已闭合一半**：`aiotest` 回读全零的真因是
-`pagecache_purge_vp()` 跳过 `refs != 0` 的条目（写前零页永久留在缓存），已用
-`stale` 标记 + "purge 一律作废"修掉，修后 2×200 轮 soak 全绿（详见 §7.8.5.1）；
-`usermode.c` 里那份与 `fs/tmpfs.c` 抢同一 VA 的遗留 tmpfs 已整块删除（§7.8.5.2）。
-**剩下未闭合**：用户态跳野地址（`shell eip 7200720` / `aiotest eip 0`）—— 已用
-打点排除"释放了活页目录"与"SCRATCH 窗口被重指"两种机理，并把故障转储改成
-`pde[20]/pde[2ff]/pde[eip]/cr3`（早先"页目录被清空"的判断已证伪，见 §7.8.5.3）。
-**2026-12-03 深夜更新（§7.9.1，重要）**：`smpuser` 是无参取反、默认值已是 1，
-soak 脚本里那条"打开"命令其实一直在**关掉** AP 用户投放——此前所有"多核"结论
-只覆盖了 BSP（每核汇总里 `cpu1..7 switches 0 userticks 0` 就是证据）。开关改成
-显式 0/1 后，**AP 第一次真的执行了用户代码**（`cpu1 switches 1 userticks 1`），
-但整机在毫秒级静默停住：这是 §7.8.0 预告的 TCB 生命周期问题，现可稳定复现。
-主线因此改为 **§7.9：让 AP 用户投放真正跑住**（§7.8.5.4 的窗口 PTE 机理留在
-探针里继续观察）。
-之后是 §7.8.4；§7.3 的 P3 缺页快路径重开需另起一次提交（判据与坑见 §7.8.1）。
-**2026-12-03 S440（§7.10）已上库**：多核中断体系六步中的 1–5 全部落地并端到端
-验证（统一向量空间 / IOAPIC 路由层 + 每核 LAPIC 本地接口 / 每核中断上下文 /
-IPI 请求层与通知层分离 + 应答超时 / 8 核全部 `timer lapic`、PIT 退役 / 亲和性策略）。
-**S441（§7.11）任务 1 第一阶段**接着做：免 BKL 白名单 + **内核态并发核数证据**。
-第一版计数器被 `proc_sched()` 永不返回这一事实打穿（`in-flight 20023 peak 20023`），
-已改成每核 `kern_depth[]` + 幂等 enter/leave，实测
-`peak 5 / overlap 493`（5 核同时在内核里）；顺手定位并拆掉了 `rdstress` 在 8 核上的
-假失败（共享名 + `O_TRUNC` 的合法交错）。**最新暂停点与逐命令恢复步骤见 §7.11.2。**
-**2026-12-04 S442（§7.12）已上库**：`rdstress` 在 200 轮 soak 第 20 次复现
-`tag N check 'r'`（私有文件名读回别的 tag 的字节），现场证据指向 tmpfs 节点槽
-复用窗口——`lookup/create` 在锁外写 `vp->node`，另一核 `unlink` 后复用同一槽。
-已给 tmpfs 节点加 **vnode 引用钉住 + unlinked 延迟回收**（`vnodeops.reclaim`
-钩子），并收窄共享名的写断言。修后 `k1` 与 200 轮 8 核 soak 全绿
-（20/20 `rdstress PASS`、`kern peak 5 overlap 104438`、0 TRAP / 0 user fault）。
-下一阶段是 §7.12.3：每核 `kt_active` + `read/write/open/lseek/fstat` 第三条通路。
-其余任务卡状态见
-[§7 开头的看板](#7-下次开工清单2026-11-25按优先级排好可直接动手)。
-仓库：https://github.com/moccuishle/BSD45_multi_core_process （5 仓同步，见 §0.4）
+- i386 判据：输出 `built .../bsd45.elf`，exit 0（S507 为 271784 B）。
+- ARM/MIPS 判据：输出 `objects built`，exit 0。
+- 门禁判据：`coupling gate: OK`。
+- MIPS 工具链：`binutils-mipsel-linux-gnu` + `clang`，用 `tools/mipsel-clang`
+  包装（过滤 clang 不认的 GCC 专用 flag）。
 
-> **新机器请直接跳到 [§0.4 新机器快速恢复](#04-新机器快速恢复2026-11-26)**：
-> 克隆 5 仓、装工具链、构建、跑全套验收、以及"上次停在哪、下一步做什么"。
-> **本次上库落点**：提交标题 `S441: ...`（**最新暂停点就是 [§7.11](#711-s441-任务-1-第一阶段-内核态并发的证据-2026-12-03-暂停点)**，
-> 内含逐命令恢复步骤与判据，先读它）。
-> 工作区应为干净；构建会重写 `bsd45/hdd/BSD45.JLFS`，上库前 `git checkout --` 还原。
-> **只推两个仓**：`origin`（`BSD45_multi_core_process`）与 `alloc`
-> （`BSD45_multiprocess_allocation`）；其余 3 个镜像仓本轮不再同步（用户要求）。
+### 四、仓库与提交签名
 
-> **本文件是全项目唯一的恢复入口**：已合并原 `恢复.md`（4.5BSD VFS/VM 缓存层
-> 盘点与路线）与原 `bsd45/RESUME-TASK.md`（S10–S16 历史记录，见文末**附录 A**）。
-> 克隆仓库后**只读这一个文件**即可恢复。缓存实现的设计细节另见
-> [`docs/cache-mmap.md`](docs/cache-mmap.md)。
+- 主仓：`git@github.com:moccuishle/BSD45_multi_core_process.git`
+- 镜像：`git@github.com:moccuishle/BSD45_multiprocess_allocation.git`
+- `origin` 有两个 pushurl，每阶段只敲一次 `git push origin main` 即双仓更新；
+  `alloc` 是独立远端，用于单独核对或补推。
+- 提交注释必须带：
+
+```
+(Handled and submitted by the deepseekv4flash
+\本条目由 deepseekv4flash模型处理提交)
+```
+
+### 五、已封板（不要重做）
+
+- S0–S17、§7.8.0 系列、§7.10–§7.14.22、附录 A（`sig 11 (eip == va)` 已修复）。
+- S500（§7.23 全量复核）、S501（§7.25 中性符号迁出）、S506（P1 去生成）、
+  S507（P2 第一步：trap 下沉 + ARM/MIPS 部分真实头）。
+- 标“实验、已回退”的卡只读结论，不要重复尝试。
 
 ## 0. 最新状态（2026-11-17）
 
@@ -223,7 +100,7 @@ IPI 请求层与通知层分离 + 应答超时 / 8 核全部 `timer lapic`、PIT
 如果要继续整理，可做 `arch/legacy`（hp300/vax 等空占位）或
 `fs/legacy`、`net/proto` 的归并。
 
-### 0.4 新机器快速恢复（2026-11-26）
+### 0.4 历史参考：新机器快速恢复（已被顶部唯一入口取代）
 
 **① 拉代码（5 个仓，树必须一致）**
 
@@ -1448,7 +1325,7 @@ CPU 时间不涨），改用 `-serial file:` 手工起 QEMU 只证明了 8 核�
 
 ---
 
-## 7. 下次开工清单（2026-11-25，按优先级排好，可直接动手）
+## 7. 历史开工清单（2026-11-25，已被顶部唯一入口取代）
 
 > 把 §6.1 / §6.2.2 / §6.3 / §6.4 里"未完成"的事项收敛成任务卡：每张卡都给出
 > **代码起点 → 前置依赖 → 动手步骤 → 验收命令 → 已知坑**。
@@ -2212,7 +2089,7 @@ qspin: acquire 225117 contended 0 handoff 0 waitsucc 0 spins 0 nofree 0 migrated
 
 ---
 
-## 7.8 通往"内核态整体并行"的卡点（按顺序执行，新机器从这里开始）
+## 7.8 通往"内核态整体并行"的卡点（历史路线，按顺序执行）
 
 **目标**：N 个核**同时**在内核态跑不同进程/线程的系统调用，不再靠 BKL 收口。
 **完成的判据**（三条同时成立，缺一条都只是"没挂"）：
@@ -2222,7 +2099,7 @@ qspin: acquire 225117 contended 0 handoff 0 waitsucc 0 spins 0 nofree 0 migrated
 3. `qspininfo` 的 `contended` 与核数同阶（真有并行争抢），且 `fdbench 8 N`
    吞吐 ≥ 4× 单核。今天 15 把锁仍几乎不排队，说明活没铺开（§7.7）。
 
-### 7.8.★ 下一步续接段（2026-12-02，新机器从这里动手）
+### 7.8.★ 历史续接段（2026-12-02，仅供参考）
 
 > **2026-12-03 更新：最新暂停点是 [§7.11](#711-s441-任务-1-第一阶段-内核态并发的证据-2026-12-03-暂停点)**
 > （S441 任务 1 第一阶段：免 BKL 白名单 + 内核态并发核数证据）。
@@ -3694,7 +3571,7 @@ TSS(esp0) + 每线程 16KB 内核栈，因此这里保存的是**每核记账 + 
   （排队锁）防锁序反转；④ 只做 HDD 主线，SSD 的 TRIM/ZNS 只在 host 原型验证；
   ⑤ 别碰已删除的微内核路线、无 ATA 驱动的 UFS/FFS、前提未凑齐的 turnstile。
 
-### 7.8.7 新机器 bootstrap（照抄即可；与 §0.4 同义，这里是速查版）
+### 7.8.7 历史参考：bootstrap 速查（已被顶部唯一入口取代）
 
 构建（Windows）：
 
@@ -4827,7 +4704,7 @@ shell 脚本天天用 `> /dev/null`，先做这三个字符设备。不需要真
 **约定**：完成后 commit + push，仓库地址用用户当次给的（当前是
 `BSD45_libexec_fulll_userland`，新地址以用户消息为准）。
 
-## 0.7 暂停点与恢复指令（2026-11-14 07:20，重要，先读这节）
+## 0.7 历史暂停点（2026-11-14，已被顶部唯一入口取代）
 
 ### 当前状态（暂停时）
 
@@ -5878,7 +5755,7 @@ vCPU 线程饿死** 的测量假象，而不是 `smp_bal` 路径上的内核缺�
 
 **本卡完成度**：代码 + 冒烟 + 两轮 soak + 26 套全部通过，S467 可视为已验收。
 
-# 附录 A：SIGSEGV/eip==va 间歇故障的定位档案（新机器恢复用）
+# 附录 A：SIGSEGV/eip==va 间歇故障定位档案（历史）
 
 > 本节是为"换一台机器、隔一段时间后继续查同一个 bug"写的：复现命令、判据、
 > 已排除的假设、当前约束位置、下一步单点，以及每一步的原始数据。
@@ -8073,7 +7950,7 @@ check-asm: PASS
 > 结果：`machine/cpu.h` 包含者 **11 → 4**（只剩 `init_main.c`、`kern_lock.c`、
 > `kern_clock.c`、`usermode.c`，每一个都确有机器依赖）。详见 §7.25。
 
-# 7.24 新机器冷启动（换机/新会话照这个走）
+# 7.24 历史参考：新机器冷启动（已被顶部唯一入口取代）
 
 > 目标：**在一台干净机器上，30 分钟内从 clone 到"能启动 + 能跑验收"**。
 > 顺序不能反，每一步都标了"怎么知道成了"。
