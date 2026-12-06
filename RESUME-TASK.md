@@ -7847,6 +7847,135 @@ bsd45>
 所以这次的结论只有一句：**解耦后的内核能从这张 ISO 启动、认得出光盘、进 monitor、
 接受键盘命令**。性能与并发仍是 S470 之前的数字，没有重测。
 
+## 7.22 第一次跑全套验收（26 套 + 4 个附加脚本）
+
+用户指示"先测试一次"。**24 通过 / 2 失败**，两个失败都是 **2026-11-18 的旧账，与
+S486–S494 无关**——证据在下面，不是推断。
+
+### 7.22.1 怎么跑的
+
+Windows 侧**没有** `all_tests.ps1`（只有 `all_tests.sh`，它从 bash 里调
+`powershell.exe`，在本环境会被拦）。所以按 `tools/all_tests.sh` 的**同一份清单**
+写了一个 `build/run_suites.ps1`（`build/` 被忽略，不进库），逐个跑
+`tools/test_*.ps1`，抓每套最后一行 `PASSED|FAILED`：
+
+```powershell
+$suites = @("test_s3","test_s4","test_proc","test_tty","test_s7","test_s8","test_s9",
+            "test_s10","test_sig","test_s10_3","test_s10_4","test_dev","test_tools",
+            "test_mount","test_ps","test_cache","test_mmap","test_subsys","test_kthread",
+            "test_pthread","test_wpath","test_ipl","test_preempt","test_cow","test_fault",
+            "test_badptr")
+```
+
+前置条件照抄 `all_tests.sh`：先杀残留 QEMU（否则它占着 ISO，重建会截断），
+确认 ISO > 4 MB。每套约 5–12 秒，26 套共约 4 分钟（与 §7.18 那次 4 分钟的构建量级相同）。
+
+### 7.22.2 结果
+
+| 套件 | 判定 | 套件 | 判定 |
+|---|---|---|---|
+| test_s3 | PASSED | test_mount | PASSED |
+| test_s4 | PASSED | test_ps | PASSED |
+| test_proc | PASSED | test_cache | PASSED |
+| test_tty | PASSED | test_mmap | PASSED |
+| test_s7 | PASSED | **test_subsys** | **FAILED (3)** |
+| test_s8 | PASSED | test_kthread | PASSED |
+| test_s9 | PASSED | test_pthread | PASSED |
+| test_s10 | PASSED | test_wpath | PASSED |
+| test_sig | PASSED | **test_ipl** | **FAILED (9)** |
+| test_s10_3 | PASSED | test_preempt | PASSED |
+| test_s10_4 | PASSED | test_cow | PASSED |
+| test_dev | PASSED | test_fault | PASSED |
+| test_tools | PASSED | test_badptr | PASSED |
+
+**这 24 个通过，正好覆盖了本次解耦动过的地方**：
+
+- `test_sig`（信号投递、`sigreturn`）→ S491 把 `struct sigframe` 与 8 字节跳板搬进
+  machine 层、S492 改 `sf_*` 访问器，**这条路径是活的**；
+- `test_cache` / `test_mount`（buffer cache / page cache / VFS）→ S488 的
+  `KVA_BUF`/`KVA_PCACHE`/`KVA_TMPFS` 表；
+- `test_preempt` / `test_cow` / `test_fault` / `test_badptr` / `test_kthread` /
+  `test_pthread` → S490 的 `tf_*` 访问器（调度与用户返回都经过它）。
+
+### 7.22.3 两个失败是旧账，不是回归
+
+失败明细（缺失的期望输出）：
+
+```
+test_subsys: missing "subsystest: 4 personalities ok"
+             missing "subsystest: PASS"
+             missing "subsys: 4 personalities, active unix"
+test_ipl:    missing "ipl: 16 levels"、"IRQ0 -> IPL 5"、"ipltest: vector map ok"
+             "raise/restore ok"、"order 12>7>3 ok"、"thread ipl/inheritance ok"
+             "ipltest: PASS"、"itrace:"、"no events found"
+```
+
+原因：**这两个命令在内核里已经不存在**。
+
+```
+grep -rn "subsystest|ipltest" kernel/ --include=*.c --include=*.h
+  -> 唯一命中 kernel/thread/kthread.c:1446
+     printf("ipltest: thread ipl/inheritance %s\n", ...)     /* 只剩这一行 */
+```
+
+`git log -S` 定位到确切提交：
+
+```
+36a84a1  2026-11-18  kernel: remove hal and subsys trees, keep the system bootable
+  -  "      subsys  subsystest\n"
+  -  "      ipl  ipltest  clock  lat  cow  ipltrace\n"
+  -  else if (!strcmp(line, "subsystest")) {
+  -  else if (!strcmp(line, "ipltest")) {
+  -  bsd45/kernel/arch/i386/hal/ipl_arch.c   | 111 ---------   (整个 IPL 实现被删)
+```
+
+也就是说：**这两个套件自 2026-11-18 起就不可能通过**，它们在对着一套已经删掉的
+`subsys/` 与 `arch/i386/hal/ipl_arch.c` 断言。测试脚本还在敲 `subsystest` /
+`ipltest`，内核回的是 `unknown command`。与 S486–S498 无因果关系。
+
+### 7.22.4 清单外的 4 个脚本
+
+| 脚本 | 结果 |
+|---|---|
+| `test_kbd` | **PASSED**（console 对按键有反应） |
+| `test_sched` | **PASSED**（S priority） |
+| `test_hdd_install` | 成功标记是 `*** DISK BOOT OK (FFS/JLFS root mounted) ***`（脚本不打印 PASSED/FAILED），并生成了 `build/testdisk.raw`（64 MB） |
+| `test_diskboot` | **不是断言脚本**，只把串口输出打出来（`-Keys disk`），所以永远 NO VERDICT；本机输出 `ATA disk: 131072 sectors (64 MiB), FFS not mounted` |
+
+顺序有依赖：`test_diskboot` 需要 `build/testdisk.raw`，而该文件是
+`test_hdd_install` 生成的。先跑 diskboot 会直接
+`throw "disk not found"`——本次就是这样，补跑后正常出结果。
+
+### 7.22.5 没做的
+
+- **没有 soak**（120 轮那种）、**没有 SMP**（日志 `1 CPU (SMP disabled)`）、
+  没有性能/争抢统计（S467–S476 那套 `fdbench`、`qspininfo`、`stretch` 都没跑）。
+- `check-asm.sh` 我**事后补跑了**（它是 `all_tests.sh` 启动 QEMU 前的门禁，第一轮漏了）：
+
+```
+asmble.md assembly placement check
+  asm sources under arch/: 50
+  asm source outside arch/: 0
+  inline asm outside arch/: 0
+check-asm: PASS
+```
+
+  补跑时机不理想（应该在测试之前），但结论可用：**S496 往 `arch/*/ctx.c` 里加的
+  内联汇编没有破坏 `asmble.md` 的规矩**——`arch/` 内 50 个汇编源，`arch/` 外 0 个。
+
+### 7.22.6 需要拍板的一件事（未擅自处理）
+
+`all_tests.sh` 现在**永远不可能输出 `ALL SUITES PASSED`**，因为清单里挂着两个
+对着已删功能断言的套件。三条路：
+
+1. **退役**：把 `test_subsys`、`test_ipl` 移到 `tools/legacy/`，从清单里去掉，
+   文件里写明"功能已于 36a84a1 删除"；
+2. **重写**：`test_ipl` 改驱动 `kthreadtest`（能保住 `inheritance` 那一条），其余 4 条
+   随 `ipl_arch.c` 一起作废；`test_subsys` 无对应物，只能退役；
+3. **留着红**：当作"已知 2 项失败"的基线，但那样每次全量跑都无法自动判定。
+
+我倾向 1（诚实且能恢复自动判定），但这会改动验收清单，等你点头。
+
 
 
 
