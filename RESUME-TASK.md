@@ -7018,4 +7018,53 @@ stage2 和工具链对字节序的判断相反，任何一边都不可能跑通�
    同样卷标 `BSD45_ELF_X86`），但也**没有重跑** `build_all.sh` 证明；
 4. `build_all.sh` 的"非 x86 跳过 userland"分支没跑过。
 
+## 7.16.2 S484：编译旗标按架构分表 + PS 路径收窄到 i386
+
+**问题**：`build_kernel.sh` 的编译旗标是**无条件的**——`-march=i386 -mno-sse
+-mpreferred-stack-boundary=2` 对八个 port 一视同仁。只要不是 x86，编译器第一条旗标
+就报错，所以上一节把 ARCH 接到位了也仍然编不过。另外三处同样写死：`build/inc/i386`
+目录名、`machine/endian.h` 的 `_BYTE_ORDER`、`register_t` 的类型。
+
+**做了什么**：
+
+| 位置 | 改动 |
+|---|---|
+| `build_kernel.sh` `arch_cflags()` | 每架构一张旗标表；**i386 分支与原来逐字相同、顺序也相同**（`-march=i386 -mno-sse -mno-sse2 -mno-mmx -mno-avx -mno-ms-bitfields -mpreferred-stack-boundary=2`），其余 port 各自取本机旗标 |
+| 同上 | `build/inc/i386` → `build/inc/$ARCH`（原来给 amd64 也建 `i386` 目录） |
+| 同上 | `machine/endian.h` 的 `_BYTE_ORDER` 按 port 生成：**sparc 大端**，其余小端 |
+| 同上 | `register_t`：amd64 为 `long`，其余 `int` |
+| 同上 | `genassym` 按目标字宽编译：amd64 `-m64`、其余 `-m32`；非 x86 port 打告警说明"偏移是宿主 ILP32 布局，不是目标实测" |
+| `build_kernel.ps1` | **收窄为只接受 i386**（原来写 `i386`/`amd64` 两个） |
+| `build_all.ps1` / `build_iso.ps1` | 同步收窄，只接 i386 |
+
+**每架构旗标（`arch_cflags()` 全文口径）**：
+
+| port | 旗标 | 理由 |
+|---|---|---|
+| i386 | `-march=i386 -mno-sse -mno-sse2 -mno-mmx -mno-avx -mno-ms-bitfields -mpreferred-stack-boundary=2` | 原样不动，保证 i386 目标码不变 |
+| amd64 | `-m64 -mcmodel=kernel -mno-red-zone -mno-sse -mno-sse2 -mno-mmx -mno-avx` | 内核在上 2 GiB（kernel 码型）；中断与线程共用栈，不能有红区 |
+| arm | `-marm -march=armv7-a -mfloat-abi=soft -mno-unaligned-access` | AArch32、软浮点（内核对齐假设靠 `-mno-unaligned-access` 兜住） |
+| mips | `-march=mips32 -mabi=32 -EL -mno-abicalls -G0` | 小端（见 §7.16.1）、O32 ABI、无 PIC 跳转表 |
+| riscv | 空（旗标已在 `TARGET32`：`-march=rv32i -mabi=ilp32`） | 避免重复给出互相覆盖的 `-march` |
+| sparc | `-mcpu=v8 -fno-strict-aliasing` | V8、无别名优化（对齐访问） |
+
+**为什么把 PS 路径砍到 i386（这是一处订正，不是缩水）**：`build_kernel.ps1` 原来
+声称支持 `-Arch amd64`，但那条路径上：旗标是写死的 32 位、`genassym` 是按 PE32 宿主
+程序链接的（`-m i386pe` + `hostcrt.o` + `dlltool` 导入库）、而 `kernel/arch/amd64/`
+的汇编里是 `movq`/`%rax` 这类 64 位指令（`x86.asm` 有 7 处），32 位汇编器根本吃不下。
+也就是说 **amd64 走 Windows 路径从来就不可能编过**，写在帮助里只会误导。现在两处
+（`build_kernel.ps1`/`build_all.ps1`）都直接报错并指向 Ubuntu 的 bash 路径。
+
+**本阶段未验证**：
+
+1. 六个 port 的新旗标**没有用真编译器试过**（本机没有交叉工具链）；旗标取自各架构
+   常规内核用法，不是实测出来的；
+2. i386 的旗标集合与顺序已逐字符核对与旧版一致，但**没有重跑构建**证明目标码不变；
+3. `genassym` 的跨架构问题**只加了告警，没有解决**：arm/mips/riscv/sparc 的
+   `assym.s` 仍是宿主（x86）ILP32 布局算出来的偏移。真正解法是"目标机上跑一遍
+   genassym 或写死一张表"，留待有目标环境时做（见 §7.16.4 未完成项）；
+4. `-mcpu=v8`、`-march=armv7-a` 这些值与本项目 `kernel/arch/<port>/` 里汇编用的是否
+   同一代指令集，**没有逐条比对**。
+
+
 

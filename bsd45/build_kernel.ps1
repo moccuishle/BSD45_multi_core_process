@@ -16,12 +16,13 @@ $obj  = Join-Path $bld "obj"
 $inc  = Join-Path $bld "inc"
 $gen  = Join-Path $bld "gen"
 
-# The Windows path links with the mingw32 ld, which only speaks PE.  i386 and
-# amd64 targets can go through COFF -> PE -> objcopy -> ELF; the remaining
-# architectures need their own cross toolchain, so point at the Ubuntu build
-# instead of failing halfway through with a confusing linker error.
-if ($Arch -notin @("i386", "amd64")) {
-    Write-Error "ARCH=$Arch is not buildable from Windows (mingw ld emits PE only)."
+# The Windows path links with the mingw32 ld, which only speaks PE.  S484:
+# this path is i386 ONLY.  It used to accept amd64 as well, but that was never
+# true: the compile flags here are 32-bit, genassym is linked as a PE32 host
+# program, and the amd64 port's assembly (movq/%rax) cannot even be assembled
+# by a 32-bit assembler.  Every non-i386 port goes to build_kernel.sh.
+if ($Arch -ne "i386") {
+    Write-Error "ARCH=$Arch is not buildable from Windows: this path assembles and links 32-bit only (PE32 genassym host program)."
     Write-Error "Use build_kernel.sh on Ubuntu for $Arch; see kernel/arch/$Arch/README.md"
     exit 1
 }

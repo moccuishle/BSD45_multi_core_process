@@ -24,7 +24,7 @@ bld="$ws/build"
 obj="$bld/obj"
 inc="$bld/inc"
 gen="$bld/gen"
-mkdir -p "$bld" "$obj" "$gen" "$inc/sys" "$inc/vm" "$inc/machine" "$inc/i386" "$inc/lib" "$inc/libkern"
+mkdir -p "$bld" "$obj" "$gen" "$inc/sys" "$inc/vm" "$inc/machine" "$inc/$ARCH" "$inc/lib" "$inc/libkern"
 toolchain_banner
 
 no_link=0
@@ -66,8 +66,14 @@ cp -f "$src/lib/libkern.h"        "$inc/lib/libkern.h" 2>/dev/null
 # that old path, exactly like build_kernel.ps1.
 cp -f "$src/lib/libkern.h"        "$inc/libkern/libkern.h" 2>/dev/null
 
+# S484: register_t is a machine word.  The i386 header (also used as the
+# fallback base for the new ports) says int; amd64 needs long.
 if ! grep -q 'typedef int register_t;' "$inc/machine/types.h" 2>/dev/null; then
-	printf '\ntypedef int register_t;\ntypedef unsigned int u_register_t;\n' >> "$inc/machine/types.h"
+	if [ "$ARCH" = amd64 ]; then
+		printf '\ntypedef long register_t;\ntypedef unsigned long u_register_t;\n' >> "$inc/machine/types.h"
+	else
+		printf '\ntypedef int register_t;\ntypedef unsigned int u_register_t;\n' >> "$inc/machine/types.h"
+	fi
 fi
 
 cat > "$inc/string.h" <<'EOF'
@@ -86,13 +92,20 @@ void *		memset(void *, int, unsigned int);
 #endif
 EOF
 
-cat > "$inc/machine/endian.h" <<'EOF'
+# S484: byte order is a property of the port, not of the tree.  sparc is the
+# only big-endian port; every other one (i386, amd64, arm, mipsle, riscv, tahoe,
+# vax) is little-endian.  This used to be hard-coded to little-endian.
+case "$ARCH" in
+	sparc) BYTE_ORDER_MACRO=_BIG_ENDIAN ;;
+	*)     BYTE_ORDER_MACRO=_LITTLE_ENDIAN ;;
+esac
+cat > "$inc/machine/endian.h" <<EOF
 #ifndef _MACHINE_ENDIAN_H_
 #define _MACHINE_ENDIAN_H_
 #define _LITTLE_ENDIAN 1234
 #define _BIG_ENDIAN 4321
 #define _PDP_ENDIAN 3412
-#define _BYTE_ORDER _LITTLE_ENDIAN
+#define _BYTE_ORDER $BYTE_ORDER_MACRO
 #define LITTLE_ENDIAN _LITTLE_ENDIAN
 #define BIG_ENDIAN _BIG_ENDIAN
 #define PDP_ENDIAN _PDP_ENDIAN
@@ -120,7 +133,19 @@ printf '#define NFD 0\n'  > "$gen/fd.h"
 step "genassym"
 genassym_src="$src/arch/i386/i386/genassym.c"
 [ -f "$src/arch/$ARCH/genassym.c" ] && genassym_src="$src/arch/$ARCH/genassym.c"
-"$HOSTCC" -m32 -O1 -std=gnu89 -fno-strict-aliasing -mno-ms-bitfields \
+# S484: genassym is a *host* program that prints target struct offsets, so it
+# has to be compiled for the target word size.  i386 keeps -m32 (also used as
+# the stand-in for the 32-bit ports, whose ILP32 layout matches); amd64 needs
+# -m64 or every offset it prints is wrong for the port.
+case "$ARCH" in
+amd64) genassym_flags=(-m64) ;;
+*)     genassym_flags=(-m32) ;;
+esac
+if [ "$ARCH" != i386 ] && [ "$ARCH" != amd64 ]; then
+	echo "  note: $ARCH has no runnable host binary; genassym offsets are the host" >&2
+	echo "        ILP32 layout, not measured on the target (see §7.16.4)" >&2
+fi
+"$HOSTCC" "${genassym_flags[@]}" -O1 -std=gnu89 -fno-strict-aliasing -mno-ms-bitfields \
 	-I "$inc" -DKERNEL -o "$bld/genassym$HOSTEXE" "$genassym_src" || {
 	echo "genassym build failed" >&2; exit 1; }
 "$bld/genassym$HOSTEXE" > "$bld/assym.s" || { echo "genassym run failed" >&2; exit 1; }
@@ -221,13 +246,45 @@ append_bytes() {   # append_bytes <cname> <file>
 } > "$bld/embed.c"
 
 # ---------------------------------------------------------------- flags
+# S484: the x86 code-generation flags used to be unconditional, so every
+# non-x86 port was handed -march=i386/-mpreferred-stack-boundary=2 and could
+# never compile even though the code itself is machine independent.  They now
+# live in ARCH_CFLAGS.  The i386 entry is the exact previous flag set, in the
+# previous order, so the i386 object code does not change.
+arch_cflags() {
+	case "$ARCH" in
+	i386)
+		echo "-march=i386 -mno-sse -mno-sse2 -mno-mmx -mno-avx -mno-ms-bitfields -mpreferred-stack-boundary=2"
+		;;
+	amd64)
+		# freestanding 64-bit kernel: no red zone (interrupts use the same
+		# stack), kernel code model (the image is linked in the top 2 GiB).
+		echo "-m64 -mcmodel=kernel -mno-red-zone -mno-sse -mno-sse2 -mno-mmx -mno-avx"
+		;;
+	arm)
+		echo "-marm -march=armv7-a -mfloat-abi=soft -mno-unaligned-access"
+		;;
+	mips)
+		echo "-march=mips32 -mabi=32 -EL -mno-abicalls -G0"
+		;;
+	riscv)
+		# -march/-mabi already come from TARGET32 (rv32i / ilp32).
+		echo ""
+		;;
+	sparc)
+		echo "-mcpu=v8 -fno-strict-aliasing"
+		;;
+	esac
+}
+
 cflags=("${TARGET32[@]}" "${CROSSBIN[@]}" "${LEADUS[@]}"
 	-std=gnu89 -O2 -ffreestanding
 	-fno-pie -fno-pic -fcommon -fno-builtin
 	-fno-stack-protector -fno-asynchronous-unwind-tables
 	-fno-unwind-tables -fno-tree-loop-distribute-patterns
-	-march=i386 -mno-sse -mno-sse2 -mno-mmx -mno-avx
-	-mno-ms-bitfields -mpreferred-stack-boundary=2
+	# unquoted on purpose: one word per flag, and an empty entry (riscv,
+	# where TARGET32 already carries -march/-mabi) adds nothing at all.
+	$(arch_cflags)
 	-ffunction-sections -fdata-sections
 	-nostdinc -I "$inc" -I "$gen" -I "$src"
 	-I "$src/arch" -I "$src/fs" -I "$src/driver" -I "$src/net"
