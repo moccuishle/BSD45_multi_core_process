@@ -127,9 +127,11 @@ case "${BSD45_TOOLCHAIN:-auto}" in
 esac
 
 # ---------------------------------------------------------------- multi-arch
-# BSD45 has four additional architecture ports under kernel/arch/.  When ARCH
-# selects one, override the target toolchain with the matching GNU cross
-# toolchain.  i386/hp300/sparc/... keep the legacy native|mingw selection above.
+# BSD45 has seven additional ports under kernel/arch/ (amd64, arm, mips, riscv,
+# sparc, tahoe, vax).  When ARCH selects one, override the target toolchain with
+# the matching GNU cross toolchain.  i386 keeps the legacy native|mingw
+# selection above.  tahoe/vax have no mainstream cross toolchain and are
+# refused here, once, instead of failing later inside a linker.
 # The build scripts set ARCH before sourcing this file (see build_kernel.sh).
 ARCH="${ARCH:-i386}"
 case "$ARCH" in
@@ -154,11 +156,14 @@ case "$ARCH" in
 		TARGET32=(-m32)
 		;;
 	mips)
+		# S483: little-endian.  boot/mips/stage2.s compares the ELF magic as
+		# 0x464C457F, which is the little-endian reading of "\177ELF"; the old
+		# mips-linux-gnu (big-endian) choice contradicted its own stage2.
 		TOOLCHAIN=mips
-		CC="${CROSS_CC:-mips-linux-gnu-gcc}"
-		LD="${CROSS_LD:-mips-linux-gnu-ld}"
-		OBJCOPY="${CROSS_OBJCOPY:-mips-linux-gnu-objcopy}"
-		OBJDUMP="${CROSS_OBJDUMP:-mips-linux-gnu-objdump}"
+		CC="${CROSS_CC:-mipsel-linux-gnu-gcc}"
+		LD="${CROSS_LD:-mipsel-linux-gnu-ld}"
+		OBJCOPY="${CROSS_OBJCOPY:-mipsel-linux-gnu-objcopy}"
+		OBJDUMP="${CROSS_OBJDUMP:-mipsel-linux-gnu-objdump}"
 		LEADUS=(-fleading-underscore)
 		CROSSBIN=()
 		TARGET32=(-m32)
@@ -173,6 +178,24 @@ case "$ARCH" in
 		CROSSBIN=()
 		# RV32 ILP32: the kernel port is 32-bit like i386.
 		TARGET32=(-march=rv32i -mabi=ilp32 -m32)
+		;;
+	sparc)
+		TOOLCHAIN=sparc
+		CC="${CROSS_CC:-sparc-linux-gnu-gcc}"
+		LD="${CROSS_LD:-sparc-linux-gnu-ld}"
+		OBJCOPY="${CROSS_OBJCOPY:-sparc-linux-gnu-objcopy}"
+		OBJDUMP="${CROSS_OBJDUMP:-sparc-linux-gnu-objdump}"
+		LEADUS=(-fleading-underscore)
+		CROSSBIN=()
+		TARGET32=(-m32)
+		;;
+	tahoe|vax)
+		# S483: no mainstream cross toolchain exists for these two; the boot
+		# chain and the port are written in a common instruction subset that
+		# only the target's own assembler understands (boot/<arch>/README.md).
+		echo "ARCH=$ARCH has no mainstream GNU cross toolchain: assemble it with the" >&2
+		echo "target's own tools.  Nothing else in the BSD45 tree needs $ARCH." >&2
+		exit 2
 		;;
 	*)
 		# -m32 for the legacy target on both paths.

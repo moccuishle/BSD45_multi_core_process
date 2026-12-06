@@ -1,19 +1,45 @@
 #!/usr/bin/env bash
-# build_iso.sh - build the El Torito boot image and the BSD45-ELF-x86 ISO.
+# build_iso.sh - build the x86 El Torito boot image and the BSD45-ELF ISO, or
+#                hand the six non-x86 ports to tools/build_blob.sh.
 #
 #	bash build_iso.sh [kernel.elf] [out.iso] [kernel_lba]
+#	ARCH=amd64 bash build_iso.sh          # 64-bit stage2, elf_x86_64 link
 #
-# The ISO is an ISO9660 volume with a 4 KiB no-emulation boot image
+# The x86 ISO is an ISO9660 volume with a 4 KiB no-emulation boot image
 # (stage1 || stage2), and the kernel ELF appended verbatim at LBA 8192 - stage 2
 # reads it from there, so the kernel is not part of the filesystem tree.
+# arm/mips/riscv/sparc/tahoe/vax have no BIOS and no El Torito: their image is
+# one flat blob (stage1 || stage2 || kernel) assembled by tools/build_blob.sh.
 set -uo pipefail
 ws="$(cd "$(dirname "$0")" && pwd)"
 . "$ws/tools-find.sh"
 
+ARCH="${ARCH:-i386}"
 kernel="${1:-$ws/build/bsd45.elf}"
 out_iso="${2:-$ws/out/BSD45-ELF-x86.iso}"
 # Keep in sync with build_iso.ps1 default (8192).
 kernel_lba="${3:-8192}"
+
+case "$ARCH" in
+	arm|mips|riscv|sparc|tahoe|vax)
+		# Flat firmware blob, not an ISO; the third x86 argument (LBA) means
+		# nothing here, so the blob builder takes [arch] [kernel] [out.img].
+		exec bash "$ws/tools/build_blob.sh" "$ARCH" "$kernel" \
+			"$ws/out/BSD45-ELF-$ARCH.img"
+		;;
+	amd64)
+		out_iso="$ws/out/BSD45-ELF-amd64.iso"
+		iso_label=BSD45_ELF_AMD64
+		;;
+	i386)
+		iso_label=BSD45_ELF_X86
+		;;
+	*)
+		echo "unknown ARCH '$ARCH' (i386, amd64, arm, mips, riscv, sparc, tahoe, vax)" >&2
+		exit 2
+		;;
+esac
+
 bld="$ws/build"
 boot="$ws/boot"
 out="$ws/out"
@@ -26,25 +52,42 @@ rm -rf "$isodir"; mkdir -p "$isodir"
 
 fsize() { stat -c%s "$1" 2>/dev/null || wc -c < "$1"; }
 
-# build_stage <src> <text> <name> <entry> -> prints the flat binary path.
+# build_stage <src> <text> <name> <entry> [mode]
+# mode=32 (default) assembles 16/32-bit code, mode=64 assembles 64-bit code and
+# links it with elf_x86_64 - amd64's stage1 is still 16-bit, only stage2 is 64.
 # Runs inside $(...) so it must `return`, never `exit`.
 build_stage() {
-	local src="$1" text="$2" name="$3" entry="$4"
-	"$CC" "${TARGET32[@]}" "${CROSSBIN[@]}" -c -x assembler-with-cpp \
+	local src="$1" text="$2" name="$3" entry="$4" mode="${5:-32}"
+	local tflags=("${CROSSBIN[@]}") emu=elf_i386
+	if [ "$mode" = 64 ]; then
+		tflags=(-m64); emu=elf_x86_64
+	else
+		tflags=("${TARGET32[@]}" "${CROSSBIN[@]}")
+		[ "$ARCH" = i386 ] || tflags=(-m32)
+	fi
+	"$CC" "${tflags[@]}" -c -x assembler-with-cpp \
 		-o "$bld/$name.o" "$src" || return 1
 	if [ "$TOOLCHAIN" = mingw ]; then
 		"$LD" -m i386pe -Ttext "$text" -e "$entry" --subsystem console \
 			--disable-reloc-section -o "$bld/$name.img" "$bld/$name.o" 2>/dev/null || return 1
 	else
-		"$LD" -m elf_i386 -Ttext "$text" -e "$entry" -o "$bld/$name.img" \
+		"$LD" -m "$emu" -Ttext "$text" -e "$entry" -o "$bld/$name.img" \
 			"$bld/$name.o" || return 1
 	fi
 	"$OBJCOPY" -O binary --only-section=.text "$bld/$name.img" "$bld/$name.bin" || return 1
 	echo "$bld/$name.bin"
 }
 
-s1="$(build_stage "$boot/i386/stage1.s" 0x7C00  stage1 _start)" || { echo "stage1 build failed" >&2; exit 1; }
-s2="$(build_stage "$boot/i386/stage2.s" 0x90000 stage2 _start32)" || { echo "stage2 build failed" >&2; exit 1; }
+# amd64 keeps the i386 chain shapes (512-byte boot sector, stage2 at +512) but
+# its stage2 is 64-bit and its entry symbol is _start64.
+if [ "$ARCH" = amd64 ]; then
+	s2_entry=_start64; s2_mode=64
+else
+	s2_entry=_start32; s2_mode=32
+fi
+
+s1="$(build_stage "$boot/$ARCH/stage1.s" 0x7C00  stage1 _start 32)" || { echo "stage1 build failed" >&2; exit 1; }
+s2="$(build_stage "$boot/$ARCH/stage2.s" 0x90000 "stage2" "$s2_entry" "$s2_mode")" || { echo "stage2 build failed" >&2; exit 1; }
 n1=$(fsize "$s1"); n2=$(fsize "$s2")
 [ "$n1" -eq 512 ] || { echo "stage1 must be 512 bytes, got $n1" >&2; exit 1; }
 echo "stage1 $n1 bytes, stage2 $n2 bytes"
@@ -116,10 +159,10 @@ find "$isodir" -name .keep -delete 2>/dev/null
 
 rm -f "$out_iso"
 case "$(basename "$mkiso")" in
-	xorriso) "$mkiso" -as mkisofs -quiet -iso-level 1 -V BSD45_ELF_X86 \
+	xorriso) "$mkiso" -as mkisofs -quiet -iso-level 1 -V "$iso_label" \
 	             -b boot.img -c boot.cat -no-emul-boot -boot-load-size 8 \
 	             -o "$out_iso" "$isodir" ;;
-	*)       "$mkiso" -quiet -iso-level 1 -V BSD45_ELF_X86 \
+	*)       "$mkiso" -quiet -iso-level 1 -V "$iso_label" \
 	             -b boot.img -c boot.cat -no-emul-boot -boot-load-size 8 \
 	             -o "$out_iso" "$isodir" ;;
 esac || { echo "mkisofs failed" >&2; exit 1; }
@@ -143,4 +186,4 @@ final=$(fsize "$out_iso")
 [ "$final" -ge $((target + kbytes)) ] ||
 	{ echo "kernel injection failed: $final < $((target + kbytes))" >&2; exit 1; }
 
-echo "ISO: $out_iso ($final bytes), kernel at LBA $kernel_lba"
+echo "ISO: $out_iso ($final bytes), $ARCH kernel at LBA $kernel_lba"

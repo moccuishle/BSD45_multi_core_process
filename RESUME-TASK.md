@@ -6939,3 +6939,83 @@ FFS/UFS1 实现**，因此单文件 4.24 MB、路径分量 47 字节、只有单
 文档里"未完成"的项共 13 条，核对后：**5 条其实已完成（已置为完成）**，
 **8 条确实未完成（保持原状）**。这条分类本身就是本次交付物——它让下一次开工不需要
 再重复这轮核对。
+
+# 7.16 多架构骨架与接线（2026-12-07）
+
+> **本轮的前提**：用户明确指示"继续多架构、每完成一个阶段就上库、先做不要验证"。
+> 所以本节所有"完成"只表示**代码已落地 + 脚本语法自洽（`bash -n`）**，
+> 不表示"能编过、能链接、能启动"。凡没有实机/编译证据的，一律在表里写"未验证"。
+>
+> | 阶段 | 主题 | 状态 |
+> |---|---|---|
+> | S483 | ARCH 贯穿构建链 + 平铺 blob 拼接器 | 代码完成，未编译 |
+> | S484 | 每架构编译旗标 + `inc` 目录 | 见 §7.16.2 |
+> | S485 | 端口静态自检 + 文档收口 | 见 §7.16.3 |
+
+## 7.16.0 补记：2026-12-06 那 7 个骨架提交（原来没写进本文件）
+
+上一会话最后 7 个提交（06:16–06:47）没有 S 编号、也没有落进本文件，导致恢复点断了
+一截。这里补登记，**只登记，不重做**：
+
+| 提交 | 做了什么 | 落点 |
+|---|---|---|
+| `c877b88` | amd64/arm/mips/riscv 的 `kernel/arch/<port>/`（18 文件集，原生汇编） | 8 个 port 目录 |
+| `7045066` | 删除 hp/hp300/luna68k/news3400/pmax 五个参考镜像（82 文件） | `kernel/arch/` |
+| `05aab3d` | amd64/arm/mips/riscv 三级引导链（stage1/stage2/kernel.ld） | `boot/<port>/` |
+| `a0ec0d2` | sparc/tahoe/vax 引导链 + 用 i386 文件集重建 arch 目录 | `boot/`、`kernel/arch/` |
+| `413ee64` | 12 个通用文件改 `arch/{io,atomic,cons}.h` 转发头；arch/ 外 9 处内联汇编收敛成 `cpu_*` | 全树 |
+| `0fb2d15` | `<machine/*.h>` 改三层生成（`include/$ARCH` → 中性 → `arch/$ARCH/include/machine`） | `build/inc/machine` |
+| `e7b7d70` | bash 脚本补齐 PS 孪生（`rmdir`/`fdbench`/`cpubench` 等） | `build_*.sh` |
+
+**它们的真实边界（补记时逐条核对过）**：7 个新 port 只过了"交叉汇编器语法检查"，
+没有链接成可引导镜像、没有在 QEMU/真机跑过；`arch/<port>/include/machine/` 全空，
+即 7 个 port 至今共用 x86 的 23 个机器头。
+
+## 7.16.1 S483：ARCH 贯穿构建链 + 平铺 blob 拼接器
+
+**问题**：骨架铺好了，但构建链只认识 i386。`build_all.sh` 不传 ARCH，
+`build_iso.sh` 硬编码 `boot/i386/stage1.s`，`build_kernel.sh` 对非 x86 port 仍会去
+汇编 `boot/i386/stage1_hdd.s`（那是 x86 磁盘引导段），`tools-find.sh` 也没有 sparc。
+`boot/README.md` 自己写着"blob 拼接这一步还没写进构建脚本"。
+
+**做了什么**：
+
+| 文件 | 改动 |
+|---|---|
+| **新增 `tools/build_blob.sh`** | 六个无 BIOS 端口的固件 blob：`stage1 ‖ stage2 ‖ kernel`，回填 `BDMF` manifest（stage2 偏移 / kernel 偏移 / kernel 字节数） |
+| `build_iso.sh` | `ARCH` 分派：i386/amd64 走 El Torito；arm/mips/riscv/sparc/tahoe/vax `exec` 到 blob 拼接器；`build_stage` 增加 32/64 位模式（amd64 的 stage1 仍是 16 位、stage2 是 64 位 `_start64` + `elf_x86_64`）；卷标与产物名按 ARCH |
+| `build_all.sh` | 新增 `--arch`/`ARCH`；非 x86 跳过 userland（libc/`/bin/sh`/`/bin` 工具是 i386 ELF32），只出内核与镜像 |
+| `build_all.ps1` / `build_iso.ps1` | 新增 `-Arch`；PS 侧只接 i386（amd64 出内核不出 ISO），非 i386 直接报错并指向 bash 路径（`ld` 只能出 PE） |
+| `tools-find.sh` | 补 `sparc` 交叉工具链；`tahoe`/`vax` 在选工具链的地方**一次性拒绝**（不再让它掉进默认 `gcc` 再报无关错误）；**mips 改小端** |
+| `build_kernel.sh` | `build_raw_stage` 不再硬写 `-m elf_i386`（i386 以外的 port 用自己交叉 ld 的默认 emulation）；`stage1_hdd`/`stage2` 的汇编与 512 字节校验按 ARCH 门控，非 x86 只嵌 `ap_tramp` |
+
+**blob 布局常量（来自 `boot/<arch>/README.md`，脚本里有一份表）**：
+
+| port | stage1 装入址 | stage2 装入址 | blob 内 stage2 偏移 | manifest 字节序 |
+|---|---|---|---|---|
+| arm | `0x40008000` | `0x40090000` | `0x8000` | 小端 |
+| mips | `0x80010000` | `0x80080000` | `0x8000` | 小端 |
+| riscv | `0x80200000` | `0x80300000` | `0x8000` | 小端 |
+| sparc | `0x4000` | `0x9000` | `0x5000` | 大端 |
+| tahoe | `0x4000` | `0x9000` | `0x5000` | 小端 |
+| vax | `0x4000` | `0x9000` | `0x5000` | 小端 |
+
+stage1 补齐到 stage2 偏移、stage2 补齐到 4 KiB、kernel ELF 紧随其后（偏移 = stage2 偏移 + 0x1000）。
+
+**顺手修掉的一处自相矛盾（重要）**：`boot/mips/stage2.s` 判 ELF 首字等于
+`0x464C457F`，那是 `\177ELF` 的**小端**读法；而 `tools-find.sh`/`build_kernel.sh`
+原来选的是 `mips-linux-gnu-*` 与 `elf32-tradbigmips`（**大端**）。同一个 port 的
+stage2 和工具链对字节序的判断相反，任何一边都不可能跑通。现在统一为**小端**
+（`mipsel-linux-gnu-*`、`elf32-tradlittlemips`），与 `boot/README.md` 的
+"tahoe/vax/arm/mips/riscv 小端"一致。
+
+**本阶段未验证（不许当成通过）**：
+
+1. `build_blob.sh` 从未真正跑过（本机没有 6 个交叉工具链）；
+2. amd64 的 `stage2.s` 用 `-m64` + `elf_x86_64` 汇编链接、`stage1.s` 仍 `-m32` +
+   `elf_i386` —— 这条混合路径没跑过；
+3. i386 路径的**行为按设计未变**（同一套 `build_stage` 参数、同样 512 字节校验、
+   同样卷标 `BSD45_ELF_X86`），但也**没有重跑** `build_all.sh` 证明；
+4. `build_all.sh` 的"非 x86 跳过 userland"分支没跑过。
+
+

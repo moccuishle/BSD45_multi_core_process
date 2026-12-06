@@ -2,10 +2,16 @@
 param(
     [string]$Kernel = "",
     [string]$OutIso = "",
-    [int]$KernelLba = 8192
+    [int]$KernelLba = 8192,
+    # S483: only i386 is bootable from Windows (mingw ld emits PE; amd64's
+    # stage2 is 64-bit and needs elf_x86_64, the blob ports have no El Torito).
+    [string]$Arch = "i386"
 )
 
 $ErrorActionPreference = "Continue"
+if ($Arch -ne "i386") {
+    throw "build_iso.ps1 is i386 only (got ARCH=$Arch); use build_iso.sh on Ubuntu for amd64 and the flat-blob ports"
+}
 $ws  = Split-Path -Parent $MyInvocation.MyCommand.Path
 $bld = Join-Path $ws "build"
 $boot= Join-Path $ws "boot"

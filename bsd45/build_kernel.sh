@@ -144,36 +144,60 @@ step "boot stages + AP trampoline"
 build_raw_stage() {   # build_raw_stage <src> <text> <name> <entry>
 	local s="$1" text="$2" name="$3" entry="$4"
 	local o="$bld/$name.embed.o" img="$bld/$name.embed.img" raw="$bld/$name.embed.bin"
+	# S483: the four non-x86 ports do not share the i386 linker emulation; let
+	# their cross ld pick its own default instead of forcing elf_i386.
+	local emu=()
+	[ "$ARCH" = i386 ] && emu=(-m elf_i386)
 
 	"$CC" "${CROSSBIN[@]}" "${TARGET32[@]}" -c -x assembler-with-cpp -o "$o" "$s" || return 1
 	if [ "$TOOLCHAIN" = mingw ]; then
 		"$LD" -m i386pe -Ttext "$text" -e "$entry" --subsystem console \
 			--disable-reloc-section -o "$img" "$o" 2>/dev/null || return 1
 	else
-		"$LD" -m elf_i386 -Ttext "$text" -e "$entry" -o "$img" "$o" 2>/dev/null || return 1
+		"$LD" ${emu[@]+"${emu[@]}"} -Ttext "$text" -e "$entry" -o "$img" "$o" 2>/dev/null || return 1
 	fi
 	"$OBJCOPY" -O binary --only-section=.text "$img" "$raw" || return 1
 	echo "$raw"
 }
 
-s1h="$(build_raw_stage "$ws/boot/i386/stage1_hdd.s" 0x7C00 stage1_hdd _start)" || {
-	echo "stage1_hdd build failed" >&2; exit 1; }
-s2e="$(build_raw_stage "$ws/boot/i386/stage2.s" 0x90000 stage2 _start32)" || {
-	echo "stage2 (embed) build failed" >&2; exit 1; }
+fsize() { stat -c%s "$1" 2>/dev/null || wc -c < "$1"; }
+
+# S483: stage1_hdd/stage2 are x86 disk stages (`install` writes them to the ATA
+# disk).  The six flat-blob ports have no on-disk stage to embed - their boot
+# chain is part of the firmware blob (tools/build_blob.sh) - so only the AP
+# trampoline is embedded there.
+case "$ARCH" in
+i386|amd64)
+	s1h="$(build_raw_stage "$ws/boot/i386/stage1_hdd.s" 0x7C00 stage1_hdd _start)" || {
+		echo "stage1_hdd build failed" >&2; exit 1; }
+	s2e="$(build_raw_stage "$ws/boot/i386/stage2.s" 0x90000 stage2 _start32)" || {
+		echo "stage2 (embed) build failed" >&2; exit 1; }
+	;;
+*)
+	s1h=""; s2e=""
+	echo "  $ARCH: no on-disk stage to embed (boot chain lives in the firmware blob)"
+	;;
+esac
+
 apt="$(build_raw_stage "$src/arch/$ARCH/ap_tramp.s" 0x7000 ap_tramp _ap_tramp_start)" || {
 	echo "ap_tramp build failed" >&2; exit 1; }
-fsize() { stat -c%s "$1" 2>/dev/null || wc -c < "$1"; }
-n1h=$(fsize "$s1h")
-if [ "$n1h" -ne 512 ]; then
-	echo "stage1_hdd must be 512 bytes, got $n1h" >&2; exit 1
+
+if [ -n "$s1h" ]; then
+	n1h=$(fsize "$s1h")
+	if [ "$n1h" -ne 512 ]; then
+		echo "stage1_hdd must be 512 bytes, got $n1h" >&2; exit 1
+	fi
+	# S412: smp.c patches the data block at offset 0x300 and the entry pointer
+	# at 0x312, so the blob must reach 0x316.  (The PE link pads .text a little
+	# further; the ELF link stops exactly at _ap_tramp_end, which is 0x316.)
+	# The patch offsets are i386/amd64 trampoline layout, not a generic rule.
+	if [ "$(fsize "$apt")" -lt $((0x316)) ]; then
+		echo "ap_tramp too small: $(fsize "$apt") bytes" >&2; exit 1
+	fi
+	echo "  embedded: stage1_hdd $n1h, stage2 $(fsize "$s2e"), ap_tramp $(fsize "$apt") bytes"
+else
+	echo "  embedded: ap_tramp $(fsize "$apt") bytes"
 fi
-# S412: smp.c patches the data block at offset 0x300 and the entry pointer at
-# 0x312, so the blob must reach 0x316.  (The PE link pads .text a little
-# further; the ELF link stops exactly at _ap_tramp_end, which is 0x316.)
-if [ "$(fsize "$apt")" -lt $((0x316)) ]; then
-	echo "ap_tramp too small: $(fsize "$apt") bytes" >&2; exit 1
-fi
-echo "  embedded: stage1_hdd $n1h, stage2 $(fsize "$s2e"), ap_tramp $(fsize "$apt") bytes"
 
 append_bytes() {   # append_bytes <cname> <file>
 	local cname="$1" p="$2" n=0
@@ -424,7 +448,7 @@ else
 	case "$ARCH" in
 		amd64) ld_emu=elf_x86_64 ;;
 		arm)   ld_emu=elf32-arm ;;
-		mips)  ld_emu=elf32-tradbigmips ;;
+		mips)  ld_emu=elf32-tradlittlemips ;;
 		riscv) ld_emu=elf32-littleriscv ;;
 		sparc) ld_emu=elf32-sparc ;;
 		tahoe|vax)
