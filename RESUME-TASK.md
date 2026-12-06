@@ -7135,6 +7135,25 @@ i386 的机器头，覆盖层一个都没有——这是本表最有信息量的
 | `185fa24` | S484 每架构编译旗标 + PS 路径收窄到 i386 |
 | （随本提交） | S485 `tools/check_ports.sh` + `toolchains/README.md` + 文档收口 |
 
+## 7.16.5 构建脚本是双份的（用户 2026-12-07 重申，写进恢复入口）
+
+**Windows 只跑 PowerShell，Ubuntu 只跑 bash。两套脚本并行存在，改一处必须同步另一处。**
+
+| 平台 | 脚本 | 能编哪些 ARCH | 说明 |
+|---|---|---|---|
+| Windows（本机） | `build_all.ps1` / `build_kernel.ps1` / `build_iso.ps1` / `build_sh.ps1` / `build_userland.ps1` / `tools-find.ps1` | **仅 i386** | mingw `ld` 只出 PE（COFF→PE→objcopy→ELF）；`genassym` 是 PE32 宿主程序 |
+| Ubuntu | `build_all.sh` / `build_kernel.sh` / `build_iso.sh` / `tools/build_blob.sh` / `tools-find.sh` | i386、amd64、arm、mips、riscv、sparc（tahoe/vax 无工具链，构建时拒绝） | 需要交叉工具链，见 `toolchains/README.md` |
+| 两边都不行 | — | tahoe、vax | 无 GNU ld emulation，只能靠目标汇编器 |
+
+配套的自检也要按同一口径读：`tools/check_ports.sh` 查的是 **bash 侧的接线**；
+Windows 侧的等价物是"`build_kernel.ps1` 拒绝 i386 以外的 ARCH"这一条硬规则。
+S484 之后三个 `.ps1` 都做过 PowerShell 解析校验（`Parser::ParseFile`，0 错误），
+但**没有实跑 i386 构建**。
+
+> 教训（S484 踩到的）：`build_kernel.ps1` 曾经把 `amd64` 列进"可编"，实际那条路径上
+> 旗标是 32 位、`genassym` 是 PE32、而 `kernel/arch/amd64/` 的汇编是 `movq`/`%rax`。
+> **"脚本接受这个参数"不等于"这条路径能走"**——要么跑通，要么在入口处拒绝。
+
 
 
 
