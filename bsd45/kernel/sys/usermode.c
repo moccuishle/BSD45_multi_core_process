@@ -31,6 +31,7 @@
 
 #include <machine/cpu.h>
 #include <machine/pmap.h>
+#include <machine/kva.h>		/* S488: kernel VA windows */
 #include "arch/io.h"		/* cpu_relax/cpu_halt, resolved per port */
 
 #include "atapi.h"
@@ -142,9 +143,9 @@
  * LAPIC 0xFEA00000、AP 跳板 0xFEB00000）都不相交。
  */
 #define	SCRATCH_GRP	(6 * cpu_id())
-#define	SCRATCH_PD	(0xFE300000u + SCRATCH_GRP * 0x1000u)
-#define	SCRATCH_PT	(0xFE301000u + SCRATCH_GRP * 0x1000u)
-#define	SCRATCH_PAGE	(0xFE302000u + SCRATCH_GRP * 0x1000u)
+#define	SCRATCH_PD	(KVA_SCRATCH_BASE + SCRATCH_GRP * 0x1000u)
+#define	SCRATCH_PT	(KVA_SCRATCH_BASE + 0x1000u + SCRATCH_GRP * 0x1000u)
+#define	SCRATCH_PAGE	(KVA_SCRATCH_BASE + 0x2000u + SCRATCH_GRP * 0x1000u)
 
 #define	NFD		16
 #define	WNOHANG		1
@@ -1828,7 +1829,7 @@ pmap_lock_exit(void)
  * 窗口 1MB，即 1MB/2 = 524288 页 = 2GB 内存；更大的 guest 需要 2MB 窗口，而
  * 0xFEC00000 以上已经没有空间（见 PROC_TABLE_VA 处的表的 VA 图）。
  */
-#define	PAGE_REF_VA	0xFEC00000	/* S411: 2 MB window: 2 B/page -> 4 GB */
+#define	PAGE_REF_VA	KVA_PAGE_REF	/* S411: 2 MB window: 2 B/page -> 4 GB */
 #define	PAGE_REF_MAX	(2u * 1024 * 1024 / 2)	/* entries, not bytes */
 static unsigned short	*page_ref;	/* one refcount per physical page */
 static unsigned	page_ref_pages;		/* entries actually mapped */
@@ -1947,7 +1948,7 @@ page_ref_init(void)
 	    pages, bytes / 1024, PAGE_REF_VA);
 }
 
-#define	CD_IMAGE_VA	0xFE400000	/* kernel window for a file read from CD */
+#define	CD_IMAGE_VA	KVA_CD_IMAGE	/* kernel window for a file read from CD */
 static unsigned cd_mapped;		/* bytes mapped at CD_IMAGE_VA */
 
 /*
@@ -3184,7 +3185,7 @@ zcomp_refault(unsigned va)
  * 页，在唤醒等待进程前拷回用户；写在提交时先把用户缓冲拷入。
  */
 #define	NAIO		8
-#define	AIO_VA		0xFE500000
+#define	AIO_VA		KVA_AIO
 
 struct aio_slot {
 	int		 a_used;
@@ -3208,7 +3209,7 @@ struct aio_slot {
 };
 
 #define	NURING		2
-#define	URING_KVA	0xFE700000
+#define	URING_KVA	KVA_URING
 #define	URING_UVA	0x31000000
 
 struct uring_ring {
@@ -4926,9 +4927,9 @@ extern int vfs_absolutize(const char *, const char *, char *, unsigned);
  * The page table for this 4 MB PDE (0x3f8) already exists (kernel text is
  * in it), so pmap_kmap_fast() keeps working with no on-demand install.
  */
-#define	SCRATCH2_PD	(0xFE303000u + SCRATCH_GRP * 0x1000u)
-#define	SCRATCH2_PT	(0xFE304000u + SCRATCH_GRP * 0x1000u)
-#define	SCRATCH2_PAGE	(0xFE305000u + SCRATCH_GRP * 0x1000u)
+#define	SCRATCH2_PD	(KVA_SCRATCH2_BASE + SCRATCH_GRP * 0x1000u)
+#define	SCRATCH2_PT	(KVA_SCRATCH2_BASE + 0x1000u + SCRATCH_GRP * 0x1000u)
+#define	SCRATCH2_PAGE	(KVA_SCRATCH2_BASE + 0x2000u + SCRATCH_GRP * 0x1000u)
 
 /*
  * Deep copy of a user address space: new page directory, new page tables

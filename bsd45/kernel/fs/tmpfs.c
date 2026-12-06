@@ -12,6 +12,7 @@
 #include <sys/systm.h>
 #include <sys/errno.h>
 #include <sys/smp.h>
+#include <machine/kva.h>		/* S488: kernel VA windows */
 
 #ifndef PAGE_SIZE
 #define	PAGE_SIZE	4096
@@ -76,7 +77,7 @@ tmpfs_map_print(const char *tag, struct tmpfs_map_snap *s)
 #define	TMPFS_MAXNODES	32
 #define	TMPFS_NAMELEN	32
 #define	TMPFS_DATASZ	4096
-#define	TMPFS_VA	0xFE600000
+#define	TMPFS_VA	KVA_TMPFS
 
 struct tmpfs_node {
 	int		used;

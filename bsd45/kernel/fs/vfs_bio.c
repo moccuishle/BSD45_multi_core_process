@@ -25,6 +25,7 @@
 #include <sys/systm.h>
 #include <sys/errno.h>
 #include <sys/smp.h>
+#include <machine/kva.h>		/* S488: kernel VA windows */
 
 #include "atapi.h"
 #include "ata.h"
@@ -47,7 +48,7 @@ extern int strcmp(const char *, const char *);
 #define	NBIOHASH	32
 #define	BIOSIZE		2048		/* CD sector */
 
-#define	BUF_VA		0xFE800000	/* kernel window: 64 x 4K pages */
+#define	BUF_VA		KVA_BUF	/* kernel window: 64 x 4K pages */
 #define	BUF_PAGE	4096
 
 #define	B_VALID		0x01

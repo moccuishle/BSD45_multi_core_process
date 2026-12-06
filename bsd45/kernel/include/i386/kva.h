@@ -1,0 +1,72 @@
+/*
+ * Copyright (c) 2026 jialiang.  All rights reserved.
+ *
+ * kva.h - the kernel virtual address windows, i386 map (reference port).
+ *
+ * S488: these numbers used to be #define'd separately inside six files
+ * (sys/usermode.c, fs/tmpfs.c, fs/vfs_bio.c, vm/pagecache.c, vm/zcomp.c,
+ * thread/kthread.h).  Nothing owned the whole map, so nobody could see that
+ * two subsystems had picked the same address.  They did: the per-CPU scratch
+ * group starts at 0xFE300000 and the zcomp page pool was mapped there too.
+ *
+ * Rules for this file:
+ *  - it is a *virtual* address map; physical addresses never appear here.
+ *  - every window is a run of page-aligned VAs carved out of the kernel's
+ *    12 MB identity region (KERNBASE..KERNBASE+12 MB, i.e. 0xFE000000..
+ *    0xFEC00000) unless noted otherwise;
+ *  - a new window goes in this table first, with its size and its owner, and
+ *    the gap is checked against every other row - not against a comment in
+ *    one file;
+ *  - a port that maps the kernel differently replaces this whole file.
+ *
+ * Current map.  Only the windows whose extent is fixed in code carry a size;
+ * the others are sized by a runtime count (NAIO, NPCACHE, URING entries,
+ * tmpfs nodes) and grow *upward* from their base, so a window is really
+ * "base .. next base":
+ *
+ *   0xFC000000  KSTACK_VA / KVA_KSTACK        16 MB, 1024 x 16 KB
+ *   0xFE300000  KVA_SCRATCH_BASE              384 KB, 16 CPUs x 6 pages
+ *   0xFE370000  KVA_ZCOMP                     64 pages (128 slots / 2) = 256 KB
+ *   0xFE400000  KVA_CD_IMAGE                  4 MB (code comment)
+ *   0xFE500000  KVA_AIO                       NAIO pages
+ *   0xFE600000  KVA_TMPFS                     one page per tmpfs node
+ *   0xFE700000  KVA_URING                     one page per uring slot
+ *   0xFE800000  KVA_BUF                       64 x 4 KB
+ *   0xFE900000  KVA_PCACHE                    NPCACHE pages
+ *   0xFEA00000  LAPIC_VA                      arch/i386/smp.c
+ *   0xFEB00000  AP_TRAMP_WIN                  arch/i386/smp.c
+ *   0xFEC00000  KVA_PAGE_REF                  2 MB ("2 B/page -> 4 GB")
+ *   0xFEF00000  KTHREAD_TABLE_VA              TCB pool
+ *
+ * 0xFEC00000 is also the IOAPIC MMIO base on real x86.  They do not collide
+ * here because one is a kernel VA and the other a physical address mapped by
+ * arch/i386/ioapic.c - but a port that identity-maps the IOAPIC at that
+ * address must move KVA_PAGE_REF first.
+ */
+#ifndef _MACHINE_KVA_H_
+#define _MACHINE_KVA_H_
+
+/* per-CPU scratch: 6 pages per CPU, 16 CPUs = 96 pages = 384 KB */
+#define	KVA_SCRATCH_BASE	0xFE300000u
+#define	KVA_SCRATCH2_BASE	0xFE303000u	/* pages 3/4/5 of the same group */
+
+/*
+ * zcomp pool.  S488: this was 0xFE300000, the same address as the scratch
+ * group; zcomp_init() is called from glue.c, so both were live and the later
+ * pmap_map() silently repointed the VA.  Moved into the gap between the
+ * scratch group (ends 0xFE360000) and the CD window (0xFE400000).
+ * Not verified: nothing was rebuilt after the move.
+ */
+#define	KVA_ZCOMP		0xFE370000u
+
+#define	KVA_CD_IMAGE		0xFE400000u	/* up to 4 MB */
+#define	KVA_AIO			0xFE500000u
+#define	KVA_TMPFS		0xFE600000u
+#define	KVA_URING		0xFE700000u
+#define	KVA_BUF			0xFE800000u
+#define	KVA_PCACHE		0xFE900000u
+#define	KVA_PAGE_REF		0xFEC00000u	/* 2 MB: 2 B/page covers 4 GB */
+#define	KVA_KSTACK		0xFC000000u	/* 16 MB below the image */
+#define	KVA_KTHREAD_TABLE	0xFEF00000u
+
+#endif /* !_MACHINE_KVA_H_ */

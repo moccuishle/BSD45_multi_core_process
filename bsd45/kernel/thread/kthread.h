@@ -18,6 +18,7 @@
 
 #include "sys/platform.h"
 #include "sys/smp.h"		/* MAXCPU + cpu_id() for the per-CPU curk macro */
+#include <machine/kva.h>		/* S488: kernel VA windows */
 
 /*
  * KLT pool (S407/S410/S411): the TCB table capacity is now a *runtime*
@@ -134,8 +135,8 @@ extern int	nkthread;	/* runtime TCB slots, set by mem_plan_init() */
 #define	STARVE_THRESHOLD	40	/* ticks before anti-starvation kicks in */
 #define	CPU_BOUND_THRESHOLD	3	/* consecutive CPU quanta => CPU-bound */
 
-#define	KSTACK_VA	0xFC000000	/* S411: 16 MB, 1024 x 16 KB */
-#define	KTHREAD_TABLE_VA 0xFEF00000	/* S410: TCB pool window */
+#define	KSTACK_VA	KVA_KSTACK	/* S411: 16 MB, 1024 x 16 KB */
+#define	KTHREAD_TABLE_VA KVA_KTHREAD_TABLE	/* S410: TCB pool window */
 #define	KSTACK_SIZE	16384
 
 struct process;

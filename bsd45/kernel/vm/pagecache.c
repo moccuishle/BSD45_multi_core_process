@@ -29,6 +29,7 @@
 #include <sys/systm.h>
 #include <sys/errno.h>
 #include <sys/smp.h>
+#include <machine/kva.h>		/* S488: kernel VA windows */
 
 /*
  * S7.8.5.8: the window PTE probe below needs pmap_pte(kernel_pmap, va).
@@ -65,7 +66,7 @@ extern void bzero(void *, unsigned);
 
 #define	NPCACHE		128
 #define	PCHASH		32
-#define	PCACHE_VA	0xFE900000
+#define	PCACHE_VA	KVA_PCACHE
 
 struct pcent {
 	int		used;

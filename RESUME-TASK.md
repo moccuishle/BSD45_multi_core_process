@@ -7249,6 +7249,53 @@ typedef / 函数 / 文件级变量）有没有在该文件中出现。**不跟�
 `<machine/sysregs.h>` 被拷进 `inc/machine/`"——拷目录这一步两个脚本都有，属于
 静态可确认；真正的验证是无改动通过构建。
 
+## 7.17.3 S488：内核 VA 窗口收进一张表（并当场抓到一个地址别名）
+
+**问题**：内核窗口的地址散在 **6 个文件**里各写一遍，没有任何地方拥有整张图，
+所以没人能看出两个子系统占了同一个地址。
+
+清点结果（`#define ... 0xFE/0xFC...`）：
+
+| 窗口 | 原位置 | 原值 |
+|---|---|---|
+| `SCRATCH_PD/PT/PAGE`、`SCRATCH2_*` | `sys/usermode.c` | `0xFE300000` + 6 页/核 |
+| `PAGE_REF_VA` / `CD_IMAGE_VA` / `AIO_VA` / `URING_KVA` | `sys/usermode.c` | `0xFEC00000` / `0xFE400000` / `0xFE500000` / `0xFE700000` |
+| `TMPFS_VA` | `fs/tmpfs.c` | `0xFE600000` |
+| `BUF_VA` | `fs/vfs_bio.c` | `0xFE800000` |
+| `PCACHE_VA` | `vm/pagecache.c` | `0xFE900000` |
+| `ZCOMP_VA` | `vm/zcomp.c` | `0xFE300000` |
+| `KSTACK_VA` / `KTHREAD_TABLE_VA` | `thread/kthread.h` | `0xFC000000` / `0xFEF00000` |
+| `LAPIC_VA` / `AP_TRAMP_WIN` | `arch/i386/smp.c` | `0xFEA00000` / `0xFEB00000`（本来就在 arch，合法） |
+
+**抓到的问题（本阶段最有价值的产出）**：`vm/zcomp.c` 的 `ZCOMP_VA = 0xFE300000`
+与 `usermode.c` 的每核 scratch 组**同址**。而 `zcomp_init()` 是被 `sys/glue.c:929`
+**调用**的，不是死代码：zcomp 池用 `pmap_map()` 在那 64 页上建立映射，scratch 组
+在缺页/页表遍历时也 `pmap_map()` 到同一批 VA。谁后映射谁覆盖——这是**真地址别名**，
+不是"看起来像"。
+
+- 证据：`vm/zcomp.h:19` `ZCOMP_SLOT_COUNT 128` → 池 = 64 页 = 256 KB；
+  `usermode.c` 的 scratch 注释里列了"其它窗口"（COW/tmpfs/buf/页缓存/LAPIC/跳板），
+  **唯独没有 zcomp**——说明当初把 scratch 移到 `0xFE300000` 时，这份人工清单漏了一项。
+- 处置：zcomp 池移到 `0xFE370000`（scratch 组止于 `0xFE360000`，CD 窗口从
+  `0xFE400000` 起，中间空出 640 KB，256 KB 的池放得下）。
+- **未验证**：没跑过。这条改动只能靠"地址不再重叠"这一条静态事实支撑，是否真的
+  在跑之前触发过覆盖，需要一次带 zcomp 的 soak 才能定论。
+
+**改动**：
+
+| 文件 | 改动 |
+|---|---|
+| `kernel/include/i386/kva.h`（新） | 整张 VA 表：每个窗口的基址、归属者、尺寸或增长规则，外加"新窗口先登表、按表查空"的规则 |
+| `sys/usermode.c` | 10 个 `#define` 改成引用 `KVA_*`；`SCRATCH_*` 用 `KVA_SCRATCH_BASE + 偏移` 表达；新增 `#include <machine/kva.h>` |
+| `fs/tmpfs.c`、`fs/vfs_bio.c`、`vm/pagecache.c`、`vm/zcomp.c`、`thread/kthread.h` | 同上，本地名保留为别名（调用点 0 改动），值全部来自 `kva.h` |
+
+**别名保留的理由**：`TMPFS_VA`/`PCACHE_VA` 这些名字在各自文件里读起来更清楚，且
+改一遍所有引用只会扩大 diff。别名让"数值有一个 owner"，这才是解耦要的那一半。
+
+**未验证**：没有编译。除 zcomp 换了地址外，其余全部是"同一个数换了个写法"，
+静态可确认；zcomp 的新地址没有在实机上验证过。
+
+
 
 
 

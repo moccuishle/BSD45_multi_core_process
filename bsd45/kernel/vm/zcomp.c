@@ -15,6 +15,7 @@
 #include <sys/param.h>
 #include <sys/systm.h>
 #include <sys/smp.h>
+#include <machine/kva.h>		/* S488: kernel VA windows */
 
 #include <vm/vm.h>
 #include <vm/vm_page.h>
@@ -25,7 +26,7 @@
 #define	PAGE_SIZE	4096
 #endif
 
-#define	ZCOMP_VA	0xFE300000
+#define	ZCOMP_VA	KVA_ZCOMP	/* S488: was 0xFE300000, aliased the scratch group */
 #define	ZCOMP_POOL_PAGES	(ZCOMP_SLOT_COUNT / 2)
 
 struct zslot {
