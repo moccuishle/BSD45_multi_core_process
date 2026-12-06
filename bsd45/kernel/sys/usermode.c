@@ -6659,7 +6659,7 @@ syscall_bkl_free_path(unsigned n, struct sysregs *r)
 		return (0);
 	if (cur == 0)
 		return (0);
-	fd = r->ebx;
+	fd = tf_arg1(r);
 	if (fd >= NFD)
 		return (0);
 	qspin_lock(fd_slot_lock(cur, fd));
@@ -8097,7 +8097,7 @@ sig_setup(struct process *p, struct sysregs *r, int sig)
 		0xf4				/* hlt			*/
 	};
 	struct sigframe *fp;
-	unsigned sp = r->uesp & ~3u;
+	unsigned sp = tf_sp(r) & ~3u;
 	unsigned stub;
 	int i;
 
@@ -8108,11 +8108,11 @@ sig_setup(struct process *p, struct sysregs *r, int sig)
 	fp->magic = SIGFRAME_MAGIC;
 	fp->sig = sig;
 	fp->mask = p->uk_p_sigmask;
-	fp->eax = r->eax; fp->ebx = r->ebx; fp->ecx = r->ecx; fp->edx = r->edx;
-	fp->esi = r->esi; fp->edi = r->edi; fp->ebp = r->ebp;
+	fp->eax = tf_sysno(r); fp->ebx = tf_arg1(r); fp->ecx = tf_arg2(r); fp->edx = tf_arg3(r);
+	fp->esi = tf_arg4(r); fp->edi = tf_arg5(r); fp->ebp = r->ebp;
 	fp->ds = r->ds; fp->es = r->es;
-	fp->eip = r->eip; fp->cs = r->cs; fp->eflags = r->eflags;
-	fp->uesp = r->uesp; fp->ss = r->ss;
+	fp->eip = tf_pc(r); fp->cs = r->cs; fp->eflags = r->eflags;
+	fp->uesp = tf_sp(r); fp->ss = r->ss;
 
 	sp -= SIGTRAMP;
 	stub = sp;
@@ -8127,9 +8127,9 @@ sig_setup(struct process *p, struct sysregs *r, int sig)
 	sp -= 4;
 	*(unsigned *)sp = stub;			/* return address -> trampoline */
 
-	r->uesp = sp;
-	r->eip = p->uk_p_sighand[sig];
-	r->eax = (unsigned)sig;
+	tf_sp(r) = sp;
+	tf_pc(r) = p->uk_p_sighand[sig];
+	tf_ret(r) = (unsigned)sig;
 	/* the handler runs with the signal blocked (no SA_NODEFER) */
 	p->uk_p_sigmask |= SIG_TO_MASK(sig);
 	return (0);
@@ -8267,14 +8267,14 @@ wait4_reap(struct process *self, int want, unsigned statusp, int options,
 				    (p->uk_p_termsig & 0x7f) :
 				    ((p->uk_exitcode & 0xff) << 8);
 			p->uk_state = P_FREE;
-			r->eax = pid;
+			tf_ret(r) = pid;
 			return (1);
 		}
 		if (p->uk_state == P_STOPPED && (options & WUNTRACED)) {
 			if (statusp != 0 && user_ok(statusp, 4))
 				*(int *)statusp =
 				    ((p->uk_p_stopsig & 0xff) << 8) | 0x7f;
-			r->eax = pid;
+			tf_ret(r) = pid;
 			return (1);
 		}
 	}
@@ -8306,11 +8306,11 @@ do_wait4(int want, unsigned statusp, int options, struct sysregs *r)
 		if (wait4_reap(cur, want, statusp, options, r))
 			return (0);
 		if (proc_children(cur->uk_pid) == 0) {
-			r->eax = (unsigned)-ECHILD;
+			tf_ret(r) = (unsigned)-ECHILD;
 			return (0);
 		}
 		if (options & WNOHANG) {
-			r->eax = 0;
+			tf_ret(r) = 0;
 			return (0);
 		}
 		cur->uk_regs = *r;
@@ -8806,9 +8806,9 @@ exec_image(const char *path, unsigned uargv, unsigned uenvp, struct sysregs *r)
 		printf("execve watch pd %x after-free  pde20 %x pde2ff %x present %d\n",
 		    pd, v20, v2ff, pr);
 	}
-	r->eip = entry;
-	r->uesp = esp;
-	r->eax = 0;
+	tf_pc(r) = entry;
+	tf_sp(r) = esp;
+	tf_ret(r) = 0;
 	if (cur->uk_vfork_child) {
 		struct process *pp = proc_find(cur->uk_ppid);
 
@@ -9070,8 +9070,8 @@ thread_create(struct sysregs *r)
 	if (cur->uk_p_nthreads >= UTHREAD_STACKS)
 		return (-EAGAIN);
 	tid = cur->uk_p_next_tid++;
-	if (r->edx != 0)
-		top = r->edx;
+	if (tf_arg3(r) != 0)
+		top = tf_arg3(r);
 	else {
 		sva = UTHREAD_STACK_BASE +
 		    ((unsigned)(tid & (UTHREAD_STACKS - 1)) * UTHREAD_STACK_SIZE);
@@ -9081,8 +9081,8 @@ thread_create(struct sysregs *r)
 	if (t == 0)
 		return (-EAGAIN);
 	t->t_regs = *r;
-	t->t_regs.eip = r->ebx;		/* entry */
-	t->t_regs.eax = r->ecx;		/* arg */
+	t->t_regs.eip = tf_arg1(r);		/* entry */
+	t->t_regs.eax = tf_arg2(r);		/* arg */
 	t->t_regs.uesp = top;		/* user stack top */
 	t->t_regs.ebp = 0;
 	t->t_sigmask = (cur_thread != 0) ? cur_thread->t_sigmask :
@@ -9396,30 +9396,30 @@ open_resolve(const char *path, int flags, struct vnode **vpp)
 int
 bsd45_syscall(struct sysregs *r)
 {
-	unsigned n = r->eax;
+	unsigned n = tf_sysno(r);
 
 	switch (n) {
 	case 430:			/* getticks(): PIT ticks since boot */
-		r->eax = clock_get_ticks();
+		tf_ret(r) = clock_get_ticks();
 		break;
 	case 460:			/* aio_submit(fd, op, buf, len, off) */
-		r->eax = (unsigned)aio_submit_sys((int)r->ebx, (int)r->ecx,
-		    r->edx, r->esi, r->edi);
+		tf_ret(r) = (unsigned)aio_submit_sys((int)tf_arg1(r), (int)tf_arg2(r),
+		    tf_arg3(r), tf_arg4(r), tf_arg5(r));
 		break;
 	case 461:			/* aio_wait(token) */
-		r->eax = (unsigned)aio_wait_sys((int)r->ebx, r);
+		tf_ret(r) = (unsigned)aio_wait_sys((int)tf_arg1(r), r);
 		break;
 	case 462:			/* aio_poll(token) */
-		r->eax = (unsigned)aio_poll_sys((int)r->ebx);
+		tf_ret(r) = (unsigned)aio_poll_sys((int)tf_arg1(r));
 		break;
 	case 463:			/* uring_setup(entries) -> user VA */
-		r->eax = (unsigned)uring_setup_sys(r->ebx);
+		tf_ret(r) = (unsigned)uring_setup_sys(tf_arg1(r));
 		break;
 	case 464:			/* uring_enter(to_submit, wait) */
-		r->eax = (unsigned)uring_enter_sys(r->ebx, (int)r->ecx, r);
+		tf_ret(r) = (unsigned)uring_enter_sys(tf_arg1(r), (int)tf_arg2(r), r);
 		break;
 	case 465:			/* uring_teardown() */
-		r->eax = (unsigned)uring_teardown_sys();
+		tf_ret(r) = (unsigned)uring_teardown_sys();
 		break;
 	case 431: {			/* getcow(int *v): shared/faults/copies */
 		unsigned v[3];
@@ -9428,19 +9428,19 @@ bsd45_syscall(struct sysregs *r)
 		v[0] = cow_shared;
 		v[1] = cow_faults;
 		v[2] = cow_copies;
-		rv = ucopyout(v, (void *)r->ebx, sizeof(v));
-		r->eax = (rv < 0) ? (unsigned)rv : 0;
+		rv = ucopyout(v, (void *)tf_arg1(r), sizeof(v));
+		tf_ret(r) = (rv < 0) ? (unsigned)rv : 0;
 		break;
 	}
 	case 4: {			/* write(fd, buf, len) */
-		unsigned fd = r->ebx, buf = r->ecx, len = r->edx;
+		unsigned fd = tf_arg1(r), buf = tf_arg2(r), len = tf_arg3(r);
 
 		if (!user_ok(buf, len)) {
-			r->eax = (unsigned)-EFAULT;
+			tf_ret(r) = (unsigned)-EFAULT;
 			break;
 		}
 		if (fd >= NFD) {
-			r->eax = (unsigned)-EBADF;
+			tf_ret(r) = (unsigned)-EBADF;
 			break;
 		}
 		if (cur->uk_fds[fd].used && cur->uk_fds[fd].vp != 0) {
@@ -9471,7 +9471,7 @@ bsd45_syscall(struct sysregs *r)
 			vp2 = cur->uk_fds[fd].vp;
 			if (vp2 == 0) {
 				qspin_unlock(fd_slot_lock(cur, fd));
-				r->eax = (unsigned)-EBADF;
+				tf_ret(r) = (unsigned)-EBADF;
 				break;
 			}
 			off2 = cur->uk_fds[fd].off;
@@ -9495,7 +9495,7 @@ bsd45_syscall(struct sysregs *r)
 				cur->uk_fds[fd].off = off2 + (unsigned)n2;
 			qspin_unlock(fd_slot_lock(cur, fd));
 			vn_put(vp2);
-			r->eax = (unsigned)n2;
+			tf_ret(r) = (unsigned)n2;
 			break;
 		}
 		if (cur->uk_fds[fd].used && cur->uk_fds[fd].type == FD_PIPE) {
@@ -9510,7 +9510,7 @@ bsd45_syscall(struct sysregs *r)
 			    cur->uk_fds[fd].type != FD_PIPE ||
 			    cur->uk_fds[fd].rw != 2) {
 				qspin_unlock(fd_slot_lock(cur, fd));
-				r->eax = (unsigned)-EBADF;
+				tf_ret(r) = (unsigned)-EBADF;
 				break;
 			}
 			pp = &pipes[cur->uk_fds[fd].pipeidx];
@@ -9522,7 +9522,7 @@ bsd45_syscall(struct sysregs *r)
 				qspin_unlock(&pipe_lock);
 				if (had)
 					smp_bkl_enter();
-				r->eax = (unsigned)-EPIPE;
+				tf_ret(r) = (unsigned)-EPIPE;
 				break;
 			}
 			space = PIPESZ - pp->count;
@@ -9553,49 +9553,49 @@ bsd45_syscall(struct sysregs *r)
 			qspin_unlock(&pipe_lock);
 			if (had)
 				smp_bkl_enter();
-			r->eax = n;
+			tf_ret(r) = n;
 			break;
 		}
 		if (cur->uk_fds[fd].used &&
 		    (cur->uk_fds[fd].type == FD_NULL ||
 		     cur->uk_fds[fd].type == FD_ZERO)) {
-			r->eax = len;		/* discard */
+			tf_ret(r) = len;		/* discard */
 			break;
 		}
 		if (!cur->uk_fds[fd].used ||
 		    cur->uk_fds[fd].type != FD_CONSOLE) {	/* not writable */
-			r->eax = (unsigned)-EBADF;
+			tf_ret(r) = (unsigned)-EBADF;
 			break;
 		}
 		/* S437: one user write = one atomic console line. */
 		console_write((const char *)buf, len);
-		r->eax = len;
+		tf_ret(r) = len;
 		break;
 	}
 	case 3: {			/* read(fd, buf, len) */
-		unsigned fd = r->ebx, buf = r->ecx, len = r->edx;
+		unsigned fd = tf_arg1(r), buf = tf_arg2(r), len = tf_arg3(r);
 		unsigned i = 0;
 
 		if (!user_ok_w(buf, len)) {
-			r->eax = (unsigned)-EFAULT;
+			tf_ret(r) = (unsigned)-EFAULT;
 			break;
 		}
 		if (len == 0) {
-			r->eax = 0;
+			tf_ret(r) = 0;
 			break;
 		}
 		if (fd >= NFD || !cur->uk_fds[fd].used) {
-			r->eax = (unsigned)-EBADF;
+			tf_ret(r) = (unsigned)-EBADF;
 			break;
 		}
 		if (cur->uk_fds[fd].type == FD_NULL) {
-			r->eax = 0;
+			tf_ret(r) = 0;
 			break;
 		}
 		if (cur->uk_fds[fd].type == FD_ZERO) {
 			for (i = 0; i < len; i++)
 				((char *)buf)[i] = 0;
-			r->eax = len;
+			tf_ret(r) = len;
 			break;
 		}
 		if (cur->uk_fds[fd].type == FD_PS) {
@@ -9647,7 +9647,7 @@ bsd45_syscall(struct sysregs *r)
 				cur->uk_fds[fd].off = off + n2;
 			}
 			qspin_unlock(&devbuf_lock);
-			r->eax = n2;
+			tf_ret(r) = n2;
 			break;
 		}
 		if (cur->uk_fds[fd].type == FD_MOUNTS) {
@@ -9680,7 +9680,7 @@ bsd45_syscall(struct sysregs *r)
 				cur->uk_fds[fd].off = off + n2;
 			}
 			qspin_unlock(&devbuf_lock);
-			r->eax = n2;
+			tf_ret(r) = n2;
 			break;
 		}
 		if (cur->uk_fds[fd].type == FD_VMSTAT) {
@@ -9709,15 +9709,15 @@ bsd45_syscall(struct sysregs *r)
 				cur->uk_fds[fd].off = off + n2;
 			}
 			qspin_unlock(&devbuf_lock);
-			r->eax = n2;
+			tf_ret(r) = n2;
 			break;
 		}
 		if (cur->uk_fds[fd].type == FD_CONSOLE) {
-			r->eax = (unsigned)console_read((char *)buf, len);
+			tf_ret(r) = (unsigned)console_read((char *)buf, len);
 			break;
 		}
 		if (cur->uk_fds[fd].type == FD_DIR) {
-			r->eax = (unsigned)-EISDIR;
+			tf_ret(r) = (unsigned)-EISDIR;
 			break;
 		}
 		if (cur->uk_fds[fd].vp != 0) {
@@ -9740,12 +9740,12 @@ bsd45_syscall(struct sysregs *r)
 			vp2 = cur->uk_fds[fd].vp;
 			if (vp2 == 0) {
 				qspin_unlock(fd_slot_lock(cur, fd));
-				r->eax = (unsigned)-EBADF;
+				tf_ret(r) = (unsigned)-EBADF;
 				break;
 			}
 			if (vp2->type == VDIR) {
 				qspin_unlock(fd_slot_lock(cur, fd));
-				r->eax = (unsigned)-EISDIR;
+				tf_ret(r) = (unsigned)-EISDIR;
 				break;
 			}
 			off2 = cur->uk_fds[fd].off;
@@ -9762,7 +9762,7 @@ bsd45_syscall(struct sysregs *r)
 				cur->uk_fds[fd].off = off2 + (unsigned)n2;
 			qspin_unlock(fd_slot_lock(cur, fd));
 			vn_put(vp2);
-			r->eax = (unsigned)n2;
+			tf_ret(r) = (unsigned)n2;
 			break;
 		}
 		if (cur->uk_fds[fd].type == FD_PIPE) {
@@ -9795,7 +9795,7 @@ bsd45_syscall(struct sysregs *r)
 			    cur->uk_fds[fd].type != FD_PIPE ||
 			    cur->uk_fds[fd].rw != 1) {
 				qspin_unlock(fd_slot_lock(cur, fd));
-				r->eax = (unsigned)-EBADF;
+				tf_ret(r) = (unsigned)-EBADF;
 				break;
 			}
 			pp = &pipes[cur->uk_fds[fd].pipeidx];
@@ -9808,7 +9808,7 @@ bsd45_syscall(struct sysregs *r)
 					qspin_unlock(&pipe_lock);
 					if (had)
 						smp_bkl_enter();
-					r->eax = 0;
+					tf_ret(r) = 0;
 					break;
 				}
 				cur->uk_regs = *r;
@@ -9837,22 +9837,22 @@ bsd45_syscall(struct sysregs *r)
 			qspin_unlock(&pipe_lock);
 			if (had)
 				smp_bkl_enter();
-			r->eax = n;
+			tf_ret(r) = n;
 			break;
 		}
 		while (i < len && cur->uk_fds[fd].off < cur->uk_fds[fd].len)
 			((char *)buf)[i++] = cur->uk_fds[fd].d[cur->uk_fds[fd].off++];
-		r->eax = i;
+		tf_ret(r) = i;
 		break;
 	}
 	case 5: {			/* open(path, flags, mode) */
 		char path[128];
 		struct vnode *vp = 0;
-		int fd, flags = (int)r->ecx, rw, rv;
+		int fd, flags = (int)tf_arg2(r), rw, rv;
 		unsigned mode = 0, size = 0;
 
-		if (path_arg(r->ebx, path, sizeof(path)) < 0) {
-			r->eax = (unsigned)-EFAULT;
+		if (path_arg(tf_arg1(r), path, sizeof(path)) < 0) {
+			tf_ret(r) = (unsigned)-EFAULT;
 			break;
 		}
 		/* S11: the three character devices live outside the VFS */
@@ -9878,7 +9878,7 @@ bsd45_syscall(struct sysregs *r)
 					break;
 			if (fd >= NFD) {
 				qspin_unlock(fd_lock_of(cur));
-				r->eax = (unsigned)-EMFILE;
+				tf_ret(r) = (unsigned)-EMFILE;
 				break;
 			}
 			/*
@@ -9903,7 +9903,7 @@ bsd45_syscall(struct sysregs *r)
 			cur->uk_fds[fd].vp = 0;
 			qspin_unlock(fd_slot_lock(cur, fd));
 			qspin_unlock(fd_lock_of(cur));
-			r->eax = (unsigned)fd;
+			tf_ret(r) = (unsigned)fd;
 			break;
 		}
 		/*
@@ -9915,7 +9915,7 @@ bsd45_syscall(struct sysregs *r)
 		/* 中文：§7.2.1 第 7 条：遍历本身不持 BKL（见 open_resolve()）。未带 O_CREAT 的查找失败仍报 ENOENT，与旧行为一致——后端的 -EIO/-ENOMEM 从来不会从这里漏给 open(2)。 */
 		rv = open_resolve(path, flags, &vp);
 		if (rv < 0) {
-			r->eax = (flags & O_CREAT) ? (unsigned)rv :
+			tf_ret(r) = (flags & O_CREAT) ? (unsigned)rv :
 			    (unsigned)-ENOENT;
 			break;
 		}
@@ -9923,7 +9923,7 @@ bsd45_syscall(struct sysregs *r)
 		if (flags & O_TRUNC) {
 			if (vp->ops->truncate == 0) {
 				vn_put(vp);
-				r->eax = (unsigned)-EROFS;
+				tf_ret(r) = (unsigned)-EROFS;
 				break;
 			}
 			vp->ops->truncate(vp);
@@ -9934,40 +9934,40 @@ bsd45_syscall(struct sysregs *r)
 		fd = fd_alloc_vnode(vp, rw, (flags & O_APPEND) ? size : 0);
 		if (fd < 0) {
 			vn_put(vp);
-			r->eax = (unsigned)-EMFILE;
+			tf_ret(r) = (unsigned)-EMFILE;
 			break;
 		}
-		r->eax = (unsigned)fd;
+		tf_ret(r) = (unsigned)fd;
 		break;
 	}
 	case 6: {			/* close(fd) */
 		/* §7.2.1 item 7: the teardown runs without the BKL. */
 		/* 中文：§7.2.1 第 7 条：拆除过程不持 BKL。 */
-		fd_close_common((int)r->ebx, 1);
-		r->eax = 0;
+		fd_close_common((int)tf_arg1(r), 1);
+		tf_ret(r) = 0;
 		break;
 	}
 	case 59: {			/* execve(path, argv, envp) */
 		char path[128];
 
-		if (path_arg(r->ebx, path, sizeof(path)) < 0) {
-			r->eax = (unsigned)-EFAULT;
+		if (path_arg(tf_arg1(r), path, sizeof(path)) < 0) {
+			tf_ret(r) = (unsigned)-EFAULT;
 			break;
 		}
 		proc_setcomm(cur, path);
-		n = (unsigned)exec_image(path, r->ecx, r->edx, r);
+		n = (unsigned)exec_image(path, tf_arg2(r), tf_arg3(r), r);
 		if ((int)n < 0)
-			r->eax = n;
+			tf_ret(r) = n;
 		break;
 	}
 	case 1:				/* exit(code) */
-		proc_exit((int)r->ebx);
+		proc_exit((int)tf_arg1(r));
 		break;
 	case 17: {			/* break(addr) */
-		unsigned a = r->ebx;
+		unsigned a = tf_arg1(r);
 
 		if (a < USER_LOAD || a > user_heap_max) {
-			r->eax = (unsigned)-EINVAL;
+			tf_ret(r) = (unsigned)-EINVAL;
 			break;
 		}
 		/*
@@ -9979,51 +9979,51 @@ bsd45_syscall(struct sysregs *r)
 		 */
 		if (a > cur->uk_brk_mapped)
 			cur->uk_brk_mapped = a;
-		r->eax = a;
+		tf_ret(r) = a;
 		break;
 	}
 	case 20:			/* getpid */
-		r->eax = cur->uk_pid;
+		tf_ret(r) = cur->uk_pid;
 		break;
 	case 39:			/* getppid */
-		r->eax = cur->uk_ppid;
+		tf_ret(r) = cur->uk_ppid;
 		break;
 	case 24: case 25: case 43: case 47:	/* uid/gid */
-		r->eax = 0;
+		tf_ret(r) = 0;
 		break;
 	case 81:			/* getpgrp */
-		r->eax = (unsigned)cur->p_pgrp;
+		tf_ret(r) = (unsigned)cur->p_pgrp;
 		break;
 	case 82: {			/* setpgid(pid, pgid) */
-		struct process *p = (r->ebx == 0) ? cur :
-		    proc_find((int)r->ebx);
+		struct process *p = (tf_arg1(r) == 0) ? cur :
+		    proc_find((int)tf_arg1(r));
 
 		if (p == 0) {
-			r->eax = (unsigned)-ESRCH;
+			tf_ret(r) = (unsigned)-ESRCH;
 			break;
 		}
-		p->p_pgrp = (r->ecx == 0) ? p->uk_pid : (int)r->ecx;
-		r->eax = 0;
+		p->p_pgrp = (tf_arg2(r) == 0) ? p->uk_pid : (int)tf_arg2(r);
+		tf_ret(r) = 0;
 		break;
 	}
 	case 33: {			/* access(path, mode) */
 		char path[128];
 		struct vnode *vp = 0;
 
-		if (path_arg(r->ebx, path, sizeof(path)) < 0) {
-			r->eax = (unsigned)-EFAULT;
+		if (path_arg(tf_arg1(r), path, sizeof(path)) < 0) {
+			tf_ret(r) = (unsigned)-EFAULT;
 			break;
 		}
-		r->eax = (vfs_namei(path, &vp) == 0) ? 0 : (unsigned)-ENOENT;
+		tf_ret(r) = (vfs_namei(path, &vp) == 0) ? 0 : (unsigned)-ENOENT;
 		if (vp)
 			vn_put(vp);
 		break;
 	}
 	case 37: {			/* kill(pid, sig) */
-		int pid = (int)r->ebx, sig = (int)r->ecx, i, found = 0;
+		int pid = (int)tf_arg1(r), sig = (int)tf_arg2(r), i, found = 0;
 
 		if (sig < 0 || sig >= NSIG) {
-			r->eax = (unsigned)-EINVAL;
+			tf_ret(r) = (unsigned)-EINVAL;
 			break;
 		}
 		for (i = 0; i < NPROC; i++) {
@@ -10045,23 +10045,23 @@ bsd45_syscall(struct sysregs *r)
 				found = 1;
 			}
 		}
-		r->eax = found ? 0 : (unsigned)-ESRCH;
+		tf_ret(r) = found ? 0 : (unsigned)-ESRCH;
 		break;
 	}
 	case 46: {			/* sigaction(sig, nsa, osa) */
 		struct {
 			unsigned handler, mask, flags;
 		} sa, old;
-		int sig = (int)r->ebx;
-		unsigned nsa = r->ecx, osa = r->edx;
+		int sig = (int)tf_arg1(r);
+		unsigned nsa = tf_arg2(r), osa = tf_arg3(r);
 
 		if (sig <= 0 || sig >= NSIG) {
-			r->eax = (unsigned)-EINVAL;
+			tf_ret(r) = (unsigned)-EINVAL;
 			break;
 		}
 		if (osa != 0) {
 			if (!user_ok(osa, sizeof(sa))) {
-				r->eax = (unsigned)-EFAULT;
+				tf_ret(r) = (unsigned)-EFAULT;
 				break;
 			}
 			old.handler = cur->uk_p_sighand[sig];
@@ -10070,11 +10070,11 @@ bsd45_syscall(struct sysregs *r)
 			bcopy(&old, (void *)osa, sizeof(sa));
 		}
 		if (nsa == 0) {
-			r->eax = 0;
+			tf_ret(r) = 0;
 			break;
 		}
 		if (!user_ok(nsa, sizeof(sa))) {
-			r->eax = (unsigned)-EFAULT;
+			tf_ret(r) = (unsigned)-EFAULT;
 			break;
 		}
 		bcopy((void *)nsa, &sa, sizeof(sa));
@@ -10085,11 +10085,11 @@ bsd45_syscall(struct sysregs *r)
 			cur->uk_p_sigignore |= SIG_TO_MASK(sig);
 		else if (sa.handler != SIG_DFL)
 			cur->uk_p_sigcatch |= SIG_TO_MASK(sig);
-		r->eax = 0;
+		tf_ret(r) = 0;
 		break;
 	}
 	case 48: {			/* sigprocmask(how, set, oset) */
-		unsigned how = r->ebx, set = r->ecx, oset = r->edx;
+		unsigned how = tf_arg1(r), set = tf_arg2(r), oset = tf_arg3(r);
 		unsigned m = 0, old;
 		unsigned *maskp = &cur->uk_p_sigmask;
 
@@ -10098,14 +10098,14 @@ bsd45_syscall(struct sysregs *r)
 		old = *maskp;
 		if (set != 0) {
 			if (!user_ok(set, 4)) {
-				r->eax = (unsigned)-EFAULT;
+				tf_ret(r) = (unsigned)-EFAULT;
 				break;
 			}
 			m = *(unsigned *)set;
 		}
 		if (oset != 0) {
 			if (!user_ok(oset, 4)) {
-				r->eax = (unsigned)-EFAULT;
+				tf_ret(r) = (unsigned)-EFAULT;
 				break;
 			}
 			*(unsigned *)oset = old;
@@ -10120,25 +10120,25 @@ bsd45_syscall(struct sysregs *r)
 				    ~(SIG_TO_MASK(SIGKILL) |
 				      SIG_TO_MASK(SIGSTOP));
 			else {
-				r->eax = (unsigned)-EINVAL;
+				tf_ret(r) = (unsigned)-EINVAL;
 				break;
 			}
 			if (cur_thread == cur->uk_p_thread)
 				cur->uk_p_sigmask = cur_thread->t_sigmask;
 		}
-		r->eax = 0;
+		tf_ret(r) = 0;
 		break;
 	}
 	case 103: {			/* sigreturn: restore the saved context */
 		struct sigframe *fp = 0;
 		unsigned a, i;
 
-		a = (r->uesp + 4 + SIGTRAMP) & ~3u;
+		a = (tf_sp(r) + 4 + SIGTRAMP) & ~3u;
 		if (user_ok(a, SIGFRAME_SIZE) &&
 		    ((struct sigframe *)a)->magic == SIGFRAME_MAGIC)
 			fp = (struct sigframe *)a;
 		else
-			for (i = r->uesp & ~3u; i < r->uesp + 320; i += 4)
+			for (i = tf_sp(r) & ~3u; i < tf_sp(r) + 320; i += 4)
 				if (user_ok(i, SIGFRAME_SIZE) &&
 				    ((struct sigframe *)i)->magic ==
 				    SIGFRAME_MAGIC) {
@@ -10146,70 +10146,70 @@ bsd45_syscall(struct sysregs *r)
 					break;
 				}
 		if (fp == 0) {
-			r->eax = (unsigned)-EINVAL;
+			tf_ret(r) = (unsigned)-EINVAL;
 			break;
 		}
-		r->eax = fp->eax; r->ebx = fp->ebx; r->ecx = fp->ecx;
-		r->edx = fp->edx; r->esi = fp->esi; r->edi = fp->edi;
+		tf_ret(r) = fp->eax; tf_arg1(r) = fp->ebx; tf_arg2(r) = fp->ecx;
+		tf_arg3(r) = fp->edx; tf_arg4(r) = fp->esi; tf_arg5(r) = fp->edi;
 		r->ebp = fp->ebp; r->ds = fp->ds; r->es = fp->es;
-		r->eip = fp->eip; r->cs = fp->cs; r->eflags = fp->eflags;
-		r->uesp = fp->uesp; r->ss = fp->ss;
+		tf_pc(r) = fp->eip; r->cs = fp->cs; r->eflags = fp->eflags;
+		tf_sp(r) = fp->uesp; r->ss = fp->ss;
 		cur->uk_p_sigmask = fp->mask;
 		break;
 	}
 	case 52:			/* sigpending */
-		r->eax = 0;
+		tf_ret(r) = 0;
 		break;
 	case 54: {			/* ioctl(fd, request, arg) */
-		unsigned fd = r->ebx;
-		unsigned long req = r->ecx;
-		unsigned arg = r->edx;
+		unsigned fd = tf_arg1(r);
+		unsigned long req = tf_arg2(r);
+		unsigned arg = tf_arg3(r);
 
 		if (fd > 2) {
-			r->eax = (unsigned)-ENOTTY;
+			tf_ret(r) = (unsigned)-ENOTTY;
 			break;
 		}
 		switch (req) {
 		case TIOCGETA:
-			r->eax = (unsigned)console_termios(arg, 1);
+			tf_ret(r) = (unsigned)console_termios(arg, 1);
 			break;
 		case TIOCSETA:
 		case TIOCSETAW:
 		case TIOCSETAF:
-			r->eax = (unsigned)console_termios(arg, 0);
+			tf_ret(r) = (unsigned)console_termios(arg, 0);
 			break;
 		case TIOCGWINSZ: {
 			struct winsize *w = (struct winsize *)arg;
 
 			if (!user_ok(arg, sizeof(*w))) {
-				r->eax = (unsigned)-EFAULT;
+				tf_ret(r) = (unsigned)-EFAULT;
 				break;
 			}
 			w->ws_row = 25;
 			w->ws_col = 80;
 			w->ws_xpixel = 0;
 			w->ws_ypixel = 0;
-			r->eax = 0;
+			tf_ret(r) = 0;
 			break;
 		}
 		case TIOCGPGRP:
 			if (!user_ok(arg, 4)) {
-				r->eax = (unsigned)-EFAULT;
+				tf_ret(r) = (unsigned)-EFAULT;
 				break;
 			}
 			*(int *)arg = console_fg_pgrp;
-			r->eax = 0;
+			tf_ret(r) = 0;
 			break;
 		case TIOCSPGRP:
 			if (!user_ok(arg, 4)) {
-				r->eax = (unsigned)-EFAULT;
+				tf_ret(r) = (unsigned)-EFAULT;
 				break;
 			}
 			console_fg_pgrp = *(int *)arg;
-			r->eax = 0;
+			tf_ret(r) = 0;
 			break;
 		default:
-			r->eax = (unsigned)-ENOTTY;
+			tf_ret(r) = (unsigned)-ENOTTY;
 			break;
 		}
 		break;
@@ -10217,8 +10217,8 @@ bsd45_syscall(struct sysregs *r)
 	case 60: {			/* umask(mask) */
 		unsigned old = umask_val;
 
-		umask_val = r->ebx;
-		r->eax = old;
+		umask_val = tf_arg1(r);
+		tf_ret(r) = old;
 		break;
 	}
 	case 189: {			/* stat(path, sb) */
@@ -10227,9 +10227,9 @@ bsd45_syscall(struct sysregs *r)
 		unsigned mode = 0, size = 0;
 		int nobkl;
 
-		if (path_arg(r->ebx, path, sizeof(path)) < 0 ||
-		    !user_ok(r->ecx, STAT_SIZE)) {
-			r->eax = (unsigned)-EFAULT;
+		if (path_arg(tf_arg1(r), path, sizeof(path)) < 0 ||
+		    !user_ok(tf_arg2(r), STAT_SIZE)) {
+			tf_ret(r) = (unsigned)-EFAULT;
 			break;
 		}
 		/*
@@ -10250,28 +10250,28 @@ bsd45_syscall(struct sysregs *r)
 		if (vfs_namei(path, &vp) < 0) {
 			if (nobkl)
 				smp_bkl_enter();
-			r->eax = (unsigned)-ENOENT;
+			tf_ret(r) = (unsigned)-ENOENT;
 			break;
 		}
 		vp->ops->getattr(vp, &mode, &size);
 		if (nobkl)
 			smp_bkl_enter();
-		fill_stat(mode, size, (unsigned *)r->ecx);
+		fill_stat(mode, size, (unsigned *)tf_arg2(r));
 		vn_put(vp);
-		r->eax = 0;
+		tf_ret(r) = 0;
 		break;
 	}
 	case 188: {			/* fstat(fd, sb) */
 		struct vnode *fvp;
 		unsigned ftype, flen;
 
-		if (!user_ok(r->ecx, STAT_SIZE)) {
-			r->eax = (unsigned)-EFAULT;
+		if (!user_ok(tf_arg2(r), STAT_SIZE)) {
+			tf_ret(r) = (unsigned)-EFAULT;
 			break;
 		}
-		if (r->ebx < 3) {
-			fill_stat(0020620, 0, (unsigned *)r->ecx);
-			r->eax = 0;
+		if (tf_arg1(r) < 3) {
+			fill_stat(0020620, 0, (unsigned *)tf_arg2(r));
+			tf_ret(r) = 0;
 			break;
 		}
 		/*
@@ -10283,16 +10283,16 @@ bsd45_syscall(struct sysregs *r)
 		 * under the BKL (tmpfs has no node lock yet).
 		 */
 		/* 中文：§7.2.1 第 2 条：fstat 只读元数据。锁内固定 vnode，getattr 在放掉 BKL 后调用；stat 缓冲在重新进入 BKL 后才写，且不在持 fd_lock 时写用户内存。非 vnode 类型仍留在 BKL 内。 */
-		qspin_lock(fd_slot_lock(cur, (int)r->ebx));
-		if (r->ebx >= NFD || !cur->uk_fds[r->ebx].used) {
-			qspin_unlock(fd_slot_lock(cur, (int)r->ebx));
-			r->eax = (unsigned)-EBADF;
+		qspin_lock(fd_slot_lock(cur, (int)tf_arg1(r)));
+		if (tf_arg1(r) >= NFD || !cur->uk_fds[tf_arg1(r)].used) {
+			qspin_unlock(fd_slot_lock(cur, (int)tf_arg1(r)));
+			tf_ret(r) = (unsigned)-EBADF;
 			break;
 		}
-		fvp = cur->uk_fds[r->ebx].vp;
+		fvp = cur->uk_fds[tf_arg1(r)].vp;
 		if (fvp != 0)
 			vn_ref(fvp);
-		qspin_unlock(fd_slot_lock(cur, (int)r->ebx));
+		qspin_unlock(fd_slot_lock(cur, (int)tf_arg1(r)));
 
 		if (fvp != 0) {
 			unsigned mode = 0, size = 0;
@@ -10302,24 +10302,24 @@ bsd45_syscall(struct sysregs *r)
 			fvp->ops->getattr(fvp, &mode, &size);
 			if (had)
 				smp_bkl_enter();
-			fill_stat(mode, size, (unsigned *)r->ecx);
+			fill_stat(mode, size, (unsigned *)tf_arg2(r));
 			vn_put(fvp);
-			r->eax = 0;
+			tf_ret(r) = 0;
 			break;
 		}
 
-		qspin_lock(fd_slot_lock(cur, (int)r->ebx));
-		ftype = cur->uk_fds[r->ebx].type;
-		flen = cur->uk_fds[r->ebx].len;
-		qspin_unlock(fd_slot_lock(cur, (int)r->ebx));
+		qspin_lock(fd_slot_lock(cur, (int)tf_arg1(r)));
+		ftype = cur->uk_fds[tf_arg1(r)].type;
+		flen = cur->uk_fds[tf_arg1(r)].len;
+		qspin_unlock(fd_slot_lock(cur, (int)tf_arg1(r)));
 
 		fill_stat(ftype == FD_DIR ? 0040755 : 0100755, flen,
-		    (unsigned *)r->ecx);
-		r->eax = 0;
+		    (unsigned *)tf_arg2(r));
+		tf_ret(r) = 0;
 		break;
 	}
 	case 196: {			/* getdirentries(fd, buf, n, basep) */
-		unsigned fd = r->ebx, buf = r->ecx, nb = r->edx, basep = r->esi;
+		unsigned fd = tf_arg1(r), buf = tf_arg2(r), nb = tf_arg3(r), basep = tf_arg4(r);
 		struct kfd *fp;
 		char name[48];
 		unsigned elba, esize, pos;
@@ -10327,11 +10327,11 @@ bsd45_syscall(struct sysregs *r)
 
 		if (fd >= NFD || !cur->uk_fds[fd].used ||
 		    cur->uk_fds[fd].type != FD_DIR) {
-			r->eax = (unsigned)-EBADF;
+			tf_ret(r) = (unsigned)-EBADF;
 			break;
 		}
 		if (!user_ok(buf, nb) || nb < 16) {
-			r->eax = (unsigned)-EINVAL;
+			tf_ret(r) = (unsigned)-EINVAL;
 			break;
 		}
 		fp = &cur->uk_fds[fd];
@@ -10341,19 +10341,19 @@ bsd45_syscall(struct sysregs *r)
 			rv2 = fp->vp->ops->readdir(fp->vp, &fp->off, name,
 			    &isd2);
 			if (rv2 < 0) {
-				r->eax = (unsigned)-EIO;
+				tf_ret(r) = (unsigned)-EIO;
 				break;
 			}
 			if (basep != 0 && user_ok(basep, 4))
 				*(unsigned *)basep = 0;
 			if (rv2 > 0) {
-				r->eax = 0;
+				tf_ret(r) = 0;
 				break;
 			}
 			namlen2 = strlen(name);
 			reclen2 = (8 + namlen2 + 1 + 3) & ~3;
 			if ((unsigned)reclen2 > nb) {
-				r->eax = (unsigned)-EINVAL;
+				tf_ret(r) = (unsigned)-EINVAL;
 				break;
 			}
 			bzero((char *)buf, reclen2);
@@ -10362,27 +10362,27 @@ bsd45_syscall(struct sysregs *r)
 			((char *)buf)[6] = isd2 ? 4 : 8;
 			((char *)buf)[7] = namlen2;
 			bcopy(name, (char *)buf + 8, namlen2 + 1);
-			r->eax = reclen2;
+			tf_ret(r) = reclen2;
 			break;
 		}
 		pos = fp->dpos;
 		rv = iso_readdir(fp->lba, fp->dsize, &pos, name, &elba,
 		    &esize, &eflags);
 		if (rv < 0) {
-			r->eax = (unsigned)-EIO;
+			tf_ret(r) = (unsigned)-EIO;
 			break;
 		}
 		if (basep != 0 && user_ok(basep, 4))
 			*(unsigned *)basep = 0;
 		if (rv > 0) {		/* end of directory */
 			fp->dpos = pos;
-			r->eax = 0;
+			tf_ret(r) = 0;
 			break;
 		}
 		namlen = strlen(name);
 		reclen = (8 + namlen + 1 + 3) & ~3;
 		if ((unsigned)reclen > nb) {
-			r->eax = (unsigned)-EINVAL;
+			tf_ret(r) = (unsigned)-EINVAL;
 			break;
 		}
 		bzero((char *)buf, reclen);
@@ -10392,11 +10392,11 @@ bsd45_syscall(struct sysregs *r)
 		((char *)buf)[7] = namlen;		/* d_namlen */
 		bcopy(name, (char *)buf + 8, namlen + 1);
 		fp->dpos = pos;
-		r->eax = reclen;
+		tf_ret(r) = reclen;
 		break;
 	}
 	case 199: {			/* lseek(fd, off, whence) */
-		unsigned fd = r->ebx, off = r->ecx, wh = r->edx;
+		unsigned fd = tf_arg1(r), off = tf_arg2(r), wh = tf_arg3(r);
 		struct vnode *lvp;
 
 		/*
@@ -10414,7 +10414,7 @@ bsd45_syscall(struct sysregs *r)
 		qspin_lock(fd_slot_lock(cur, fd));
 		if (fd >= NFD || !cur->uk_fds[fd].used) {
 			qspin_unlock(fd_slot_lock(cur, fd));
-			r->eax = (unsigned)-EBADF;
+			tf_ret(r) = (unsigned)-EBADF;
 			break;
 		}
 		lvp = cur->uk_fds[fd].vp;
@@ -10427,7 +10427,7 @@ bsd45_syscall(struct sysregs *r)
 					cur->uk_fds[fd].dpos += off;
 				else
 					cur->uk_fds[fd].dpos = cur->uk_fds[fd].dsize;
-				r->eax = cur->uk_fds[fd].dpos;
+				tf_ret(r) = cur->uk_fds[fd].dpos;
 			} else {
 				if (wh == 0)
 					cur->uk_fds[fd].off = off;
@@ -10435,7 +10435,7 @@ bsd45_syscall(struct sysregs *r)
 					cur->uk_fds[fd].off += off;
 				else
 					cur->uk_fds[fd].off = cur->uk_fds[fd].len;
-				r->eax = cur->uk_fds[fd].off;
+				tf_ret(r) = cur->uk_fds[fd].off;
 			}
 			qspin_unlock(fd_slot_lock(cur, fd));
 			break;
@@ -10462,7 +10462,7 @@ bsd45_syscall(struct sysregs *r)
 				cur->uk_fds[fd].off = off;
 			else
 				cur->uk_fds[fd].off += off;
-			r->eax = cur->uk_fds[fd].off;
+			tf_ret(r) = cur->uk_fds[fd].off;
 			qspin_unlock(fd_slot_lock(cur, fd));
 			break;
 		}
@@ -10480,47 +10480,47 @@ bsd45_syscall(struct sysregs *r)
 			qspin_lock(fd_slot_lock(cur, fd));
 			if (cur->uk_fds[fd].vp == lvp) {
 				cur->uk_fds[fd].off = size;
-				r->eax = cur->uk_fds[fd].off;
+				tf_ret(r) = cur->uk_fds[fd].off;
 			} else
-				r->eax = (unsigned)-EBADF;
+				tf_ret(r) = (unsigned)-EBADF;
 			qspin_unlock(fd_slot_lock(cur, fd));
 			vn_put(lvp);
 			break;
 		}
 	}
 	case 89:			/* getdtablesize */
-		r->eax = NFD;
+		tf_ret(r) = NFD;
 		break;
 	case 197: {			/* mmap(addr, len, prot, flags, fd) */
-		int rv = do_mmap(r->ebx, r->ecx, (int)r->edx, (int)r->esi,
-		    (int)r->edi);
+		int rv = do_mmap(tf_arg1(r), tf_arg2(r), (int)tf_arg3(r), (int)tf_arg4(r),
+		    (int)tf_arg5(r));
 
-		r->eax = (unsigned)rv;
+		tf_ret(r) = (unsigned)rv;
 		break;
 	}
 	case 73:			/* munmap(addr, len) */
-		r->eax = (unsigned)do_munmap(r->ebx, r->ecx);
+		tf_ret(r) = (unsigned)do_munmap(tf_arg1(r), tf_arg2(r));
 		break;
 	case 74:			/* mprotect(addr, len, prot) */
-		r->eax = 0;		/* pages are mapped eagerly with prot */
+		tf_ret(r) = 0;		/* pages are mapped eagerly with prot */
 		break;
 	case 65:			/* msync(addr, len) */
-		r->eax = (unsigned)do_msync(r->ebx, r->ecx);
+		tf_ret(r) = (unsigned)do_msync(tf_arg1(r), tf_arg2(r));
 		break;
 	case 7:				/* wait4(pid, status, options, rusage) */
-		do_wait4((int)r->ebx, r->ecx, (int)r->edx, r);
+		do_wait4((int)tf_arg1(r), tf_arg2(r), (int)tf_arg3(r), r);
 		break;
 	case 2:				/* fork */
-		r->eax = (unsigned)do_fork(r);
+		tf_ret(r) = (unsigned)do_fork(r);
 		break;
 	case 66:			/* vfork */
-		r->eax = (unsigned)do_vfork(r);
+		tf_ret(r) = (unsigned)do_vfork(r);
 		break;
 	case 92: {			/* fcntl(fd, cmd, arg) */
-		int fd = (int)r->ebx, cmd = (int)r->ecx, arg = (int)r->edx;
+		int fd = (int)tf_arg1(r), cmd = (int)tf_arg2(r), arg = (int)tf_arg3(r);
 
 		if (fd < 0 || fd >= NFD || !cur->uk_fds[fd].used) {
-			r->eax = (unsigned)-EBADF;
+			tf_ret(r) = (unsigned)-EBADF;
 			break;
 		}
 		if (cmd == 0) {		/* F_DUPFD: lowest free fd >= arg */
@@ -10539,7 +10539,7 @@ bsd45_syscall(struct sysregs *r)
 			qspin_lock(fd_lock_of(cur));
 			if (!cur->uk_fds[fd].used) {
 				qspin_unlock(fd_lock_of(cur));
-				r->eax = (unsigned)-EBADF;
+				tf_ret(r) = (unsigned)-EBADF;
 				break;
 			}
 			for (newfd = arg; newfd < NFD; newfd++)
@@ -10547,7 +10547,7 @@ bsd45_syscall(struct sysregs *r)
 					break;
 			if (newfd >= NFD) {
 				qspin_unlock(fd_lock_of(cur));
-				r->eax = (unsigned)-EMFILE;
+				tf_ret(r) = (unsigned)-EMFILE;
 				break;
 			}
 			/*
@@ -10568,7 +10568,7 @@ bsd45_syscall(struct sysregs *r)
 				qspin_unlock(fd_slot_lock(cur, newfd));
 				qspin_unlock(fd_slot_lock(cur, fd));
 				qspin_unlock(fd_lock_of(cur));
-				r->eax = (unsigned)-EBADF;
+				tf_ret(r) = (unsigned)-EBADF;
 				break;
 			}
 			cur->uk_fds[newfd] = cur->uk_fds[fd];
@@ -10580,21 +10580,21 @@ bsd45_syscall(struct sysregs *r)
 			qspin_unlock(fd_slot_lock(cur, newfd));
 			qspin_unlock(fd_slot_lock(cur, fd));
 			qspin_unlock(fd_lock_of(cur));
-			r->eax = newfd;
+			tf_ret(r) = newfd;
 			break;
 		}
 		if (cmd >= 1 && cmd <= 4) {	/* F_GETFD/F_SETFD/F_GETFL/F_SETFL */
-			r->eax = 0;
+			tf_ret(r) = 0;
 			break;
 		}
-		r->eax = (unsigned)-EINVAL;
+		tf_ret(r) = (unsigned)-EINVAL;
 		break;
 	}
 	case 41: {			/* dup(fd) */
-		int from = (int)r->ebx, to;
+		int from = (int)tf_arg1(r), to;
 
 		if (from < 0 || from >= NFD || !cur->uk_fds[from].used) {
-			r->eax = (unsigned)-EBADF;
+			tf_ret(r) = (unsigned)-EBADF;
 			break;
 		}
 		/* §7.2.1 item 7: scan, copy and reference bump under fd_lock. */
@@ -10602,7 +10602,7 @@ bsd45_syscall(struct sysregs *r)
 		qspin_lock(fd_lock_of(cur));
 		if (!cur->uk_fds[from].used) {
 			qspin_unlock(fd_lock_of(cur));
-			r->eax = (unsigned)-EBADF;
+			tf_ret(r) = (unsigned)-EBADF;
 			break;
 		}
 		for (to = 3; to < NFD; to++)
@@ -10610,7 +10610,7 @@ bsd45_syscall(struct sysregs *r)
 				break;
 		if (to >= NFD) {
 			qspin_unlock(fd_lock_of(cur));
-			r->eax = (unsigned)-EMFILE;
+			tf_ret(r) = (unsigned)-EMFILE;
 			break;
 		}
 		/* S470 step 3 of §7.14.24: both slots, ascending index. */
@@ -10625,7 +10625,7 @@ bsd45_syscall(struct sysregs *r)
 			qspin_unlock(fd_slot_lock(cur, to));
 			qspin_unlock(fd_slot_lock(cur, from));
 			qspin_unlock(fd_lock_of(cur));
-			r->eax = (unsigned)-EBADF;
+			tf_ret(r) = (unsigned)-EBADF;
 			break;
 		}
 		cur->uk_fds[to] = cur->uk_fds[from];
@@ -10636,7 +10636,7 @@ bsd45_syscall(struct sysregs *r)
 		qspin_unlock(fd_slot_lock(cur, to));
 		qspin_unlock(fd_slot_lock(cur, from));
 		qspin_unlock(fd_lock_of(cur));
-		r->eax = to;
+		tf_ret(r) = to;
 		break;
 	}
 	case 42: {			/* pipe(fds) */
@@ -10644,13 +10644,13 @@ bsd45_syscall(struct sysregs *r)
 		unsigned fds[2];
 		int i, nfd = 0;
 
-		if (!user_ok(r->ebx, 2 * sizeof(int))) {
-			r->eax = (unsigned)-EFAULT;
+		if (!user_ok(tf_arg1(r), 2 * sizeof(int))) {
+			tf_ret(r) = (unsigned)-EFAULT;
 			break;
 		}
 		pp = pipe_alloc();
 		if (pp == 0) {
-			r->eax = (unsigned)-EMFILE;
+			tf_ret(r) = (unsigned)-EMFILE;
 			break;
 		}
 		qspin_lock(&pipe_lock);
@@ -10683,24 +10683,24 @@ bsd45_syscall(struct sysregs *r)
 			qspin_lock(&pipe_lock);
 			pp->used = 0;
 			qspin_unlock(&pipe_lock);
-			r->eax = (unsigned)-EMFILE;
+			tf_ret(r) = (unsigned)-EMFILE;
 			break;
 		}
-		((int *)r->ebx)[0] = fds[0];
-		((int *)r->ebx)[1] = fds[1];
-		r->eax = 0;
+		((int *)tf_arg1(r))[0] = fds[0];
+		((int *)tf_arg1(r))[1] = fds[1];
+		tf_ret(r) = 0;
 		break;
 	}
 	case 90: {			/* dup2(from, to) */
-		int from = (int)r->ebx, to = (int)r->ecx;
+		int from = (int)tf_arg1(r), to = (int)tf_arg2(r);
 
 		if (from < 0 || from >= NFD || to < 0 || to >= NFD ||
 		    !cur->uk_fds[from].used) {
-			r->eax = (unsigned)-EBADF;
+			tf_ret(r) = (unsigned)-EBADF;
 			break;
 		}
 		if (from == to) {
-			r->eax = to;
+			tf_ret(r) = to;
 			break;
 		}
 		fd_close(to);
@@ -10736,7 +10736,7 @@ bsd45_syscall(struct sysregs *r)
 			qspin_unlock(fd_slot_lock(cur, to));
 			qspin_unlock(fd_slot_lock(cur, from));
 			qspin_unlock(fd_lock_of(cur));
-			r->eax = (unsigned)-EBADF;
+			tf_ret(r) = (unsigned)-EBADF;
 			break;
 		}
 		cur->uk_fds[to] = cur->uk_fds[from];
@@ -10747,59 +10747,59 @@ bsd45_syscall(struct sysregs *r)
 		qspin_unlock(fd_slot_lock(cur, to));
 		qspin_unlock(fd_slot_lock(cur, from));
 		qspin_unlock(fd_lock_of(cur));
-		r->eax = to;
+		tf_ret(r) = to;
 		break;
 	}
 	case 10: {			/* unlink(path) */
 		char path[128];
 
-		if (path_arg(r->ebx, path, sizeof(path)) < 0) {
-			r->eax = (unsigned)-EFAULT;
+		if (path_arg(tf_arg1(r), path, sizeof(path)) < 0) {
+			tf_ret(r) = (unsigned)-EFAULT;
 			break;
 		}
-		r->eax = (unsigned)vfs_remove(path, 0);
+		tf_ret(r) = (unsigned)vfs_remove(path, 0);
 		break;
 	}
 	case 128: {			/* rename(old, new) */
 		char oldp[128], newp[128];
 
-		if (path_arg(r->ebx, oldp, sizeof(oldp)) < 0 ||
-		    path_arg(r->ecx, newp, sizeof(newp)) < 0) {
-			r->eax = (unsigned)-EFAULT;
+		if (path_arg(tf_arg1(r), oldp, sizeof(oldp)) < 0 ||
+		    path_arg(tf_arg2(r), newp, sizeof(newp)) < 0) {
+			tf_ret(r) = (unsigned)-EFAULT;
 			break;
 		}
-		r->eax = (unsigned)vfs_rename(oldp, newp);
+		tf_ret(r) = (unsigned)vfs_rename(oldp, newp);
 		break;
 	}
 	case 9:				/* link: no hard links yet */
-		r->eax = (unsigned)-EROFS;
+		tf_ret(r) = (unsigned)-EROFS;
 		break;
 	case 15:			/* chmod: modes are fixed for now */
-		r->eax = 0;
+		tf_ret(r) = 0;
 		break;
 	case 136: {			/* mkdir(path, mode) */
 		char path[128];
 		struct vnode *vp = 0;
 		int rv;
 
-		if (path_arg(r->ebx, path, sizeof(path)) < 0) {
-			r->eax = (unsigned)-EFAULT;
+		if (path_arg(tf_arg1(r), path, sizeof(path)) < 0) {
+			tf_ret(r) = (unsigned)-EFAULT;
 			break;
 		}
 		rv = vfs_create(path, 1, &vp);
 		if (vp)
 			vn_put(vp);
-		r->eax = (unsigned)rv;
+		tf_ret(r) = (unsigned)rv;
 		break;
 	}
 	case 137: {			/* rmdir(path) */
 		char path[128];
 
-		if (path_arg(r->ebx, path, sizeof(path)) < 0) {
-			r->eax = (unsigned)-EFAULT;
+		if (path_arg(tf_arg1(r), path, sizeof(path)) < 0) {
+			tf_ret(r) = (unsigned)-EFAULT;
 			break;
 		}
-		r->eax = (unsigned)vfs_remove(path, 1);
+		tf_ret(r) = (unsigned)vfs_remove(path, 1);
 		break;
 	}
 	case 12: {			/* chdir(path) */
@@ -10807,51 +10807,51 @@ bsd45_syscall(struct sysregs *r)
 		struct vnode *vp = 0;
 		int rv;
 
-		if (path_arg(r->ebx, path, sizeof(path)) < 0) {
-			r->eax = (unsigned)-EFAULT;
+		if (path_arg(tf_arg1(r), path, sizeof(path)) < 0) {
+			tf_ret(r) = (unsigned)-EFAULT;
 			break;
 		}
 		rv = vfs_namei(path, &vp);
 		if (rv < 0) {
-			r->eax = (unsigned)rv;
+			tf_ret(r) = (unsigned)rv;
 			break;
 		}
 		if (vp->type != VDIR) {
 			vn_put(vp);
-			r->eax = (unsigned)-ENOTDIR;
+			tf_ret(r) = (unsigned)-ENOTDIR;
 			break;
 		}
 		vn_put(vp);
 		bcopy(path, cur->uk_p_cwd, sizeof(cur->uk_p_cwd));
-		r->eax = 0;
+		tf_ret(r) = 0;
 		break;
 	}
 	case 326: {			/* getcwd(buf, len) */
-		unsigned buf = r->ebx, len = r->ecx;
+		unsigned buf = tf_arg1(r), len = tf_arg2(r);
 		unsigned n = strlen(cur->uk_p_cwd) + 1;
 
 		if (len < n) {
-			r->eax = (unsigned)-ERANGE;
+			tf_ret(r) = (unsigned)-ERANGE;
 			break;
 		}
 		if (!user_ok(buf, n)) {
-			r->eax = (unsigned)-EFAULT;
+			tf_ret(r) = (unsigned)-EFAULT;
 			break;
 		}
 		bcopy(cur->uk_p_cwd, (void *)buf, n);
-		r->eax = buf;
+		tf_ret(r) = buf;
 		break;
 	}
 	case 116: {			/* gettimeofday(timeval *, timezone *) */
-		unsigned tvp = r->ebx, tzp = r->ecx;
+		unsigned tvp = tf_arg1(r), tzp = tf_arg2(r);
 		struct timeval tv;
 
 		if (tvp != 0 && !user_ok(tvp, sizeof(tv))) {
-			r->eax = (unsigned)-EFAULT;
+			tf_ret(r) = (unsigned)-EFAULT;
 			break;
 		}
 		if (tzp != 0 && !user_ok(tzp, 8)) {
-			r->eax = (unsigned)-EFAULT;
+			tf_ret(r) = (unsigned)-EFAULT;
 			break;
 		}
 		tv.tv_sec = rtc_epoch();
@@ -10860,15 +10860,15 @@ bsd45_syscall(struct sysregs *r)
 			bcopy(&tv, (void *)tvp, sizeof(tv));
 		if (tzp != 0)
 			bzero((void *)tzp, 8);
-		r->eax = 0;
+		tf_ret(r) = 0;
 		break;
 	}
 	case 164: {			/* uname(struct utsname *) */
-		unsigned buf = r->ebx;
+		unsigned buf = tf_arg1(r);
 		struct utsname *up = (struct utsname *)buf;
 
 		if (!user_ok(buf, sizeof(*up))) {
-			r->eax = (unsigned)-EFAULT;
+			tf_ret(r) = (unsigned)-EFAULT;
 			break;
 		}
 		bzero(up, sizeof(*up));
@@ -10878,54 +10878,54 @@ bsd45_syscall(struct sysregs *r)
 		bcopy("4.4BSD-Lite2 i386 ELF kernel", up->version,
 		    sizeof("4.4BSD-Lite2 i386 ELF kernel"));
 		bcopy("i386", up->machine, sizeof("i386"));
-		r->eax = 0;
+		tf_ret(r) = 0;
 		break;
 	}
 	case 440:			/* thread_create(entry,arg,stack) */
-		r->eax = (unsigned)thread_create(r);
+		tf_ret(r) = (unsigned)thread_create(r);
 		break;
 	case 441:			/* thread_exit(code) */
-		thread_exit_current((int)r->ebx);
-		r->eax = 0;
+		thread_exit_current((int)tf_arg1(r));
+		tf_ret(r) = 0;
 		break;
 	case 442:			/* thread_join(tid) */
-		r->eax = (unsigned)thread_join((int)r->ebx, r);
+		tf_ret(r) = (unsigned)thread_join((int)tf_arg1(r), r);
 		break;
 	case 443:			/* thread_self() */
-		r->eax = (unsigned)thread_self();
+		tf_ret(r) = (unsigned)thread_self();
 		break;
 	case 444:			/* thread_yield() */
 		thread_yield(r);
-		r->eax = 0;
+		tf_ret(r) = 0;
 		break;
 	case 445:			/* thread_detach(tid) */
-		r->eax = (unsigned)thread_detach((int)r->ebx);
+		tf_ret(r) = (unsigned)thread_detach((int)tf_arg1(r));
 		break;
 	case 446:			/* sched_setprio(prio): 0 lowest .. 19 highest */
-		if (cur_thread != 0 && (int)r->ebx >= 0 && (int)r->ebx < NPRIO) {
-			cur_thread->t_prio = (int)r->ebx;
-			cur_thread->t_base_prio = (int)r->ebx;
+		if (cur_thread != 0 && (int)tf_arg1(r) >= 0 && (int)tf_arg1(r) < NPRIO) {
+			cur_thread->t_prio = (int)tf_arg1(r);
+			cur_thread->t_base_prio = (int)tf_arg1(r);
 			cur_thread->t_curprio = sched_effective_prio(cur_thread);
-			r->eax = 0;
+			tf_ret(r) = 0;
 			need_resched = 1;	/* re-evaluate after priority change */
 		} else
-			r->eax = (unsigned)-EINVAL;
+			tf_ret(r) = (unsigned)-EINVAL;
 		break;
 	case 447:			/* sched_getprio() */
-		r->eax = (unsigned)(cur_thread != 0 ?
+		tf_ret(r) = (unsigned)(cur_thread != 0 ?
 		    sched_effective_prio(cur_thread) : PRI_NORMAL);
 		break;
 	case 451: {			/* tgkill(tid, sig) - thread-directed */
-		int tid = (int)r->ebx, sig = (int)r->ecx;
+		int tid = (int)tf_arg1(r), sig = (int)tf_arg2(r);
 		struct kthread *t;
 
 		if (sig <= 0 || sig >= NSIG) {
-			r->eax = (unsigned)-EINVAL;
+			tf_ret(r) = (unsigned)-EINVAL;
 			break;
 		}
 		t = kthread_user_find(tid);
 		if (t == 0) {
-			r->eax = (unsigned)-ESRCH;
+			tf_ret(r) = (unsigned)-ESRCH;
 			break;
 		}
 		t->t_sig |= SIG_TO_MASK(sig);
@@ -10933,7 +10933,7 @@ bsd45_syscall(struct sysregs *r)
 			sched_runnable(t, t->t_oncpu >= 0 ? t->t_oncpu :
 			    cpu_id());
 		proc_wake(t->t_proc);
-		r->eax = 0;
+		tf_ret(r) = 0;
 		break;
 	}
 	case 450: {			/* access_w(const u16 *path) - W path */
@@ -10944,78 +10944,78 @@ bsd45_syscall(struct sysregs *r)
 		unsigned i, n = 0;
 
 		for (i = 0; i < 128; i++) {
-			if (!user_ok(r->ebx + i * 2, 2)) {
-				r->eax = (unsigned)-EFAULT;
+			if (!user_ok(tf_arg1(r) + i * 2, 2)) {
+				tf_ret(r) = (unsigned)-EFAULT;
 				break;
 			}
-			ubuf[i] = *(unsigned short *)(r->ebx + i * 2);
+			ubuf[i] = *(unsigned short *)(tf_arg1(r) + i * 2);
 			if (ubuf[i] == 0)
 				break;
 			n++;
 		}
 		if (i >= 128 || n == 0) {
-			r->eax = (unsigned)-EINVAL;
+			tf_ret(r) = (unsigned)-EINVAL;
 			break;
 		}
 		kstr_init(&s, kbuf, sizeof(kbuf));
 		if (kstr_set_w(&s, ubuf, n * 2) < 0) {
-			r->eax = (unsigned)-EINVAL;
+			tf_ret(r) = (unsigned)-EINVAL;
 			break;
 		}
 		i = (unsigned)vfs_namei_k(&s, &vp);
 		if (vp != 0)
 			vn_put(vp);
-		r->eax = i;
+		tf_ret(r) = i;
 #else
-		r->eax = (unsigned)-ENOSYS;
+		tf_ret(r) = (unsigned)-ENOSYS;
 #endif
 		break;
 	}
 
 	/* ---- S300: KP-4/6/7 IPC and shared-page syscalls -------------- */
 	case SYS_IPC_PORT_REGISTER:	/* port_register(port) */
-		r->eax = (unsigned)port_register(r->ebx);
+		tf_ret(r) = (unsigned)port_register(tf_arg1(r));
 		break;
 	case SYS_IPC_PORT_RELEASE:	/* port_release(port) */
-		r->eax = (unsigned)port_release(r->ebx);
+		tf_ret(r) = (unsigned)port_release(tf_arg1(r));
 		break;
 	case SYS_IPC_SEND: {		/* ipc_send(port, struct ipc_msg *) */
 		struct ipc_msg m;
 		int n;
 
-		if (!user_ok(r->ecx, sizeof(m))) {
-			r->eax = (unsigned)-EFAULT;
+		if (!user_ok(tf_arg2(r), sizeof(m))) {
+			tf_ret(r) = (unsigned)-EFAULT;
 			break;
 		}
-		bcopy((void *)r->ecx, &m, sizeof(m));
+		bcopy((void *)tf_arg2(r), &m, sizeof(m));
 		m.from = (unsigned)cur->uk_pid;	/* 内核填发送方 pid */
 		/* 中文：会合优先——若有人阻塞在 recv，直接投递并唤醒，不入队。
 		 * EN: rendezvous first - if someone is blocked in recv, deliver
 		 * directly and wake them, bypassing the queue. */
-		if (ipc_deliver_waiter(r->ebx, &m)) {
-			r->eax = 0;
+		if (ipc_deliver_waiter(tf_arg1(r), &m)) {
+			tf_ret(r) = 0;
 			break;
 		}
-		n = ipc_send(r->ebx, &m);
-		r->eax = (unsigned)n;
+		n = ipc_send(tf_arg1(r), &m);
+		tf_ret(r) = (unsigned)n;
 		break;
 	}
 	case SYS_IPC_RECV: {		/* ipc_recv(port, struct ipc_msg *) */
 		struct ipc_msg m;
 		int n;
 
-		if (!user_ok(r->ecx, sizeof(m))) {
-			r->eax = (unsigned)-EFAULT;
+		if (!user_ok(tf_arg2(r), sizeof(m))) {
+			tf_ret(r) = (unsigned)-EFAULT;
 			break;
 		}
-		n = ipc_recv(r->ebx, &m);
+		n = ipc_recv(tf_arg1(r), &m);
 		if (n == 0) {
-			bcopy(&m, (void *)r->ecx, sizeof(m));
-			r->eax = 0;
+			bcopy(&m, (void *)tf_arg2(r), sizeof(m));
+			tf_ret(r) = 0;
 			break;
 		}
 		if (n != -EAGAIN) {	/* -EIO（服务退出）等：直接返回 */
-			r->eax = (unsigned)n;
+			tf_ret(r) = (unsigned)n;
 			break;
 		}
 		/* 中文：队列空且端口有属主——真正阻塞。保存完整 syscall 上下文到
@@ -11027,25 +11027,25 @@ bsd45_syscall(struct sysregs *r)
 		 * on resume it looks like the syscall returned. */
 		cur->uk_regs = *r;
 		cur->uk_ipc_waiting = 1;
-		cur->uk_ipc_port = r->ebx;
-		cur->uk_ipc_msguser = r->ecx;
+		cur->uk_ipc_port = tf_arg1(r);
+		cur->uk_ipc_msguser = tf_arg2(r);
 		kthread_block_tcb(0);
 		proc_sched();
 		/* 唤醒后从 uk_regs 恢复用户态，不会执行到这里 */
 		break;
 	}
 	case SYS_IPC_MAP_SHARED:	/* map_shared(pid, va, pa, prot) */
-		r->eax = (unsigned)map_shared(r->ebx, r->ecx, r->edx, r->esi);
+		tf_ret(r) = (unsigned)map_shared(tf_arg1(r), tf_arg2(r), tf_arg3(r), tf_arg4(r));
 		break;
 	case SYS_IPC_UNMAP_SHARED:	/* unmap_shared(pid, va) */
-		r->eax = (unsigned)unmap_shared(r->ebx, r->ecx);
+		tf_ret(r) = (unsigned)unmap_shared(tf_arg1(r), tf_arg2(r));
 		break;
 	case SYS_IPC_PAGE_ALLOC:	/* ipc page_alloc() -> physical address */
-		r->eax = vfs_page_alloc();
+		tf_ret(r) = vfs_page_alloc();
 		break;
 	case SYS_IPC_PAGE_FREE:		/* ipc page_free(pa) */
-		vfs_page_free(r->ebx);
-		r->eax = 0;
+		vfs_page_free(tf_arg1(r));
+		tf_ret(r) = 0;
 		break;
 	}
 
@@ -11082,7 +11082,7 @@ syscall_dispatch(struct sysregs *r)
 
 		if (scid >= 0 && scid < MAXCPU) {
 			sched_cpu[scid].sc_syscalls++;
-			kern_cur_sysno[scid] = r->eax;
+			kern_cur_sysno[scid] = tf_sysno(r);
 		}
 		if (cur_thread != 0)
 			cur_thread->t_syscalls++;
@@ -11106,7 +11106,7 @@ syscall_dispatch(struct sysregs *r)
 		 */
 		kern_enter();
 	}
-	if (syscall_bkl_free(r->eax)) {
+	if (syscall_bkl_free(tf_sysno(r))) {
 		kern_nobkl++;
 		(void)bsd45_syscall(r);
 		/*
@@ -11131,7 +11131,7 @@ syscall_dispatch(struct sysregs *r)
 	 * BKL，但出口仍排空 softirq（与上面 getpid 类纯白名单不同，这些调用
 	 * 可能排队延迟 AIO 工作）。
 	 */
-	if (syscall_bkl_free_path(r->eax, r)) {
+	if (syscall_bkl_free_path(tf_sysno(r), r)) {
 		kern_nobkl++;
 		(void)bsd45_syscall(r);
 		softirq_dispatch();
@@ -11140,7 +11140,7 @@ syscall_dispatch(struct sysregs *r)
 		return;
 	}
 	smp_bkl_enter();
-	(void)bsd45_syscall(r);		/* writes the result into r->eax itself */
+	(void)bsd45_syscall(r);		/* writes the result into tf_sysno(r) itself */
 	/*
 	 * Syscall exit is a safe point: drain deferred work before deciding
 	 * whether to switch threads.

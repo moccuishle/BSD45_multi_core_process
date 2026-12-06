@@ -23,4 +23,32 @@ struct sysregs {
 	unsigned eip, cs, eflags, uesp, ss;
 };
 
+/*
+ * S490: the vocabulary generic code is allowed to use.
+ *
+ * Nothing outside this port directory should name a register.  Generic code
+ * asks for "the syscall number", "argument 2", "the user PC" - what those are
+ * physically is the port's business.  On i386 eax carries the syscall number
+ * on the way in and the return value on the way out, so tf_sysno() and tf_ret()
+ * are two names for the same field; a port where they are different words can
+ * implement them differently without touching a single caller.
+ *
+ * These are lvalues on purpose: `tf_ret(r) = -EBADF;` is how a syscall reports
+ * an error, and rewriting that into get/set calls would change 200 call sites
+ * for no benefit.
+ *
+ * Not covered yet (still written directly, see RESUME-TASK §7.17.6):
+ * ds, es, cs, ss, eflags, esp, ebp - segment/flag plumbing that only the
+ * syscall entry and the context switch of this port touch.
+ */
+#define	tf_sysno(r)	((r)->eax)	/* read: call number; also the ret slot */
+#define	tf_ret(r)	((r)->eax)	/* write: return value */
+#define	tf_arg1(r)	((r)->ebx)
+#define	tf_arg2(r)	((r)->ecx)
+#define	tf_arg3(r)	((r)->edx)
+#define	tf_arg4(r)	((r)->esi)
+#define	tf_arg5(r)	((r)->edi)
+#define	tf_pc(r)	((r)->eip)	/* user return PC */
+#define	tf_sp(r)	((r)->uesp)	/* user stack pointer */
+
 #endif /* !_MACHINE_SYSREGS_H_ */
