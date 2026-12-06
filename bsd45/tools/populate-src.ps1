@@ -34,11 +34,7 @@ function Copy-Missing([string]$from, [string]$to) {
 
 # ---- headers
 Copy-Missing (Join-Path $src "sys")          (Join-Path $k "include\sys")
-Copy-Missing (Join-Path $src "i386\include")  (Join-Path $k "include\machine")
-if (Test-Path (Join-Path $k "include\machine")) {
-    New-Item -ItemType Directory -Force -Path (Join-Path $k "include\i386") | Out-Null
-    Copy-Missing (Join-Path $k "include\machine") (Join-Path $k "include\i386")
-}
+Copy-Missing (Join-Path $src "i386\include")  (Join-Path $k "arch\i386\include\machine")
 Copy-Missing (Join-Path $src "vm")            (Join-Path $k "vm")
 
 # i386/include/{ansi,limits,float}.h are symlinks to ../../hp300/include in

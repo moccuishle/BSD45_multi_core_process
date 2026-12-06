@@ -167,4 +167,4 @@ void	startprofclock __P((struct process *));
 void	stopprofclock __P((struct process *));
 void	setstatclockrate __P((int hzrate));
 
-#include <libkern/libkern.h>
+#include <lib/libkern.h>

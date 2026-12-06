@@ -22,18 +22,22 @@ Only `i386/` still carries the original 4.5BSD `config.mk` metadata; the seven p
 
 ### Machine headers
 
-`<machine/*.h>` is no longer a checked-in duplicate of `include/i386/`. The build
-assembles `build/inc/machine/` in three layers, later winning:
+Since S506, `<machine/*.h>` is a **real checked-in file set per port**:
 
 ```
-kernel/include/$ARCH/*.h                per-architecture base
-kernel/include/machine/*.h              arch-neutral (ansi, float, limits)
-kernel/arch/$ARCH/include/machine/*.h   per-port overrides
+kernel/arch/$ARCH/include/machine/*.h   machine headers for this port
+kernel/include/machine/*.h              arch-neutral (ansi, float, limits,
+                                        endian, stdarg)
 ```
 
-A port that needs one different header drops it in `arch/<port>/include/machine/`
-instead of forking all 23. That directory is empty for every port today, which is
-the honest state: they still share the x86 definitions.
+Both build systems pass `-I kernel/arch/$ARCH/include` before
+`-I kernel/include` and read the files directly.  There is no `build/inc`
+staging, no three-layer merge and no `include/i386` fallback; a port without
+its own `include/machine/` fails the headers step instead of silently
+inheriting x86.
+
+`assym.s`, `vector.s` and `embed.c` follow the same rule: they are generated
+once and committed under the port, and the build only reads them.
 
 ## 中文
 
@@ -60,36 +64,40 @@ the honest state: they still share the x86 definitions.
 
 ### 机器头文件
 
-`<machine/*.h>` 不再是 `include/i386/` 的仓库副本。构建时按三层组装
-`build/inc/machine/`，后面的覆盖前面的：
+S506 起，`<machine/*.h>` 是**每个端口签入的真实文件集**：
 
 ```
-kernel/include/$ARCH/*.h                各架构基准
-kernel/include/machine/*.h              与架构无关（ansi、float、limits）
-kernel/arch/$ARCH/include/machine/*.h   端口覆盖层
+kernel/arch/$ARCH/include/machine/*.h   本端口的机器头
+kernel/include/machine/*.h              架构无关（ansi、float、limits、
+                                        endian、stdarg）
 ```
 
-某个端口只需要一个头不同时，把它放进 `arch/<port>/include/machine/`，不必复制
-整套 23 个。目前七个端口的这个目录都是空的，这才是如实的状态——它们仍在沿用
-x86 的定义。
+两个构建系统都先 `-I kernel/arch/$ARCH/include` 再 `-I kernel/include`，
+直接读文件。不再有 `build/inc` 暂存、不再三层合并、也不再回落
+`include/i386`；端口没有自己的 `include/machine/` 时会在 headers 步骤直接
+报错，而不是悄悄沿用 x86。
+
+`assym.s`、`vector.s`、`embed.c` 同理：生成一次后签入端口目录，构建只读。
 
 ### 端口状态表（S485，静态核对，未编译）
 
 `bash tools/check_ports.sh` 的输出就是下表；它不编译任何东西，只回答"骨架是否
 自洽"。**"文件集 19/19"只说明文件齐，不说明能编译。**
 
-| 端口 | 文件集 | 引导链 | manifest | ELF 字节序 | 机器头来源 | 交叉工具链 |
+| 端口 | 文件集 | 引导链 | manifest | ELF 字节序 | 机器头 | 交叉工具链 |
 |---|---|---|---|---|---|---|
-| amd64 | 19/19 | `stage1`+`stage1_hdd`+`stage2`+`kernel.ld` | ok/3 | 小端 | `include/i386` 回落 | 需 `x86_64-linux-gnu-*` |
-| arm | 19/19 | `stage1`+`stage2`+`kernel.ld` | ok/3 | 小端 | `include/i386` 回落 | 需 `arm-linux-gnueabi-*` |
-| mips | 19/19 | 同上 | ok/3 | **小端** | `include/i386` 回落 | 需 `mipsel-linux-gnu-*` |
-| riscv | 19/19 | 同上 | ok/3 | 小端 | `include/i386` 回落 | 需 `riscv64-linux-gnu-*` |
-| sparc | 19/19 | 同上 | ok/3 | **大端** | `include/i386` 回落 | 需 `sparc-linux-gnu-*` |
-| tahoe | 19/19 | 同上 | ok/3 | 小端 | `include/i386` 回落 | **无（构建时拒绝）** |
-| vax | 19/19 | 同上 | ok/3 | 小端 | `include/i386` 回落 | **无（构建时拒绝）** |
+| amd64 | 19/19 | `stage1`+`stage1_hdd`+`stage2`+`kernel.ld` | ok/3 | 小端 | 未分叉 | 需 `x86_64-linux-gnu-*` |
+| arm | 19/19 | `stage1`+`stage2`+`kernel.ld` | ok/3 | 小端 | P1 基线（i386 副本） | 需 `arm-none-eabi-*` |
+| mips | 19/19 | 同上 | ok/3 | **小端** | P1 基线（i386 副本） | 需 `mipsel-linux-gnu-*` |
+| riscv | 19/19 | 同上 | ok/3 | 小端 | 未分叉 | 需 `riscv64-linux-gnu-*` |
+| sparc | 19/19 | 同上 | ok/3 | **大端** | 未分叉 | 需 `sparc-linux-gnu-*` |
+| tahoe | 19/19 | 同上 | ok/3 | 小端 | 未分叉 | **无（构建时拒绝）** |
+| vax | 19/19 | 同上 | ok/3 | 小端 | 未分叉 | **无（构建时拒绝）** |
 
-"机器头来源 = `include/i386` 回落"是当前唯一真实的答案：七个端口都还没有自己的
-`include/<port>/`，构建时 `build_kernel.sh` 会打一行 note 然后拿 i386 的 23 个
-`<machine/*.h>` 当基准。任何端口要在目标上真正跑起来，这一层必须逐个换掉——
-`param.h`（页大小/`KERNBASE`）、`pmap.h`/`pte.h`（页表项格式）、`vmparam.h`
-（地址划分）是第一批必须分叉的头。
+S506 的 P1 只给 **i386（原型）和 arm/mips（可编译目标）** 建了
+`arch/<port>/include/machine/`；arm/mips 里的 26 个头目前是 i386 ABI 的显式
+副本，P2 会换成真实定义。其余五个端口没有该目录，构建会在 headers 步骤明确
+失败——这是有意的：不再用 `include/i386` 回落掩盖它们还没分叉的事实。
+
+端口要在目标上真正跑起来，第一批必须分叉的头仍是 `param.h`（页大小/
+`KERNBASE`）、`pmap.h`/`pte.h`（页表项格式）、`vmparam.h`（地址划分）。

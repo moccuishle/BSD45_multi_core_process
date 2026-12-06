@@ -13,8 +13,8 @@ MAKEFILE_DIR_project_mk := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
 #
 # Each source subdirectory contributes its objects through its own config.mk;
 # objects are placed in build/obj/<subdir>/ by directory name.
-# `make` alone performs a self-contained build (headers + assym + embed.c
-# are produced by the prepare target).
+# `make` alone performs a self-contained build.  Headers, assym.s and embed.c
+# are checked-in files now; prepare only verifies that they exist (S506).
 # ---------------------------------------------------------------------------
 
 # build options
@@ -33,20 +33,17 @@ AR      := $(CROSS)ar
 # build paths (shared with build_kernel.ps1/.sh)
 BUILD_DIR ?= $(abspath $(MAKEFILE_DIR_project_mk)/../build)
 OBJ_DIR   ?= $(BUILD_DIR)/obj
-INC_DIR   := $(BUILD_DIR)/inc
-GEN_DIR   := $(BUILD_DIR)/gen
 KERNEL_PE := $(BUILD_DIR)/kernel.pe
 KERNEL_ELF:= $(BUILD_DIR)/bsd45.elf
 $(shell mkdir -p $(OBJ_DIR))
 
 # flags (freestanding 32-bit i386; -fleading-underscore for PE/COFF nameing)
 CPPFLAGS += -nostdinc \
-    -I$(BUILD_DIR) -I$(INC_DIR) -I$(GEN_DIR) \
+    -I$(MAKEFILE_DIR_project_mk)/arch/$(ARCH)/include \
     -I$(MAKEFILE_DIR_project_mk) \
     -I$(MAKEFILE_DIR_project_mk)/include \
     -I$(MAKEFILE_DIR_project_mk)/include/sys \
     -I$(MAKEFILE_DIR_project_mk)/include/machine \
-    -I$(MAKEFILE_DIR_project_mk)/include/i386 \
     -I$(MAKEFILE_DIR_project_mk)/arch \
     -I$(MAKEFILE_DIR_project_mk)/arch/$(ARCH) \
     -I$(MAKEFILE_DIR_project_mk)/fs \
@@ -67,124 +64,37 @@ ifeq (${DEBUG}, y)
 CFLAGS += -O0 -g
 endif
 
-ASMFLAGS := -m32 -c -x assembler-with-cpp -nostdinc -DKERNEL -DLOCORE
+ASMFLAGS := -m32 -c -x assembler-with-cpp -nostdinc -DKERNEL -DLOCORE \
+    -I$(MAKEFILE_DIR_project_mk)/arch/$(ARCH)/include \
+    -I$(MAKEFILE_DIR_project_mk)/include \
+    -I$(MAKEFILE_DIR_project_mk)/include/sys \
+    -I$(MAKEFILE_DIR_project_mk)/include/machine \
+    -I$(MAKEFILE_DIR_project_mk)/arch \
+    -I$(MAKEFILE_DIR_project_mk)/arch/$(ARCH) \
+    -I$(MAKEFILE_DIR_project_mk)/fs \
+    -I$(MAKEFILE_DIR_project_mk)/driver \
+    -I$(MAKEFILE_DIR_project_mk)/net
 
 # ---------------------------------------------------------------------------
 define PREPARE_SCRIPT
 #!/usr/bin/env bash
-# prepare.sh - stage headers and generate build inputs for the kbuild-style
-# kernel/Makefile. Mirrors build_kernel.sh header/assym/embed steps so that
-# "make" alone is a self-contained build.
+# prepare.sh - S506: the Makefile no longer stages or generates headers.
+# Every input is a real file in the tree; this target only verifies them.
 set -u
 ws="$(abspath $(MAKEFILE_DIR_project_mk)/..)"
 src="$$ws/kernel"
-bld="$$ws/build"
-obj="$$bld/obj"
-inc="$$bld/inc"
-gen="$$bld/gen"
-mkdir -p "$$bld" "$$obj" "$$gen" "$$inc/sys" "$$inc/vm" "$$inc/machine" \
-         "$$inc/i386" "$$inc/lib" "$$inc/libkern"
-
-# ---- staged headers (same as build_kernel.sh) ----
-cp -f "$$src/include/sys/"*.h  "$$inc/sys/"     2>/dev/null || true
-cp -f "$$src/vm/"*.h           "$$inc/vm/"      2>/dev/null || true
-cp -f "$$src/include/machine/"*.h "$$inc/machine/" 2>/dev/null || true
-cp -f "$$src/include/machine/"*.h "$$inc/i386/"    2>/dev/null || true
-cp -f "$$src/lib/libkern.h" "$$inc/lib/libkern.h"  2>/dev/null || true
-cp -f "$$src/lib/libkern.h" "$$inc/libkern/libkern.h" 2>/dev/null || true
-
-if ! grep -q "typedef int register_t;" "$$inc/machine/types.h" 2>/dev/null; then
-    printf "\ntypedef int register_t;\ntypedef unsigned int u_register_t;\n" >> "$$inc/machine/types.h"
-fi
-
-cat > "$$inc/string.h" <<"EOF"
-#ifndef _STRING_H_
-#define _STRING_H_
-#include <sys/types.h>
-unsigned int strlen(const char *);
-int strcmp(const char *, const char *);
-int strncmp(const char *, const char *, unsigned int);
-int bcmp(const void *, const void *, unsigned int);
-void bcopy(const void *, void *, unsigned int);
-void bzero(void *, unsigned int);
-void *memcpy(void *, const void *, unsigned int);
-void *memmove(void *, const void *, unsigned int);
-void *memset(void *, int, unsigned int);
-#endif
-EOF
-
-cat > "$$inc/machine/endian.h" <<"EOF"
-#ifndef _MACHINE_ENDIAN_H_
-#define _MACHINE_ENDIAN_H_
-#define _LITTLE_ENDIAN 1234
-#define _BIG_ENDIAN 4321
-#define _PDP_ENDIAN 3412
-#define _BYTE_ORDER _LITTLE_ENDIAN
-#define LITTLE_ENDIAN _LITTLE_ENDIAN
-#define BIG_ENDIAN _BIG_ENDIAN
-#define PDP_ENDIAN _PDP_ENDIAN
-#define BYTE_ORDER _BYTE_ORDER
-#endif
-EOF
-
-cat > "$$inc/machine/stdarg.h" <<"EOF"
-#ifndef _MACHINE_STDARG_H_
-#define _MACHINE_STDARG_H_
-#include <stdarg.h>
-#endif
-EOF
-
-printf "#define NISA 0\n" > "$$gen/isa.h"
-printf "#define NCOM 0\n" > "$$gen/com.h"
-printf "#define NPX 0\n"  > "$$gen/npx.h"
-printf "#define NWD 0\n"  > "$$gen/wd.h"
-printf "#define NFD 0\n"  > "$$gen/fd.h"
-
-# ---- assym.s via host genassym (native gcc -m32) ----
-echo "[prepare] genassym"
-gcc -m32 -O1 -std=gnu89 -fno-strict-aliasing -mno-ms-bitfields \
-    -I "$$inc" -DKERNEL -o "$$bld/genassym" "$$src/arch/i386/i386/genassym.c" 2>/dev/null
-"$$bld/genassym" > "$$bld/assym.s"
-
-cat > "$$bld/vector.s" <<"EOF"
-/* vector.s - no ISA drivers attached; stubs live in i386/isa/icu.s */
-EOF
-
-# ---- embed.c: userland + boot stages as C byte arrays ----
-echo "[prepare] embed.c"
-append_bytes() {
-    local cname="$$1" p="$$2"
-    echo "const unsigned char $${cname}[] = {"
-    if [ -f "$$p" ]; then
-        od -An -v -tx1 "$$p" | awk "{ for (i=1;i<=NF;i++) printf \"0x%s,\", \$$i; printf \"\\n\" }"
-        echo "};"
-        echo "const unsigned int $${cname}_len = $$(stat -c%s "$$p" 2>/dev/null || wc -c < "$$p");"
-    else
-        echo "};"
-        echo "const unsigned int $${cname}_len = 0;"
-    fi
-}
-build_raw_stage() {
-    local s="$$1" text="$$2" name="$$3" entry="$$4"
-    local o="$$bld/$$name.embed.o" e="$$bld/$$name.embed.elf" raw="$$bld/$$name.embed.bin"
-    gcc -m32 -c -x assembler-with-cpp -o "$$o" "$$s" || return 1
-    ld -m elf_i386 -Ttext "$$text" -e "$$entry" -o "$$e" "$$o" || return 1
-    objcopy -O binary --only-section=.text "$$e" "$$raw" || return 1
-    echo "$$raw"
-}
-s1h="$$(build_raw_stage "$$ws/boot/i386/stage1_hdd.s" 0x7C00 stage1_hdd _start)"
-s2="$$(build_raw_stage "$$ws/boot/i386/stage2.s" 0x90000 stage2 _start32)"
-{
-    echo "/* generated by kernel/Makefile prepare target */"
-    for name in hello init; do append_bytes "$${name}_elf" "$$ws/out/userland/$$name.elf"; done
-    append_bytes "stage1_hdd_bin" "$$s1h"
-    append_bytes "stage2_bin" "$$s2"
-} > "$$bld/embed.c"
-echo "[prepare] done"
-
+arch="$(ARCH)"
+[ -d "$$src/arch/$$arch/include/machine" ] || {
+    echo "missing $$src/arch/$$arch/include/machine" >&2; exit 1; }
+for f in "$$src/arch/$$arch/include/assym.s" "$$src/arch/$$arch/include/vector.s"; do
+    [ -s "$$f" ] || { echo "missing $$f" >&2; exit 1; }
+done
+[ -f "$$src/arch/$$arch/embed.c" ] || {
+    echo "missing $$src/arch/$$arch/embed.c" >&2; exit 1; }
+echo "[prepare] checked-in inputs OK ($$arch)"
 endef
 
-# self-contained preparation: staged headers, assym.s, embed.c
+# preparation: verify the checked-in headers, assym.s, vector.s and embed.c
 # ---------------------------------------------------------------------------
 .PHONY: prepare
 prepare:
@@ -212,17 +122,17 @@ OBJS += $(vm_OBJS)
 include $(MAKEFILE_DIR_project_mk)/arch/config.mk
 OBJS += $(arch_OBJS)
 
-# embed.o is generated into build/ by the prepare target
+# embed.o is compiled from the checked-in arch/$(ARCH)/embed.c
 EMBED_OBJ := $(OBJ_DIR)/embed.o
 OBJS += $(EMBED_OBJ)
 
 # strip duplicate items
 OBJS := $(sort $(OBJS))
 
-# all generated objects depend on prepare
+# all objects depend on the input check
 $(OBJS): | prepare
 
-$(EMBED_OBJ): $(BUILD_DIR)/embed.c
+$(EMBED_OBJ): $(MAKEFILE_DIR_project_mk)/arch/$(ARCH)/embed.c
 	@echo ---------------------[build $<]----------------------------------
 	$(CC) $(CFLAGS) -c $(CPPFLAGS) $< -o $@
 

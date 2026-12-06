@@ -1,0 +1,63 @@
+/*
+ * Copyright (c) 2026 jialiang.  All rights reserved.
+ *
+ * sigframe.h - the signal frame handed to a user handler, i386 definition.
+ *
+ * S491: this struct and the sigreturn trampoline bytes used to be written
+ * inside the generic sys/usermode.c.  Both are pure i386:
+ *
+ *  - the struct mirrors the register set the kernel saves for the handler and
+ *    the words `sigreturn` reads back to restore it, so its layout is fixed by
+ *    that port's push/iret order, not by anything generic;
+ *  - the trampoline is eight bytes of instruction encodings
+ *    (movl $103,%eax ; int $0x80 ; hlt).  Opcode bytes are the least portable
+ *    thing that can appear in a C file, so they live here.
+ *
+ * A port supplies its own file: a different struct layout, and its own
+ * "call syscall 103 and return" sequence (on a port without `int 0x80` that is
+ * whatever trap instruction it has).
+ */
+#ifndef _MACHINE_SIGFRAME_H_
+#define _MACHINE_SIGFRAME_H_
+
+struct sigframe {
+	unsigned	magic;
+	unsigned	sig;
+	unsigned	mask;
+	unsigned	eax, ebx, ecx, edx, esi, edi, ebp;
+	unsigned	ds, es;
+	unsigned	eip, cs, eflags, uesp, ss;
+};
+
+#define	SIGFRAME_MAGIC	0x53494746	/* "SIGF" - deliberately port-independent */
+#define	SIGFRAME_SIZE	(sizeof(struct sigframe))
+
+/*
+ * The trampoline the handler returns into: sigreturn is syscall 103 on this
+ * port, reached with `int $0x80`; `hlt` only runs if sigreturn ever returns.
+ */
+#define	SIGTRAMP_LEN	8
+#define	SIGTRAMP_BYTES	{ 0xb8, 0x67, 0x00, 0x00, 0x00,	/* movl $103,%eax */ \
+			  0xcd, 0x80,			/* int $0x80      */ \
+			  0xf4 }			/* hlt            */
+
+/*
+ * S492: the same vocabulary as sysregs.h, for the frame as the *user handler*
+ * sees it.  Generic code saves the running context into a sigframe and reads
+ * it back on sigreturn; it should not have to know that the saved "argument 3"
+ * happens to live in the word after "argument 2".
+ *
+ * Segment selectors and flags (ds, es, cs, ss, eflags, ebp) stay direct: they
+ * are not part of the neutral up-to-5-arguments model, and a port without
+ * segments usually drops them from its frame instead of renaming them.
+ */
+#define	sf_ret(f)	((f)->eax)	/* saved return value / call number */
+#define	sf_arg1(f)	((f)->ebx)
+#define	sf_arg2(f)	((f)->ecx)
+#define	sf_arg3(f)	((f)->edx)
+#define	sf_arg4(f)	((f)->esi)
+#define	sf_arg5(f)	((f)->edi)
+#define	sf_pc(f)	((f)->eip)	/* where the handler returns to */
+#define	sf_sp(f)	((f)->uesp)	/* user stack the handler runs on */
+
+#endif /* !_MACHINE_SIGFRAME_H_ */

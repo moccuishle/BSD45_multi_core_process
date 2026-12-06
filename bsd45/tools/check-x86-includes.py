@@ -3,8 +3,8 @@
 
 	S486: read-only inventory, run from anywhere.
 
-For every .c/.h under kernel/ (excluding kernel/arch/ and kernel/include/i386/),
-this reports each `#include <machine/NAME.h>` and whether any symbol that NAME.h
+For every .c/.h under kernel/ (excluding kernel/arch/), this reports each
+`#include <machine/NAME.h>` and whether any symbol that NAME.h
 *itself* defines (macro, struct/union/enum tag, typedef, function) is spelled in
 the file.  Zero hits means the include is very likely dead - but it is only
 evidence, not proof: a header can be included for its transitive includes, and
@@ -76,7 +76,7 @@ def own_symbols(header_path):
 
 def header_path(name):
     for candidate in (os.path.join(ROOT, "include", "machine", name),
-                      os.path.join(ROOT, "include", "i386", name)):
+                      os.path.join(ROOT, "arch", "i386", "include", "machine", name)):
         if os.path.exists(candidate):
             return candidate
     return os.path.join(ROOT, "include", "machine", name)
@@ -87,8 +87,6 @@ def main():
     for dirpath, dirnames, files in os.walk(ROOT):
         rel = os.path.relpath(dirpath, ROOT)
         if SKIP & set(rel.split(os.sep)):
-            continue
-        if rel.split(os.sep)[:2] == ["include", "i386"]:
             continue
         for name in sorted(files):
             if not name.endswith((".c", ".h")):

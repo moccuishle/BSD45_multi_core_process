@@ -8469,6 +8469,80 @@ bash build_kernel.sh --no-link
 
 两个入口都只负责"选工具链 + 调 build_kernel.sh"，不复制任何编译规则。
 
+# 7.30 S506：P1 —— 去掉构建期动态平台头/源码（2026-12-07）
+
+> 目标：`kernel/`（除 `arch/`）与 x86 完全解耦；`<machine/*.h>`、`assym.s`、
+> `vector.s`、`embed.c` 必须是**签入的真实文件**，构建只读，不生成、不回落
+> `include/i386`。本轮是 P1：先把"脚本生成/拼装"从构建里删掉，i386 零行为
+> 变化，ARM/MIPS 继续可编译。
+
+## 7.30.1 结果
+
+| 验证 | 结果 |
+|---|---|
+| i386 全量链接（`build_kernel.ps1`） | exit 0，`bsd45.elf` **271668 B**（与 S501 基线一致） |
+| ARM `tools/build_cross.ps1 -Arch arm` | exit 0，objects built |
+| MIPS（Ubuntu）`tools/build_cross.sh mips` | exit 0，objects built |
+| `make -C kernel prepare ARCH=i386/mips/arm` | 三个都通过（只做存在性检查） |
+| `tools/check-x86-coupling.sh` | 9 项全 PASS |
+| `build/inc`、`build/gen` | **不再产生** |
+
+## 7.30.2 布局变化
+
+- `kernel/include/i386/*.h`（26 个头 + README）→ `kernel/arch/i386/include/machine/`
+- `kernel/arch/{arm,mips}/include/machine/` 新增 26 个头，作为 **P1 显式基线**
+  （内容是 i386 ABI 副本；P2 换真实定义）
+- `kernel/include/machine/` 只留中性头：`ansi/float/limits` + 新增
+  `endian.h`（向编译器查询字节序）和 `stdarg.h`（`#include <stdarg.h>`）
+- 新增 `kernel/include/string.h`（原先由构建写入 `build/inc`）
+- 每个 arch 新增 `include/{com,isa,npx,wd,fd}.h` 真实配置头（值仍是 0）
+- `arch/{i386,arm,mips}/include/{assym.s,vector.s}` 与 `arch/*/embed.c` 签入，
+  文件头注明"生成一次、手工再生成"
+
+编译路径（两个构建系统一致）：
+
+```
+-I kernel/arch/$ARCH/include
+-I kernel/include
+-I kernel/include/machine
+-I kernel
+-I kernel/arch ...
+```
+
+## 7.30.3 构建脚本删掉的东西
+
+`build_kernel.sh` / `build_kernel.ps1` 不再：
+
+- `cp` 头文件到 `build/inc`（sys/vm/machine/libkern）
+- 三层拼装 `<machine/*.h>`、追加 `register_t`
+- 生成 `string.h`、`machine/endian.h`、`machine/stdarg.h`
+- 生成 `gen/{isa,com,npx,wd,fd}.h`
+- 运行 `genassym` 写 `build/assym.s`、写 `build/vector.s`
+- 组装 boot blob 并写 `build/embed.c`
+
+现在只做存在性检查；缺头/缺 assym/缺 embed 会直接报错并给出提示。
+`embed.o` 直接编译 `kernel/arch/$ARCH/embed.c`。
+
+`kernel/Makefile` 与 `kernel/Makefile.win` 同步改为"prepare 只检查"，include
+路径和 embed.o 规则指向 arch 目录。
+
+## 7.30.4 顺带修掉的隐式依赖
+
+- `arch/i386/{isa,i386}/locore.s`：`#include "errno.h"` → `<sys/errno.h>`
+  （旧构建靠 `-I build/inc/sys` 才找得到）
+- `sys/systm.h`：`<libkern/libkern.h>` → `<lib/libkern.h>`（真实路径）
+- `tools/populate-src.*`：机器头直接落到 `arch/i386/include/machine`
+- `tools/check_ports.sh` / `check-x86-*`：去掉 `include/i386` 回落假设，
+  增加 `no-machine-headers` 判据
+
+## 7.30.5 边界（P2 起）
+
+- arm/mips 的 26 个头仍是 i386 副本；P2 按 ARMv7-A / MIPS32 事实逐个替换。
+- amd64/riscv/sparc/tahoe/vax 没有分叉机器头，构建会在 headers 步骤**故意失败**。
+- `embed.c` 是签入快照：boot 或 userland ELF 变了要手工重生成并提交，否则内核
+  里嵌的还是旧镜像。
+- 链接仍缺 25 个 i386 HAL 符号（S503 记录），本轮不动。
+
 
 
 

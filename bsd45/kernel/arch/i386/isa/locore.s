@@ -50,7 +50,7 @@
 #include "machine/psl.h"
 #include "machine/pte.h"
 
-#include "errno.h"
+#include <sys/errno.h>
 
 #include "machine/trap.h"
 

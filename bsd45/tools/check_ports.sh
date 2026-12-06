@@ -11,8 +11,8 @@
 #  2. boot/<port>/ has stage1.s + stage2.s + kernel.ld,
 #  3. stage1.s carries the "BDMF" manifest (build_blob.sh patches it),
 #  4. the ELF magic stage2 compares agrees with the port's byte order,
-#  5. which <machine/*.h> base the build will pick (include/<port> or the
-#     include/i386 fallback) and how many per-port overrides exist,
+#  5. whether arch/<port>/include/machine/ has real headers (S506: no
+#     include/i386 fallback; a port without them fails the headers step),
 #  6. the build scripts know the port: arch_cflags(), build_blob.sh table,
 #     build_iso.sh dispatch,
 #  7. the cross toolchain is on PATH (a warning, not a failure - the usual
@@ -114,17 +114,17 @@ for p in $PORTS; do
 		fi
 	fi
 
-	# ---- 5. machine header base
-	if [ -d "$ws/kernel/include/$p" ]; then
-		mach="own"
-	else
-		mach="i386"
-	fi
+	# ---- 5. machine headers live in arch/<port>/include/machine (S506)
 	ov=0
 	if [ -d "$adir/include/machine" ]; then
 		ov=$(ls -1 "$adir/include/machine"/*.h 2>/dev/null | wc -l)
 	fi
-	[ "$ov" -eq 0 ] && mach="$mach/0ov"
+	if [ "$ov" -gt 0 ]; then
+		mach="$ov hdr"
+	else
+		mach="none"
+		prob="$prob no-machine-headers"
+	fi
 
 	# ---- 6. build wiring
 	has_case_arm "$ws/build_kernel.sh"    "$p" || prob="$prob no-arch_cflags"

@@ -22,9 +22,7 @@ ARCH="${ARCH:-i386}"
 src="$ws/kernel"
 bld="$ws/build"
 obj="$bld/obj"
-inc="$bld/inc"
-gen="$bld/gen"
-mkdir -p "$bld" "$obj" "$gen" "$inc/sys" "$inc/vm" "$inc/machine" "$inc/$ARCH" "$inc/lib" "$inc/libkern"
+mkdir -p "$bld" "$obj"
 toolchain_banner
 
 no_link=0
@@ -38,220 +36,43 @@ while [ $# -gt 0 ]; do
 done
 
 step() { echo "== $1"; }
+fsize() { stat -c %s "$1" 2>/dev/null || wc -c < "$1"; }
 fail=0
 
 # ---------------------------------------------------------------- headers
+# S506: headers are real files, not build products.  <machine/*.h> is read
+# straight from the selected port:
+#   kernel/arch/$ARCH/include/machine/*.h   per-port machine headers
+#   kernel/include/machine/*.h              arch-neutral (ansi/float/limits/
+#                                           endian/stdarg)
+# There is no layer merge and no fallback to include/i386: a port without its
+# own machine headers fails here instead of silently inheriting x86.
 step "headers"
-cp -f "$src/include/sys/"*.h      "$inc/sys/"      2>/dev/null
-cp -f "$src/vm/"*.h               "$inc/vm/"       2>/dev/null
-
-# <machine/*.h> is assembled here rather than checked in as a second copy of
-# the x86 headers.  Three layers, later wins:
-#   1. kernel/include/$ARCH/              per-architecture base
-#   2. kernel/include/machine/            architecture-neutral (ansi/float/limits)
-#   3. kernel/arch/$ARCH/include/machine/ optional per-port overrides
-mach_base="$src/include/$ARCH"
-if [ ! -d "$mach_base" ]; then
-	echo "  note: kernel/include/$ARCH absent, using include/i386 for <machine/*.h>" >&2
-	mach_base="$src/include/i386"
-fi
-cp -f "$mach_base/"*.h                          "$inc/machine/" 2>/dev/null
-cp -f "$src/include/machine/"*.h                "$inc/machine/" 2>/dev/null
-cp -f "$src/arch/$ARCH/include/machine/"*.h     "$inc/machine/" 2>/dev/null
-mkdir -p "$inc/$ARCH"
-cp -f "$inc/machine/"*.h                        "$inc/$ARCH/"   2>/dev/null
-
-cp -f "$src/lib/libkern.h"        "$inc/lib/libkern.h" 2>/dev/null
-# 4.5BSD's <sys/systm.h> still includes <libkern/libkern.h>; keep a copy at
-# that old path, exactly like build_kernel.ps1.
-cp -f "$src/lib/libkern.h"        "$inc/libkern/libkern.h" 2>/dev/null
-
-# S484: register_t is a machine word.  The i386 header (also used as the
-# fallback base for the new ports) says int; amd64 needs long.
-if ! grep -q 'typedef int register_t;' "$inc/machine/types.h" 2>/dev/null; then
-	if [ "$ARCH" = amd64 ]; then
-		printf '\ntypedef long register_t;\ntypedef unsigned long u_register_t;\n' >> "$inc/machine/types.h"
-	else
-		printf '\ntypedef int register_t;\ntypedef unsigned int u_register_t;\n' >> "$inc/machine/types.h"
-	fi
-fi
-
-cat > "$inc/string.h" <<'EOF'
-#ifndef _STRING_H_
-#define _STRING_H_
-#include <sys/types.h>
-unsigned int	strlen(const char *);
-int		strcmp(const char *, const char *);
-int		strncmp(const char *, const char *, unsigned int);
-int		bcmp(const void *, const void *, unsigned int);
-void		bcopy(const void *, void *, unsigned int);
-void		bzero(void *, unsigned int);
-void *		memcpy(void *, const void *, unsigned int);
-void *		memmove(void *, const void *, unsigned int);
-void *		memset(void *, int, unsigned int);
-#endif
-EOF
-
-# S484: byte order is a property of the port, not of the tree.  sparc is the
-# only big-endian port; every other one (i386, amd64, arm, mipsle, riscv, tahoe,
-# vax) is little-endian.  This used to be hard-coded to little-endian.
-case "$ARCH" in
-	sparc) BYTE_ORDER_MACRO=_BIG_ENDIAN ;;
-	*)     BYTE_ORDER_MACRO=_LITTLE_ENDIAN ;;
-esac
-cat > "$inc/machine/endian.h" <<EOF
-#ifndef _MACHINE_ENDIAN_H_
-#define _MACHINE_ENDIAN_H_
-#define _LITTLE_ENDIAN 1234
-#define _BIG_ENDIAN 4321
-#define _PDP_ENDIAN 3412
-#define _BYTE_ORDER $BYTE_ORDER_MACRO
-#define LITTLE_ENDIAN _LITTLE_ENDIAN
-#define BIG_ENDIAN _BIG_ENDIAN
-#define PDP_ENDIAN _PDP_ENDIAN
-#define BYTE_ORDER _BYTE_ORDER
-#endif
-EOF
-
-cat > "$inc/machine/stdarg.h" <<'EOF'
-#ifndef _MACHINE_STDARG_H_
-#define _MACHINE_STDARG_H_
-#include <stdarg.h>
-#endif
-EOF
-
-printf '#define NISA 0\n' > "$gen/isa.h"
-printf '#define NCOM 0\n' > "$gen/com.h"
-printf '#define NPX 0\n'  > "$gen/npx.h"
-printf '#define NWD 0\n'  > "$gen/wd.h"
-printf '#define NFD 0\n'  > "$gen/fd.h"
-
+[ -d "$src/arch/$ARCH/include/machine" ] || {
+	echo "missing $src/arch/$ARCH/include/machine" >&2
+	echo "  every port must ship its own <machine/*.h> (see kernel/arch/README)" >&2
+	exit 1
+}
 # ---------------------------------------------------------------- assym.s
-# genassym must see the *target* i386 layout, so it is compiled with the target
-# compiler at -m32, but it runs on the host: with the mingw toolchain on
-# Windows that is a 32-bit PE, with native gcc it is a 32-bit ELF.
-step "genassym"
-genassym_src="$src/arch/i386/i386/genassym.c"
-[ -f "$src/arch/$ARCH/genassym.c" ] && genassym_src="$src/arch/$ARCH/genassym.c"
-# S484: genassym is a *host* program that prints target struct offsets, so it
-# has to be compiled for the target word size.  i386 keeps -m32 (also used as
-# the stand-in for the 32-bit ports, whose ILP32 layout matches); amd64 needs
-# -m64 or every offset it prints is wrong for the port.
-case "$ARCH" in
-amd64) genassym_flags=(-m64) ;;
-*)     genassym_flags=(-m32) ;;
-esac
-if [ "$ARCH" != i386 ] && [ "$ARCH" != amd64 ]; then
-	echo "  note: $ARCH has no runnable host binary; genassym offsets are the host" >&2
-	echo "        ILP32 layout, not measured on the target (see §7.16.4)" >&2
-fi
-"$HOSTCC" "${genassym_flags[@]}" -O1 -std=gnu89 -fno-strict-aliasing -mno-ms-bitfields \
-	-I "$inc" -DKERNEL -o "$bld/genassym$HOSTEXE" "$genassym_src" || {
-	echo "genassym build failed" >&2; exit 1; }
-"$bld/genassym$HOSTEXE" > "$bld/assym.s" || { echo "genassym run failed" >&2; exit 1; }
-if [ ! -s "$bld/assym.s" ]; then echo "genassym produced no output" >&2; exit 1; fi
-echo "  assym.s: $(stat -c%s "$bld/assym.s" 2>/dev/null || wc -c < "$bld/assym.s") bytes"
-
-cat > "$bld/vector.s" <<'EOF'
-/*
- * vector.s - device interrupt stubs.
- * Normally generated by config(8); this kernel attaches no ISA drivers,
- * so the table is empty.  8259 stubs come from i386/isa/icu.s.
- */
-EOF
-
+# S506: assym.s and vector.s are generated once from genassym.c / the interrupt
+# table, then committed next to the port's headers.  The build only checks that
+# they are present; it does not run genassym.
+step "assym"
+for f in "$src/arch/$ARCH/include/assym.s" "$src/arch/$ARCH/include/vector.s"; do
+	[ -s "$f" ] || {
+		echo "missing $f" >&2
+		echo "  generate it once and commit it (S506)" >&2
+		exit 1
+	}
+done
 # ---------------------------------------------------------------- blobs
-# The two on-disk boot stages and the AP trampoline are linked at fixed
-# addresses and embedded as flat byte arrays: `install` writes stage1_hdd and
-# stage2 to the ATA disk, and smp.c copies ap_tramp_bin below 1 MB for the APs.
-# All three are position-dependent, so -Ttext + objcopy -O binary.
-step "boot stages + AP trampoline"
-build_raw_stage() {   # build_raw_stage <src> <text> <name> <entry>
-	local s="$1" text="$2" name="$3" entry="$4"
-	local o="$bld/$name.embed.o" img="$bld/$name.embed.img" raw="$bld/$name.embed.bin"
-	# S483: the four non-x86 ports do not share the i386 linker emulation; let
-	# their cross ld pick its own default instead of forcing elf_i386.
-	local emu=()
-	[ "$ARCH" = i386 ] && emu=(-m elf_i386)
-	# The raw stages are assembled before arch_cflags() is defined, so the
-	# per-port ISA flags have to be repeated here (arm/mips only).
-	local af=()
-	case "$ARCH" in
-	arm)  af=(-marm -march=armv7-a) ;;
-	mips) af=(-march=mips32 -mabi=32 -EL) ;;
-	esac
-
-	"$CC" "${CROSSBIN[@]}" "${TARGET32[@]}" ${af[@]+"${af[@]}"} -c -x assembler-with-cpp -o "$o" "$s" || return 1
-	if [ "$TOOLCHAIN" = mingw ]; then
-		"$LD" -m i386pe -Ttext "$text" -e "$entry" --subsystem console \
-			--disable-reloc-section -o "$img" "$o" 2>/dev/null || return 1
-	else
-		"$LD" ${emu[@]+"${emu[@]}"} -Ttext "$text" -e "$entry" -o "$img" "$o" 2>/dev/null || return 1
-	fi
-	"$OBJCOPY" -O binary --only-section=.text "$img" "$raw" || return 1
-	echo "$raw"
+# S506: embed.c is generated once from boot/ + arch/$ARCH/ap_tramp.s and then
+# committed.  The kernel build no longer assembles the blobs or writes C.
+[ -f "$src/arch/$ARCH/embed.c" ] || {
+	echo "missing $src/arch/$ARCH/embed.c" >&2
+	echo "  generate it once and commit it (S506)" >&2
+	exit 1
 }
-
-fsize() { stat -c%s "$1" 2>/dev/null || wc -c < "$1"; }
-
-# S483: stage1_hdd/stage2 are x86 disk stages (`install` writes them to the ATA
-# disk).  The six flat-blob ports have no on-disk stage to embed - their boot
-# chain is part of the firmware blob (tools/build_blob.sh) - so only the AP
-# trampoline is embedded there.
-case "$ARCH" in
-i386|amd64)
-	s1h="$(build_raw_stage "$ws/boot/i386/stage1_hdd.s" 0x7C00 stage1_hdd _start)" || {
-		echo "stage1_hdd build failed" >&2; exit 1; }
-	s2e="$(build_raw_stage "$ws/boot/i386/stage2.s" 0x90000 stage2 _start32)" || {
-		echo "stage2 (embed) build failed" >&2; exit 1; }
-	;;
-*)
-	s1h=""; s2e=""
-	echo "  $ARCH: no on-disk stage to embed (boot chain lives in the firmware blob)"
-	;;
-esac
-
-apt="$(build_raw_stage "$src/arch/$ARCH/ap_tramp.s" 0x7000 ap_tramp _ap_tramp_start)" || {
-	echo "ap_tramp build failed" >&2; exit 1; }
-
-if [ -n "$s1h" ]; then
-	n1h=$(fsize "$s1h")
-	if [ "$n1h" -ne 512 ]; then
-		echo "stage1_hdd must be 512 bytes, got $n1h" >&2; exit 1
-	fi
-	# S412: smp.c patches the data block at offset 0x300 and the entry pointer
-	# at 0x312, so the blob must reach 0x316.  (The PE link pads .text a little
-	# further; the ELF link stops exactly at _ap_tramp_end, which is 0x316.)
-	# The patch offsets are i386/amd64 trampoline layout, not a generic rule.
-	if [ "$(fsize "$apt")" -lt $((0x316)) ]; then
-		echo "ap_tramp too small: $(fsize "$apt") bytes" >&2; exit 1
-	fi
-	echo "  embedded: stage1_hdd $n1h, stage2 $(fsize "$s2e"), ap_tramp $(fsize "$apt") bytes"
-else
-	echo "  embedded: ap_tramp $(fsize "$apt") bytes"
-fi
-
-append_bytes() {   # append_bytes <cname> <file>
-	local cname="$1" p="$2" n=0
-	echo "const unsigned char ${cname}[] = {"
-	if [ -f "$p" ]; then
-		od -An -v -tx1 "$p" | awk '{ for (i=1;i<=NF;i++) printf "0x%s,", $i; printf "\n" }'
-		n=$(fsize "$p")
-	fi
-	echo "};"
-	echo "const unsigned int ${cname}_len = $n;"
-}
-
-{
-	echo "/* generated by build_kernel.sh */"
-	for name in hello init; do
-		append_bytes "${name}_elf" "$ws/out/userland/$name.elf"
-	done
-	append_bytes "stage1_hdd_bin" "$s1h"
-	append_bytes "stage2_bin" "$s2e"
-	append_bytes "ap_tramp_bin" "$apt"
-} > "$bld/embed.c"
-
 # ---------------------------------------------------------------- flags
 # S484: the x86 code-generation flags used to be unconditional, so every
 # non-x86 port was handed -march=i386/-mpreferred-stack-boundary=2 and could
@@ -299,7 +120,7 @@ cflags=("${TARGET32[@]}" "${CROSSBIN[@]}" "${LEADUS[@]}"
 	# where TARGET32 already carries -march/-mabi) adds nothing at all.
 	$(arch_cflags)
 	-ffunction-sections -fdata-sections
-	-nostdinc -I "$inc" -I "$gen" -I "$src"
+	-nostdinc -I "$src/arch/$ARCH/include" -I "$src/include" -I "$src"
 	-I "$src/arch" -I "$src/fs" -I "$src/driver" -I "$src/net"
 	-isystem "$(find_gcc_include)" -DKERNEL "-DARCH_$ARCH")
 if [ "${KERNEL_UNICODE:-0}" = "1" ]; then
@@ -340,8 +161,8 @@ assemble() {
 	local file="$1" out="$2" log
 	if [ ! -f "$file" ]; then echo "FAIL $file (missing)"; echo "$out" >> "$FAILED"; return 1; fi
 	log="$("$CC" "${TARGET32[@]}" "${CROSSBIN[@]}" $(arch_cflags) -c -x assembler-with-cpp -nostdinc \
-		-I "$bld" -I "$inc" -I "$gen" -I "$src" -I "$src/arch" -I "$src/fs" \
-		-I "$src/driver" -I "$src/net" -I "$inc/sys" -DKERNEL -DLOCORE \
+		-I "$src/arch/$ARCH/include" -I "$src/include" -I "$src" -I "$src/arch" -I "$src/fs" \
+		-I "$src/driver" -I "$src/net" -DKERNEL -DLOCORE \
 		-o "$out" "$file" 2>&1)"
 	if [ $? -ne 0 ]; then
 		echo "FAIL $file"; echo "$log" | head -40 | sed 's/^/   /'; echo "$out" >> "$FAILED"; return 1
@@ -382,7 +203,7 @@ sources=(
 	"c:$src/lib/strings.c"
 	"c:$src/sys/usermode.c"
 	"asm:$src/arch/$ARCH/usermode_asm.s"
-	"c:$bld/embed.c"
+	"c:$src/arch/$ARCH/embed.c"
 	"c:$src/driver/pc/pccon.c"
 	"c:$src/sys/stubs.c"
 	"c:$src/sys/glue.c"

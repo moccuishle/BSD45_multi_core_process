@@ -13,16 +13,11 @@ $ws   = Split-Path -Parent $MyInvocation.MyCommand.Path
 $src  = Join-Path $ws "kernel"
 $bld  = Join-Path $ws "build"
 $obj  = Join-Path $bld "obj"
-$inc  = Join-Path $bld "inc"
-$gen  = Join-Path $bld "gen"
 
-# The Windows path links with the mingw32 ld, which only speaks PE.  S484:
-# this path is i386 ONLY.  It used to accept amd64 as well, but that was never
-# true: the compile flags here are 32-bit, genassym is linked as a PE32 host
-# program, and the amd64 port's assembly (movq/%rax) cannot even be assembled
-# by a 32-bit assembler.  Every non-i386 port goes to build_kernel.sh.
+# The Windows path links with the mingw32 ld, which only speaks PE, and the
+# compile flags here are 32-bit.  Every non-i386 port goes to build_kernel.sh.
 if ($Arch -ne "i386") {
-    Write-Error "ARCH=$Arch is not buildable from Windows: this path assembles and links 32-bit only (PE32 genassym host program)."
+    Write-Error "ARCH=$Arch is not buildable from Windows: this path assembles and links 32-bit PE only."
     Write-Error "Use build_kernel.sh on Ubuntu for $Arch; see kernel/arch/$Arch/README.md"
     exit 1
 }
@@ -37,191 +32,33 @@ $OC   = "$bin\objcopy.exe"
 $OD   = "$bin\objdump.exe"
 $gccinc = Get-GccInclude $bin
 
-New-Item -ItemType Directory -Force -Path $bld, $obj, $gen | Out-Null
+New-Item -ItemType Directory -Force -Path $bld, $obj | Out-Null
 
 # ---------------------------------------------------------------- sources
 # overlay of the files that were adjusted for modern GCC / PE linking.
 
 
 # ---------------------------------------------------------------- headers
-function Copy-Headers([string]$from, [string]$to) {
-    New-Item -ItemType Directory -Force -Path $to | Out-Null
-    Get-ChildItem $from -File -Force -ErrorAction SilentlyContinue | ForEach-Object {
-        try {
-            Copy-Item $_.FullName (Join-Path $to $_.Name) -Force -ErrorAction Stop
-        } catch {
-            Write-Host "  skip header $($_.Name) (broken link)"
-        }
-    }
+# S506: headers are real files, not build products.  <machine/*.h> is read
+# from kernel\arch\$Arch\include\machine; kernel\include\machine holds the
+# arch-neutral headers.  No copying, no layer merge, no include\i386 fallback.
+if (!(Test-Path "$src\arch\$Arch\include\machine")) {
+    throw "missing $src\arch\$Arch\include\machine (every port must ship <machine/*.h>)"
 }
-New-Item -ItemType Directory -Force -Path "$inc\sys", "$inc\vm", "$inc\machine", "$inc\$Arch" | Out-Null
-Copy-Headers "$src\include\sys" "$inc\sys"
-Copy-Headers "$src\vm" "$inc\vm"
-
-# <machine/*.h> is assembled rather than duplicated.  Later layers win:
-#   1. kernel/include/$Arch               per-architecture base
-#   2. kernel/include/machine             architecture-neutral (ansi/float/limits)
-#   3. kernel/arch/$Arch/include/machine  optional per-port overrides
-$machBase = "$src\include\$Arch"
-if (!(Test-Path $machBase)) {
-    Write-Host "  note: kernel/include/$Arch absent, using include\i386 for <machine/*.h>"
-    $machBase = "$src\include\i386"
-}
-Copy-Headers $machBase "$inc\machine"
-Copy-Headers "$src\include\machine" "$inc\machine"
-Copy-Headers "$src\arch\$Arch\include\machine" "$inc\machine"
-Copy-Headers "$inc\machine" "$inc\$Arch"
-New-Item -ItemType Directory -Force -Path "$inc\libkern" | Out-Null
-Copy-Item "$src\lib\libkern.h" "$inc\libkern\libkern.h" -Force
-if (!(Select-String -Path "$inc\machine\types.h" -Pattern 'typedef int register_t;' -Quiet)) {
-    Add-Content "$inc\machine\types.h" "`ntypedef int register_t;`ntypedef unsigned int u_register_t;" -Encoding ascii
-}
-@'
-/* Minimal freestanding <string.h> for the kernel build. */
-#ifndef _STRING_H_
-#define _STRING_H_
-#include <sys/types.h>
-unsigned int	strlen(const char *);
-int		strcmp(const char *, const char *);
-int		strncmp(const char *, const char *, unsigned int);
-int		bcmp(const void *, const void *, unsigned int);
-void		bcopy(const void *, void *, unsigned int);
-void		bzero(void *, unsigned int);
-void *		memcpy(void *, const void *, unsigned int);
-void *		memmove(void *, const void *, unsigned int);
-void *		memset(void *, int, unsigned int);
-#endif
-'@ | Set-Content -Encoding ascii "$inc\string.h"
-@'
-#ifndef _MACHINE_ENDIAN_H_
-#define _MACHINE_ENDIAN_H_
-#define _LITTLE_ENDIAN 1234
-#define _BIG_ENDIAN 4321
-#define _PDP_ENDIAN 3412
-#define _BYTE_ORDER _LITTLE_ENDIAN
-#define LITTLE_ENDIAN _LITTLE_ENDIAN
-#define BIG_ENDIAN _BIG_ENDIAN
-#define PDP_ENDIAN _PDP_ENDIAN
-#define BYTE_ORDER _BYTE_ORDER
-#endif
-'@ | Set-Content -Encoding ascii "$inc\machine\endian.h"
-@'
-#ifndef _MACHINE_STDARG_H_
-#define _MACHINE_STDARG_H_
-#include <stdarg.h>
-#endif
-'@ | Set-Content -Encoding ascii "$inc\machine\stdarg.h"
-'#define NISA 0'              | Set-Content -Encoding ascii "$gen\isa.h"
-'#define NCOM 0'              | Set-Content -Encoding ascii "$gen\com.h"
-'#define NPX 0'               | Set-Content -Encoding ascii "$gen\npx.h"
-'#define NWD 0'               | Set-Content -Encoding ascii "$gen\wd.h"
-'#define NFD 0'               | Set-Content -Encoding ascii "$gen\fd.h"
-
 # ---------------------------------------------------------------- assym.s
-# Build and run the genuine 4.5BSD genassym on the host to get the same
-# struct offsets / constants that locore.s expects.
-#
-# genassym has to be a 32-bit program (the offsets depend on the i386 ABI)
-# but there is no 32-bit libgcc/crt in an x86_64 MSYS2 install.  So link it
-# with ld directly, entry point = main, against a 32-bit msvcrt import
-# library we generate with dlltool: genassym only needs printf()/exit().
-$ga = "$bld\genassym.exe"
-$gaSrc = "$src\arch\i386\i386\genassym.c"
-if (Test-Path "$src\arch\$Arch\genassym.c") { $gaSrc = "$src\arch\$Arch\genassym.c" }
-$imp = "$bld\host32\libmsvcrt32.a"
-$def = Join-Path $ws "tools\host32\msvcrt.def"
-New-Item -ItemType Directory -Force -Path "$bld\host32" | Out-Null
-if (!(Test-Path $imp) -and (Test-Path $def)) {
-    # -f "--32": dlltool's default assembler is the 64-bit one, force i386
-    & "$bin\dlltool.exe" -m i386 -f "--32" -d $def -l $imp 2>&1 | Out-Null
-}
-& $GCC -B $ccb -m32 -O1 -std=gnu89 -fno-strict-aliasing `
-    -fno-stack-protector -ffreestanding `
-    -mno-ms-bitfields -I $inc -DKERNEL -c -o "$bld\genassym.o" "$gaSrc" 2>$null
-if ($LASTEXITCODE -ne 0) { throw "genassym compile failed" }
-& $GCC -B $ccb -m32 -O1 -ffreestanding -fno-stack-protector `
-    -c -o "$bld\hostcrt.o" (Join-Path $ws "tools\host32\hostcrt.c") 2>$null
-if ($LASTEXITCODE -ne 0) { throw "hostcrt compile failed" }
-& $LD -m i386pe -e _main --subsystem console -o $ga "$bld\genassym.o" "$bld\hostcrt.o" $imp 2>&1 |
-    Where-Object { $_ -match 'undefined|error' } | Select-Object -First 10
-if (!(Test-Path $ga)) { throw "genassym link failed" }
-# M1: capture genassym output explicitly and write ASCII (no UTF-16 BOM).
-# Start-Process -RedirectStandardOutput yields an empty file under some hosts,
-# while PowerShell 5.1's ">" emits UTF-16LE which gcc rejects.
-# M1: ???????? ASCII ???? UTF-16 BOM??Start-Process ?????
-# ???????????? PowerShell 5.1 ? ">" ?? UTF-16LE?gcc ????
-# The freshly linked 32-bit helper can be locked/scanned briefly by Windows;
-# launching it immediately sometimes yields exit 0 with empty output.  Retry
-# with a short delay instead of silently writing a 0-byte assym.s.
-$assymText = ""
-$gaExit = 0
-for ($try = 1; $try -le 4; $try++) {
-    if ($try -gt 1) { Start-Sleep -Milliseconds 300 }
-    $assymText = (& $ga 2>&1) -join "`n"
-    $gaExit = $LASTEXITCODE
-    if ($assymText.Length -ge 100 -or $gaExit -ne 0) { break }
-}
-if ($gaExit -ne 0) { throw "genassym run failed (exit $gaExit)" }
-[System.IO.File]::WriteAllText("$bld\assym.s", $assymText, [System.Text.Encoding]::ASCII)
-if (!(Test-Path "$bld\assym.s")) { throw "genassym run failed" }
-if ((Get-Item "$bld\assym.s").Length -lt 100) { throw "genassym produced no output" }
-Write-Host ("genassym: {0} bytes of assym.s" -f (Get-Item "$bld\assym.s").Length)
-@'
-/*
- * vector.s - device interrupt stubs.
- * Normally generated by config(8); this kernel attaches no ISA drivers,
- * so the table is empty.  8259 stubs come from i386/isa/icu.s.
- */
-'@ | Set-Content -Encoding ascii "$bld\vector.s"
-
-# ---------------------------------------------------------------- userland
-# Embed the userland ELF images as C arrays (ramfs contents) and the two
-# disk boot stages so the `install` command can write them to the ATA disk.
-function Append-ByteArray($sb, [string]$cname, [byte[]]$bytes) {
-    [void]$sb.AppendLine("const unsigned char ${cname}[] = {")
-    for ($i = 0; $i -lt $bytes.Length; $i += 16) {
-        $end = [Math]::Min($i + 15, $bytes.Length - 1)
-        $line = ($bytes[$i..$end] | ForEach-Object { "0x{0:x2}" -f $_ }) -join ","
-        [void]$sb.AppendLine("$line,")
+# S506: assym.s and vector.s are generated once and committed; the build only
+# checks that they exist.
+foreach ($f in @("$src\arch\$Arch\include\assym.s", "$src\arch\$Arch\include\vector.s")) {
+    if (!(Test-Path $f) -or (Get-Item $f).Length -eq 0) {
+        throw "missing $f (generate once and commit)"
     }
-    [void]$sb.AppendLine("};")
-    [void]$sb.AppendLine("const unsigned int ${cname}_len = $($bytes.Length);")
 }
-
-function Build-RawStage([string]$src, [string]$text, [string]$name, [string]$entry) {
-    $o = "$bld\$name.embed.o"
-    $pe = "$bld\$name.embed.pe"
-    $raw = "$bld\$name.embed.bin"
-    & $GCC -B $ccb -m32 -c -x assembler-with-cpp -o $o $src
-    if ($LASTEXITCODE) { throw "assemble $name failed" }
-    & $LD -m i386pe -Ttext $text -e $entry --subsystem console -o $pe $o 2>$null
-    if ($LASTEXITCODE) { throw "link $name failed" }
-    & $OC -O binary --only-section=.text $pe $raw
-    if ($LASTEXITCODE) { throw "objcopy $name failed" }
-    return [IO.File]::ReadAllBytes($raw)
+# ---------------------------------------------------------------- blobs
+# S506: embed.c is generated once from boot\ + arch\$Arch\ap_tramp.s and
+# committed.  The build no longer assembles the blobs or writes C.
+if (!(Test-Path "$src\arch\$Arch\embed.c")) {
+    throw "missing $src\arch\$Arch\embed.c (generate once and commit)"
 }
-
-$s1h = Build-RawStage "$ws\boot\i386\stage1_hdd.s" "0x7C00" "stage1_hdd" "_start"
-$s2  = Build-RawStage "$ws\boot\i386\stage2.s" "0x90000" "stage2" "_start32"
-# S412: AP trampoline is a raw real-mode blob linked at physical 0x7000.
-$apt = Build-RawStage "$ws\kernel\arch\$Arch\ap_tramp.s" "0x7000" "ap_tramp" "_ap_tramp_start"
-if ($s1h.Length -ne 512) { throw "stage1_hdd must be 512 bytes, got $($s1h.Length)" }
-Write-Host ("embedded boot stages: stage1_hdd {0} bytes, stage2 {1} bytes, ap_tramp {2} bytes" -f $s1h.Length, $s2.Length, $apt.Length)
-if ($apt.Length -lt 0x318) { throw "ap_tramp too small: $($apt.Length)" }
-
-$sb = New-Object System.Text.StringBuilder
-[void]$sb.AppendLine("/* generated by build_kernel.ps1 */")
-foreach ($name in "hello", "init") {
-    $path = Join-Path $ws "out\userland\$name.elf"
-    $ub = @()
-    if (Test-Path $path) { $ub = [IO.File]::ReadAllBytes($path) }
-    Append-ByteArray $sb "${name}_elf" $ub
-}
-Append-ByteArray $sb "stage1_hdd_bin" $s1h
-Append-ByteArray $sb "stage2_bin" $s2
-Append-ByteArray $sb "ap_tramp_bin" $apt
-[IO.File]::WriteAllText("$bld\embed.c", $sb.ToString())
-
 # ---------------------------------------------------------------- headers
 $cflags = @(
     "-m32", "-std=gnu89", "-O2", "-ffreestanding",
@@ -231,7 +68,7 @@ $cflags = @(
     "-march=i386", "-mno-sse", "-mno-sse2", "-mno-mmx", "-mno-avx",
     "-mno-ms-bitfields", "-mpreferred-stack-boundary=2",
     "-ffunction-sections", "-fdata-sections",
-    "-nostdinc", "-I", $inc, "-I", $gen, "-I", $src,
+    "-nostdinc", "-I", "$src\arch\$Arch\include", "-I", "$src\include", "-I", $src,
     "-I", (Join-Path $src "arch"), "-I", (Join-Path $src "fs"),
     "-I", (Join-Path $src "driver"), "-I", (Join-Path $src "net"),
     "-isystem", $gccinc, "-DKERNEL", "-DARCH_$Arch", "-B", $ccb
@@ -255,10 +92,10 @@ function Compile-C([string]$file, [string]$out) {
 function Assemble([string]$file, [string]$out) {
     $args = @(
         "-m32", "-c", "-x", "assembler-with-cpp",
-        "-nostdinc", "-I", $bld, "-I", $inc, "-I", $gen, "-I", $src,
+        "-nostdinc", "-I", "$src\arch\$Arch\include", "-I", "$src\include", "-I", $src,
         "-I", (Join-Path $src "arch"), "-I", (Join-Path $src "fs"),
         "-I", (Join-Path $src "driver"), "-I", (Join-Path $src "net"),
-        "-I", (Join-Path $inc "sys"), "-DKERNEL", "-DLOCORE",
+        "-DKERNEL", "-DLOCORE",
         "-B", $ccb,
         "-o", $out, $file
     )
@@ -300,7 +137,7 @@ $c_sources = [ordered]@{
     "strings.o"  = @("c",   "$ws\kernel\lib\strings.c")
     "usermode.o" = @("c",   "$ws\kernel\sys\usermode.c")
     "usermode_asm.o" = @("asm", "$ws\kernel\arch\$Arch\usermode_asm.s")
-    "embed.o"    = @("c",   "$bld\embed.c")
+    "embed.o"    = @("c",   "$src\arch\$Arch\embed.c")
     "pccon.o"    = @("c",   "$ws\kernel\driver\pc\pccon.c")
     "stubs.o"    = @("c",   "$ws\kernel\sys\stubs.c")
     "glue.o"     = @("c",   "$ws\kernel\sys\glue.c")
@@ -351,10 +188,10 @@ $c_sources = [ordered]@{
 # ??????50 ? gcc???????? 1?2 ??
 $asmflags = @(
     "-m32", "-c", "-x", "assembler-with-cpp",
-    "-nostdinc", "-I", $bld, "-I", $inc, "-I", $gen, "-I", $src,
+    "-nostdinc", "-I", "$src\arch\$Arch\include", "-I", "$src\include", "-I", $src,
     "-I", (Join-Path $src "arch"), "-I", (Join-Path $src "fs"),
     "-I", (Join-Path $src "driver"), "-I", (Join-Path $src "net"),
-    "-I", (Join-Path $inc "sys"), "-DKERNEL", "-DLOCORE",
+    "-DKERNEL", "-DLOCORE",
     "-B", $ccb
 )
 
