@@ -118,7 +118,7 @@ int	seltrue __P((dev_t dev, int which, struct process *p));
 void	*hashinit __P((int count, int type, u_long *hashmask));
 int	nosys __P((struct process *, void *, register_t *));
 
-#ifdef __GNUC__
+#if defined(__GNUC__) && !defined(__clang__)
 volatile void	panic __P((const char *, ...));
 #else
 void	panic __P((const char *, ...));

@@ -32,6 +32,7 @@
 
 #include "sys/acpi.h"
 #include "sys/smp.h"
+#include "arch/mips/tlb.h"
 
 struct acpi_madt madt;
 
@@ -78,7 +79,8 @@ acpi_page(unsigned pa)
 		pte = &PTmap[ACPI_WIN >> PGSHIFT];
 		*pte = ((page >> PGSHIFT) << 12) | ACPI_PTE_P | ACPI_PTE_RW |
 		    ACPI_PTE_PCD;
-		__asm __volatile("invlpg (%0)" : : "r" (ACPI_WIN) : "memory");
+		/* MIPS32: probe EntryHi and rewrite a matching entry with Lo=0. */
+		mips_tlb_invalidate(ACPI_WIN);
 		acpi_win_pa = page;
 	}
 	return ((unsigned char *)(ACPI_WIN + (pa & 0xfffu)));

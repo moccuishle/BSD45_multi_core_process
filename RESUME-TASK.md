@@ -8353,6 +8353,93 @@ pmap_map_nopv/pmap_bootstrap_alloc`、`virtual_avail/virtual_end`、
 
 下一步：MIPS 端口按同一方法在 Ubuntu VM（`jialiang@192.168.112.129`）上验证。
 
+# 7.28 S504：MIPS 端口真编译（Ubuntu VM，2026-12-07）
+
+> 用户要求 MIPS 也在 Ubuntu bash 里验证编译。VM 是 Ubuntu 26.04
+> （`jialiang@192.168.112.129`，构建机 x86_64），**仓库没有 mipsel 版
+> gcc**（`gcc-mipsel-linux-gnu` 无候选包），因此改用 clang 21 + Ubuntu 的
+> `binutils-mipsel-linux-gnu 2.45`。判据与 ARM 相同：**目标文件全部生成**
+> （`--no-link` 返回 0），链接/启动不在本轮。
+
+## 7.28.1 工具链
+
+```sh
+sudo apt-get install -y binutils-mipsel-linux-gnu   # ld/objcopy/objdump
+```
+
+clang 21 不能替代 GCC 的几个细节，用包装脚本 `~/bin/mipsel-clang`：
+
+```bash
+#!/bin/bash
+args=()
+for a in "$@"; do
+  case "$a" in
+  -fleading-underscore|-fno-tree-loop-distribute-patterns) continue ;;
+  esac
+  args+=("$a")
+done
+exec clang --target=mipsel-linux-gnu -Wno-int-conversion -Wno-return-mismatch "${args[@]}"
+```
+
+- `-fleading-underscore`：clang 21 已删除该选项；它不在前端选项里，
+  `-Xclang` 也不行。**代价**：C 符号不带前导下划线，而 `arch/mips/*.s`
+  写的是 `_foo`。所以"能编译"不等于"能直接链接"，见 7.28.4。
+- `-Wno-int-conversion` / `-Wno-return-mismatch`：BSD 4.5 代码里的老式
+  隐式声明返回 int、K&R 的裸 `return;`，GCC 只告警，clang 21 默认按错误处理。
+
+复现：
+
+```sh
+cd ~/bsd45
+PATH="$HOME/bin:$PATH" ARCH=mips CROSS_CC=mipsel-clang \
+CROSS_LD=mipsel-linux-gnu-ld CROSS_OBJCOPY=mipsel-linux-gnu-objcopy \
+CROSS_OBJDUMP=mipsel-linux-gnu-objdump \
+bash build_kernel.sh --no-link
+```
+
+## 7.28.2 结果
+
+| 项 | 修前 | 修后 |
+|---|---|---|
+| 编译失败文件 | 9 个 | **0** |
+| `--no-link` | rc=1 | **rc=0（objects built）** |
+| 链接 | 未尝试 | 未尝试（见 7.28.4） |
+
+## 7.28.3 改动清单
+
+1. `build_kernel.sh`：MIPS 的 GNU ld emulation 名字 `elf32-tradlittlemips`
+   不存在，改为 **`elf32ltsmip`**（`mipsel-linux-gnu-ld -V` 的实际列表）。
+2. `boot/mips/kernel.ld`：同 ARM，`#define KBOFF` 在 ld 脚本里是注释，
+   改为 `KBOFF = 0x80000000;`。
+3. `kernel/arch/mips/atomic.c`：所有 ll/sc 原语按"输出 %0/%1、内存 %2、
+   输入 %3+"重新编号，内存操作数改为 `"+m"`；原代码套用了 x86 的
+   `%3/%4/%5`，在 MIPS 的两个输出下全部越界。
+4. `kernel/arch/mips/ctx.c`：删除与 `sys/smp.h` 冲突的
+   `extern unsigned cpu_id(void)`；把 `cur_stack_top[]` 声明移到首次使用之前。
+5. `kernel/arch/mips/smp.c`：
+   - `cpu_id()`：MIPS32 PRId 无核号，本端口未启动从核，统一返回 0；
+   - 关/开中断：`pushfl/cli`、`sti` → CP0 `Status.IE`（bit 0）的 mfc0/mtc0；
+   - `intr_local_sp`：`movl %esp` → `move %0, $29`；
+   - `ltr`/`lldt`：MIPS 无 TSS/LDT，改为显式空操作；
+   - CPUID 拓扑 → `mfc0 $15`（PRId）+ 单核报告；
+   - `xchgl` → `atomic_xchg()`；`pause` → `nop`；`invlpg` →
+     `mips_tlb_invalidate()`；`hlt`/`cli;hlt` → `wait`（先清 IE）。
+6. `kernel/arch/mips/tlb.h`（新）：MIPS32 没有单条"按 VA 失效"指令，
+   用 EntryHi → `tlbp` → 命中则 EntryLo=0 → `tlbwi` 的序列；
+   `acpi.c` / `ioapic.c` / `smp.c` 的 `invlpg` 全部改用它。
+7. `kernel/arch/mips/ioapic.h`（新）：IOAPIC 寄存器偏移。
+8. `kernel/include/sys/systm.h`：`panic` 的 `volatile void` 声明只在
+   非 clang 编译器下启用；clang 把返回类型限定符不一致当硬错误。
+   该条件对 GCC/i386 构建**零影响**。
+
+## 7.28.4 边界与已知问题
+
+- 本轮只做"可编译"。MIPS 的链接没有跑：即使补上 ARM 那 25 个 i386 HAL
+  符号，clang 产物的无下划线符号还与 `arch/mips/*.s` 的 `_foo` 对不上；
+  真解法是拿一个带 `-fleading-underscore` 的 `mipsel-linux-gnu-gcc`，
+  或在汇编侧加符号别名。
+- `-Wno-int-conversion` 只影响 clang 包装脚本，不写进仓库的通用 CFLAGS。
+
 
 
 

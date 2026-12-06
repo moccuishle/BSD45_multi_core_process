@@ -29,6 +29,7 @@
 #include "sys/smp.h"
 #include "arch/mips/ioapic.h"
 #include "arch/mips/io.h"
+#include "arch/mips/tlb.h"
 
 #define	IOAPIC_VA	0xFEA01000u	/* next page after the LAPIC window */
 #define	IOAPIC_PA_DEF	0xFEC00000u
@@ -80,7 +81,8 @@ ioapic_map(void)
 		ioapic_pa = IOAPIC_PA_DEF;
 	pte = &PTmap[IOAPIC_VA >> PGSHIFT];
 	*pte = ((ioapic_pa >> PGSHIFT) << 12) | PTE_P | PTE_RW | PTE_PCD;
-	__asm __volatile("invlpg (%0)" : : "r" (IOAPIC_VA) : "memory");
+	/* MIPS32: probe EntryHi and rewrite a matching entry with Lo=0. */
+	mips_tlb_invalidate(IOAPIC_VA);
 	ioapic_va = IOAPIC_VA;
 }
 

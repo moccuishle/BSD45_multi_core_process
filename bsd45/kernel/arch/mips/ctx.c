@@ -29,12 +29,14 @@ void	hal_syscall_gate_init(void);
 
 extern struct user *proc0paddr;
 extern void syscall_entry(void);
-extern unsigned cpu_id(void);
 extern void cpu_load_cr3(unsigned pd);
 extern unsigned cpu_read_cr3(void);
 extern void cpu_halt(void);
 extern void cpu_idle(void);
 extern void kswitch(unsigned *old_sp, unsigned new_sp);
+
+/* Per-CPU kernel stack tops (replaces the i386 TSS esp0 slot). */
+static unsigned cur_stack_top[MAXCPU];
 
 /* Set this CPU's kernel stack top.  MIPS uses a per-CPU kernel stack; no TSS. */
 void
@@ -109,7 +111,6 @@ hal_syscall_gate_init(void)
 }
 
 /* Per-CPU kernel stack tops (replaces the i386 TSS esp0 slot). */
-static unsigned cur_stack_top[MAXCPU];
 
 /*========================================================================
  * S496: hal_debug_putc / hal_machine_reset.

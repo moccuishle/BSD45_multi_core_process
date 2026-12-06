@@ -531,7 +531,7 @@ else
 	case "$ARCH" in
 		amd64) ld_emu=elf_x86_64 ;;
 		arm)   ld_emu=armelf ;;
-		mips)  ld_emu=elf32-tradlittlemips ;;
+		mips)  ld_emu=elf32ltsmip ;;
 		riscv) ld_emu=elf32-littleriscv ;;
 		sparc) ld_emu=elf32-sparc ;;
 		tahoe|vax)
