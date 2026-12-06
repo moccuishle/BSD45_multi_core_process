@@ -23,7 +23,13 @@
 #include <vm/vm_kern.h>
 #include <vm/mem_plan.h>
 
-/* S486: cpu.h unused */
+/*
+ * S495: cpu.h -> frame.h.  S486 dropped the cpu.h include because no symbol it
+ * defines appears here, but trap() takes a struct trapframe, which cpu.h used
+ * to pull in transitively via frame.h - the static scan deliberately does not
+ * follow transitive includes, so this is exactly the miss it warned about.
+ */
+#include <machine/frame.h>
 /* S486: psl.h unused */
 #include <machine/pmap.h>
 #include <machine/kva.h>	/* S489b: layout guards use the VA table */

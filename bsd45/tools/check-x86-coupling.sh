@@ -74,9 +74,15 @@ v=$(grep -rn --include=*.c --include=*.h -wE "inb|outb|inw|outw|inl|outl" "$k" \
 	--exclude-dir=arch 2>/dev/null | grep -v "/include/i386/" | grep -v "hal_out" | wc -l)
 row "raw port I/O outside arch/" "$v" 0 eq
 
-# 8. machine/cpu.h is a legacy header; its reach must not grow again
-v=$(grep -rl --include=*.c --include=*.h "<machine/cpu.h>" "$k" --exclude-dir=arch 2>/dev/null \
-	| grep -v "/include/i386/" | wc -l)
+# 8. machine/cpu.h is a legacy header; its reach must not grow again.
+#    Occurrences inside comments do not count - the S495 build fix leaves a note
+#    in glue.c explaining why cpu.h became frame.h, and that note spelled the
+#    header name, which made this rule report 12 instead of 11.  A comment is
+#    not an include, so the line is dropped before matching, same as rule 5.
+v=$(grep -rn --include=*.c --include=*.h "<machine/cpu.h>" "$k" --exclude-dir=arch 2>/dev/null \
+	| grep -v "/include/i386/" \
+	| grep -vE ':[0-9]+:[[:space:]]*(\*|/\*|//)' \
+	| awk -F: '{print $1}' | sort -u | wc -l)
 row "machine/cpu.h includers" "$v" 11 le
 
 # 9. PC device constants live in driver/pc and nowhere else: VGA text pages,

@@ -475,7 +475,13 @@ if ($rc -ne 0) { Write-Host "link pass2 failed" -ForegroundColor Red; exit 1 }
 & $OC -O elf32-i386 -R .idata -R .reloc "$bld\kernel.pe" "$bld\bsd45.elf"
 if ($LASTEXITCODE -ne 0) { Write-Host "objcopy failed" -ForegroundColor Red; exit 1 }
 
-Copy-Item "$bld\bsd45.elf" (Join-Path $ws "out\BSD45.ELF") -Force -ErrorAction SilentlyContinue
+# S495: the bash path does `mkdir -p "$ws/out"` here; the Windows path assumed
+# the directory already existed AND swallowed the failure (-ErrorAction
+# SilentlyContinue), so a clean tree produced a successful build with no
+# out\BSD45.ELF and still exited 0.  Create it, and let a real failure surface.
+$null = New-Item -ItemType Directory -Force -Path (Join-Path $ws "out")
+Copy-Item "$bld\bsd45.elf" (Join-Path $ws "out\BSD45.ELF") -Force
+if (!(Test-Path (Join-Path $ws "out\BSD45.ELF"))) { throw "copy to out\BSD45.ELF failed" }
 Write-Host "built $bld\bsd45.elf"
 & $OD -h "$bld\bsd45.elf" | Select-Object -First 12
 

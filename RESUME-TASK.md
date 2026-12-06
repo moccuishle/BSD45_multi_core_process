@@ -7303,18 +7303,19 @@ typedef / 函数 / 文件级变量）有没有在该文件中出现。**不跟�
 `arch/i386/isa/machdep.c`（走已有的 `hal_outb()`，汇编仍全在 `arch/` 内）。
 `mon.c` 从此一个硬件端口都不认识。
 
-**顺带查明的一件事（重要，不是本轮引入）**：全树 grep 下来，**`outb` 这个名字既没有
-声明也没有定义**——只有 `hal_outb()` 这个符号（`arch/i386/x86.asm`），而 `sys/mon.c`
-那两行从 2026-11-16 的原始导入（`other/mon.c`）起就一直在调用裸 `outb`。也就是说：
+**顺带查明的一件事（结论已由 S495 的真构建纠正，见下）**：本轮当时的判断是
+"全树 grep 下来，`outb` 这个名字既没有声明也没有定义，只有 `hal_outb()`"，于是推断
+`mon.c` 那两行要么链接期缺符号、要么编不过。
 
-- 如果构建用的是 C89 的隐式声明规则，这两行会生成对 `outb` 的调用，**链接时没有该符号**；
-- 如果编译按 C99+ 报错，那 `mon.c` 根本编不过。
-
-两种可能都与"这棵树一直能出 ISO"矛盾，所以要么链接器把这些调用放过了（
-`--gc-sections` 丢弃了不可达段），要么构建里另有一个我没找到的 `outb` 定义。
-**本轮不去猜**：改成 `hal_debug_putc`/`hal_machine_reset` 之后，这个歧义无论如何都消失了
-——但**这也意味着，如果之前真的有隐式声明问题，S489 顺手把它修掉了**；如果没有，
-S489 只是把两行换成了正确的东西。下次真构建时请留意 `mon.o` 的符号表。
+> **S495 纠正（2026-12-07 首次真构建）：这个判断是错的。**
+> `outb` **有定义**——4.4BSD 的 `arch/i386/i386/locore.s` 里就有 `ENTRY(outb)`，
+> 链接后表现为 `_outb`（T，`0xfe101754`，来自 `build/obj/locore.o`）。
+> 所以 `mon.c` 的 `outb(0xE9, 'm')` 一直是**能链、能跑**的调用；缺的只是一个
+> 原型（C89 隐式声明，最多一条警告），不是定义。
+>
+> 教训：**"grep `.c`/`.h` 没找到"不等于"不存在"**——这个树里大量符号在 `.s`/`.asm`
+> 里定义。S489 的改动本身仍然是对的（通用代码不该知道端口号），但当时给出的
+> **理由**是错的，一并记在这里，避免下一会话把它当事实继续引用。
 
 **对七个新端口的要求（写在这里，避免下一会话漏掉）**：`hal_debug_putc()` 与
 `hal_machine_reset()` 现在是**通用代码依赖的机器钩子**，每个端口必须提供：
@@ -7507,6 +7508,146 @@ coupling gate: OK (static only, nothing compiled)
 - 已静态核对：全树没有残留的 `driver/pccon.c`/`ata.c`/`atapi.c` 引用；
   三个源文件的本地 `#include "..."` 只引用 `atapi.h`/`arch/io.h`/`arch/cons.h`，
   全部由现有的 `-I kernel`、`-I kernel/driver` 解析，不需要新的 `-I`。
+
+## 7.18 S495：第一次真构建（i386 / Windows），并做了一次对照构建
+
+**这是 S486–S494 那 10 个"只做不测"阶段的总验证**。用户指示"先构建一次"、并明确
+"不用测试"——所以本文只到**编译+链接+产物比对**，**没有启动、没有跑 26 套验收、
+没有跑 soak、没有出 ISO**。
+
+### 7.18.1 命令与结果
+
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File bsd45/build_kernel.ps1
+```
+
+- 退出码 **0**，产物 `build/bsd45.elf` + `out/BSD45.ELF`，**271 668 字节**，`elf32-i386`；
+- 引导段照样嵌入成功：`stage1_hdd 512` / `stage2 388` / `ap_tramp 792` 字节
+  （说明 S483 加的"x86 才编引导段"门控没把 i386 自己关掉）；
+- 段布局：`.text 0x28bd4 @fe101000`、`.data 0x54c @fe12a000`、`.rdata 0x519c @fe12b000`、
+  `.bss 0xc0e08 @fe131000`；`_end fe1f3000`（与 S470 之后的布局一致，没有越界）。
+
+### 7.18.2 构建当场抓到的一处真错误（S486 的欠账兑现）
+
+```
+glue.c:653: warning: 'struct trapframe' declared inside parameter list
+glue.c:667: error: invalid use of undefined type 'struct trapframe'
+```
+
+S486 删掉 `sys/glue.c` 里的 `<machine/cpu.h>` 时，静态工具判的是"cpu.h **自身**定义的
+符号一个都没用到"——**它不跟传递包含**（这条限制写在 S486 提交信息里）。而 `trap()`
+的参数类型 `struct trapframe` 是 `machine/cpu.h` → `machine/frame.h` 带进来的。
+
+**修法不是把万能头塞回去**，而是只补它真正需要的那一颗：
+
+```c
+#include <machine/frame.h>      /* S495: cpu.h -> frame.h */
+```
+
+其余 8 处被删 `cpu.h` 的文件（`if_ethersubr.c`/`if_loop.c`/`if_sl.c`/`mon.c`/
+`subr_xxx.c`/`kern_exit.c`/`subr_prof.c`，以及 `stubs.c` 的 `pmap.h`）已逐个复核
+`trapframe|intrframe|clockframe|SEG_|GSEL|ISPL|SEL_|PSL_|want_resched|astpending`
+出现次数，**全为 0**，不需要补。
+
+### 7.18.3 顺手修掉的一个脚本 bug（两侧不一致）
+
+`build_kernel.sh:531` 有 `mkdir -p "$ws/out"`，`build_kernel.ps1` **没有**，而且收尾是：
+
+```powershell
+Copy-Item ... -ErrorAction SilentlyContinue     # 旧
+```
+
+后果：干净树上构建"成功"（退出码 0）、但 `out\BSD45.ELF` 根本不存在，错误被吞掉。
+第一次跑就撞上了（`DirectoryNotFoundException`，退出码仍是 0）。已改成：
+
+```powershell
+$null = New-Item -ItemType Directory -Force -Path (Join-Path $ws "out")
+Copy-Item "$bld\bsd45.elf" (Join-Path $ws "out\BSD45.ELF") -Force
+if (!(Test-Path ...)) { throw "copy to out\BSD45.ELF failed" }
+```
+
+这条符合 §7.16.5 的双脚本规则：**两侧行为必须对齐，并且失败必须能被看见**。
+
+### 7.18.4 对照构建：证明 S486–S494 没有改变内核
+
+只证明"这次能编"是不够的——**解耦是否改变了产物**才是关键。做法：用
+`git worktree add /tmp/bsd45-base 8af5208`（S486 **之前**的提交）单独检出并同样构建。
+
+| 指标 | 基线 `8af5208` | 当前 `S495` | 结论 |
+|---|---|---|---|
+| 构建退出码 | 0 | 0 | 都通过 |
+| `.text` | `0x28ba4` | `0x28bd4` | **+0x30**（S489 的两个新函数） |
+| `.data` | `0x54c` | `0x54c` | **完全相同** |
+| `.bss` | `0xc0e08` | `0xc0e08` | **完全相同** |
+| `.rdata` | `0x51bc` | `0x519c` | **−0x20**（见下） |
+| 定义符号数 | 2114 | 2118 | +4 |
+| 未定义符号数 | **216** | **216** | 完全相同（本来就存在） |
+| 文件字节 | 271 556 | 271 668 | +112 |
+
+**符号表逐名 diff 只有 4 条新增**，没有一条改名或消失：
+
+```
+> .text$hal_debug_putc        > _hal_debug_putc
+> .text$hal_machine_reset     > _hal_machine_reset
+```
+
+也就是说：**S490 改的 188+143 处字段访问、S492 改的 16 处、S491 搬的两个结构体、
+S488 搬的 11 个窗口常量、S494 搬的 3 个文件，在符号层面一条都没动**——这正是
+"纯表示改变、不改变语义"该有的样子。
+
+`.rdata` 少 32 字节也查清了：从两个镜像里分别抽出 `.rdata` 比字符串，472 → 472 条
+（一条没增删），只有两条 panic 格式串变短，正是 S489b 改的：
+
+```
+- device window %x..%x overlaps scratch 0xFE300000
++ device window %x..%x overlaps scratch %x
+- kernel image ends %x, overlaps scratch window 0xFE300000
++ kernel image ends %x, overlaps scratch window %x
+```
+
+`0xFE300000`（10 字符）→ `%x`（2 字符），两条各 −8，其余是串池对齐。
+
+### 7.18.5 那 216 个"未定义符号"是什么（不要当成回归）
+
+`nm -u` 会在两个镜像里各报 216 个 `U`，名字全是 `_bdevsw`、`_cdevsw`、`_bufinit`、
+`_copyinstr`、`_cpu_startup` … 这些**没进构建清单的 4.4BSD 文件**里的东西。
+它们不是回归，是 `--gc-sections` 的副产物：链接器只对**保留段**里的引用报未定义，
+引用被丢弃后，符号名仍作为 COFF 记录留在输出符号表里。
+
+证据两条：
+1. 基线镜像也是 216 个（数量完全相同），S486 之前就这样；
+2. `objdump -d` 全镜像 46 294 行反汇编里，**`call/jmp 0x0` 出现 0 次**——
+   被保留的调用全部解析到了真实地址。
+
+**这条要记住**：以后别再被 `nm -u` 的 216 吓到，判据是"反汇编里没有指向 0 的调用"。
+
+### 7.18.6 明确没做
+
+- **没有启动**、没有 QEMU/真机、没有 26 套验收、没有 soak；
+- **没有出 ISO**（`build_iso.ps1` 未运行，`out/` 里只有 `BSD45.ELF`）；
+- `build_kernel.sh`（bash 路径）**没有在这台 Windows 上跑**——它需要交叉/本地 ELF
+  工具链，按 §7.16.5 属于 Ubuntu 侧；
+- 编译期警告仍被脚本吞掉（只在某文件失败时才打印该文件的 stderr），本次日志里
+  看不到 `npx.h`/`pmap.h` 的 `#endif` 多余 token、`panic()` 返回类型限定符等**既有警告**
+  ——它们是老问题，但**只要不失败就永远看不见**，这是个观察性缺口。
+
+### 7.18.7 门禁自己的一次误报（已修）
+
+补 `#include <machine/frame.h>` 时，注释里写了字面量 `<machine/cpu.h>`，于是
+`check-x86-coupling.sh` 规则 8（按文件名列表计"包含者"）从 11 跳到 **12** 并 FAIL。
+**门禁的反应是对的、判据是粗的**：它用 `grep -rl` 找字面量，注释里的字面量一样命中。
+
+已修成与规则 5 一致的做法——先丢掉注释行（首字符 `*` / `/*` / `//`），再按文件去重计数：
+
+```sh
+grep -rn "<machine/cpu.h>" ... | grep -vE ':[0-9]+:[[:space:]]*(\*|/\*|//)' \
+    | awk -F: '{print $1}' | sort -u | wc -l
+```
+
+复跑：`machine/cpu.h includers 11 (limit le 11)`，9 条全绿。
+
+最后又用**提交版源码**重建了一次（glue.c 只改了注释，目标码理论上不变）：
+退出码 0，产物 **仍是 271 668 字节**，与对照构建的结论一致。
 
 
 
