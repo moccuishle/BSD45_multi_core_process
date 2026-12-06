@@ -8058,9 +8058,9 @@ check-asm: PASS
 |---|---|
 | 26 套验收 | 24 PASSED / 2 FAILED（2 个是旧账）——已跑 |
 | 清单外 4 个脚本 | `test_kbd` PASSED、`test_sched` PASSED、`test_hdd_install` 达成 `DISK BOOT OK`、`test_diskboot` 是探针无断言 |
-| soak（120 轮） | **未跑** |
-| SMP（`-smp 2` 以上） | **未跑**（日志 `1 CPU (SMP disabled)`） |
-| 性能/争抢（`fdbench`、`qspininfo`、`stretch`） | **未重测**，数字仍是 S470–S476 的 |
+| soak（120 轮） | **已跑（S502，2026-12-07）**：8 核默认路径 `smpuser 0`，`pthread == aiotest == 120`，TRAP / user fault / triple fault / STACK OVERFLOW / no prompt / serial gaps 全 0 |
+| SMP（`-smp 2` 以上） | **已跑（S502）**：`smpon: 8 CPU(s) online`，8 核各自 `timer lapic`，IPI `timeout 0`，cpu0..7 的 `switches/userticks/syscalls` 全非 0 |
+| 性能/争抢（`fdbench`、`qspininfo`、`stretch`） | **已重测（S502）**：`fdbench t 8 50000 6` → PASS（<1 ms，CMOS 时钟 1 s 分辨率）；`fdbench t 8 50000 0` → PASS，**42.0 s / 9523 cycles/s**（S439 的 7272 cycles/s，+31%）；`stretch max 22 ticks slow 14`、`qspin` 争抢见 §7.26 |
 
 ## 7.23.6 代码层"可以顺手做"的小额欠账（**S501 已全部处理**）
 
@@ -8149,7 +8149,7 @@ userland        out/userland/*.elf       43 个
 asmble          50 个汇编源在 arch/，arch/ 外 0
 验收            24 PASSED / 2 FAILED（旧账）
 构建            本轮只跑 Windows（build_all.ps1）
-未跑            soak、SMP、性能重测
+验证            soak 120 轮 + 8 核 SMP + fdbench 重测已完成（S502）
 ```
 
 # 7.25 S501：中性符号迁出 i386 头 + 启动横幅去端口名（2026-12-07）
@@ -8219,6 +8219,51 @@ Kernel: KERNBASE fe100000, first free page ...
 
 - soak / SMP / 性能重测（与 §7.23.5 相同）
 - Ubuntu bash 构建链本轮未跑（用户限定本次只构建 Windows）
+
+# 7.26 S502：补齐 soak / SMP / 性能验证（2026-12-07）
+
+> 用户要求把 §7.23.5 的三项"未跑"清零。全部在 Windows 侧用 MSYS bash +
+> `tools/qdrive.py` 跑，ISO 是 S501 的构建产物。
+
+## 7.26.1 soak（120 轮，8 核，默认路径）
+
+```bash
+bash tools/soak_p1.sh 120 8 3072 0 0
+```
+
+判据直接从 `C:/tmp/soak_p1.log` 统计（脚本收尾的 `echo` 在本机 shell 包装下会报
+`Bad file descriptor`，不影响 guest 运行与日志）：
+
+| 项 | 结果 |
+|---|---|
+| pthread PASS / aiotest PASS | **120 / 120** |
+| `[user exit 0]` | 1 |
+| TRAP / user fault / triple fault / STACK OVERFLOW | 0 / 0 / 0 / 0 |
+| no prompt after / serial gaps | 0 / 0（gaps 文件未生成） |
+
+## 7.26.2 SMP
+
+soak 启动即 `smpon`：`smp: enabling, 8 CPU(s) detected`、
+`smpon: 8 CPU(s) online`，每核 `timer lapic`；IPI `timeout 0`；
+cpu0..7 的 `switches / userticks / syscalls` 全部非 0（例：cpu7 syscalls 350006）。
+
+## 7.26.3 性能（fdbench，8 进程 × 50000 次）
+
+| 模式 | 结果 |
+|---|---|
+| `fdbench t 8 50000 6` | PASS；`400000 cycles in <1 ms`（CMOS 时钟只有 1 s 分辨率，只证明极快） |
+| `fdbench t 8 50000 0` | PASS；`42000 ms (9523 cycles/s)` |
+
+对照：S439 的 8 进程数字是 **7272 cycles/s**，本次 **9523 cycles/s（+31%）**。
+`kern: stretch max 22 ticks slow 14`；`qspin: acquire 4426886 contended 258092`；
+`kern: entries 2512278 bkl-free 2502687`（免 BKL 率 99.6%）。
+
+## 7.26.4 结论与注意
+
+- §7.23.5 的三项"未跑"**全部清零**。
+- 本机跑 bash 测试必须显式带 `PATH=/usr/bin:...`（否则 `dirname`/`grep`/`wc`
+  全部找不到）；脚本最后的 `echo` 可能报 EBADF——**判据以日志统计为准**，
+  不要把 shell 包装错误当成 guest 失败。
 
 ### 7.22.6 需要拍板的一件事（未擅自处理）
 
