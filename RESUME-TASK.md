@@ -1,5 +1,17 @@
 # BSD45-ELF-x86 任务恢复文本（**全项目唯一恢复入口**）
 
+> ## ★ 2026-12-07 最新入口（先读这三行，再决定往下读什么）
+>
+> - **"现在到底完成到哪" → §7.23**（全量复核表，唯一权威；上面各节的"未完成/未验证"
+>   是历史记录，与 §7.23 冲突时以 §7.23 为准）
+> - **"换台新机器怎么开工" → §7.24**（五步：clone → 静态自检 → 构建 → 启动 → 验收，
+>   含 5 个已踩过的坑）
+> - **当前快照**：`S499`（验收 24/26）；`out/BSD45.ELF` 271 668 B、`out/BSD45-ELF-x86.iso`
+>   17 049 600 B；耦合门禁 9 条全 PASS；`check-asm` PASS；**未跑 soak / SMP / 性能重测**
+>
+> 下面这段"新机器 10 行版（2026-12-03）"保留作历史：它只讲构建与已封板范围，
+> **状态已过时**（那时还没做多架构骨架、解耦、真构建、ISO 启动、全套验收）。
+
 > **文末「附录 A」的 `sig 11 (eip == va)` 间歇故障已定位并修复（S462，2026-12-05）。**
 > 真因不是 `cow_fault`、也不是核迁移：第二组每核 scratch 窗口 `SCRATCH2_*`
 > 仍留在 1MB 设备窗口内，CPU2 的 `SCRATCH2_PD`（`0xFE20F000`）正好压在 VGA
@@ -6932,13 +6944,18 @@ FFS/UFS1 实现**，因此单文件 4.24 MB、路径分量 47 字节、只有单
 | 权限/身份模型 | **确实未做** | `case 24: case 25: case 43: case 47: r->eax = 0;`（`usermode.c:9989-9991`）——uid/gid 全是桩 |
 | jlfs 单文件 4.24 MB、目录单块 | **确实如此** | `jlfs_map_frag()` 只有 12 直接 + `f_nindir=1024` 一级间接；`dirbuf[4096]` 且 `size > sizeof(dirbuf)` 直接失败 |
 | `sysfs` 参与构建 | **确实没有** | `c_sources` 里无 `sysfs.o`；`kernel/fs/sysfs/` 只是源码副本 |
-| `all_tests.sh` 可达套件 | **确实不可达** | `check-asm.sh` 报 9 处 arch/ 外内联汇编后 `exit 1` |
+| ~~`all_tests.sh` 可达套件~~ | **已完成（2026-12-07 复核翻转）** | 当时的判据是 `check-asm.sh` 报 9 处 arch/ 外内联汇编后 `exit 1`。现在：`asm sources under arch/: 50`、`asm outside arch/: 0`、`inline asm outside arch/: 0`、**`check-asm: PASS`**——9 处已由 `413ee64`（收敛成 `cpu_*`）与 S489（`mon.c` 的裸 `outb` 改 hal 钩子）清完 |
 
 ### （C）结论
 
 文档里"未完成"的项共 13 条，核对后：**5 条其实已完成（已置为完成）**，
 **8 条确实未完成（保持原状）**。这条分类本身就是本次交付物——它让下一次开工不需要
 再重复这轮核对。
+
+> **2026-12-07 04:1x 复核更新**：上面那 8 条里，**第 8 条（`all_tests.sh` 门禁）已翻转
+> 为完成**（`check-asm.sh` 现在 PASS，见上表）。口径变为 **6 条已完成 / 7 条仍未完成**；
+> 而这 7 条里 L3′ 已按 §7.15.3A 改判为"**判定不做**"（有 240 万次入口的测量依据），
+> 所以真正还欠的是 6 条。逐条复核与证据见 §7.23。
 
 # 7.16 多架构骨架与接线（2026-12-07）
 
@@ -7147,8 +7164,10 @@ i386 的机器头，覆盖层一个都没有——这是本表最有信息量的
 
 配套的自检也要按同一口径读：`tools/check_ports.sh` 查的是 **bash 侧的接线**；
 Windows 侧的等价物是"`build_kernel.ps1` 拒绝 i386 以外的 ARCH"这一条硬规则。
-S484 之后三个 `.ps1` 都做过 PowerShell 解析校验（`Parser::ParseFile`，0 错误），
-但**没有实跑 i386 构建**。
+S484 之后三个 `.ps1` 都做过 PowerShell 解析校验（`Parser::ParseFile`，0 错误）。
+**"没有实跑 i386 构建"这句已过时**：S495（§7.18）用 `build_kernel.ps1` 真编过
+i386，exit 0、271 668 字节、并与解耦前的基线做过符号级对照；S497 又用
+`build_all.ps1` 跑完了 userland → sh → kernel → ISO 全链（§7.19）。
 
 > 教训（S484 踩到的）：`build_kernel.ps1` 曾经把 `amd64` 列进"可编"，实际那条路径上
 > 旗标是 32 位、`genassym` 是 PE32、而 `kernel/arch/amd64/` 的汇编是 `movq`/`%rax`。
@@ -7170,7 +7189,20 @@ S484 之后三个 `.ps1` 都做过 PowerShell 解析校验（`Parser::ParseFile`
 # 7.17 解耦 x86（2026-12-07）
 
 > 目标是让 `kernel/`（不含 `arch/`）不再假设自己是 i386。用户指示**先做、不要测试**，
-> 所以本节的判据全部是**静态证据**（grep / 清单工具），没有编译也没有跑测试。
+> 所以本节各阶段（S486–S494）的判据全部是**静态证据**（grep / 清单工具），当时没有
+> 编译也没有跑测试。
+>
+> **这批静态结论后来都被验证过了，读本节时按下面口径理解**：
+> - **S495（§7.18）**：i386 真编过一次，与解耦前的基线做符号级对照——**只多出两个
+>   hal 钩子，`.data`/`.bss` 尺寸完全相同**，`.text +0x30`、`.rdata −0x20`（两条 panic
+>   格式串）。所以本节各阶段"表示改变、不改语义"的说法有了编译期证据；
+> - **S499（§7.22）**：26 套验收跑过 24 通过，其中 `test_sig`（sigframe）、
+>   `test_cache`/`test_mount`（KVA 窗口）、`test_preempt`/`test_cow`/`test_fault`/
+>   `test_badptr`/`test_kthread`/`test_pthread`（`tf_*`）正好覆盖本节改动；
+> - 但**仍然没有**：非 i386 端口编译、soak、SMP。
+>
+> 各小节末尾的"**未验证**"段落是**当时**的状态记录，保留不改写（它们解释了当时为什么
+> 敢这么改）；现在的验证状态一律以 §7.23 的复核表为准。
 
 ## 7.17.0 耦合度体检结论（先量化再动手）
 
@@ -7664,7 +7696,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File bsd45/build_all.ps1
 |---|---|
 | `out/BSD45-ELF-x86.iso` | **17 049 600** 字节 |
 | `out/BSD45.ELF` | 271 668 字节 |
-| `out/userland/*.elf` | 52 个（`sh.elf` 187 780、`test.elf` 87 276 …） |
+| `out/userland/*.elf` | **43 个**（`sh.elf` 187 780、`test.elf` 87 276 …；目录内共 49 个文件，另 6 个是 `.o`/`.pe` 中间物） |
+
+> 更正：`aa184cb` 的提交信息里写的是"52 userland ELFs"，那是把目录里的 49 个文件
+> 连同中间物一起数错了；**实际 43 个 `.elf`**（`ls out/userland/*.elf | wc -l`）。此处为准。
 
 ### 7.19.1 ISO 做了三项不启动的校验
 
@@ -7962,6 +7997,153 @@ check-asm: PASS
 
   补跑时机不理想（应该在测试之前），但结论可用：**S496 往 `arch/*/ctx.c` 里加的
   内联汇编没有破坏 `asmble.md` 的规矩**——`arch/` 内 50 个汇编源，`arch/` 外 0 个。
+
+# 7.23 全量复核：文档 与 实际系统（2026-12-07 04:10）
+
+> 用户要求"把文档里写的和实际系统一一比对，完成的置为完成，并把接下来的事追加进来"。
+> 本节是**唯一权威的现状表**：上面各节的"未完成/未验证"是历史记录，以本表为准。
+> 每一条都给了**可重跑的命令**，不是判断。
+
+## 7.23.1 本次核实为"已完成"（从"未完成"翻转）
+
+| 项 | 证据（可重跑） |
+|---|---|
+| 七个端口的 `hal_debug_putc` / `hal_machine_reset` | 逐端口 `grep -c` 均为 1/1（S496，`arch/*/ctx.c`）；`build_kernel.ps1` 的 i386 构建因此仍 exit 0 |
+| `check-asm.sh` 门禁（原 §7.15.6 B#8） | `bash tools/check-asm.sh` → `asm under arch/: 50`、`outside: 0`、`inline asm outside: 0`、**PASS**（原 9 处已由 `413ee64` + S489 清完） |
+| i386 真编译（原 §7.16.5 "没有实跑构建"） | `build_kernel.ps1` exit 0，271 668 字节，`elf32-i386`（§7.18.1） |
+| 解耦不改语义（原 §7.17 全节"未验证"） | 基线 `8af5208` 对照：符号表**只多 4 条**、`.data`/`.bss` 尺寸相同（§7.18.4） |
+| `S486` 删的 13 处 include 是否漏传递依赖 | 第一次构建就抓到 1 处（`glue.c` 缺 `frame.h`），其余 8 处复核为 0；补齐后全量构建通过（§7.18.2） |
+| ISO 能否产出 | `build_all.ps1` exit 0，`out/BSD45-ELF-x86.iso` 17 049 600 字节（§7.19） |
+| ISO 能否启动 | QEMU 11.1.4 起 ISO，约 10 秒到 `bsd45>`，`sendkey` 敲 `banner` 有回显（§7.21） |
+| 验收套件是否仍可跑 | 26 套：**24 PASSED / 2 FAILED**，2 个失败是 2026-11-18 的旧账（§7.22.3） |
+
+## 7.23.2 仍然未完成（逐条复核，全部仍未做）
+
+| # | 项 | 现状证据 | 结论 |
+|---|---|---|---|
+| 1 | L4 缺页出 BKL | `user_page_fault()`（`usermode.c:5181`）内 `smp_bkl_enter()` @5216 / `smp_bkl_exit()` @5220，仍无条件 | 未做；测量显示收益≈0（§7.15.3B），**暂缓** |
+| 2 | `mmap` 非零偏移 | `do_mmap(unsigned addr, unsigned len, int prot, int flags, int fd)`（`usermode.c:2981`）**没有 offset 形参** | 未做 |
+| 3 | swap | `grep -c "swap_pager" build_kernel.sh build_kernel.ps1` → **0 / 0** | 未做（`vm/swap_pager.c` 不入构建） |
+| 4 | 权限/身份模型 | `case 24: case 25: case 43: case 47: /* uid/gid */`（`usermode.c:6586`）落在"无锁系统调用"表里，`syscall_bkl_free()` 对该组直接返回 0 | 未做（uid/gid 全是桩） |
+| 5 | jlfs 单文件上限 / 目录单块 | `jlfs.c:29 #define NDADDR 12` + `f_nindir` 一级间接；`dirbuf[4096]` | 未做（上限仍在） |
+| 6 | `sysfs` 参与构建 | `grep -c "sysfs" build_kernel.sh build_kernel.ps1` → **0 / 0** | 未做（源码副本，未编入） |
+| 7 | L3′ 内核抢占 | `kthread_poll()` 对用户 TCB `t_ksp == 0` 直接 panic；tick 只在用户返回时切换 | **判定不做**（§7.15.3A：240 万次入口只有 21 次超 2 ticks） |
+
+## 7.23.3 待你拍板（阻塞后续）
+
+| 项 | 现状 | 需要你选 |
+|---|---|---|
+| `/tmp` 归属 | 未定 | A 并进 jlfs（受 4.24 MB 单文件限）/ B 保留独立 tmpfs |
+| 过期套件 `test_subsys` / `test_ipl` | 对着已删功能断言（`36a84a1`，2026-11-18），`all_tests.sh` 因此**永远无法 ALL SUITES PASSED** | 退役到 `tools/legacy/` / 重写 `test_ipl` 驱动 `kthreadtest` / 留红 |
+| sysfs/jlfs 角色化（`uk_uid` + `vfs_may_write` + 挂四树 + `mounts[]` 扩到 8） | 你此前明确"暂时不要改动" | 现在做 / 继续搁置 |
+| fd 槽锁争抢优化（"最低空槽优先"） | `F_DUPFD: lowest free fd >= arg`（`usermode.c:10518`）语义未动 | 做 A/B / 不做 |
+
+## 7.23.4 多架构端口现状（未变）
+
+| 项 | 证据 | 结论 |
+|---|---|---|
+| 非 i386 端口真编译 | `build/` 下 234 个 `.o` 全为 i386 产物 | 未做（本机无交叉工具链） |
+| `include/<port>/` 机器头分叉 | 七个端口的 `arch/<port>/include/machine/` **各只有 `README.md`**，真实头覆盖 **0 个** | 未做（刻意不盲写） |
+| `genassym` 跨架构偏移 | `build_kernel.sh:146` 仍打印 `ILP32 layout, not measured on the target` | 未做（仅告警） |
+| amd64 的 ISO 实跑 | 混合位宽路径（16 位 stage1 + 64 位 stage2）在脚本里但未执行 | 未做 |
+| tahoe / vax | `tools-find.sh` 主动拒绝（GNU ld 无对应 emulation） | **设计如此**，不是欠账 |
+| userland 多架构 | `out/userland/*.elf` 全为 i386 ELF32 | **设计现状**，不是遗漏 |
+
+## 7.23.5 验收与性能（本次只到"能跑通"）
+
+| 项 | 现状 |
+|---|---|
+| 26 套验收 | 24 PASSED / 2 FAILED（2 个是旧账）——已跑 |
+| 清单外 4 个脚本 | `test_kbd` PASSED、`test_sched` PASSED、`test_hdd_install` 达成 `DISK BOOT OK`、`test_diskboot` 是探针无断言 |
+| soak（120 轮） | **未跑** |
+| SMP（`-smp 2` 以上） | **未跑**（日志 `1 CPU (SMP disabled)`） |
+| 性能/争抢（`fdbench`、`qspininfo`、`stretch`） | **未重测**，数字仍是 S470–S476 的 |
+
+## 7.23.6 代码层"可以顺手做"的小额欠账
+
+| 项 | 说明 | 风险 |
+|---|---|---|
+| 4 个死 include | `tcp_input.c` / `tcp_timer.c` / `init_main.c` / `kern_lock.c` 里 `<machine/cpu.h>` 一个符号都没用到；删掉后 `cpu.h` 包含者 11 → 7 | 零（已逐个 grep 过） |
+| 7 个中性符号借宿在 `cpu.h` | `need_resched` / `clockframe` / `signotify` / `resettodr` / `want_resched` / `astpending` / `cpu_swapin`——都是各端口共有的概念，却声明在 `include/i386/cpu.h` | 低（动头文件） |
+| 启动横幅写死 "ELF32 i386" | `sys/glue.c:863`、`sys/mon.c:789` 的 printf 在通用代码里打印端口名 | 低 |
+
+# 7.24 新机器冷启动（换机/新会话照这个走）
+
+> 目标：**在一台干净机器上，30 分钟内从 clone 到"能启动 + 能跑验收"**。
+> 顺序不能反，每一步都标了"怎么知道成了"。
+
+## 7.24.1 需要有的东西
+
+| 依赖 | Windows | Ubuntu |
+|---|---|---|
+| 编译器 | `C:\msys64\mingw32\bin\gcc.exe`（i686-w64-mingw32，`-m32`） | 本机 `gcc` + 交叉工具链（见 `bsd45/toolchains/README.md`） |
+| 链接/objcopy | 同目录 `ld.exe` / `objcopy.exe` | binutils 同名 |
+| ISO 工具 | `mkisofs` / `xorriso`（`Get-Mkisofs` 会找） | `genisoimage` 或 `xorriso` |
+| 模拟器 | `C:\msys64\ucrt64\bin\qemu-system-i386.exe`（**已装 11.1.4**） | `qemu-system-i386` |
+| Python | 任一可用解释器（`pe_bss_fix.py` 需要） | 同 |
+
+**判据**：`bash bsd45/tools/check_ports.sh` 与 `bash bsd45/tools/check-asm.sh` 都能跑（纯 shell，不依赖编译器）。
+
+## 7.24.2 五步走到"能跑"
+
+```sh
+# 1) 取仓库（origin 可能配多个 pushurl）
+git clone <origin> work && cd work
+git log -1 --oneline        # 期望看到本条提交
+
+# 2) 静态自检（不编译，10 秒）
+bash bsd45/tools/check-x86-coupling.sh   # 9 条规则全 PASS
+bash bsd45/tools/check_ports.sh          # 8 个端口全 ok
+bash bsd45/tools/check-asm.sh            # asmble.md：arch/ 外 0 处
+
+# 3) 完整构建（Windows；约 4 分钟）
+powershell -NoProfile -ExecutionPolicy Bypass -File bsd45/build_all.ps1
+#   产出：out/BSD45.ELF（271 668）、out/BSD45-ELF-x86.iso（17 049 600）、out/userland/*.elf（43 个）
+
+# 4) 启动冒烟（headless，约 10 秒到提示符）
+C:/msys64/ucrt64/bin/qemu-system-i386.exe \
+  -cdrom out/BSD45-ELF-x86.iso -boot d -m 64 -display none \
+  -serial file:build/serial.log -monitor "tcp:127.0.0.1:4480,server=on,nowait" -no-reboot
+#   判据：serial.log 里出现 "BSD/386 monitor" 与 "bsd45>"
+
+# 5) 验收（26 套约 4 分钟）
+#   Ubuntu：bash bsd45/tools/all_tests.sh
+#   Windows：没有 all_tests.ps1，按 §7.22.1 用 build/run_suites.ps1 驱动同一份清单
+```
+
+## 7.24.3 五个已经踩过的坑（省一次排查）
+
+1. **`out/` 目录不存在** → `build_kernel.ps1` 曾在拷贝产物时静默失败且 exit 0。S495 已修（建目录 + 失败即 throw）；老提交上仍会遇到。
+2. **`build_iso.ps1` 不能单独跑**：`out/userland` 空时会在 JLFS 装配步骤失败，报错点离真因很远。顺序必须 userland → sh → kernel → iso（`build_all` 就是这顺序）。
+3. **`hdd/BSD45.JLFS` 是被跟踪的 3 MB 产物**，每次构建都会改写它 → `git status` 变脏是正常的，不是构建污染仓库。
+4. **QEMU 不在 PATH**：`Get-Command qemu-system-i386` 找不到不代表没装。先试 `tools-find.ps1` 的 `Get-Qemu`，它会看 `%QEMU%`、`C:\msys64\ucrt64\bin\`、`Program Files\qemu`。
+5. **在 bash 里调 PowerShell 会被安全策略拦**：查日志、跑 `.ps1` 一律用 PowerShell 工具；`all_tests.sh` 在 Windows 上因此跑不动，改用 §7.22.1 的办法。
+
+## 7.24.4 开工前先读什么（文档地图）
+
+| 想知道 | 读 |
+|---|---|
+| 现在到底完成到哪 | **§7.23（本表，权威）** |
+| 怎么在新机器上跑起来 | **§7.24（本节）** |
+| 双构建脚本的规矩 | §7.16.5 |
+| 提交信息必须带署名 | §7.16.6 |
+| 上次启动/验收的原始输出 | §7.21.3、§7.22.2 |
+| 解耦做了什么、凭什么说没改语义 | §7.17 全节 + §7.18.4（基线对照） |
+| 多架构剩下什么 | §7.23.4 + `bsd45/toolchains/README.md` |
+
+## 7.24.5 当前快照（2026-12-07 04:10，换机后先对一遍）
+
+```
+HEAD            S499 全套验收（24/26）
+内核            out/BSD45.ELF            271 668 B   elf32-i386
+ISO             out/BSD45-ELF-x86.iso    17 049 600 B  El Torito / BSD45_ELF_X86
+userland        out/userland/*.elf       43 个
+耦合门禁        9 条全 PASS（cpu.h 包含者 11）
+端口自检        8 个端口全 ok（machine 头覆盖 0）
+asmble          50 个汇编源在 arch/，arch/ 外 0
+验收            24 PASSED / 2 FAILED（旧账）
+未跑            soak、SMP、性能重测
+```
 
 ### 7.22.6 需要拍板的一件事（未擅自处理）
 
