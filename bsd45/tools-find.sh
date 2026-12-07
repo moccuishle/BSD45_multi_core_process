@@ -250,5 +250,11 @@ require_tools() {
 # the toolchain that produced it.
 toolchain_banner() { echo "toolchain: $TOOLCHAIN ($CC -> $LD)"; }
 
-require_tools "$CC" "$LD" "$OBJCOPY" "$OBJDUMP"
+require_tools "$CC"
+# Loader/objcopy/objdump are used by the link phase only.  A cross object-only
+# build (CROSS_NO_LINK=1) has no target binutils on Windows, so do not require
+# them there; --no-link never reaches the code that runs them.
+if [ -z "${CROSS_NO_LINK:-}" ]; then
+	require_tools "$LD" "$OBJCOPY" "$OBJDUMP"
+fi
 [ -n "$HOSTCC" ] || { echo "no host C compiler found (set HOSTCC)" >&2; exit 1; }

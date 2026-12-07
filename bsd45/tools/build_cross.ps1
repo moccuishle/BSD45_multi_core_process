@@ -9,9 +9,10 @@
         powershell tools/build_cross.ps1 -Arch arm -NoLink
         powershell tools/build_cross.ps1 -Arch arm -- --only ctx.o
 
-    arm runs locally with arm-none-eabi-gcc from MSYS2.  mips is only
-    buildable on Ubuntu (clang + binutils-mipsel-linux-gnu); this wrapper
-    reports that instead of failing deep inside the compiler lookup.
+    arm runs locally with arm-none-eabi-gcc from MSYS2.  mips runs locally
+    with clang from MSYS2 (--target=mipsel-linux-gnu); the cross ports build
+    objects only, so no MIPS binutils are needed for the default --no-link
+    build.
 
 .PARAMETER Arch
     arm or mips.
@@ -33,11 +34,6 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-
-if ($Arch -eq 'mips') {
-    Write-Host 'mips: run this on Ubuntu instead: bash tools/build_cross.sh mips'
-    exit 2
-}
 
 if (-not (Test-Path -LiteralPath $Bash)) {
     throw "MSYS2 bash not found: $Bash"
