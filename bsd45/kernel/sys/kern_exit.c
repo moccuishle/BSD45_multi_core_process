@@ -56,11 +56,9 @@
 #include <sys/resourcevar.h>
 #include <sys/ptrace.h>
 
-/* S486: cpu.h unused */
-#ifdef COMPAT_43
-#include <machine/reg.h>
-#include <machine/psl.h>
-#endif
+/* S513: the COMPAT_43 register helpers (<machine/reg.h>/<machine/psl.h>) are
+ * machine vocabulary and no port in this tree defines COMPAT_43; the portable
+ * fallback below does not need them.  cpu.h was already unused (S486). */
 
 #include <vm/vm.h>
 #include <vm/vm_kern.h>
@@ -233,10 +231,11 @@ exit1(p, rv)
 	 */
 	psignal(p->p_pptr, SIGCHLD);
 	wakeup((caddr_t)p->p_pptr);
-#if defined(tahoe)
-	/* move this to cpu_exit */
-	p->p_addr->u_pcb.pcb_savacc.faddr = (float *)NULL;
-#endif
+	/*
+	 * S513: the FPU accumulator reset was a tahoe-only pcb field
+	 * (pcb_savacc) that no port in this tree defines; per-port FPU state
+	 * is cpu_exit()'s business, so the generic path has nothing to clear.
+	 */
 	/*
 	 * Clear curproc after we've done all operations
 	 * that could block, and before tearing down the rest
@@ -274,13 +273,6 @@ struct wait_args {
 };
 
 #ifdef COMPAT_43
-#if defined(hp300) || defined(luna68k)
-/* S486: frame.h unused */
-#define GETPS(rp)	((struct frame *)(rp))->f_sr
-#else
-#define GETPS(rp)	(rp)[PS]
-#endif
-
 /* 中文：4.3BSD 兼容的 wait 入口：从寄存器取出参数填入 wait_args 后转交 wait1 处理 */
 /* EN: 4.3BSD-compatible wait syscall entry: take arguments from registers into wait_args and pass them to wait1 */
 compat_43_wait(p, uap, retval)
@@ -289,18 +281,14 @@ compat_43_wait(p, uap, retval)
 	int *retval;
 {
 
-#ifdef PSL_ALLCC
-	if ((GETPS(p->p_md.md_regs) & PSL_ALLCC) != PSL_ALLCC) {
-		uap->options = 0;
-		uap->rusage = NULL;
-	} else {
-		uap->options = p->p_md.md_regs[R0];
-		uap->rusage = (struct rusage *)p->p_md.md_regs[R1];
-	}
-#else
+	/*
+	 * S513: the 4.3BSD form passed options/rusage in machine register
+	 * slots (GETPS/PSL_ALLCC, R0/R1).  That is machine vocabulary and no
+	 * port in this tree defines COMPAT_43, so the portable fallback is
+	 * the whole story here.
+	 */
 	uap->options = 0;
 	uap->rusage = NULL;
-#endif
 	uap->pid = WAIT_ANY;
 	uap->status = NULL;
 	uap->compat = 1;

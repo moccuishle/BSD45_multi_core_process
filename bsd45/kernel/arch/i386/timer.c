@@ -13,6 +13,7 @@
 #include <sys/systm.h>
 
 #include <machine/segments.h>
+#include <machine/cpu.h>	/* S513: struct clockframe + CLKF_* */
 
 #include "arch/i386/io.h"
 #include "sys/platform.h"
@@ -301,4 +302,41 @@ clock_print(void)
 
 	printf("clock: ticks %d hz %d quantum %d switches %d\n",
 	    clock_ticks, CLOCK_HZ, clock_quantum, sched_switches);
+}
+
+/*
+ * S513: clockframe accessors.  kern_clock.c used to reach into the frame with
+ * CLKF_* itself; the frame layout is this port's business, so the questions it
+ * asks are answered here.  i386 has no CLKF_INTR in this tree, and the clock
+ * runs at base priority, so nested-interrupt accounting is always false.
+ * 中文：kern_clock.c 原先自己用 CLKF_* 读帧；帧布局是端口的事，四个问题改为
+ * 在这里回答。本树的 i386 没有 CLKF_INTR，时钟总在基础优先级，故中断嵌套为假。
+ */
+int
+hal_clock_user_mode(const struct clockframe *f)
+{
+
+	return (CLKF_USERMODE(f));
+}
+
+int
+hal_clock_basepri(const struct clockframe *f)
+{
+
+	return (CLKF_BASEPRI(f));
+}
+
+unsigned
+hal_clock_pc(const struct clockframe *f)
+{
+
+	return ((unsigned)CLKF_PC(f));
+}
+
+int
+hal_clock_intr(const struct clockframe *f)
+{
+
+	(void)f;
+	return (0);
 }

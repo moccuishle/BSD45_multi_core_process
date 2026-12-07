@@ -43,6 +43,14 @@
  */
 
 /*
+ * S513: this header never had an include guard, so a file that includes both
+ * <machine/cpu.h> (which pulls it) and <machine/segments.h> redefined every
+ * descriptor structure.  Add the guard rather than depending on include order.
+ */
+#ifndef _MACHINE_SEGMENTS_H_
+#define _MACHINE_SEGMENTS_H_
+
+/*
  * Selectors
  */
 
@@ -188,3 +196,5 @@ struct region_descriptor {
 #define	SEGEX_TI	0x04	/* local descriptor table */
 				/* other bits are affected descriptor index */
 #define SEGEX_IDX(s)	((s)>>3)&0x1fff)
+
+#endif /* !_MACHINE_SEGMENTS_H_ */

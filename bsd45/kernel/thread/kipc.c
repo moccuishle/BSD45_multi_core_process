@@ -16,7 +16,8 @@
  */
 #include <sys/param.h>
 #include <sys/systm.h>
-#include <machine/param.h>	/* NBPG / PGOFSET */
+/* S513: NBPG/PGOFSET come with <sys/param.h>; the direct <machine/param.h>
+ * include was redundant and tied this generic file to the machine header. */
 
 #include "sys/smp.h"
 #include "sys/sync.h"

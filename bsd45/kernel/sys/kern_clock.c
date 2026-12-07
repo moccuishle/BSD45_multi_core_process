@@ -46,7 +46,7 @@
 #include <sys/kprocess.h>
 #include <sys/resourcevar.h>
 
-#include <machine/cpu.h>
+#include <sys/platform.h>	/* S513: clockframe accessors + clock_init() */
 
 #ifdef GPROF
 #include <sys/gmon.h>
@@ -120,7 +120,7 @@ initclocks()
 	 * code do its bit.
 	 */
 	psdiv = pscnt = 1;
-	cpu_initclocks();
+	clock_init();
 
 	/*
 	 * Compute profhz/stathz, and fix profhz if needed.
@@ -173,7 +173,7 @@ hardclock(frame)
 		 * Run current process's virtual and profile time, as needed.
 		 */
 		pstats = p->p_stats;
-		if (CLKF_USERMODE(frame) &&
+		if (hal_clock_user_mode(frame) &&
 		    timerisset(&pstats->p_timer[ITIMER_VIRTUAL].it_value) &&
 		    itimerdecr(&pstats->p_timer[ITIMER_VIRTUAL], tick) == 0)
 			psignal(p, SIGVTALRM);
@@ -207,7 +207,7 @@ hardclock(frame)
 	 * relatively high clock interrupt priority any longer than necessary.
 	 */
 	if (needsoft) {
-		if (CLKF_BASEPRI(frame)) {
+		if (hal_clock_basepri(frame)) {
 			/*
 			 * Save the overhead of a software interrupt;
 			 * it will happen as soon as we return, so do it now.
@@ -433,10 +433,10 @@ statclock(frame)
 	register struct process *p;
 	register int i;
 
-	if (CLKF_USERMODE(frame)) {
+	if (hal_clock_user_mode(frame)) {
 		p = curproc;
 		if (p->p_flag & P_PROFIL)
-			addupc_intr(p, CLKF_PC(frame), 1);
+			addupc_intr(p, hal_clock_pc(frame), 1);
 		if (--pscnt > 0)
 			return;
 		/*
@@ -455,7 +455,7 @@ statclock(frame)
 		 */
 		g = &_gmonparam;
 		if (g->state == GMON_PROF_ON) {
-			i = CLKF_PC(frame) - g->lowpc;
+			i = hal_clock_pc(frame) - g->lowpc;
 			if (i < g->textsize) {
 				i /= HISTFRACTION * sizeof(*g->kcount);
 				g->kcount[i]++;
@@ -477,7 +477,7 @@ statclock(frame)
 		 * in ``non-process'' (i.e., interrupt) work.
 		 */
 		p = curproc;
-		if (CLKF_INTR(frame)) {
+		if (hal_clock_intr(frame)) {
 			if (p != NULL)
 				p->p_iticks++;
 			cp_time[CP_INTR]++;

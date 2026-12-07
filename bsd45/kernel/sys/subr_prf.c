@@ -60,7 +60,9 @@
 #include <machine/stdarg.h>
 
 #ifdef KADB
-#include <machine/kdbparam.h>
+/* S513: <machine/kdbparam.h> never existed in this tree; KADB is off and the
+ * only symbol used below is kdbpanic(), so the machine include is gone. */
+extern void kdbpanic(void);
 #endif
 
 #define TOCONS	0x01

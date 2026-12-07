@@ -287,3 +287,25 @@ hal_sigframe_restore(struct sysregs *r, const struct sigframe *fp)
 	r->eflags = fp->eflags;
 	r->ss = fp->ss;
 }
+
+/*
+ * S513: generic code used cpu_set_init_frame()/BACKTRACE() from
+ * <machine/cpu.h>.  The first only parks the process's saved register frame at
+ * the address locore passed to main; the second has no unwinder on this port.
+ * 中文：通用代码原先从 <machine/cpu.h> 取 cpu_set_init_frame()/BACKTRACE()。
+ * 前者只是把进程的保存寄存器帧指向 locore 传给 main 的地址；后者本端口没有
+ * 栈回溯实现。
+ */
+void
+hal_set_init_frame(struct process *p, void *fp)
+{
+
+	p->p_md.md_regs = (int *)fp;
+}
+
+void
+hal_backtrace(struct process *p)
+{
+
+	(void)p;
+}

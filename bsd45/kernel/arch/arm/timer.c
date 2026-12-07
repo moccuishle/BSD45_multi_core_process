@@ -13,6 +13,7 @@
 #include <sys/systm.h>
 
 #include <machine/segments.h>
+#include <machine/cpu.h>	/* S513: struct clockframe + CLKF_* */
 
 #include "arch/arm/io.h"
 #include "sys/platform.h"
@@ -301,4 +302,40 @@ clock_print(void)
 
 	printf("clock: ticks %d hz %d quantum %d switches %d\n",
 	    clock_ticks, CLOCK_HZ, clock_quantum, sched_switches);
+}
+
+/*
+ * S513: clockframe accessors (see the i386 twin).  ARM has no IPL nesting, so
+ * the clock is always at base priority and nested-interrupt accounting is
+ * always false.
+ * 中文：帧访问器（同 i386 版本）。ARM 没有 IPL 嵌套，时钟总在基础优先级，
+ * 中断嵌套恒为假。
+ */
+int
+hal_clock_user_mode(const struct clockframe *f)
+{
+
+	return (CLKF_USERMODE(f));
+}
+
+int
+hal_clock_basepri(const struct clockframe *f)
+{
+
+	return (CLKF_BASEPRI(f));
+}
+
+unsigned
+hal_clock_pc(const struct clockframe *f)
+{
+
+	return ((unsigned)CLKF_PC(f));
+}
+
+int
+hal_clock_intr(const struct clockframe *f)
+{
+
+	(void)f;
+	return (0);
 }

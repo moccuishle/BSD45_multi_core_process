@@ -61,7 +61,7 @@
 
 #include <ufs/ufs/quota.h>
 
-#include <machine/cpu.h>
+#include <sys/platform.h>	/* S513: hal_set_init_frame() */
 
 #include <vm/vm.h>
 
@@ -342,7 +342,7 @@ start_init(p, framep)
 	 * startup code in "locore.s" has allocated space for the frame and
 	 * passed a pointer to that space as main's argument.
 	 */
-	cpu_set_init_frame(p, framep);
+	hal_set_init_frame(p, framep);
 
 	/*
 	 * Need just enough stack to hold the faked-up "execve()" arguments.

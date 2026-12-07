@@ -29,7 +29,6 @@
 #include <vm/vm_kern.h>
 #include <vm/mem_plan.h>
 
-#include <machine/cpu.h>
 #include <machine/kva.h>	/* S488: kernel VA windows */
 #include "sys/pmap_as.h"	/* P3: user page tables are the port's business */
 #include "sys/phy_page.h"	/* P3: page allocator exported to the pmap layer */

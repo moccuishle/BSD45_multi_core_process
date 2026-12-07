@@ -40,7 +40,7 @@
 #include <sys/param.h>
 #include <sys/kprocess.h>
 #include <sys/lock.h>
-#include <machine/cpu.h>
+#include <sys/platform.h>	/* S513: hal_backtrace() */
 
 /*
  * Locking primitives implementation.
@@ -484,7 +484,7 @@ _simple_lock(alp, id, l)
 			panic("%s:%d: simple_lock: lock held", id, l);
 		printf("%s:%d: simple_lock: lock held\n", id, l);
 		if (lockpausetime == 1) {
-			BACKTRACE(curproc);
+			hal_backtrace(curproc);
 		} else if (lockpausetime > 1) {
 			printf("%s:%d: simple_lock: lock held...", id, l);
 			tsleep(&lockpausetime, PCATCH | PPAUSE, "slock",
@@ -532,7 +532,7 @@ _simple_unlock(alp, id, l)
 			panic("%s:%d: simple_unlock: lock not held", id, l);
 		printf("%s:%d: simple_unlock: lock not held\n", id, l);
 		if (lockpausetime == 1) {
-			BACKTRACE(curproc);
+			hal_backtrace(curproc);
 		} else if (lockpausetime > 1) {
 			printf("%s:%d: simple_unlock: lock not held...", id, l);
 			tsleep(&lockpausetime, PCATCH | PPAUSE, "sunlock",

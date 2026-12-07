@@ -79,6 +79,34 @@ struct sigframe;
 void	hal_sigframe_save(struct sigframe *fp, const struct sysregs *r);
 void	hal_sigframe_restore(struct sysregs *r, const struct sigframe *fp);
 
+/*
+ * ---- init frame / backtrace (S513) ----
+ * init_main.c called cpu_set_init_frame() and kern_lock.c called BACKTRACE(),
+ * both from <machine/cpu.h>.  The first only says "this process's saved
+ * register frame starts at fp"; the second is a no-op on every port in this
+ * tree.  Neither question needs the machine header in generic code.
+ * 中文：init_main.c 的 cpu_set_init_frame() 与 kern_lock.c 的 BACKTRACE() 原先都
+ * 来自 <machine/cpu.h>。前者只是"该进程的保存寄存器帧从这里开始"，后者在本树
+ * 所有端口都是空操作；通用代码不必为此包含机器头。
+ */
+struct process;
+void	hal_set_init_frame(struct process *p, void *fp);
+void	hal_backtrace(struct process *p);
+
+/*
+ * ---- clockframe accessors (S513) ----
+ * kern_clock.c used CLKF_USERMODE/BASEPRI/PC/INTR on `struct clockframe *`.
+ * The layout of that frame is the port's business, so the four questions it
+ * asks are answered here instead; the struct stays opaque to generic code.
+ * 中文：kern_clock.c 原先对 `struct clockframe *` 直接用 CLKF_* 宏。帧布局是
+ * 端口的事，因此改成这四个问题由端口回答，通用层只把 struct 当不透明类型。
+ */
+struct clockframe;
+int	hal_clock_user_mode(const struct clockframe *f);
+int	hal_clock_basepri(const struct clockframe *f);
+unsigned hal_clock_pc(const struct clockframe *f);
+int	hal_clock_intr(const struct clockframe *f);
+
 
 /*
  * ---- machine actions (S489) ----

@@ -8678,3 +8678,62 @@ CR3 语义，通用层因此无法移植。`mon.c` 的 `cmd_map` 也直接读
   引用；通用层已不再包含它们。
 - 通用层还剩 `kern_exit.c` 的 `pcb_savacc` 与 4 个 `machine/cpu.h` 使用者，
   属于下一阶段（P3 第四步）。
+
+### 7.31.8 S513：通用层最后 4 个 `machine/cpu.h` 使用者清零（P3 第四步）
+
+**问题**：S512 之后，通用层仍有 4 个文件直接包含 `<machine/cpu.h>`：
+`init_main.c`（`cpu_set_init_frame`）、`kern_lock.c`（`BACKTRACE`）、
+`kern_clock.c`（`clockframe`/`CLKF_*`）、`usermode.c`（实际未用）。
+另外 `kern_exit.c` 还包含 `<machine/reg.h>`/`<machine/psl.h>` 并写
+tahoe 的 `pcb_savacc`，`thread/kipc.c` 冗余包含 `<machine/param.h>`，
+`sys/subr_prf.c` 在 `KADB` 下包含树里根本不存在的 `<machine/kdbparam.h>`。
+
+**做法**：
+
+- `<sys/platform.h>` 新增 6 个端口钩子；`struct clockframe` 在通用层保持
+  不透明，只前向声明：
+  - `hal_set_init_frame(p, fp)`、`hal_backtrace(p)`；
+  - `hal_clock_user_mode/basepri/pc/intr(f)`。
+- 各端口实现：`arch/{i386,arm,mips}/ctx.c` 实现前两个（把进程的
+  `p_md.md_regs` 指向 locore 留下的帧；本树三个端口都无栈回溯，空实现）；
+  `arch/{i386,arm,mips}/timer.c` 实现四个时钟访问器（用各自 `CLKF_*`；
+  三个端口都没有 `CLKF_INTR`，中断计数如实返回 0）。
+- `init_main.c` → `hal_set_init_frame()`；`kern_lock.c` → `hal_backtrace()`；
+  `kern_clock.c` → 四个 `hal_clock_*()`，并把 `cpu_initclocks()` 换成端口
+  时钟入口 `clock_init()`；`usermode.c` 删除未使用的 `cpu.h`。
+- `kern_exit.c`：删除 COMPAT_43 的 `GETPS/PSL_ALLCC/R0/R1` 机器寄存器路径
+  （本树无端口定义 COMPAT_43），删除 tahoe 的 `pcb_savacc` 死代码；通用层
+  不再需要 `<machine/reg.h>`/`<machine/psl.h>`。
+- `thread/kipc.c`：`NBPG/PGOFSET` 已由 `<sys/param.h>` 提供，删除冗余的
+  `<machine/param.h>`。
+- `sys/subr_prf.c`：删除不存在的 `<machine/kdbparam.h>`，`KADB` 分支只保留
+  `kdbpanic()` 的外部声明。
+- `arch/i386/include/machine/segments.h` 补 include guard：它原先没有守卫，
+  `timer.c` 同时包含 `<machine/segments.h>` 和 `<machine/cpu.h>`（后者会再拉
+  一次 segments.h）导致描述符结构重定义。
+- 耦合门禁 rule 8（`machine/cpu.h` includers）基线从 4 降到 0。
+
+**验证（2026-12-08）**：
+
+- Windows i386：`build_kernel.ps1` → `built build\bsd45.elf`
+  （text 0x287e0）。
+- Windows 交叉：`build_cross.ps1 -Arch arm` / `-Arch mips` → `objects built`
+  （新钩子在两个端口的 `ctx.c`/`timer.c` 里真实编译）。
+- 耦合门禁：9 项全 PASS，`machine/cpu.h includers 0 (limit eq 0)`。
+- 用最终内核重建 ISO 后复跑 `test_cow`、`test_sig`、`test_proc`、
+  `test_mmap`、`test_cache` 全 PASS。
+- Ubuntu 虚拟机本轮未复跑：SSH 需要交互密码，当前会话没有；本轮改动的
+  通用文件（kern_exit/kern_clock/init_main/kern_lock）都不在构建源列表里，
+  实际参与构建的只有 arch 的 ctx/timer 与 segments.h，已由 Windows 两条
+  路径和 arm/mips 交叉构建覆盖。
+
+**残留（下一步）**：
+
+- 通用头里仍有 x86 词汇：`include/sys/smp.h` 直接声明 `struct i386tss`、
+  `cpu_tss()/cpu_tss_sel()/cpu_tss_install()` 并用 GDT/selector 描述；
+  `include/sys/pmap_as.h` 的故障转储参数名仍是 `eip`。这些不影响编译，
+  但属于最终“非 arch 目录无 x86 专属构造”验收要清的项。
+- `arch/{arm,mips}/timer.c` 仍是 i386 PIT 8259 的拷贝（用 `hal_outb(0x21,…)`、
+  `SDT_SYS386TGT`），交叉只编目标文件；真正可运行前需按本端口定时器重写。
+- `arch/{arm,mips}/usermode_asm.s` 偏移与 `machine/segments.h`/`tss.h`/`npx.h`
+  的残留同 §7.31.7。
