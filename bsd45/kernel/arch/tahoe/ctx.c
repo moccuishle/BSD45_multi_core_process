@@ -22,6 +22,8 @@
 #include "sys/platform.h"
 #include "sys/smp.h"
 #include "thread/kthread.h"
+#include <machine/frame.h>
+#include <machine/sigframe.h>
 
 struct sysregs;
 void	hal_kernel_stack_set(unsigned top);
@@ -160,4 +162,130 @@ hal_machine_reset(void)
 {
 
 	hal_cpu_halt();
+}
+
+/*========================================================================
+ * S513/S514 hooks for the VAX-family Tahoe port.
+ * 中文：VAX 家族 Tahoe 端口的 S513/S514 钩子。
+ *========================================================================*/
+
+unsigned
+hal_kthread_stack_init(unsigned *top, void (*entry)(void))
+{
+	unsigned *sp = top;
+
+	*--sp = (unsigned)entry;	/* rsb pops the entry PC */
+	return ((unsigned)sp);
+}
+
+void
+hal_pmap_boot_report(void)
+{
+	printf("pmap: Tahoe base/limit page tables\n");
+}
+
+void
+hal_pmap_print_pte(unsigned va)
+{
+	printf("%x: pte index %d (MMU walker not implemented)\n",
+	    va, tahoe_pt_index(va));
+}
+
+unsigned
+hal_pmap_pte_frame(unsigned va)
+{
+	(void)va;
+	return (0);
+}
+
+unsigned
+hal_pmap_pde_value(unsigned va)
+{
+	(void)va;
+	return (0);
+}
+
+void *
+hal_pmap_bootstrap_alloc(unsigned size)
+{
+	(void)size;
+	return (0);
+}
+
+void
+hal_pmap_kernel_pt_report(const char *what, unsigned pa, void *ret, int pid,
+    int tid, int cpu)
+{
+	(void)what; (void)pa; (void)ret; (void)pid; (void)tid; (void)cpu;
+}
+
+unsigned
+hal_address_space_idle(void)
+{
+	return (0);
+}
+
+void
+hal_sigframe_save(struct sigframe *fp, const struct sysregs *r)
+{
+	sf_ret(fp) = tf_ret(r);
+	sf_arg1(fp) = tf_arg1(r);
+	sf_arg2(fp) = tf_arg2(r);
+	sf_arg3(fp) = tf_arg3(r);
+	sf_arg4(fp) = tf_arg4(r);
+	sf_arg5(fp) = tf_arg5(r);
+	sf_pc(fp) = tf_pc(r);
+	sf_sp(fp) = tf_sp(r);
+	fp->psl = 0;	/* restored by the trampoline */
+}
+
+void
+hal_sigframe_restore(struct sysregs *r, const struct sigframe *fp)
+{
+	tf_ret(r) = sf_ret(fp);
+	tf_arg1(r) = sf_arg1(fp);
+	tf_arg2(r) = sf_arg2(fp);
+	tf_arg3(r) = sf_arg3(fp);
+	tf_arg4(r) = sf_arg4(fp);
+	tf_arg5(r) = sf_arg5(fp);
+	tf_pc(r) = sf_pc(fp);
+	tf_sp(r) = sf_sp(fp);
+}
+
+void
+hal_set_init_frame(struct process *p, void *fp)
+{
+	p->p_md.md_regs = (int *)fp;
+}
+
+void
+hal_backtrace(struct process *p)
+{
+	(void)p;
+}
+
+int
+hal_clock_user_mode(const struct clockframe *f)
+{
+	return ((f->cf_tf.tf_psl & PSL_CM) != 0);
+}
+
+int
+hal_clock_basepri(const struct clockframe *f)
+{
+	(void)f;
+	return (1);
+}
+
+unsigned
+hal_clock_pc(const struct clockframe *f)
+{
+	return (f->cf_tf.tf_pc);
+}
+
+int
+hal_clock_intr(const struct clockframe *f)
+{
+	(void)f;
+	return (0);
 }

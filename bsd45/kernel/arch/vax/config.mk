@@ -1,4 +1,4 @@
-# config.mk - kernel/arch/vax
+﻿# config.mk - kernel/arch/vax
 #
 # kbuild-style per-directory config (tc216 Makefile/config.mk style).
 # THIS DIRECTORY PARTICIPATES IN THE KERNEL BUILD when ARCH=vax.
@@ -14,7 +14,7 @@ $(shell mkdir -p ${arch_vax_OBJ_DIR})
 CPPFLAGS := $(CPPFLAGS) -I$(MAKEFILE_DIR_arch_vax_mk)
 
 # C sources (explicit; architecture-portable core)
-arch_vax_CSRCS := smp.c atomic.c ctx.c timer.c
+arch_vax_CSRCS := smp.c atomic.c ctx.c timer.c trap.c pmap_as.c
 arch_vax_COBJS := $(patsubst %.c,$(arch_vax_OBJ_DIR)/%.o,$(arch_vax_CSRCS))
 
 # All kernel assembly lives under arch/ (asmble.md)

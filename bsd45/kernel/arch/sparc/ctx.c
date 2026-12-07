@@ -23,6 +23,8 @@
 #include "sys/platform.h"
 #include "sys/smp.h"
 #include "thread/kthread.h"
+#include <machine/frame.h>
+#include <machine/sigframe.h>
 
 struct sysregs;
 void	hal_kernel_stack_set(unsigned top);
@@ -169,4 +171,132 @@ hal_machine_reset(void)
 {
 
 	hal_cpu_halt();
+}
+
+/*========================================================================
+ * S513/S514 hooks.  SPARC has register windows, so a fresh thread needs a
+ * window-fill trampoline; the initial frame records the entry address for it.
+ * 中文：S513/S514 钩子。SPARC 有寄存器窗口，新线程需要窗口填充 trampoline；
+ * 初始帧为它记录入口地址。
+ *========================================================================*/
+
+unsigned
+hal_kthread_stack_init(unsigned *top, void (*entry)(void))
+{
+	unsigned *sp = top;
+
+	*--sp = (unsigned)entry;	/* trap/retl target for the trampoline */
+	return ((unsigned)sp);
+}
+
+void
+hal_pmap_boot_report(void)
+{
+	printf("pmap: SPARC reference MMU, context+segmap+pte\n");
+}
+
+void
+hal_pmap_print_pte(unsigned va)
+{
+	printf("%x: context %d segment %d (MMU walker not implemented)\n",
+	    va, sparc_ctx_index(va), sparc_seg_index(va));
+}
+
+unsigned
+hal_pmap_pte_frame(unsigned va)
+{
+	(void)va;
+	return (0);
+}
+
+unsigned
+hal_pmap_pde_value(unsigned va)
+{
+	(void)va;
+	return (0);
+}
+
+void *
+hal_pmap_bootstrap_alloc(unsigned size)
+{
+	(void)size;
+	return (0);
+}
+
+void
+hal_pmap_kernel_pt_report(const char *what, unsigned pa, void *ret, int pid,
+    int tid, int cpu)
+{
+	(void)what; (void)pa; (void)ret; (void)pid; (void)tid; (void)cpu;
+}
+
+unsigned
+hal_address_space_idle(void)
+{
+	return (0);
+}
+
+void
+hal_sigframe_save(struct sigframe *fp, const struct sysregs *r)
+{
+	sf_ret(fp) = tf_ret(r);
+	sf_arg1(fp) = tf_arg1(r);
+	sf_arg2(fp) = tf_arg2(r);
+	sf_arg3(fp) = tf_arg3(r);
+	sf_arg4(fp) = tf_arg4(r);
+	sf_arg5(fp) = tf_arg5(r);
+	sf_pc(fp) = tf_pc(r);
+	sf_sp(fp) = tf_sp(r);
+	fp->psr = 0;	/* restored by the window trampoline */
+}
+
+void
+hal_sigframe_restore(struct sysregs *r, const struct sigframe *fp)
+{
+	tf_ret(r) = sf_ret(fp);
+	tf_arg1(r) = sf_arg1(fp);
+	tf_arg2(r) = sf_arg2(fp);
+	tf_arg3(r) = sf_arg3(fp);
+	tf_arg4(r) = sf_arg4(fp);
+	tf_arg5(r) = sf_arg5(fp);
+	tf_pc(r) = sf_pc(fp);
+	tf_sp(r) = sf_sp(fp);
+}
+
+void
+hal_set_init_frame(struct process *p, void *fp)
+{
+	p->p_md.md_regs = (int *)fp;
+}
+
+void
+hal_backtrace(struct process *p)
+{
+	(void)p;
+}
+
+int
+hal_clock_user_mode(const struct clockframe *f)
+{
+	return ((f->cf_tf.tf_psr & PSL_S) == 0);
+}
+
+int
+hal_clock_basepri(const struct clockframe *f)
+{
+	(void)f;
+	return (1);
+}
+
+unsigned
+hal_clock_pc(const struct clockframe *f)
+{
+	return (f->cf_tf.tf_pc);
+}
+
+int
+hal_clock_intr(const struct clockframe *f)
+{
+	(void)f;
+	return (0);
 }

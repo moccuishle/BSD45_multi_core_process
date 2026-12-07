@@ -1,4 +1,4 @@
-# config.mk - kernel/arch/tahoe
+﻿# config.mk - kernel/arch/tahoe
 #
 # kbuild-style per-directory config (tc216 Makefile/config.mk style).
 # THIS DIRECTORY PARTICIPATES IN THE KERNEL BUILD when ARCH=tahoe.
@@ -14,7 +14,7 @@ $(shell mkdir -p ${arch_tahoe_OBJ_DIR})
 CPPFLAGS := $(CPPFLAGS) -I$(MAKEFILE_DIR_arch_tahoe_mk)
 
 # C sources (explicit; architecture-portable core)
-arch_tahoe_CSRCS := smp.c atomic.c ctx.c timer.c
+arch_tahoe_CSRCS := smp.c atomic.c ctx.c timer.c trap.c pmap_as.c
 arch_tahoe_COBJS := $(patsubst %.c,$(arch_tahoe_OBJ_DIR)/%.o,$(arch_tahoe_CSRCS))
 
 # All kernel assembly lives under arch/ (asmble.md)

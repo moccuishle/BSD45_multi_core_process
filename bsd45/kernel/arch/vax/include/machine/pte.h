@@ -1,0 +1,34 @@
+/*
+ * Copyright (c) 2026 jialiang.  All rights reserved.
+ *
+ * pte.h - VAX page-table entry.
+ *
+ * Bit 31 valid, bit 30 write permission, bits 22:0 physical frame.
+ * 中文：bit31 有效、bit30 写权限、22:0 物理帧。
+ */
+#ifndef _MACHINE_PTE_H_
+#define _MACHINE_PTE_H_
+
+struct pte {
+	unsigned int
+		pg_pfn:23,	/* physical frame */
+		pg_rsvd:7,
+		pg_w:1,		/* writable */
+		pg_v:1;		/* valid */
+};
+
+typedef struct pte	pt_entry_t;
+typedef struct pte	pd_entry_t;
+
+#define	PG_V		0x80000000u
+#define	PG_W		0x40000000u
+#define	PG_R		0
+#define	PG_FRAME	0x007FFFFFu
+#define	PG_PFNUM(x)	((((unsigned)(x)) & PG_FRAME))
+
+#define	PG_PROT_KERNEL	(PG_V | PG_W)
+#define	PG_PROT_USER	(PG_V | PG_W)
+
+#define	vax_pt_index(va)	(((unsigned)(va)) >> PGSHIFT)
+
+#endif /* _MACHINE_PTE_H_ */

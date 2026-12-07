@@ -210,3 +210,16 @@ intr_backend_print(void)
 			    (lo & (1u << 13)) ? "low" : "high");
 	}
 }
+
+/* S514: shared routing policy no longer pokes a legacy PIC. */
+void
+intr_backend_isa_mask(int irq, int mask)
+{
+	(void)irq;
+	(void)mask;
+}
+
+void
+intr_backend_eoi(void)
+{
+}

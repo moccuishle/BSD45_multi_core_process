@@ -1,4 +1,4 @@
-# config.mk - kernel/amd64
+﻿# config.mk - kernel/amd64
 #
 # kbuild-style per-directory config (tc216 Makefile/config.mk style).
 # THIS DIRECTORY PARTICIPATES IN THE KERNEL BUILD when ARCH=amd64.
@@ -12,7 +12,7 @@ $(shell mkdir -p ${arch_amd64_OBJ_DIR})
 CPPFLAGS := $(CPPFLAGS) -I$(MAKEFILE_DIR_arch_amd64_mk)
 
 # C sources (explicit; architecture-portable core)
-arch_amd64_CSRCS := smp.c atomic.c ctx.c timer.c
+arch_amd64_CSRCS := smp.c atomic.c ctx.c timer.c trap.c pmap_as.c
 arch_amd64_COBJS := $(patsubst %.c,$(arch_amd64_OBJ_DIR)/%.o,$(arch_amd64_CSRCS))
 
 # All kernel assembly lives under arch/ (asmble.md)

@@ -39,3 +39,9 @@ This is the assembly-level port.  The C platform controllers (`smp.c`, `timer.c`
 `acpi.c`, `ioapic.c`) retain the i386 logic structure and need per-architecture
 register/controller work before the kernel can boot on real amd64 hardware.
 Cross-toolchain assembly/link verification is tracked separately.
+
+S515 update: `include/machine/` is now forked for amd64 (four-level paging,
+64-bit TSS, iretq frame), and `ctx.c` implements the full S513/S514 hook set.
+Not compiled and not booted on real hardware.
+中文：`include/machine/` 已按 amd64 分叉（四级页表、64 位 TSS、iretq 帧），
+`ctx.c` 已补齐 S513/S514 钩子；未编译、未真机验证。

@@ -14,6 +14,8 @@
 #include "sys/platform.h"
 #include "sys/smp.h"
 #include "thread/kthread.h"
+#include <machine/frame.h>
+#include <machine/sigframe.h>
 
 struct sysregs;
 void	hal_kernel_stack_set(unsigned top);
@@ -173,4 +175,133 @@ hal_machine_reset(void)
 	(void)sbi_call(0x53525354, 0, 1, 0);
 	for (;;)
 		;
+}
+
+/*========================================================================
+ * S513/S514 hooks: generic code no longer names the port's registers.
+ * 中文：S513/S514 钩子——通用层不再直呼端口寄存器。
+ *========================================================================*/
+
+unsigned
+hal_kthread_stack_init(unsigned *top, void (*entry)(void))
+{
+	unsigned *sp = top;
+	int i;
+
+	*--sp = (unsigned)entry;	/* ra: kswitch returns here */
+	*--sp = 0;			/* tp */
+	for (i = 0; i < 12; i++)	/* s11..s0, s0 lowest */
+		*--sp = 0;
+	return ((unsigned)sp);
+}
+
+void
+hal_pmap_boot_report(void)
+{
+	printf("pmap: Sv32 two-level tables, root at satp\n");
+}
+
+void
+hal_pmap_print_pte(unsigned va)
+{
+	printf("%x: vpn1 %d vpn0 %d (Sv32 walker not implemented)\n",
+	    va, sv32_index1(va), sv32_index0(va));
+}
+
+unsigned
+hal_pmap_pte_frame(unsigned va)
+{
+	(void)va;
+	return (0);
+}
+
+unsigned
+hal_pmap_pde_value(unsigned va)
+{
+	(void)va;
+	return (0);
+}
+
+void *
+hal_pmap_bootstrap_alloc(unsigned size)
+{
+	(void)size;
+	return (0);
+}
+
+void
+hal_pmap_kernel_pt_report(const char *what, unsigned pa, void *ret, int pid,
+    int tid, int cpu)
+{
+	(void)what; (void)pa; (void)ret; (void)pid; (void)tid; (void)cpu;
+}
+
+unsigned
+hal_address_space_idle(void)
+{
+	return (0);
+}
+
+void
+hal_sigframe_save(struct sigframe *fp, const struct sysregs *r)
+{
+	sf_ret(fp) = tf_ret(r);
+	sf_arg1(fp) = tf_arg1(r);
+	sf_arg2(fp) = tf_arg2(r);
+	sf_arg3(fp) = tf_arg3(r);
+	sf_arg4(fp) = tf_arg4(r);
+	sf_arg5(fp) = tf_arg5(r);
+	sf_pc(fp) = tf_pc(r);
+	sf_sp(fp) = tf_sp(r);
+	fp->sstatus = 0;	/* the entry stub restores sstatus directly */
+}
+
+void
+hal_sigframe_restore(struct sysregs *r, const struct sigframe *fp)
+{
+	tf_ret(r) = sf_ret(fp);
+	tf_arg1(r) = sf_arg1(fp);
+	tf_arg2(r) = sf_arg2(fp);
+	tf_arg3(r) = sf_arg3(fp);
+	tf_arg4(r) = sf_arg4(fp);
+	tf_arg5(r) = sf_arg5(fp);
+	tf_pc(r) = sf_pc(fp);
+	tf_sp(r) = sf_sp(fp);
+}
+
+void
+hal_set_init_frame(struct process *p, void *fp)
+{
+	p->p_md.md_regs = (int *)fp;
+}
+
+void
+hal_backtrace(struct process *p)
+{
+	(void)p;
+}
+
+int
+hal_clock_user_mode(const struct clockframe *f)
+{
+	return ((f->cf_tf.tf_sstatus & PSL_SPP) == 0);
+}
+
+int
+hal_clock_basepri(const struct clockframe *f)
+{
+	(void)f;
+	return (1);
+}
+
+unsigned
+hal_clock_pc(const struct clockframe *f)
+{
+	return (f->cf_tf.tf_sepc);
+}
+
+int
+hal_clock_intr(const struct clockframe *f)
+{
+	return ((int)(f->cf_tf.tf_scause & 0xff));
 }

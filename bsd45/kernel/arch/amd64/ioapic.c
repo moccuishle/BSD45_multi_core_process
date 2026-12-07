@@ -210,3 +210,34 @@ intr_backend_print(void)
 			    (lo & (1u << 13)) ? "low" : "high");
 	}
 }
+
+/* S514: legacy 8259 masking moved out of the shared routing policy. */
+#define	PIC1_MASK	0x21
+#define	PIC2_MASK	0xa1
+
+void
+intr_backend_isa_mask(int irq, int mask)
+{
+	unsigned char cur;
+	unsigned port;
+
+	if (irq < 8)
+		port = PIC1_MASK;
+	else if (irq < 16) {
+		port = PIC2_MASK;
+		irq -= 8;
+	} else
+		return;
+	cur = hal_inb(port);
+	if (mask)
+		cur |= (unsigned char)(1u << irq);
+	else
+		cur &= (unsigned char)~(1u << irq);
+	hal_outb(port, cur);
+}
+
+void
+intr_backend_eoi(void)
+{
+	lapic_eoi();
+}

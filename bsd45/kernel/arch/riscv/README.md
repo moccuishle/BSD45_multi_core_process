@@ -24,6 +24,14 @@ the `struct sysregs` ABI are identical across all architectures.
 Symbols carry a leading underscore because the C side is compiled with
 `-fleading-underscore` (see `tools-find.sh`), matching the i386 ELF build.
 
+## Port status
+
+The machine headers are forked for RV32/Sv32 (satp, sstatus/sepc/scause,
+CLINT/PLIC) and `ctx.c` implements the full S513/S514 hook set.  The port has
+**not been compiled or booted on real hardware**.
+中文：机器头已按 RV32/Sv32 分叉（satp、sstatus/sepc/scause、CLINT/PLIC），
+`ctx.c` 已实现 S513/S514 全部钩子；尚未编译、未在真机启动。
+
 ## 中文
 
 本目录是 BSD45 内核的 riscv 机器相关层，文件集与 `arch/i386/` 对齐，

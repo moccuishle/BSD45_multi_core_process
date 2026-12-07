@@ -38,3 +38,6 @@ BSD45 内核机器相关层的 SPARC (V8) 端口，文件集与 `arch/i386/` 对
 汇编层移植已完成。C 平台控制器（`smp.c`、`timer.c`、`acpi.c`、`ioapic.c`）仍是
 i386 的逻辑骨架，真机启动需要一轮针对 sun4c/sun4m 中断控制器、MMU 上下文与时钟的
 适配；交叉汇编验证另行跟踪。
+
+S515 更新：`include/machine/` 已按 SPARC V8（PSR/WIM/TBR、Sun MMU context、
+大端）分叉，`ctx.c` 已补齐 S513/S514 钩子。未编译、未真机验证。

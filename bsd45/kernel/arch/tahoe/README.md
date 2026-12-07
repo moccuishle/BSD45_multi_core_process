@@ -37,3 +37,6 @@ BSD45 内核机器相关层的 Tahoe 端口。Tahoe 属 VAX 家族（小端、32
 汇编层移植已完成。C 平台控制器仍是 i386 逻辑骨架；BBSSI/BBCCI 的确切分支语义与
 指令编码需用目标汇编器复核（没有主流 tahoe 交叉工具链），这一点在 `atomic.c` 的
 注释里也标了。
+
+S515 更新：`include/machine/` 已按 Tahoe/VAX 家族（PSL、SBR/SLR 页表）分叉，
+`ctx.c` 已补齐 S513/S514 钩子。无交叉工具链，未编译、未真机验证。

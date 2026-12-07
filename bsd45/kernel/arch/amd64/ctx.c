@@ -14,6 +14,8 @@
 #include <sys/user.h>
 
 #include <machine/segments.h>
+#include <machine/frame.h>
+#include <machine/sigframe.h>
 
 #include "arch/amd64/io.h"
 #include "sys/platform.h"
@@ -193,4 +195,128 @@ hal_machine_reset(void)
 {
 
 	hal_outb(0x64, 0xfe);
+}
+
+/*========================================================================
+ * S513/S514 hooks: the generic layer no longer names x86 registers.
+ * 中文：S513/S514 钩子——通用层不再直呼 x86 寄存器。
+ *========================================================================*/
+
+unsigned
+hal_kthread_stack_init(unsigned *top, void (*entry)(void))
+{
+	unsigned long *sp = (unsigned long *)top;
+
+	*--sp = (unsigned long)entry;	/* kswitch ret target */
+	*--sp = 0;			/* rbp */
+	*--sp = 0;			/* rbx */
+	*--sp = 0;			/* r12 */
+	*--sp = 0;			/* r13 */
+	*--sp = 0;			/* r14 */
+	*--sp = 0;			/* r15 */
+	return ((unsigned)(unsigned long)sp);
+}
+
+/* pmap introspection: the four-level walker is not implemented yet. */
+void
+hal_pmap_boot_report(void)
+{
+	printf("pmap: amd64 four-level tables, walker not implemented\n");
+}
+
+void
+hal_pmap_print_pte(unsigned va)
+{
+	printf("%x: no pte decoder on amd64 yet\n", va);
+}
+
+unsigned
+hal_pmap_pte_frame(unsigned va)
+{
+	(void)va;
+	return (0);
+}
+
+unsigned
+hal_pmap_pde_value(unsigned va)
+{
+	(void)va;
+	return (0);
+}
+
+void *
+hal_pmap_bootstrap_alloc(unsigned size)
+{
+	(void)size;
+	return (0);
+}
+
+void
+hal_pmap_kernel_pt_report(const char *what, unsigned pa, void *ret, int pid,
+    int tid, int cpu)
+{
+	(void)what; (void)pa; (void)ret; (void)pid; (void)tid; (void)cpu;
+}
+
+unsigned
+hal_address_space_idle(void)
+{
+	return (0);
+}
+
+void
+hal_sigframe_save(struct sigframe *fp, const struct sysregs *r)
+{
+	fp->r8 = 0; fp->r9 = 0; fp->r10 = 0; fp->r11 = 0;
+	fp->r12 = 0; fp->r13 = 0; fp->r14 = 0; fp->r15 = 0;
+	fp->rax = r->eax; fp->rbx = r->ebx; fp->rcx = r->ecx; fp->rdx = r->edx;
+	fp->rsi = r->esi; fp->rdi = r->edi; fp->rbp = r->ebp;
+	fp->rip = r->eip; fp->cs = r->cs; fp->rflags = r->eflags;
+	fp->rsp = r->uesp; fp->ss = r->ss;
+}
+
+void
+hal_sigframe_restore(struct sysregs *r, const struct sigframe *fp)
+{
+	r->eax = fp->rax; r->ebx = fp->rbx; r->ecx = fp->rcx; r->edx = fp->rdx;
+	r->esi = fp->rsi; r->edi = fp->rdi; r->ebp = fp->rbp;
+	r->eip = fp->rip; r->cs = fp->cs; r->eflags = fp->rflags;
+	r->uesp = fp->rsp; r->ss = fp->ss;
+}
+
+void
+hal_set_init_frame(struct process *p, void *fp)
+{
+	p->p_md.md_regs = (int *)fp;
+}
+
+void
+hal_backtrace(struct process *p)
+{
+	(void)p;
+}
+
+int
+hal_clock_user_mode(const struct clockframe *f)
+{
+	return ((f->cf_tf.tf_cs & 3) == 3);
+}
+
+int
+hal_clock_basepri(const struct clockframe *f)
+{
+	(void)f;
+	return (1);
+}
+
+unsigned
+hal_clock_pc(const struct clockframe *f)
+{
+	return ((unsigned)f->cf_tf.tf_rip);
+}
+
+int
+hal_clock_intr(const struct clockframe *f)
+{
+	return ((int)f->cf_tf.tf_trapno);
 }

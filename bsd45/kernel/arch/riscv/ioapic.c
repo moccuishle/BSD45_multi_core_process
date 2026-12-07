@@ -210,3 +210,18 @@ intr_backend_print(void)
 			    (lo & (1u << 13)) ? "low" : "high");
 	}
 }
+
+/* S514: the shared routing policy no longer pokes a legacy PIC. */
+void
+intr_backend_isa_mask(int irq, int mask)
+{
+	/* RISC-V has no 8259 pair. */
+	(void)irq;
+	(void)mask;
+}
+
+void
+intr_backend_eoi(void)
+{
+	lapic_eoi();
+}

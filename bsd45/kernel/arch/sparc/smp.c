@@ -1091,7 +1091,7 @@ smp_cpu_by_apicid(unsigned apicid)
 	int i;
 
 	for (i = 0; i < MAXCPU; i++)
-		if (cpus[i].ci_active && cpus[i].ci_apicid == apicid)
+		if (cpus[i].ci_active && cpus[i].ci_hw_id == apicid)
 			return (i);
 	return (-1);
 }
@@ -1106,7 +1106,7 @@ lapic_send_ipi(int target, int vector)
 {
 	unsigned apic;
 
-	apic = (target >= 0 && target < MAXCPU) ? cpus[target].ci_apicid :
+	apic = (target >= 0 && target < MAXCPU) ? cpus[target].ci_hw_id :
 	    (unsigned)target;
 	lapic_write(LAPIC_ICR_HI, (unsigned)(apic << 24));
 	/* Fixed delivery, edge triggered: the low byte is just the vector.
@@ -1240,7 +1240,7 @@ static void
 ap_send_init(int target)
 {
 	unsigned apic = (target >= 0 && target < MAXCPU) ?
-	    cpus[target].ci_apicid : (unsigned)target;
+	    cpus[target].ci_hw_id : (unsigned)target;
 
 	lapic_write(LAPIC_ICR_HI, (unsigned)(apic << 24));
 	lapic_write(LAPIC_ICR_LO, 0x500);	/* INIT, level-triggered */
@@ -1255,7 +1255,7 @@ ap_send_sipi(int target)
 {
 	int vec = CPU_TRAMPOLINE_PA >> 12;
 	unsigned apic = (target >= 0 && target < MAXCPU) ?
-	    cpus[target].ci_apicid : (unsigned)target;
+	    cpus[target].ci_hw_id : (unsigned)target;
 
 	lapic_write(LAPIC_ICR_HI, (unsigned)(apic << 24));
 	lapic_write(LAPIC_ICR_LO, 0x600 | vec);	/* SIPI */
@@ -1455,7 +1455,7 @@ mp_scan_floating(void)
 
 /*
  * EN: Detect the number of schedulable logical CPUs from CPUID.  Returns the
- * count clamped to MAXCPU; cpus[i].ci_apicid is filled with the expected APIC
+ * count clamped to MAXCPU; cpus[i].ci_hw_id is filled with the expected APIC
  * ID for now (QEMU/VMware number them 0..n-1; ACPI MADT parsing can replace
  * this later without touching the scheduler).
  */
@@ -1492,9 +1492,9 @@ mp_detect(void)
 	 */
 	for (i = 0; i < n; i++) {
 		if (madt.valid && i < madt.n_cpu)
-			cpus[i].ci_apicid = madt.apic_id[i];
+			cpus[i].ci_hw_id = madt.apic_id[i];
 		else
-			cpus[i].ci_apicid = (unsigned)i;
+			cpus[i].ci_hw_id = (unsigned)i;
 	}
 	return (n > 1 ? n : 1);
 }
@@ -1515,8 +1515,8 @@ ap_start(int id)
 	stack_top &= ~15u;
 	cpus[id].ci_active = 1;
 	cpus[id].ci_curthread = 0;
-	cpus[id].ci_lapic = lapic_va;
-	cpus[id].ci_apicid = lapic_id();	/* S413: real id, not the index */
+	cpus[id].ci_intr_base = lapic_va;
+	cpus[id].ci_hw_id = lapic_id();	/* S413: real id, not the index */
 	/*
 	 * The trampoline used a temporary GDT and the AP still has the
 	 * real-mode IDTR, so load the kernel's GDT (for future TSS/ring3)
@@ -1923,9 +1923,9 @@ smp_print(void)
 	for (i = 0; i < MAXCPU; i++)
 		if (cpus[i].ci_active)
 			printf("smp: cpu%d apic %d ipis %u clocks %u "
-			    "timer %s\n", i, (int)cpus[i].ci_apicid,
+			    "timer %s\n", i, (int)cpus[i].ci_hw_id,
 			    cpus[i].ci_ticks, cpus[i].ci_clocks,
-			    cpus[i].ci_lapic != 0 ?
+			    cpus[i].ci_intr_base != 0 ?
 			    clock_source_name() : "pit");
 	ipi_print();
 	/*
