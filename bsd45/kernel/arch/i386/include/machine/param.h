@@ -145,6 +145,16 @@
 #define i386_btop(x)		((unsigned)(x) >> PGSHIFT)
 #define i386_ptob(x)		((unsigned)(x) << PGSHIFT)
 
+/*
+ * S515: port capabilities consumed by the shared 4.4BSD headers.  They used
+ * to test `#ifdef i386`; a port states the fact instead of the shared header
+ * naming a CPU family.
+ * 中文：共享的 4.4BSD 头改为消费端口能力宏，而不是 `#ifdef i386`。
+ */
+#define	MACHINE_LABELSECTOR	1	/* disk label in sector 1 */
+#define	MACHINE_LABELOFFSET	0	/* at the start of that sector */
+#define	MACHINE_NETISR_SOFTCLOCK	1	/* softclock/ast netisr bits */
+
 #ifndef KERNEL
 /* DELAY is in locore.s for the kernel */
 #define	DELAY(n)	{ register int N = (n); while (--N > 0); }

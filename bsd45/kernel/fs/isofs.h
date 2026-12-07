@@ -17,4 +17,4 @@ unsigned iso_root_size(void);
 /* directory support */
 int	iso_stat(const char *path, unsigned *lba, unsigned *size, int *isdir);
 int	iso_readdir(unsigned lba, unsigned size, unsigned *posp, char *name,
-	    unsigned *elba, unsigned *esize, int *eflags);
+	    unsigned *elba, unsigned *esize, int *xflags);

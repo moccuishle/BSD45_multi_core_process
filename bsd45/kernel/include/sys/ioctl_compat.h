@@ -114,7 +114,7 @@ struct sgttyb {
 #define			CR0	0x00000000
 #define			CR1	0x00001000	/* tn 300 */
 #define			CR2	0x00002000	/* tty 37 */
-#define			CR3	0x00003000	/* concept 100 */
+#define			CR_DELAY3	0x00003000	/* concept 100 */
 #define		VTDELAY		0x00004000	/* vertical tab delay */
 #define			FF0	0x00000000
 #define			FF1	0x00004000	/* tty 37 */

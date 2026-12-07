@@ -14,6 +14,7 @@
 #include <sys/user.h>
 
 #include <machine/segments.h>
+#include <machine/tss.h>		/* S514: cpu_tss() moved out of sys/smp.h */
 
 #include <vm/vm.h>
 #include <machine/pmap.h>

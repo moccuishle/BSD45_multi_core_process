@@ -147,7 +147,7 @@ intr_route_activate(int irq, int cpu)
 		return (-1);
 	if (!intr_route_available())
 		return (-1);
-	apicid = (int)cpus[cpu].ci_apicid;
+	apicid = (int)cpus[cpu].ci_hw_id;
 	flags = acpi_irq_flags(irq);
 	/*
 	 * Mask first, then move, then unmask: a redirection entry that is

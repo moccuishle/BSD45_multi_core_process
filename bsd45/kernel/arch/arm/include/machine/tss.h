@@ -40,6 +40,19 @@
  * Intel 386 Context Data Type
  */
 
+#ifndef _MACHINE_TSS_H_
+#define _MACHINE_TSS_H_
+
+/*
+ * S514: the per-CPU TSS helpers belong to the port, not to the generic
+ * <sys/smp.h>; the generic header stopped naming them.
+ * 中文：每 CPU TSS 辅助函数属于端口，不再由通用 <sys/smp.h> 声明。
+ */
+#define	CPU_TSS_SEL_BASE	6	/* must match GPROC0_SEL in machdep.c */
+struct i386tss *cpu_tss(int id);	/* 0 when id is out of range */
+unsigned cpu_tss_sel(int id);		/* ready-to-ltr selector */
+int	cpu_tss_install(int id, unsigned stack_top);
+
 struct i386tss {
 	int	tss_link;	/* actually 16 bits: top 16 bits must be zero */
 	int	tss_esp0; 	/* kernel stack pointer priviledge level 0 */
@@ -76,3 +89,5 @@ struct i386tss {
 	int	tss_ioopt;	/* options & io offset bitmap: currently zero */
 				/* XXX unimplemented .. i/o permission bitmap */
 };
+
+#endif /* !_MACHINE_TSS_H_ */

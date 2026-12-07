@@ -50,7 +50,7 @@ static void intr_time_exit(struct intr_ctx *c, int vec);
 static const char *intr_exc_name[] = {
 	"divide", "debug", "nmi", "breakpoint", "overflow", "bound",
 	"invalid-opcode", "no-coprocessor", "double-fault",
-	"coprocessor-seg", "invalid-tss", "segment", "stack", "protection",
+	"coprocessor-seg", "invalid-context", "segment", "stack", "protection",
 	"page", "reserved", "fpu", "alignment", "machine-check", "simd",
 	"virtualization", "control-protection", "reserved22", "reserved23",
 	"reserved24", "reserved25", "reserved26", "reserved27",

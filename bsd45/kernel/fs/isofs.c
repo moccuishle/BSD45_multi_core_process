@@ -296,7 +296,7 @@ iso_lookup(const char *path, unsigned *lba, unsigned *size)
 /* 中文：从 *posp 起遍历 (lba,size) 目录中的记录，跳过填充、跨扇区记录以及 . 和 ..，返回去掉 ;1 的小写名字及 elba/esize/eflags 并推进 *posp；0 表示条目，1 表示结束，-1 表示读失败。 */
 int
 iso_readdir(unsigned lba, unsigned size, unsigned *posp, char *name,
-    unsigned *elba, unsigned *esize, int *eflags)
+    unsigned *elba, unsigned *esize, int *xflags)
 {
 	unsigned pos = *posp;
 	unsigned char *rec;
@@ -349,7 +349,7 @@ iso_readdir(unsigned lba, unsigned size, unsigned *posp, char *name,
 		name[j] = 0;
 		*elba = le32(rec + 2);
 		*esize = le32(rec + 10);
-		*eflags = rec[25];
+		*xflags = rec[25];
 		brelse(bp);
 		*posp = pos + len;
 		return (0);

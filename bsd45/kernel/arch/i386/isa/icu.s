@@ -57,6 +57,14 @@ _netmask:	.long	0
 _isa_intr:	.space	16*4
 
 	.text
+/* S515: this port takes the softclock/ast netisr bits; <net/netisr.h> asks
+ * ports to state that fact instead of testing the CPU family name.  The
+ * capability macro lives in <machine/param.h>, which is C-only, so the
+ * assembler states it here before including the shared header.
+ * 中文：本端口使用 softclock/ast netisr 位；共享头改为询问端口能力。
+ * machine/param.h 含 C 结构，汇编侧在此先声明该能力。
+ */
+#define	MACHINE_NETISR_SOFTCLOCK	1
 #include <net/netisr.h>
 
 #define DONET(s, c)	; \

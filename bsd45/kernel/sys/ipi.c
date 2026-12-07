@@ -315,7 +315,7 @@ ipi_print(void)
 	printf("ipi: actions resched/tlb/stop/wakeup/cache, vectors %x..\n",
 	    INTR_VEC_IPI_BASE);
 	if (ipi_no_lapic)
-		printf("ipi: %u requests dropped (no local APIC)\n",
+		printf("ipi: %u requests dropped (no local interrupt controller)\n",
 		    ipi_no_lapic);
 	for (a = 0; a < NIPI_ACT; a++) {
 		unsigned sent = 0, ack = 0, to = 0, stray = 0;

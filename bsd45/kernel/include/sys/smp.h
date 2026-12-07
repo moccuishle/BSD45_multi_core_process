@@ -26,21 +26,6 @@
 #define	MAXCPU		16
 #define	CPU_TRAMPOLINE_PA	0x7000	/* low phys page for AP trampoline */
 
-/*
- * S413: per-CPU identity without a memory reference.
- *
- * Every CPU loads its own Task State Segment and keeps it in the task
- * register, so `str` returns a selector that is unique per CPU.  The GDT
- * layout (see machdep.c) puts CPU 0's TSS at selector 6 and CPU n at
- * 6+n, so the selector alone names the CPU.  This replaces the global
- * "current CPU id" variable an SMP kernel cannot have, and it is valid
- * even inside an interrupt handler that another CPU interrupted.
- * S413：用 TSS 选择子标识当前 CPU。每个 CPU 在任务寄存器里放自己的 TSS，
- * `str` 读回的选择子是唯一的；GDT 中 CPU0 占 6 号、CPU n 占 6+n，所以选择子
- * 就是 CPU 号。这替代了 SMP 内核不能存在的"全局当前 CPU 变量"。
- */
-#define	CPU_TSS_SEL_BASE	6	/* must match GPROC0_SEL in machdep.c */
-
 #ifndef ASSEMBLER
 /*
  * S432: cpu_id() used to be a static __inline here that executed `str`
@@ -56,9 +41,8 @@ int	cpu_id(void);
 struct cpu_info {
 	int		ci_id;		/* 0 = BSP */
 	int		ci_active;	/* AP finished basic init */
-	unsigned	ci_apicid;	/* hardware local APIC ID */
-	unsigned	ci_lapic;	/* local APIC MMIO base (VA) */
-	unsigned	ci_idle_tss;	/* per-CPU TSS selector */
+	unsigned	ci_hw_id;	/* hardware CPU/interrupt-controller id */
+	unsigned	ci_intr_base;	/* local interrupt controller base (VA) */
 	void		*ci_curthread;	/* currently running TCB on this CPU */
 	unsigned	ci_ticks;	/* IPIs taken (was misleadingly called ticks) */
 	unsigned	ci_clocks;	/* S434: clock interrupts taken on this CPU */
@@ -236,12 +220,8 @@ struct kthread *curthread_cpu(void);
 /* run queue helpers (per-CPU) */
 void	smp_balance(void);	/* migrate threads from busy to idle CPU */
 
-/* S413: per-CPU TSS.  CPU 0 reuses proc0's u-area TSS (built by init386);
- * APs get a descriptor at GPROC0_SEL + id pointing at their own TSS. */
-struct i386tss;
-struct i386tss *cpu_tss(int id);	/* 0 when id is out of range */
-unsigned cpu_tss_sel(int id);		/* ready-to-ltr selector */
-int	cpu_tss_install(int id, unsigned stack_top);
+/* S413: per-CPU TSS lives in the port's machine headers; generic code never
+ * names it.  See <machine/tss.h> for cpu_tss()/cpu_tss_sel()/cpu_tss_install(). */
 
 /* S413: per-CPU scheduling (implemented in kernel/sys/usermode.c) */
 void	sched_percpu_init(int id, unsigned stack_top);

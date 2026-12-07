@@ -245,7 +245,7 @@ clock_lapic_start(void)
 	}
 	lapic_timer_init();		/* this CPU's own periodic tick */
 	clock_src_lapic = 1;
-	cpus[0].ci_lapic = 1;		/* for the smpinfo "timer" column */
+	cpus[0].ci_intr_base = 1;		/* for the smpinfo "timer" column */
 	hal_outb(0x21, hal_inb(0x21) | 0x01);	/* hide IRQ0 on the 8259 */
 	printf("clock: BSP now on the LAPIC timer (period %u), PIT retired\n",
 	    period);

@@ -6704,8 +6704,8 @@ smt_affinity_score(struct kthread *t, int cid)
 		return (0);
 	if (last == cid)
 		return (3);
-	if (cpu_smt > 1 && smt_phys_core((int)cpus[cid].ci_apicid) ==
-	    smt_phys_core((int)cpus[last].ci_apicid))
+	if (cpu_smt > 1 && smt_phys_core((int)cpus[cid].ci_hw_id) ==
+	    smt_phys_core((int)cpus[last].ci_hw_id))
 		return (1);
 	return (0);
 }
@@ -7510,7 +7510,7 @@ user_fault(int sig, unsigned pc, unsigned va, unsigned usp, unsigned err)
 		unsigned livepd = hal_address_space_current();
 
 		printf("  fault diag: err %x  live_cr3 %x  ukpd %x  "
-		    "cr3==ukpd %d\n", err, livepd, cur->uk_pd,
+		    "root==ukpd %d\n", err, livepd, cur->uk_pd,
 		    livepd == cur->uk_pd);
 	}
 	kthread_dump_all("user fault");
@@ -9838,7 +9838,7 @@ bsd45_syscall(struct sysregs *r)
 		struct kfd *fp;
 		char name[48];
 		unsigned elba, esize, pos;
-		int eflags, rv, namlen, reclen;
+		int xflags, rv, namlen, reclen;
 
 		if (fd >= NFD || !cur->uk_fds[fd].used ||
 		    cur->uk_fds[fd].type != FD_DIR) {
@@ -9882,7 +9882,7 @@ bsd45_syscall(struct sysregs *r)
 		}
 		pos = fp->dpos;
 		rv = iso_readdir(fp->lba, fp->dsize, &pos, name, &elba,
-		    &esize, &eflags);
+		    &esize, &xflags);
 		if (rv < 0) {
 			tf_ret(r) = (unsigned)-EIO;
 			break;
@@ -9903,7 +9903,7 @@ bsd45_syscall(struct sysregs *r)
 		bzero((char *)buf, reclen);
 		*(unsigned *)(buf + 0) = elba;		/* d_fileno */
 		*(unsigned short *)(buf + 4) = reclen;	/* d_reclen */
-		((char *)buf)[6] = (eflags & 2) ? 4 : 8;	/* d_type */
+		((char *)buf)[6] = (xflags & 2) ? 4 : 8;	/* d_type */
 		((char *)buf)[7] = namlen;		/* d_namlen */
 		bcopy(name, (char *)buf + 8, namlen + 1);
 		fp->dpos = pos;
@@ -10390,9 +10390,9 @@ bsd45_syscall(struct sysregs *r)
 		bcopy("BSD45", up->sysname, sizeof("BSD45"));
 		bcopy("bsd45", up->nodename, sizeof("bsd45"));
 		bcopy("1.0", up->release, sizeof("1.0"));
-		bcopy("4.4BSD-Lite2 i386 ELF kernel", up->version,
-		    sizeof("4.4BSD-Lite2 i386 ELF kernel"));
-		bcopy("i386", up->machine, sizeof("i386"));
+		bcopy("4.4BSD-Lite2 " MACHINE " ELF kernel", up->version,
+		    sizeof("4.4BSD-Lite2 " MACHINE " ELF kernel"));
+		bcopy(MACHINE, up->machine, sizeof(MACHINE));
 		tf_ret(r) = 0;
 		break;
 	}

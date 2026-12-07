@@ -61,7 +61,7 @@
 
 #define	schednetisr(anisr)	{ netisr |= 1<<(anisr); setsoftnet(); }
 
-#ifdef i386
+#ifdef MACHINE_NETISR_SOFTCLOCK
 /* XXX Temporary -- soon to vanish - wfj */
 #define	NETISR_SCLK	11		/* softclock */
 #define	NETISR_AST	12		/* ast -- resched */
@@ -78,7 +78,7 @@
 int	softem;	
 #endif
 #endif
-#endif /* i386 */
+#endif /* MACHINE_NETISR_SOFTCLOCK */
 
 #ifndef LOCORE
 #ifdef KERNEL

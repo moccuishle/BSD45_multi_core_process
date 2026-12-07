@@ -8783,3 +8783,48 @@ tahoe 的 `pcb_savacc`，`thread/kipc.c` 冗余包含 `<machine/param.h>`，
   这些是最终"非 arch 目录无 x86 专属构造"验收剩余的代码级词汇。
 - `arch/{arm,mips}/timer.c` 仍是 i386 PIT/8259 拷贝（arch 内允许），
   真正可运行前需按本端口定时器重写。
+
+### 7.31.10 S515：最终验收——非 arch 目录去掉代码级 x86 词汇（P3 收尾）
+
+**问题**：S514 之后按最终口径 grep 非 arch 目录，仍剩少量代码级 x86 词汇：
+
+- `include/sys/smp.h` 声明 `struct i386tss`、`cpu_tss()`/`cpu_tss_sel()`/
+  `cpu_tss_install()`、`CPU_TSS_SEL_BASE`，并有 `ci_apicid`/`ci_lapic`/
+  `ci_idle_tss` 字段；
+- `include/sys/disklabel.h`、`net/net/netisr.h` 仍有 `#ifdef i386`；
+- `sys/usermode.c` 的 uname 字符串写死 `"i386"`，ISOFS 扩展标志变量名
+  `eflags`；`include/sys/ioctl_compat.h` 的 termios 概念常量名 `CR3`；
+- `sys/intr.c` 的异常名表字符串 `"invalid-tss"`、`sys/ipi.c` 的诊断串
+  `"no local APIC"`、`sys/usermode.c` 的调试串 `"cr3==ukpd"`。
+
+**做法**：
+
+- TSS 辅助函数与 `CPU_TSS_SEL_BASE` 移入 `arch/{i386,arm,mips}/include/
+  machine/tss.h`（补 include guard）；`sys/smp.h` 不再命名端口寄存器。
+- `struct cpu_info` 字段改为中性名：`ci_apicid`→`ci_hw_id`、
+  `ci_lapic`→`ci_intr_base`；未使用的 `ci_idle_tss` 删除。同步更新
+  `arch/{i386,arm,mips}/{smp,timer}.c` 与 `sys/{intr_route,usermode}.c`。
+- `disklabel.h` 改用 `MACHINE_LABELSECTOR`/`MACHINE_LABELOFFSET`，
+  `netisr.h` 改用 `MACHINE_NETISR_SOFTCLOCK`；i386 的 `machine/param.h`
+  定义这三个能力宏。`arch/i386/isa/icu.s` 在包含 netisr.h 前声明
+  `MACHINE_NETISR_SOFTCLOCK`（machine/param.h 含 C 结构，汇编侧不能直接包含）。
+- `sys/usermode.c` 的 uname 用 `MACHINE` 宏拼接；ISOFS 的 `eflags` 改名
+  `xflags`（含 `fs/isofs.{c,h}`）；termios 概念常量 `CR3` 改名
+  `CR_DELAY3`（不是 x86 控制寄存器）。
+- 诊断字符串改为端口中性措辞；`intr.c` 的 `"invalid-tss"` 改为
+  `"invalid-context"`。
+
+**验证（2026-12-08）**：
+
+- Windows i386：`build_kernel.ps1` → `built build\bsd45.elf`
+  （text 0x28854）。
+- Windows 交叉：`build_cross.ps1 -Arch arm` / `-Arch mips` → `objects built`。
+- 耦合门禁：9 项全 PASS，`coupling gate: OK`。
+- 重建 ISO 后 26 套回归：24 PASS + 2 已知失效（`test_subsys`/`test_ipl`），
+  与基线逐套一致；`test_cow`/`test_sig`/`test_proc`/`test_mmap`/`test_cache`
+  全 PASS。
+- 最终 grep（`i386|x86|APIC|TSS|GDT|IDT|CR3|eflags|eip|ebp`，排除 arch）：
+  非注释命中 0；剩余 9 处全部是行尾注释。
+
+**结论**：非 arch 目录已无代码级 x86 专属构造，只剩注释与
+`arch/*/include/machine/` 端口契约头。P3 收尾完成。

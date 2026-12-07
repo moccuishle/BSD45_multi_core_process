@@ -47,9 +47,9 @@
  */
 
 /* XXX these should be defined per controller (or drive) elsewhere, not here! */
-#ifdef i386
-#define LABELSECTOR	1			/* sector containing label */
-#define LABELOFFSET	0			/* offset of label in sector */
+#ifdef MACHINE_LABELSECTOR
+#define LABELSECTOR	MACHINE_LABELSECTOR		/* sector containing label */
+#define LABELOFFSET	MACHINE_LABELOFFSET		/* offset of label in sector */
 #endif
 
 #ifndef	LABELSECTOR
