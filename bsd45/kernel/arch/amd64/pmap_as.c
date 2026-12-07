@@ -1,15 +1,15 @@
 /*
  * Copyright (c) 2026 jialiang.  All rights reserved.
  *
- * pmap_as.c - ARM port of the user address-space interface.
+ * pmap_as.c - amd64 port of the user address-space interface.
  *
- * The ARMv7-A short-descriptor page tables are not implemented yet (P3 step
- * 3 writes the real machine/pmap.h, frame.h, ...).  Until then this port
- * answers "no user page tables" instead of pretending to have an i386
- * layout: pmap_as_supported() is 0 and every operation fails honestly.
- * 中文：ARM 用户地址空间接口。ARMv7-A 短描述符页表尚未实现（P3 第 3 步写真正
- * 的 machine/pmap.h、frame.h 等）。在此之前本端口如实回答"没有用户页表"，
- * 不假装 i386 布局：pmap_as_supported() 为 0，所有操作如实失败。
+ * The four-level PML4 walker is not implemented yet.  Until then this port
+ * answers "no user page tables" instead of pretending to have the i386
+ * two-level layout: pmap_as_supported() is 0 and every operation fails
+ * honestly.
+ * 中文：amd64 用户地址空间接口。四级 PML4 遍历尚未实现；在此之前本端口如实
+ * 回答"没有用户页表"，不假装 i386 的两级布局：pmap_as_supported() 为 0，
+ * 所有操作如实失败。
  */
 #include <sys/param.h>
 #include <sys/systm.h>

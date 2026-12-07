@@ -650,11 +650,11 @@ monitor(void)
 				printf("usage: irqroute <irq> <cpu>\n");
 			else if (intr_route_activate(irq, cpu) < 0)
 				printf("irqroute: irq %d -> cpu %d failed "
-				    "(no IOAPIC, offline CPU or cascade)\n",
+				    "(no interrupt controller, offline CPU or cascade)\n",
 				    irq, cpu);
 			else {
 				printf("irqroute: irq %d now on cpu %d via "
-				    "ioapic vector %x\n", irq, cpu,
+				    "controller vector %x\n", irq, cpu,
 				    INTR_PROBE_VECTOR);
 				intr_route_print();
 			}

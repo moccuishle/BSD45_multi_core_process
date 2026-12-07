@@ -71,9 +71,9 @@ int	ipi_is_stop(int act);
 unsigned ipi_pending(int cpu);		/* bitmask of outstanding actions */
 void	ipi_print(void);
 
-/* ---- arch half (implemented in arch/i386/smp.c) ---- */
-int	ipi_vector_of(int act);		/* action -> IDT vector           */
-int	ipi_action_of_vector(int vec);	/* IDT vector -> action, or -1    */
+/* ---- arch half (implemented in the port's smp.c) ---- */
+int	ipi_vector_of(int act);		/* action -> interrupt vector */
+int	ipi_action_of_vector(int vec);	/* interrupt vector -> action, or -1 */
 void	ipi_notify(int cpu, int act);	/* send (a): the only controller-  */
 					/* specific step                  */
 unsigned ipi_tsc_per_ms(void);		/* calibration for the timeout     */

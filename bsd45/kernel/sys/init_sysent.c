@@ -107,9 +107,8 @@ int	vtrace();
 int	gettimeofday();
 int	getrusage();
 int	getsockopt();
-#ifdef vax
+#ifdef MACHINE_RESUBA
 int	resuba();
-#else
 #endif
 int	readv();
 int	writev();
@@ -203,10 +202,6 @@ int	compat_43(sigstack)();
 int	compat_43(recvmsg)();
 int	compat_43(sendmsg)();
 #ifdef TRACE
-#else
-#endif
-#ifdef vax
-#else
 #endif
 int	compat_43(recvfrom)();
 int	compat_43(setreuid)();
@@ -494,7 +489,7 @@ struct sysent sysent[] = {
 	    getrusage },			/* 117 = getrusage */
 	{ 5, s(struct getsockopt_args),
 	    getsockopt },			/* 118 = getsockopt */
-#ifdef vax
+#ifdef MACHINE_RESUBA
 	{ 1, s(struct resuba_args),
 	    resuba },				/* 119 = resuba */
 #else

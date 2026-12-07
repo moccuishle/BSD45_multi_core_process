@@ -92,6 +92,9 @@
 #define mips_btop(x)		((unsigned)(x) >> PGSHIFT)
 #define mips_ptob(x)		((unsigned)(x) << PGSHIFT)
 
+/* Port capability: this port has pageable floating-point state. */
+#define	MACHINE_FPU_PAGEABLE	1
+
 #ifndef KERNEL
 /* DELAY is in locore.s for the kernel */
 #define	DELAY(n)	{ register int N = (n); while (--N > 0); }

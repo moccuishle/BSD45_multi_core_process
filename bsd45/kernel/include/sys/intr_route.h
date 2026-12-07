@@ -29,8 +29,8 @@
 
 #define	INTR_NIRQ		16	/* ISA IRQ lines 0..15            */
 #define	INTR_BACKEND_NONE	0
-#define	INTR_BACKEND_PIC	1
-#define	INTR_BACKEND_IOAPIC	2
+#define	INTR_BACKEND_LEGACY	1	/* legacy ISA routing (no controller) */
+#define	INTR_BACKEND_CONTROLLER	2	/* programmable interrupt controller */
 
 /* Probe vector used to prove a routed GSI really arrives where it should. */
 #define	INTR_PROBE_VECTOR	0x30
@@ -38,7 +38,7 @@
 struct intr_route {
 	int	irq;		/* ISA IRQ number                        */
 	int	gsi;		/* global system interrupt (ACPI)         */
-	int	vec;		/* IDT vector the controller delivers     */
+	int	vec;		/* interrupt vector the controller delivers */
 	int	cpu;		/* target CPU index (policy)              */
 	int	backend;	/* INTR_BACKEND_*                         */
 	int	masked;		/* 1 = backend entry masked               */

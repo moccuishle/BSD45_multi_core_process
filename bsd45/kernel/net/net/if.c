@@ -69,12 +69,12 @@ ifinit()
 	if_slowtimo(0);
 }
 
-#ifdef vax
 /*
- * Call each interface on a Unibus reset.
+ * Call each interface on a bus reset.  Kept generic: ports that never issue
+ * such a reset simply never call it.
+ * 中文：在总线复位时调用每个接口的复位例程。保持通用：不产生此类复位的
+ * 端口不会调用它。
  */
-/* 中文：在 Unibus 复位时调用每个接口的复位例程（仅 vax 平台） */
-/* EN: Call each interface's reset routine on a Unibus reset (vax only) */
 void
 ifubareset(uban)
 	int uban;
@@ -85,7 +85,6 @@ ifubareset(uban)
 		if (ifp->if_reset)
 			(*ifp->if_reset)(ifp->if_unit, uban);
 }
-#endif
 
 int if_index = 0;
 struct ifaddr **ifnet_addrs;

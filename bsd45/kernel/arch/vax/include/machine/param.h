@@ -67,6 +67,8 @@
 #define	MACHINE_LABELSECTOR	0
 #define	MACHINE_LABELOFFSET	64
 #define	MACHINE_NETISR_SOFTCLOCK	1
+/* Port capability: the legacy resuba syscall exists on this port. */
+#define	MACHINE_RESUBA	1
 
 #ifndef KERNEL
 #define	DELAY(n)	{ register int N = (n); while (--N > 0); }

@@ -45,13 +45,14 @@
 #include <sys/types.h>
 #include <sys/time.h>
 
-#ifdef sun
 #include <netinet/in.h>
-#endif
 
-#if defined(sparc) || defined(mips) || defined(ibm032)
-#define BPF_ALIGN
-#endif
+/*
+ * Keep the alignment-safe path on every port.  The extra masking is cheap
+ * and removes the old per-architecture #if.
+ * 中文：所有端口都走对齐安全路径，额外掩码开销很小，去掉按架构的条件编译。
+ */
+#define	BPF_ALIGN
 
 #ifndef BPF_ALIGN
 #define EXTRACT_SHORT(p)	((u_short)ntohs(*(u_short *)p))

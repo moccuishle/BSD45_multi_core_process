@@ -517,10 +517,13 @@ swapout(p)
 		addr = (vm_offset_t) p->p_addr;
 	}
 #endif
-#ifdef mips
+#ifdef MACHINE_FPU_PAGEABLE
 	/*
 	 * Be sure to save the floating point coprocessor state before
-	 * paging out the u-struct.
+	 * paging out the u-struct.  Only ports that declare pageable FP
+	 * state set MACHINE_FPU_PAGEABLE in machine/param.h.
+	 * 中文：换出 u 区前保存浮点协处理器状态；只有声明 FP 状态可换出的端口
+	 * 在 machine/param.h 中定义 MACHINE_FPU_PAGEABLE。
 	 */
 	{
 		extern struct process *machFPCurProcPtr;
@@ -530,7 +533,7 @@ swapout(p)
 			machFPCurProcPtr = (struct process *)0;
 		}
 	}
-#endif
+#endif /* MACHINE_FPU_PAGEABLE */
 #if !VM_PT_IN_MAP /* temporary measure till we find spontaineous unwire of kstack */
 	vm_map_pageable(kernel_map, addr, addr+size, TRUE);
 	pmap_collect(vm_map_pmap(&p->p_vmspace->vm_map));

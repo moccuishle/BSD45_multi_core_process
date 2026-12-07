@@ -41,9 +41,11 @@
  * level for the clock (so you can enter the network in routines called
  * at timeout time).
  */
-#if defined(vax) || defined(tahoe)
-#define	setsoftnet()	mtpr(SIRR, 12)
-#endif
+/*
+ * Software network interrupts use the generic netisr machinery below; no
+ * port-specific processor register is needed here.
+ * 中文：网络软中断走下面的通用 netisr 机制，这里不需要任何端口专用处理器寄存器。
+ */
 
 /*
  * Each ``pup-level-1'' input queue has a bit in a ``netisr'' status
@@ -59,14 +61,15 @@
 #define	NETISR_CCITT	10		/* same as AF_CCITT */
 #define	NETISR_ARP	18		/* same as AF_LINK */
 
-#define	schednetisr(anisr)	{ netisr |= 1<<(anisr); setsoftnet(); }
-
-#ifdef MACHINE_NETISR_SOFTCLOCK
-/* XXX Temporary -- soon to vanish - wfj */
+/*
+ * All ports use the generic software-interrupt counter below; there is no
+ * per-architecture ``setsoftnet'' processor register any more.
+ * 中文：所有端口统一使用下面的通用软中断计数，不再有按架构区分的
+ * setsoftnet 处理器寄存器。
+ */
 #define	NETISR_SCLK	11		/* softclock */
 #define	NETISR_AST	12		/* ast -- resched */
 
-#undef	schednetisr
 #define	schednetisr(anisr)	{\
 	if(netisr == 0) { \
 		softem++; \
@@ -78,7 +81,6 @@
 int	softem;	
 #endif
 #endif
-#endif /* MACHINE_NETISR_SOFTCLOCK */
 
 #ifndef LOCORE
 #ifdef KERNEL

@@ -336,9 +336,7 @@ void	if_down __P((struct ifnet *));
 void	if_qflush __P((struct ifqueue *));
 void	if_slowtimo __P((void *));
 void	if_up __P((struct ifnet *));
-#ifdef vax
 void	ifubareset __P((int));
-#endif
 int	ifconf __P((int, caddr_t));
 void	ifinit __P((void));
 int	ifioctl __P((struct socket *, u_long, caddr_t, struct process *));

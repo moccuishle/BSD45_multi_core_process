@@ -181,7 +181,7 @@ struct disklabel {
 #endif /* LOCORE */
 
 /* d_type values: */
-#define	DTYPE_SMD		1		/* SMD, XSMD; VAX hp/up */
+#define	DTYPE_SMD		1		/* SMD, XSMD disks */
 #define	DTYPE_MSCP		2		/* MSCP */
 #define	DTYPE_DEC		3		/* other DEC (rk, rl) */
 #define	DTYPE_SCSI		4		/* SCSI */

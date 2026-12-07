@@ -40,7 +40,7 @@
 #include "vfs.h"
 #include "sys/platform.h"
 #include "thread/kthread.h"
-#include "sys/smp.h"		/* S413: cpu_id(), per-CPU TSS, BKL */
+#include "sys/smp.h"		/* S413: cpu_id(), per-CPU state, BKL */
 #include "sys/kipc.h"		/* S300: IPC / shared-page syscalls */
 /* context-switch hooks are declared in sys/platform.h */
 #include "sys/platform.h"
@@ -77,12 +77,12 @@
 
 /*
  * The per-CPU scratch windows (PD / PT / data page, and the alternate group)
- * moved to arch/i386/pmap_as.c with the rest of the page-table manager.  All
+ * moved to the port's pmap_as.c with the rest of the page-table manager.  All
  * layout hazards documented there still apply: the windows must stay clear of
  * the device window and every other fixed kernel object in the same 4 MB
  * system page table.
  * 每 CPU 暂存窗口（页目录/页表/数据页，以及另一组）随页表管理器一起移到了
- * arch/i386/pmap_as.c；那里记录的全部布局禁忌仍然有效。
+ * the port's pmap_as.c；那里记录的全部布局禁忌仍然有效。
  */
 
 #define	NFD		16
@@ -361,7 +361,7 @@ static struct qspinlock	proc_table_lock;
 struct sched_cpu {
 	struct process	*sc_cur;	/* current process on this CPU */
 	struct kthread	*sc_curthread;	/* current execution flow */
-	unsigned	sc_cur_pd;	/* page directory currently in CR3 */
+	unsigned	sc_cur_pd;	/* current page directory identity */
 	int		sc_need_resched;/* safe-point reschedule request */
 	struct kthread	*sc_idle;	/* this CPU's scheduler carrier */
 	/*
@@ -1527,7 +1527,7 @@ switch_pd_for(struct process *p)
 		return (cur_pd);
 	}
 	cur_pd = live_pd;		/* resync cache with reality */
-	return (0);			/* same address space: do not touch CR3 */
+	return (0);			/* same address space: do not switch page tables */
 }
 
 static unsigned next_pa;	/* first free physical page, set by main() */
@@ -1716,13 +1716,13 @@ page_ref_get(unsigned pa)
  * two CPUs could lose an increment and page_put() would then free a page
  * that is still mapped.
  * S432: the `lock xaddw` that used to be inlined here moved to
- * arch/i386/atomic.c (atomic_xadd16) - asmble.md keeps all assembly under
+ * the port's atomic.c (atomic_xadd16) - asmble.md keeps all assembly under
  * arch/.  Same instruction, same "returns the old value" contract, which is
  * what the "am I the last user" decision below needs.
  * 16 位原子加。引用计数现在会被多个 CPU 触碰（A 核 fork 时加，B 核 exit 时减），
  * 普通 ++ 会编译成 load/add/store，两个 CPU 可能丢掉一次自增，page_put() 就会
  * 释放仍在映射的页。S432：原先内联在这里的 `lock xaddw` 移到
- * arch/i386/atomic.c（atomic_xadd16），语义不变——仍返回旧值。
+ * the port's atomic.c（atomic_xadd16），语义不变——仍返回旧值。
  */
 static unsigned
 page_ref_add(unsigned pa, int delta)
@@ -4574,11 +4574,11 @@ extern int vfs_absolutize(const char *, const char *, char *, unsigned);
 
 /*
  * The second per-CPU scratch group (SCRATCH2_*) moved to
- * arch/i386/pmap_as.c together with the first one.  The S462 note that
+ * the port's pmap_as.c together with the first one.  The S462 note that
  * explained why its base must not alias the VGA text page is preserved
  * there.
  * 第二组每 CPU 暂存窗口（SCRATCH2_*）随第一组一起移到了
- * arch/i386/pmap_as.c；解释其基址为何不能与 VGA 文本页重叠的 S462 说明
+ * the port's pmap_as.c；解释其基址为何不能与 VGA 文本页重叠的 S462 说明
  * 也保存在那里。
  */
 
@@ -5606,13 +5606,13 @@ proc_sched(void)
 			}
 			/*
 			 * S432: `sti; hlt` used to be inlined here; it is now
-			 * hal_cpu_idle() -> cpu_idle() in arch/i386/x86.asm,
+			 * hal_cpu_idle() -> cpu_idle() in the port's x86.asm,
 			 * because asmble.md allows assembly only under arch/.
 			 * The pair must not be split: an interrupt taken
 			 * between sti and hlt would be serviced and the CPU
 			 * would then sleep through the following tick.
 			 * S432：原内联的 `sti; hlt` 改为 hal_cpu_idle()（汇编在
-			 * arch/i386/x86.asm）。二者不可拆开，否则中断落在中间时
+			 * the port's x86.asm）。二者不可拆开，否则中断落在中间时
 			 * 处理完会一直睡到再下一个时钟。
 			 */
 			SCHED_WHERE(6);	/* S438: parked in hlt */

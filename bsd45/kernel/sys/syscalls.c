@@ -133,7 +133,7 @@ char *syscallnames[] = {
 	"gettimeofday",			/* 116 = gettimeofday */
 	"getrusage",			/* 117 = getrusage */
 	"getsockopt",			/* 118 = getsockopt */
-#ifdef vax
+#ifdef MACHINE_RESUBA
 	"resuba",			/* 119 = resuba */
 #else
 	"#119 (unimplemented resuba)",		/* 119 = unimplemented resuba */

@@ -688,9 +688,6 @@ fill_eproc(p, ep)
 		ep->e_vm.vm_tsize = 0;
 		ep->e_vm.vm_dsize = 0;
 		ep->e_vm.vm_ssize = 0;
-#ifndef sparc
-		/* ep->e_vm.vm_pmap = XXX; */
-#endif
 	} else {
 		register struct vmspace *vm = p->p_vmspace;
 
@@ -702,9 +699,7 @@ fill_eproc(p, ep)
 		ep->e_vm.vm_tsize = vm->vm_tsize;
 		ep->e_vm.vm_dsize = vm->vm_dsize;
 		ep->e_vm.vm_ssize = vm->vm_ssize;
-#ifndef sparc
 		ep->e_vm.vm_pmap = vm->vm_pmap;
-#endif
 	}
 	if (p->p_pptr)
 		ep->e_ppid = p->p_pptr->p_pid;

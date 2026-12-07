@@ -45,7 +45,7 @@ intr_route_init(void)
 		routes[i].gsi = acpi_irq_to_gsi(i);
 		routes[i].vec = INTR_VEC_DEV_BASE + i;
 		routes[i].cpu = 0;
-		routes[i].backend = INTR_BACKEND_PIC;
+		routes[i].backend = INTR_BACKEND_LEGACY;
 		routes[i].masked = 0;
 		routes[i].fixed = 0;
 		routes[i].count = 0;
@@ -183,7 +183,7 @@ intr_route_activate(int irq, int cpu)
 	 * 探测向量搬过去才是安全的。
 	 */
 	intr_backend_isa_mask(irq, 1);
-	r->backend = INTR_BACKEND_IOAPIC;
+	r->backend = INTR_BACKEND_CONTROLLER;
 	r->cpu = cpu;
 	r->masked = 0;
 	return (0);
@@ -196,11 +196,11 @@ intr_route_deactivate(int irq)
 
 	if (r == 0)
 		return (-1);
-	if (r->backend == INTR_BACKEND_IOAPIC) {
+	if (r->backend == INTR_BACKEND_CONTROLLER) {
 		(void)intr_backend_mask(r->gsi, 1);
 		intr_backend_isa_mask(irq, 0);
 	}
-	r->backend = INTR_BACKEND_PIC;
+	r->backend = INTR_BACKEND_LEGACY;
 	r->masked = 0;
 	return (0);
 }
@@ -252,8 +252,8 @@ backend_name(int b)
 {
 
 	switch (b) {
-	case INTR_BACKEND_PIC:	return ("pic");
-	case INTR_BACKEND_IOAPIC:return ("ioapic");
+	case INTR_BACKEND_LEGACY:	return ("legacy");
+	case INTR_BACKEND_CONTROLLER:	return ("controller");
 	default:		return ("none");
 	}
 }
@@ -269,7 +269,7 @@ intr_route_print(void)
 		return;
 	}
 	printf("irq: 16 lines, backend %s\n",
-	    intr_route_available() ? "ioapic available" : "8259 only");
+	    intr_route_available() ? "controller available" : "legacy only");
 	printf("irq: irq gsi vec backend target count\n");
 	for (i = 0; i < INTR_NIRQ; i++) {
 		r = &routes[i];

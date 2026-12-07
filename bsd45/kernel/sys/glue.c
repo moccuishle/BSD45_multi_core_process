@@ -381,7 +381,7 @@ console_emergency(void)
 	{
 		int prev;
 
-		/* atomic_xchg keeps the exchange in arch/i386/atomic.c */
+		/* atomic_xchg keeps the exchange in the port's atomic.c */
 		prev = atomic_xchg((atomic_t *)&console_emerg, 1);
 		if (prev == 0)
 			console_owner = cpu_id();
@@ -842,7 +842,7 @@ printf("\n");
 	softirq_init();
 	vfs_aio_init();
 	aio_user_init();
-	smp_init();			/* per-CPU state + Local APIC probe */
+	smp_init();			/* per-CPU state + interrupt controller probe */
 	smp_bkl_init();			/* S446: BKL is a queued lock now */
 	clock_init();
 	printf("\n");

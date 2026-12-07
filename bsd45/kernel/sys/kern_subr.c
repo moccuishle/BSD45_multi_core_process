@@ -147,12 +147,11 @@ again:
 	return (0);
 }
 
-#ifdef vax	/* unused except by ct.c, other oddities XXX */
 /*
- * Get next character written in by user from uio.
+ * Get next character written in by user from uio.  Kept generic; the few
+ * ports that need it no longer gate the routine by architecture name.
+ * 中文：从 uio 读取下一个写入字符。保持通用，需要它的端口不再用架构名做条件。
  */
-/* 中文：从 uio 指向的用户/内核缓冲区读取单个字符作为写入内容，推进 uio 状态，返回该字符或 -1（仅 vax） */
-/* EN: Read a single character from uio's user/kernel buffer as written input, advancing uio state and returning the character or -1 (vax only) */
 int
 uwritec(uio)
 	struct uio *uio;
@@ -194,7 +193,6 @@ again:
 	uio->uio_offset++;
 	return (c);
 }
-#endif /* vax */
 
 /*
  * General routine to allocate a hash table.

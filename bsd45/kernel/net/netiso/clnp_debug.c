@@ -216,15 +216,6 @@ struct iso_addr *isoa;
 				struct ovl_rfc986 *o986 = (struct ovl_rfc986 *)isoa;
 				cp = clnp_hexp(&o986->o986_vers, 1, cp);
 				*cp++ = DELIM;
-#ifdef  vax
-				sprintf(cp, "%d.%d.%d.%d.%d", 
-				o986->o986_inetaddr[0] & 0xff,
-				o986->o986_inetaddr[1] & 0xff,
-				o986->o986_inetaddr[2] & 0xff,
-				o986->o986_inetaddr[3] & 0xff,
-				o986->o986_upid & 0xff);
-				return(iso_addr_b);
-#else
 				cp = clnp_hexp(&o986->o986_inetaddr[0], 1, cp);
 				*cp++ = DELIM;
 				cp = clnp_hexp(&o986->o986_inetaddr[1], 1, cp);
@@ -234,7 +225,6 @@ struct iso_addr *isoa;
 				cp = clnp_hexp(&o986->o986_inetaddr[3], 1, cp);
 				*cp++ = DELIM;
 				cp = clnp_hexp(&o986->o986_upid, 1, cp);
-#endif /* vax */
 			}
 			
 		} break;

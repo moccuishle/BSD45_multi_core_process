@@ -51,10 +51,6 @@
 #include <netinet/in_var.h>
 #include <netinet/ip_var.h>
 
-#ifdef vax
-/* S486: mtpr.h unused */
-#endif
-
 static struct mbuf *ip_insertoptions __P((struct mbuf *, struct mbuf *, int *));
 static void ip_mloopback
 	__P((struct ifnet *, struct mbuf *, struct sockaddr_in *));
@@ -664,10 +660,12 @@ ip_pcbopts(pcbopt, m)
 		return (0);
 	}
 
-#ifndef	vax
+	/*
+	 * Portable alignment check: keep it on every port.
+	 * 中文：可移植的对齐检查：所有端口都保留。
+	 */
 	if (m->m_len % sizeof(long))
 		goto bad;
-#endif
 	/*
 	 * IP first-hop destination address will be stored before
 	 * actual options; move other options back

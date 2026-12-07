@@ -1,13 +1,13 @@
 /*
  * Copyright (c) 2026 jialiang.  All rights reserved.
  *
- * trap.c - ARMv7-A trap/exception entry.
+ * trap.c - amd64 trap/exception report.
  *
- * The i386 body that used to sit in sys/glue.c read tf_eax/tf_cs and called
- * rcr2(); none of that exists here.  ARMv7-A enters through its own exception
- * vectors (see locore.s / vector.s), which save the port's frame.  Until the
- * ARM frame is wired to the generic signal path, report the fault with the
- * port's own fields and halt - never borrow an x86 register name.
+ * The generic kernel no longer contains any x86 frame handling; amd64 enters
+ * here with its iretq frame.  Print the port's own fields and halt until the
+ * generic signal/fault path is wired to this frame.
+ * 中文：通用内核不再包含 x86 帧处理；amd64 带 iretq 帧进入这里。打印本端口
+ * 自己的字段并停机，等待通用信号/缺页路径接入该帧。
  */
 #include <sys/param.h>
 #include <sys/systm.h>
@@ -22,11 +22,11 @@ extern void	console_emergency(void);
 void
 trap(struct trapframe *frame)
 {
-	unsigned far = 0;
 
-	(void)frame;
 	console_emergency();
-	printf("\n\n*** kernel TRAP (amd64) cpu=%d far=%x\n", cpu_id(), far);
+	printf("\n\n*** kernel TRAP (amd64) cpu=%d vector=%lu err=%lx rip=%lx rsp=%lx\n",
+	    cpu_id(), frame->tf_trapno, frame->tf_err, frame->tf_rip,
+	    frame->tf_rsp);
 	printf("system halted.\n");
 	for (;;)
 		;

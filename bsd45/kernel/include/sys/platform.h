@@ -21,7 +21,7 @@
  */
 #include <machine/sysregs.h>
 
-/* ---- clock / timer (arch/i386/timer.c) ---- */
+/* ---- clock / timer (the port's timer.c) ---- */
 void	clock_init(void);
 void	clock_irq(struct sysregs *r);
 void	clock_print(void);
@@ -29,7 +29,7 @@ void	clock_lat_print(void);
 unsigned clock_get_ticks(void);
 unsigned clock_quantum_get(void);
 
-/* ---- context switch hooks (arch/i386/ctx.c) ---- */
+/* ---- context switch hooks (the port's ctx.c) ---- */
 void	hal_kernel_stack_set(unsigned top);
 void	hal_switch_stack(unsigned *old_sp, unsigned new_sp);
 int	hal_intr_from_user(const struct sysregs *r);
@@ -42,7 +42,7 @@ void	hal_cpu_idle(void);		/* S432: sti+hlt for the idle loop */
 void	hal_syscall_gate_init(void);
 
 /*
- * ---- pmap introspection (arch/i386/ctx.c) ----
+ * ---- pmap introspection (the port's ctx.c) ----
  * The monitor's `pte` command, the boot banner and the pagecache window
  * check used to reach into kernel_pmap/pm_pdir/IdlePTD/PG_* themselves.
  * Each port now answers these three questions in its own terms; a port

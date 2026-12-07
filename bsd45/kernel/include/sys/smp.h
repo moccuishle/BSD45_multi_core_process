@@ -29,12 +29,12 @@
 #ifndef ASSEMBLER
 /*
  * S432: cpu_id() used to be a static __inline here that executed `str`
- * inline.  The instruction now lives in arch/i386/smp.c (see asmble.md:
+ * inline.  The instruction now lives in the port's smp.c (see asmble.md:
  * no assembly outside arch/), so this header only carries the prototype.
  * The call is one `call`/`ret`; every caller in the tree is on a path that
  * already touches memory, so the extra indirection does not show up.
  * S432：cpu_id() 原先是本头文件里的 static __inline，直接内联执行 `str`。
- * 该指令现已移入 arch/i386/smp.c（asmble.md：arch/ 之外不得有汇编），
+ * 该指令现已移入 the port's smp.c（asmble.md：arch/ 之外不得有汇编），
  * 本头文件只保留原型。
  */
 int	cpu_id(void);
@@ -66,7 +66,7 @@ int	smt_phys_core(int apic_id);	/* physical core of a logical CPU */
 int	smt_sibling(int apic_id);	/* other logical thread, or -1 if no SMT */
 
 /* boot / AP startup */
-void	smp_init(void);		/* called by BSP after pmap+GDT ready */
+void	smp_init(void);		/* called by BSP after pmap + address space ready */
 void	ap_start(int id);	/* C entry point for each AP */
 void	smp_start_aps(int count); /* BSP: INIT/SIPI the APs */
 int	mp_detect(void);	/* parse MP table / ACPI, return #CPUs */
@@ -201,12 +201,12 @@ void	console_stats_print(void);
  * The GCC __sync_* builtins expand to libatomic calls on this -march=i386
  * target ("undefined reference to __sync_fetch_and_add_4"), which the kernel
  * does not link, so they are hand-written.  S432 moved those from inline
- * assembly in this header to arch/i386/atomic.c; the instruction sequences
+ * assembly in this header to the port's atomic.c; the instruction sequences
  * (lock cmpxchg/xadd, xchg) are 486+ features this port already relies on
  * elsewhere (CR0.WP, invlpg).
  * S413：GCC 的 __sync_* 在 -march=i386 下会变成 libatomic 调用（链接时
  * "undefined reference to __sync_fetch_and_add_4"），因此手写。S432 把原先
- * 写在本头文件里的内联汇编移到 arch/i386/atomic.c，只留函数声明。
+ * 写在本头文件里的内联汇编移到 the port's atomic.c，只留函数声明。
  *
  * Every translation unit that needs atomics pulls them in through this
  * header, so the ARCH gate lives here rather than in each caller.
@@ -264,7 +264,7 @@ extern int smp_enabled;
  * localised to user scheduling.
  */
 extern int smp_user_dispatch;
-int	smp_enable(void);		/* runtime opt-in: map APIC, start APs */
+int	smp_enable(void);		/* runtime opt-in: map the interrupt controller, start APs */
 void	smp_tlb_shootdown(unsigned va);
 void	smp_tlb_shootdown_all(void);	/* S7.9.5: whole address space */
 void	smp_reschedule(void);
