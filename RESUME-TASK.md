@@ -7,7 +7,7 @@
 
 ### 一、当前状态
 
-- 最新提交：`628603e`（S507）。`origin` 配了两个 pushurl，`git push origin main`
+- 最新提交：`aac778d`（S509）。`origin` 配了两个 pushurl，`git push origin main`
   一次同时更新主仓与镜像仓。
 - 基线：i386 内核可全量构建并链接；ARM、MIPS 可交叉编译（默认 `--no-link`）；
   x86 耦合门禁 9 项 PASS。
@@ -22,11 +22,30 @@
     （ARM `0xC0000000`、MIPS `0x80000000`），`VA = PA + KERNBASE` 恒等窗口成立；
   - `sysregs.h` 保持 16 字跨端口 syscall ABI（`usermode_asm.s` 依赖），这是
     有意设计，不是“未改”。
+- **S508（构建）**：Windows PowerShell 也能直接构建 ARM/MIPS：
+  `tools/build_cross.ps1 -Arch arm|mips`。ARM 用 `arm-none-eabi-gcc`，MIPS 用
+  ucrt64 `clang --target=mipsel-linux-gnu`（`tools/mipsel-clang` 包装）。
+  `--no-link` 只编目标文件，因此不再要求 Windows 上不存在的 MIPS binutils
+  （`tools-find.sh` 在 `CROSS_NO_LINK=1` 时跳过链接工具检查）。Ubuntu bash
+  路径保持不变，已在 4 vCPU 虚拟机上验证 i386/arm/mips 三套构建。
+- **S509（P3 第一步）**：`sys/mon.c` 的 `pte`、`vm/pagecache.c` 的窗口 PTE
+  校验、`sys/glue.c` 的启动横幅（`kernel_pmap/pm_pdir/IdlePTD`）全部改为
+  `<sys/platform.h>` 的 arch 钩子：`hal_pmap_print_pte()`、
+  `hal_pmap_pte_frame()`、`hal_pmap_boot_report()`。i386 为真实实现；
+  ARM/MIPS 如实返回“本端口暂无页表遍历”，不假装 i386 布局。`glue.c` 不再
+  include `<machine/pmap.h>`。
+- **8 核压测（S509 后）**：4000 轮混合负载（pthread/aiotest/ls/ps/date +
+  每 10 轮 rdstress + 每 20 轮 vmstat + 每 25 轮 pthpre/pthmain），按
+  0.5/1/1.5/…/8.5 分钟共 17 次轮询：每次 `loops/ai/rd/pthpre` 单调增长，
+  `TRAP=0 user fault=0 no-prompt=0 gaps=0`；8.5 分钟时 1094 轮，vmstat 的
+  `pages inuse` 1432→1460、`vnode used` 12→14，无泄漏。
 
 ### 二、下一步（P3，按顺序执行）
 
-1. 把 `sys/mon.c` 的 `cmd_pte`、`vm/pagecache.c` 的 PTE 探测、
-   `sys/glue.c` 的 `IdlePTD/pm_pdir` 调试读移到 arch 接口（`hal_pmap_*`）。
+1. ~~把 `sys/mon.c` 的 `cmd_pte`、`vm/pagecache.c` 的 PTE 探测、
+   `sys/glue.c` 的 `IdlePTD/pm_pdir` 调试读移到 arch 接口（`hal_pmap_*`）。~~
+   **已完成（S509）**。残留：`mon.c` 的 `cmd_map` 仍直接用 `pmap_pte()
+   & pmap_bootstrap_alloc()`，留到第 2 步一起下沉。
 2. 把 `sys/usermode.c` 的 x86 页表管理下沉到 `arch/i386` 或抽象 pmap 接口。
    这是最大的一块：该文件是 x86 页目录/PTE 管理器（约 120 处 `pm_pdir`/`PG_*`）。
 3. 之后再写真实 `frame.h`、`pmap.h`、`pte.h`、`cpu.h`、`pcb.h`、`kva.h`
@@ -39,13 +58,17 @@
 # Windows：i386 全量构建 + 链接
 cd C:\Users\Administrator\Desktop\work\bsd45
 powershell -NoProfile -ExecutionPolicy Bypass -File .\build_kernel.ps1
-# Windows：ARM，仅目标文件（默认 --no-link）
+# Windows：ARM / MIPS，仅目标文件（默认 --no-link；S508 起 MIPS 也能在本机编）
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\build_cross.ps1 -Arch arm
+powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\build_cross.ps1 -Arch mips
 ```
 
 ```bash
-# Ubuntu VM：MIPS
-cd ~/bsd45 && bash tools/build_cross.sh mips
+# Ubuntu VM（仓库根克隆到 ~/bsd45，构建目录是 ~/bsd45/bsd45）
+cd ~/bsd45/bsd45 && export BSD45_JOBS=$(nproc)
+bash build_kernel.sh                     # i386 native
+bash tools/build_cross.sh arm            # ARM
+bash tools/build_cross.sh mips           # MIPS
 # 耦合门禁（必须 9 项 PASS）
 bash tools/check-x86-coupling.sh
 ```
@@ -53,8 +76,9 @@ bash tools/check-x86-coupling.sh
 - i386 判据：输出 `built .../bsd45.elf`，exit 0（S507 为 271784 B）。
 - ARM/MIPS 判据：输出 `objects built`，exit 0。
 - 门禁判据：`coupling gate: OK`。
-- MIPS 工具链：`binutils-mipsel-linux-gnu` + `clang`，用 `tools/mipsel-clang`
-  包装（过滤 clang 不认的 GCC 专用 flag）。
+- MIPS 工具链：Ubuntu 用 `clang` + `binutils-mipsel-linux-gnu`；Windows 用
+  MSYS2 ucrt64 `clang`（`--no-link` 不需要 MIPS binutils）。两者都经
+  `tools/mipsel-clang` 包装（过滤 clang 不认的 GCC 专用 flag）。
 
 ### 四、仓库与提交签名
 
@@ -69,11 +93,19 @@ bash tools/check-x86-coupling.sh
 \本条目由 deepseekv4flash模型处理提交)
 ```
 
+- 本机（Windows）git 不在 PATH：用
+  `C:\Users\Administrator\.workbuddy\binaries\PortableGit\versions\1.3.0\cmd\git.exe`，
+  推送时设 `GIT_SSH_COMMAND=C:/Windows/System32/OpenSSH/ssh.exe`。
+- Ubuntu 虚拟机：VMnet8 NAT，`192.168.233.129`，用户 `jialiang`（4 vCPU，密码
+  不写进仓库）。仓库以 `~/bsd45` 为根克隆，构建目录 `~/bsd45/bsd45`；虚拟机到
+  GitHub 的 HTTPS 被重置，代码用 `git bundle`/`scp` 从 Windows 传。
+
 ### 五、已封板（不要重做）
 
 - S0–S17、§7.8.0 系列、§7.10–§7.14.22、附录 A（`sig 11 (eip == va)` 已修复）。
 - S500（§7.23 全量复核）、S501（§7.25 中性符号迁出）、S506（P1 去生成）、
-  S507（P2 第一步：trap 下沉 + ARM/MIPS 部分真实头）。
+  S507（P2 第一步：trap 下沉 + ARM/MIPS 部分真实头）、
+  S508（Windows 上直接构建 ARM/MIPS）、S509（P3 第一步：pmap 自省下沉）。
 - 标“实验、已回退”的卡只读结论，不要重复尝试。
 
 ## 0. 最新状态（2026-11-17）
