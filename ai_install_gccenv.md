@@ -281,3 +281,253 @@ foreach ($n in @('http_proxy','https_proxy','no_proxy')) { Remove-Item "env:$n" 
 - mingw32/bin：`gcc 16.2.0`、`objcopy 2.47`、`ld 2.47`（均已验证）
 - 全流程避坑要点已在上文覆盖：**SigLevel=Never（坑1/2）、TUNA 仅用于 ucrt64/msys（坑3）、持久后台任务（坑4）、msys 装 bison/flex（坑5）、mingw32 独立源 + mirror.msys2.org 优先 + 并发降 1 + -Syy（坑8/9/10/11）**。
 - mingw32 安装最终结果：**成功**，19 个包全部装齐（经 3 次尝试：官方主域太慢→换 CDN 前端→并发降 1 解决 503）。
+
+---
+
+## 2026-12-08 新机实测补充：ARM / MIPS 工具链
+
+> 前面 1~7 步是 x86_64 与 i686 的标配。本文补充**按需选装**的 ARM 与 MIPS 目标：ARM 有现成包，一条 pacman 即可；MIPS 在 MSYS2 仓库里没有任何现成包，只能自建或走 clang。两者互不干扰，装不装都不影响前面的环境。
+
+### 8. 可选：安装 ARM 工具链（arm-none-eabi，裸机 ELF）
+
+BSD45 之类内核的 ARM 端口要的是**裸机** `arm-none-eabi`（不带 OS 的 ELF），不是 Windows-on-ARM 的 `aarch64-w64-mingw32`。MSYS2 的 ucrt64 仓库直接有包：
+
+```bash
+C:/msys64/usr/bin/pacman.exe -S --noconfirm --needed \
+  mingw-w64-ucrt-x86_64-arm-none-eabi-gcc \
+  mingw-w64-ucrt-x86_64-arm-none-eabi-binutils \
+  mingw-w64-ucrt-x86_64-arm-none-eabi-newlib
+```
+
+实测版本（2026-12-08）：`arm-none-eabi-gcc 16.2.0`、binutils 2.47、newlib 4.6.0，可执行文件在 `C:\msys64\ucrt64\bin\arm-none-eabi-*.exe`。
+
+验证（注意 PATH 必须先加 `C:\msys64\ucrt64\bin`，原因见坑 12）：
+
+```powershell
+$env:PATH = 'C:\msys64\ucrt64\bin;' + $env:PATH
+arm-none-eabi-gcc -c -O2 -mcpu=cortex-a9 -marm -ffreestanding k.c -o k.o
+arm-none-eabi-objdump -f k.o      # 应显示 file format elf32-littlearm / architecture: armv7
+arm-none-eabi-objcopy -O binary k.o k.bin
+```
+
+想查还有哪些 ARM 相关包：`pacman -Ssq arm`（会列出 `arm-none-eabi-*` 与 `mingw-w64-cross-mingwarm64-*`，后者是 Windows-on-ARM 的 PE 交叉工具链，和裸机 ELF 不是一回事）。
+
+### 9. 可选：安装 MIPS 工具链
+
+**先说结论：MSYS2 仓库里没有任何 MIPS 包**（`pacman -Ssq mips` 无结果、退出码 1），`mingw-w64-cross-mips-*` 这种名字不存在。所以只有两条路：
+
+| 路线 | 组成 | 现状 |
+|------|------|------|
+| A. clang 编译 + GNU binutils 汇编链接 | `clang`（多目标）+ 自建 `mips-elf` binutils | ✅ 实测可用，推荐 |
+| B. 完整 GNU `mips-elf-gcc` | 自建 binutils + gcc | ⚠️ 本机未收敛，见坑 16/17，建议在 Linux 上编 |
+
+#### 9.1 装 clang（MIPS 的 C 编译器）
+
+`clang` 已内置 MIPS 目标，不需要任何交叉编译构建：
+
+```bash
+C:/msys64/usr/bin/pacman.exe -S --noconfirm --needed \
+  mingw-w64-ucrt-x86_64-clang mingw-w64-ucrt-x86_64-lld
+C:/msys64/ucrt64/bin/clang.exe -print-targets      # 确认列里有 mips / mipsel / mips64 / mips64el
+```
+
+实测 clang 23.1.6 支持 `mips`（大端 32 位）、`mipsel`（小端 32 位）、`mips64`、`mips64el` 四个目标。
+
+#### 9.2 自建 GNU `mips-elf` binutils（as / ld / objcopy / objdump）
+
+想要 GNU 风格的 `mips-elf-as`、`mips-elf-ld`、`mips-elf-objcopy` 就得自己编。本机已编好并装在 `C:\msys64\opt\mips-elf\bin`（源码与构建树在 `C:\msys64\opt\src`）。复现步骤：
+
+```bash
+# 0) 构建依赖（texinfo 提供 makeinfo，缺了会在 bfd 的 info 目标上失败，见坑 14）
+C:/msys64/usr/bin/pacman.exe -S --noconfirm --needed make diffutils texinfo
+
+# 1) 下载源码（TUNA 的 gnu 镜像实测可用）
+curl -L -o /opt/src/binutils-2.47.tar.xz \
+  https://mirrors.tuna.tsinghua.edu.cn/gnu/binutils/binutils-2.47.tar.xz
+cd /opt/src && tar xf binutils-2.47.tar.xz && mkdir -p build-binutils && cd build-binutils
+
+# 2) configure（宿主用 ucrt64 的 gcc，产出原生 Windows 程序）
+export MSYSTEM=UCRT64
+../binutils-2.47/configure --target=mips-elf --prefix=/opt/mips-elf \
+  --disable-nls --disable-werror --disable-multilib --enable-targets=mips-elf
+
+# 3) 不要用顶层 make（坑 15），按依赖顺序逐个编（libsframe 必须早于 bfd）
+for d in libiberty zlib opcodes libsframe bfd libctf binutils gas ld etc; do
+  make -C $d -j8 || break
+  make -C $d install || break
+done
+```
+
+`mips-elf` 这个 target 同时支持大端和小端，**不需要装两套**：`mips-elf-as -EL` 出小端，不加 `-EL` 出大端。
+
+验证：
+
+```powershell
+$env:PATH = 'C:\msys64\opt\mips-elf\bin;' + $env:PATH
+'  .set noreorder
+   .text
+   .globl _start
+_start:
+   li $t0, 0x1234
+   j _start
+   nop' | Set-Content -Encoding ASCII m.s
+mips-elf-as       m.s -o m_be.o   # file format elf32-bigmips
+mips-elf-as -EL   m.s -o m_le.o   # file format elf32-littlemips
+mips-elf-objcopy -O binary m_be.o m_be.bin
+```
+
+#### 9.3 MIPS 的 C 编译（clang 驱动）
+
+```powershell
+$env:PATH = 'C:\msys64\opt\mips-elf\bin;C:\msys64\ucrt64\bin;' + $env:PATH
+
+# 32 位小端 / 大端
+clang --target=mipsel-unknown-elf -march=mips32r2 -mabi=32 -c -O2 -ffreestanding -nostdlib k.c -o k_le.o
+clang --target=mips-unknown-elf   -march=mips32r2 -mabi=32 -c -O2 -ffreestanding -nostdlib k.c -o k_be.o
+# 64 位
+clang --target=mips64el-unknown-elf -march=mips64r2 -c -O2 -ffreestanding -nostdlib k.c -o k_64.o
+
+# 链接：用自建的 GNU mips-elf-ld（clang 自带的 ld.lld 也能链，二选一）
+mips-elf-ld -T link.ld -o kernel.elf k_le.o
+# 或： clang --target=mipsel-unknown-elf -fuse-ld=lld -nostdlib -T link.ld -o kernel.elf k_le.o
+```
+
+注意 `mips-elf-gcc` 这个命令名目前**不存在**——本机没编出 GNU 的 MIPS gcc（原因见坑 16/17）。若构建脚本写死了 `mips-elf-gcc`，要么改成 clang 调用，要么在 Linux 上编一套真 GCC。
+
+---
+
+### 坑 12：`arm-none-eabi-gcc` 直接调用静默失败（exit 1、无任何输出）
+
+- **现象**：`arm-none-eabi-gcc --version` 正常打印版本，但一编译就退出码 1、屏幕上什么都没有。以为工具链坏了。
+- **原因**：与坑 6 同源但**更隐蔽**。`cc1.exe` 在 `C:\msys64\ucrt64\lib\gcc\arm-none-eabi\16.2.0\`，它启动时要找 `libgmp-10.dll`、`libmpfr-6.dll`、`zlib1.dll` 这些依赖，而 Windows 的 DLL 搜索先看 `cc1.exe` 自己所在目录（那里没有这些 DLL），于是静默秒退，gcc 只返回 1。
+- **判别**：`--version` 走的是驱动本身，不加载 cc1，所以正常；`gcc -v -c` 能打印出 cc1 的命令行、之后就没下文，就是这个特征。
+- **对策**：调用前把 `C:\msys64\ucrt64\bin` 加到 PATH **最前面**（不是末尾）：
+
+  ```powershell
+  $env:PATH = 'C:\msys64\ucrt64\bin;' + $env:PATH
+  ```
+
+  用 `C:\msys64\ucrt64.exe` 终端则天然满足。**`-B` 参数在这里不管用**——坑 6 补充里说 `-B C:\msys64\mingw32\bin` 能解决，是因为那次问题出在 `as`；本坑卡的是 `cc1`，`-B` 改的是汇编器/链接器搜索路径，管不到 cc1 的 DLL。
+
+### 坑 13：`pacman -Ss mips` 什么都没有，别怀疑是镜像问题
+
+- **现象**：`pacman -Ssq mips` 无输出且退出码 1；试了 `mingw-w64-ucrt-x86_64-mips-gcc`、`mingw-w64-cross-mips-gcc` 全是 `target not found`。
+- **原因**：MSYS2 官仓**根本没有 MIPS 目标**，不是镜像缺文件。ARM 有 `arm-none-eabi-*`，MIPS 一个都没有。
+- **对策**：见上面第 9 节——clang 编译 + 自建 `mips-elf` binutils。别在 pacman 上继续找。
+
+### 坑 14：编 binutils 时 bfd 的 `info-recursive` 报错 1
+
+- **现象**：`make -C bfd` 最后报 `make: *** [Makefile:1946：info-recursive] 错误 1`，前面编译都正常。
+- **原因**：缺 `makeinfo`（msys 基础环境不一定带），缺了之后 `missing makeinfo` 脚本在这套环境下不回退成 touch，直接把目标判失败。
+- **对策**：`pacman -S --noconfirm --needed texinfo`。装完 `makeinfo` 在 `C:\msys64\usr\bin\makeinfo`（是 perl 脚本，没有 `.exe` 后缀，正常）。
+
+### 坑 15：binutils 顶层 `make` 静默空转，什么都不编却返回 0
+
+- **现象**：`make -j8` 或 `make all` 跑完退出码 0、日志几乎为空，但 `binutils/objcopy.exe` 根本不存在；`make configure-gcc` 也是同样症状（无输出、rc=0、目标目录没建）。
+- **原因**：这类顶层 Makefile 的配方是一整条巨型 `HOST_EXPORTS` 命令（含大量 `VAR=...; export VAR;` 与反引号），在本机 MSYS2 + PowerShell 组合下执行即失效，但 make 仍认为目标已更新。
+- **对策**：**绕开顶层入口，直接驱动子目录**：
+
+  ```bash
+  make -C libiberty -j8 && make -C libiberty install
+  make -C zlib      -j8 && make -C zlib install
+  make -C opcodes   -j8 && make -C opcodes install
+  make -C libsframe -j8 && make -C libsframe install   # 必须在 bfd 之前
+  make -C bfd       -j8 && make -C bfd install
+  make -C libctf -j8 && make -C libctf install
+  make -C binutils  -j8 && make -C binutils install
+  make -C gas       -j8 && make -C gas install
+  make -C ld        -j8 && make -C ld install
+  ```
+
+  判别手法：`make -n <target>`（干跑）能打印出配方、真跑却无输出 ⇒ 就是本坑。
+
+### 坑 16：`bfd` 依赖 `libsframe`，顺序错了直接失败
+
+- **现象**：按 `libiberty → zlib → opcodes → bfd` 编，bfd 链接时报找不到 `libsframe.la`。
+- **原因**：binutils 2.47 的 bfd 把 libsframe 作为依赖，而顶层 SUBDIRS 顺序在某些组合下由 make 并发调度掩盖了这一点。
+- **对策**：把 `libsframe` 提到 `bfd` 之前（见坑 15 的顺序）。已编过的目录重复执行是幂等的，失败后调整顺序重跑即可。
+
+### 坑 17：gengtype 读不懂 `/opt/...` 路径 → `libcpp/include/line-map.h: No such file or directory`
+
+- **现象**：编 gcc 时 `build/gengtype.exe` 报 `/opt/src/gcc-16.2.0/gcc/../libcpp/include/line-map.h: No such file or directory`，可文件明明就在那里。
+- **原因**：`gengtype.exe` 是**原生 Windows 程序**，它从 `gtyp-input.list` 里读到的路径是 POSIX 形式 `/opt/...`，Windows 会把它当成本盘根下的 `C:\opt\...`。编译阶段之所以正常，是因为 MSYS2 在 fork/exec 时替我们把命令行里的 `/opt/...` 转成了 `C:/msys64/opt/...`；而**文件内容里的路径不会被转换**。
+- **对策**：建一个目录联接，让 `C:\opt` 真的指向 `C:\msys64\opt`：
+
+  ```powershell
+  New-Item -ItemType Junction -Path C:\opt -Target C:\msys64\opt
+  ```
+
+  建完 `/opt/src/...`（被解释成 `C:\opt\src\...`）就能正常打开。
+
+### 坑 18：gengtype 的输出头文件按文件名重名覆盖（`pending_noexcept` 未声明的真凶）
+
+- **现象**：编 `except.o` 报 `'pending_noexcept' was not declared in this scope`（来自 `gt-except.h`），可 `grep -r pending_noexcept` 在整个源码树里只命中 `gcc/cp/except.cc`（C++ 前端），`gcc/except.cc` 里根本没有这个东西。
+- **原因**：gengtype 生成 `gt-*.h` 时按「相对 srcdir 的路径」命名。MSYS2 会把命令行里的 `-S /opt/src/gcc-16.2.0/gcc` 自动转成 `C:/msys64/opt/...`，而清单里的文件路径仍是 `/opt/...`，前缀匹配失败后 gengtype 退化成**只用文件名**做输出名，于是 `gcc/except.cc` 与 `gcc/cp/except.cc` 都写成 `gt-except.h`、`c/c-parser.cc` 被写成 `gt-c-parser.h`（源码要的是 `gt-c-c-parser.h`），互相覆盖。
+- **判别**：`gt-except.h` 里出现只有 C++ 前端才有的符号；或 `gt-c-c-*.h` 系列缺文件、却多出一堆 `gt-<basename>.h`。
+- **对策**：重新生成 gtype 头时**关掉 MSYS2 的参数路径转换**：
+
+  ```bash
+  export MSYS2_ARG_CONV_EXCL='*'
+  cd /opt/src/build-gcc/gcc
+  rm -f s-gtyp-input gtyp-input.list s-gtype gtype.state gt-*.h gtype-desc.cc gtype-desc.h
+  make gtyp-input.list && make s-gtype
+  ```
+
+  正确时 `gt-c-c-parser.h`、`gt-cp-except.h` 各自独立存在，`grep -c pending_noexcept gt-except.h` 应为 0。
+
+### 坑 19：MSYS2 给原生程序传参约 4 KB 封顶 → `ar` 归档 565 个目标文件必然 127
+
+- **现象**：`ar rcT libbackend.a <几百个 .o>` 秒退 `错误 127`（command not found 的码），可 `ar --version` 一切正常、少量目标文件也没问题。日志里只剩 `make: *** [Makefile:2368: libbackend.a] 错误 127`。
+- **实测临界**：同一命令带 200 个目标文件（命令行 3064 字节）成功、300 个（4510 字节）立刻 127。**给原生（非 MSYS）程序的命令行大约 4 KB 就是天花板**，与 ar 本身无关。
+- **为什么试过 `xargs` 还不行**：`xargs` 默认按约 128 KB 分批，565 个目标文件仍然被塞进一条命令，等于没分批。必须显式加 `-s`：
+
+  ```bash
+  echo $objs | xargs -s 3000 ar rc libbackend.a
+  ```
+
+  或用 make 内建函数把列表落盘再喂 xargs（不经过 shell，避开超长命令行）：
+
+  ```make
+  libbackend.a: $(OBJS)
+  	-rm -rf libbackend.a
+  	$(file >tmp-backend-objs.txt,$(OBJS))
+  	@xargs -s 3000 $(AR) $(AR_FLAGS) libbackend.a < tmp-backend-objs.txt
+  ```
+
+- **附带教训**：用 awk 往 Makefile 里写规则时别塞转义引号（`printf \"%s\n\"`），字面 `\"` 会让配方静默失败、命令返回 0 却什么都没做；优先选无引号的写法。
+
+### 坑 20：子目录 configure 无法限制语言，gtype 里混进 rust/cp 的 GC 代码
+
+- **现象**：`gtype-desc.cc` / `tree.o` 报 `struct rust_named_label_hash has no member named m_entries`、`invalid use of incomplete type 'struct MOIF_T'`。
+- **原因**：`--enable-languages=c` 是**顶层** configure 的选项。直接 `gcc/gcc/configure` 单编子目录时该参数被忽略（日志里 `unrecognized options`），语言列表退化成全部，`gtyp-input.list` 于是包含 `cp/`、`rust/`、`m2/` 等文件，gengtype 为这些没编译的前端生成了 GC 代码。
+- **对策（缓解，非根治）**：把清单裁剪到本工程真正编译的前端，并阻止 make 用完整 GTFILES 覆盖：
+
+  ```bash
+  grep -v -E '/(cp|rust|d|m2|go|fortran|ada|objc|jit)/' gtyp-input.list > tmp && mv tmp gtyp-input.list
+  touch s-gtyp-input
+  rm -f s-gtype gtype.state gtype-desc.cc gtype-desc.h gt-*.h
+  make s-gtype
+  ```
+
+  裁剪后 `grep -c 'rust_\|MOIF_T' gtype-desc.cc` 应为 0。**但这只是止血**：本机仍会在 `except.o` 等 GTY 相关目标上反复出问题，最终没得到可用的 `mips-elf-gcc`。
+
+### 坑 21：`WINDRES` 为空，make 把 `.rc` 当命令执行
+
+- **现象**：编 `utf8rc-mingw32.o` 时报 `行 3: CREATEPROCESS_MANIFEST_RESOURCE_ID: 未找到命令`。
+- **原因**：子目录 configure 没定义 `WINDRES`，而规则是 `$(WINDRES) $< $@`，变量为空时 shell 直接把 `.rc` 文件当脚本跑。
+- **对策**：make 命令行补上（`windres` 在 `C:\msys64\ucrt64\bin`）：`make WINDRES=windres ...`。
+
+### 关于 MIPS 的 GNU `mips-elf-gcc`（结论）
+
+本机尝试按「源码编 binutils → 子目录单编 gcc」的路线产出 `mips-elf-gcc`，依次解决了坑 14~21，仍未能收敛：根因是**顶层 Makefile 在这套环境下静默失效（坑 15）**，被迫单编子目录后又缺 build 侧依赖（`libiberty.a`、`libcpp.a`、`libdecnumber.a`、`libbacktrace.a` 都得手工补齐并塞到 `../` 对应位置），且语言列表无法约束。**结论：MIPS 的 C 编译用 clang（见 9.3）；确实需要 GNU `mips-elf-gcc` 时，在 Linux（WSL/容器）里按 `--target=mips-elf` 编一套更快也更省心，本机没有 WSL。**
+
+### 本次验证结果（2026-12-08）
+
+| 工具 | 版本 | 位置 | 实测 |
+|------|------|------|------|
+| arm-none-eabi-gcc | 16.2.0 | `ucrt64\bin` | 产出 `elf32-littlearm` / armv7，objcopy 正常 |
+| arm-none-eabi binutils | 2.47 | `ucrt64\bin` | as / ld / objdump / objcopy 可用 |
+| newlib (arm) | 4.6.0 | `ucrt64\arm-none-eabi` | 随工具链安装 |
+| clang | 23.1.6 | `ucrt64\bin` | mips / mipsel / mips64el 均编出 MIPS32r2、MIPS64r2 目标文件 |
+| mips-elf-as / ld / objcopy / objdump | 2.47 | `opt\mips-elf\bin` | 大端 `elf32-bigmips`、`-EL` 小端 `elf32-littlemips` |
+| GNU mips-elf-gcc | — | — | ❌ 未编成，见上文结论 |
