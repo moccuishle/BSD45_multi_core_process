@@ -236,6 +236,7 @@ sources=(
 	"c:$src/arch/$ARCH/smp.c"
 	"c:$src/arch/$ARCH/atomic.c"
 	"c:$src/arch/$ARCH/ctx.c"
+	"c:$src/arch/$ARCH/pmap_as.c"
 	"c:$src/arch/$ARCH/timer.c"
 	"c:$src/vm/zcomp.c"
 	"c:$src/vm/mem_plan.c"

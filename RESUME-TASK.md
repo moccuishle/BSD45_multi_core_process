@@ -7,8 +7,8 @@
 
 ### 一、当前状态
 
-- 最新提交：`aac778d`（S509）。`origin` 配了两个 pushurl，`git push origin main`
-  一次同时更新主仓与镜像仓。
+- 最新提交：S511（提交号见 `git log -1`，本文件与代码同一次提交）。`origin`
+  配了两个 pushurl，`git push origin main` 一次同时更新主仓与镜像仓。
 - 基线：i386 内核可全量构建并链接；ARM、MIPS 可交叉编译（默认 `--no-link`）；
   x86 耦合门禁 9 项 PASS。
 - **S506（P1，`2712d34`）**：构建不再脚本生成头/源。`<machine/*.h>`、
@@ -34,6 +34,38 @@
   `hal_pmap_pte_frame()`、`hal_pmap_boot_report()`。i386 为真实实现；
   ARM/MIPS 如实返回“本端口暂无页表遍历”，不假装 i386 布局。`glue.c` 不再
   include `<machine/pmap.h>`。
+- **S511（P3 第二步，最大的一块）**：`sys/usermode.c` 不再是 x86 页表管理器。
+  - 新增 `<sys/pmap_as.h>`：端口无关的用户地址空间接口
+    （create/destroy/map/map_if_absent/replace/unmap/lookup/next/
+    make_cow/make_writable/set_compressed/copy/copy_cow/lock/kmap/
+    kern_map/kern_clear/debug_*）。PTE 以 `struct pmap_pte` 翻译视图传递
+    （pa/present/writable/user/cow/zcomp/raw），通用层不再看原生位。
+  - 新增 `<sys/phy_page.h>`：把物理页分配器导出给 pmap 层
+    （`phy_page_alloc/free/put/ref_inc/ref_get`）。刻意不叫 `vm_page_*`：
+    `vm/vm_page.c` 里 4.5BSD 的 `vm_page_alloc(vm_object_t, off)` 还在，
+    链接期不能撞名。
+  - 新增 `kernel/arch/i386/pmap_as.c`：原 usermode.c 的 i386 实现整体迁入
+    （页目录/页表分配、每 CPU 6 页暂存窗口、`PG_COW`/`PG_ZCOMP` 软件位、
+    递归 pmap 锁、COW/深拷贝、内核窗口映射）。ARM/MIPS
+    `arch/*/pmap_as.c` 如实 `pmap_as_supported()==0`，每个操作失败返回，
+    不假装 i386 布局。
+  - 通用层只留策略：`free_address_space` 用 `pmap_as_next` 遍历再
+    `zcomp_free_slot`/`page_put`；`cow_fault` 用 lookup/make_writable/
+    replace；`zcomp_refault` 用 lookup/replace/unmap；`zcomp_reclaim`
+    用 next/set_compressed；`copy_address_space*` 调 `pmap_as_copy*`；
+    `user_ok`/`user_ok_w`/故障转储只用翻译视图。
+  - `mon.c` 的 `cmd_map` 改用 `hal_pmap_bootstrap_alloc` +
+    `hal_pmap_pte_frame`；`console_pte_check`/`page_pt_report` 改走
+    `hal_pmap_pte_frame`/`hal_pmap_pde_value`/`hal_pmap_kernel_pt_report`；
+    `IdlePTD` 改 `hal_address_space_idle()`。`usermode.c` 不再 include
+    `<machine/pmap.h>`，`grep` 后只剩注释里的历史名词。
+  - 构建脚本纳入 `pmap_as.o`：`build_kernel.ps1`、`build_kernel.sh`
+    （ARM/MIPS 的 `config.mk` 同步）。Windows 与 Ubuntu 两条路径都保留。
+  - **验证**：Windows i386 `built ...bsd45.elf`；ARM/MIPS `objects built`；
+    Ubuntu（4 vCPU）i386 链接 + arm/mips `objects built`；门禁 9 项 PASS；
+    26 套回归 **24 PASS + 2 已知失效**（`test_subsys`/`test_ipl`，与基线
+    逐套一致）；重建最终 ISO 后复跑 `test_cow`/`test_proc`/`test_mmap`/
+    `test_pthread` 全 PASS；8 核 80 轮混合负载 soak 见 §7.31.6。
 - **8 核压测（S509 后）**：4000 轮混合负载（pthread/aiotest/ls/ps/date +
   每 10 轮 rdstress + 每 20 轮 vmstat + 每 25 轮 pthpre/pthmain），按
   0.5/1/1.5/…/8.5 分钟共 17 次轮询：每次 `loops/ai/rd/pthpre` 单调增长，
@@ -44,12 +76,16 @@
 
 1. ~~把 `sys/mon.c` 的 `cmd_pte`、`vm/pagecache.c` 的 PTE 探测、
    `sys/glue.c` 的 `IdlePTD/pm_pdir` 调试读移到 arch 接口（`hal_pmap_*`）。~~
-   **已完成（S509）**。残留：`mon.c` 的 `cmd_map` 仍直接用 `pmap_pte()
-   & pmap_bootstrap_alloc()`，留到第 2 步一起下沉。
-2. 把 `sys/usermode.c` 的 x86 页表管理下沉到 `arch/i386` 或抽象 pmap 接口。
-   这是最大的一块：该文件是 x86 页目录/PTE 管理器（约 120 处 `pm_pdir`/`PG_*`）。
-3. 之后再写真实 `frame.h`、`pmap.h`、`pte.h`、`cpu.h`、`pcb.h`、`kva.h`
+   **已完成（S509）**；`mon.c` 的 `cmd_map` 已在 S511 一并下沉。
+2. ~~把 `sys/usermode.c` 的 x86 页表管理下沉到 `arch/i386` 或抽象 pmap 接口。~~
+   **已完成（S511）**：接口 `<sys/pmap_as.h>`，i386 实现
+   `arch/i386/pmap_as.c`，ARM/MIPS 为如实失败的存根。
+3. 写真实 `frame.h`、`pmap.h`、`pte.h`、`cpu.h`、`pcb.h`、`kva.h`
    （ARMv7-A 短描述符 / MIPS32 TLB），以及 `specialreg.h`、`types.h` 等剩余头。
+   在此之前先处理 S511 留下的最后一处通用层直读内核 PTE：
+   `fs/tmpfs.c` 的 `pmap_pte(&kernel_pmap_store, ...)`（应改为
+   `hal_pmap_pte_frame()` 或一个“内核窗口页帧”钩子）。其余 `vm/` 旧文件
+   （`vm_page.c` 等）不在构建源列表里，属于 4.5BSD 遗留，不阻塞端口。
 4. 每阶段收尾：更新本文件 → 提交（带下方签名）→ `git push origin main`。
 
 ### 三、构建与验证（判据）
@@ -105,7 +141,8 @@ bash tools/check-x86-coupling.sh
 - S0–S17、§7.8.0 系列、§7.10–§7.14.22、附录 A（`sig 11 (eip == va)` 已修复）。
 - S500（§7.23 全量复核）、S501（§7.25 中性符号迁出）、S506（P1 去生成）、
   S507（P2 第一步：trap 下沉 + ARM/MIPS 部分真实头）、
-  S508（Windows 上直接构建 ARM/MIPS）、S509（P3 第一步：pmap 自省下沉）。
+  S508（Windows 上直接构建 ARM/MIPS）、S509（P3 第一步：pmap 自省下沉）、
+  S510（文档）、S511（P3 第二步：用户地址空间 pmap 下沉，见 §7.31.6）。
 - 标“实验、已回退”的卡只读结论，不要重复尝试。
 
 ## 0. 最新状态（2026-11-17）
@@ -8517,7 +8554,74 @@ bash build_kernel.sh --no-link
 
 ### 7.31.5 下一步（P3）
 
-1. 把 `sys/mon.c` 的 `cmd_pte`、`vm/pagecache.c` 的 PTE 探测、
-   `glue.c` 的 `IdlePTD/pm_pdir` 调试读移到 arch 接口。
-2. 把 `sys/usermode.c` 的 x86 页表管理下沉到 `arch/i386` 或抽象 pmap 接口。
+1. ~~把 `sys/mon.c` 的 `cmd_pte`、`vm/pagecache.c` 的 PTE 探测、
+   `glue.c` 的 `IdlePTD/pm_pdir` 调试读移到 arch 接口。~~（S509，`cmd_map`
+   在 S511 收尾）
+2. ~~把 `sys/usermode.c` 的 x86 页表管理下沉到 `arch/i386` 或抽象 pmap
+   接口。~~（S511，见 §7.31.6）
 3. 之后再写真实 `frame.h`/`pmap.h`/`pte.h`/`cpu.h`/`pcb.h`/`kva.h`。
+
+### 7.31.6 S511：用户地址空间 pmap 接口（P3 第二步）
+
+**问题**：`sys/usermode.c` 本身就是 i386 页目录/PTE 管理器——它拿着
+`pm_pdir`、`PG_*`、`PG_COW`/`PG_ZCOMP` 软件位、每 CPU 暂存窗口和
+CR3 语义，通用层因此无法移植。`mon.c` 的 `cmd_map` 也直接读
+`pmap_pte(kernel_pmap, ...)`。
+
+**做法**：以“操作 + 翻译视图”为边界，把布局知识整体搬到端口侧，不重写算法。
+
+- `<sys/pmap_as.h>`（端口无关接口）：
+  - 生命周期：`pmap_as_supported/create/destroy`
+  - 映射：`map/map_if_absent/replace/unmap/lookup/next`
+  - COW/压缩：`make_cow/make_writable/set_compressed`
+  - 克隆：`copy`（深拷贝）、`copy_cow`（共享 + 引用计数）
+  - 锁：`pmap_as_lock/unlock`（全局、对持有 CPU 递归）
+  - 窗口：`kmap/kmap_alt`（单物理页临时映射）、
+    `kern_map/kern_clear`（固定内核 VA）
+  - 诊断：`debug_pde/debug_dump`
+  - PTE 视图 `struct pmap_pte` 只有 `pa/present/writable/user/cow/zcomp/raw`；
+    `raw` 仅供故障转储打印原生值。
+- `<sys/phy_page.h>`：`phy_page_alloc/free/put/ref_inc/ref_get` 导出
+  `usermode.c` 的物理页分配器。名字避开 `vm_page_*`——`vm/vm_page.c` 的
+  4.5BSD `vm_page_alloc(vm_object_t, off)` 仍参与链接。
+- `arch/i386/pmap_as.c`：原实现迁入，保留全部历史约束：
+  - 每 CPU 6 页暂存窗口（`SCRATCH_*`/`SCRATCH2_*`，S420/S462/S7.9.3 的
+    VGA 别名禁忌原样保留）；
+  - `PG_COW=0x200`、`PG_ZCOMP=0x400` 软件位与 `USER_PDE_LIMIT=0x300`；
+  - 递归 pmap 锁（S431/S433：`page_alloc` 重入 `zcomp_reclaim`）；
+  - `kmap_win()` 保留 `pmap_map_nopv` 兜底（S7.8.1）；
+  - `pmap_as_kern_clear()` 保留“直清 PTE、不 pmap_remove”的结论（7.8.5）。
+  - 深拷贝/COW 每个 4 MB 步进重新指向暂存窗口，并在页分配后重新映射源
+    页表：`phy_page_alloc()` 可能重入回收并重指窗口（原实现里的隐患，
+    一并收掉；语义不变）。
+- `arch/{arm,mips}/pmap_as.c`：`pmap_as_supported()==0`，所有操作如实失败，
+  不假装 i386 布局。
+- `usermode.c` 只留策略：`free_address_space` 用 `pmap_as_next` 遍历后
+  `zcomp_free_slot`/`page_put`；`cow_fault`、`zcomp_refault`、
+  `zcomp_reclaim` 用 lookup/replace/make_writable/set_compressed；
+  `copy_address_space*` 调 `pmap_as_copy*`；`user_ok*` 与故障转储只用视图。
+  `usermode.c` 不再 include `<machine/pmap.h>`。
+- `mon.c cmd_map`：`hal_pmap_bootstrap_alloc()` + `hal_pmap_pte_frame()`。
+- `platform.h`/`ctx.c`：新增 `hal_address_space_idle()`、
+  `hal_pmap_pde_value()`、`hal_pmap_bootstrap_alloc()`、
+  `hal_pmap_kernel_pt_report()`；i386 真实实现，ARM/MIPS 空实现。
+- 构建：`build_kernel.ps1` 与 `build_kernel.sh` 的源列表加入
+  `arch/$ARCH/pmap_as.c`，三个端口 `config.mk` 同步。
+
+**验证（2026-12-08）**：
+
+- Windows：i386 `built build\bsd45.elf`（text 0x288c4）；`-Arch arm` /
+  `-Arch mips` → `objects built`；门禁 9 项 PASS。
+- Ubuntu 4 vCPU：`bash build_kernel.sh` → `built .../bsd45.elf`
+  （208728 B）；`build_cross.sh arm|mips` → `objects built`；门禁 OK。
+- 26 套：**24 PASS + 2 已知失效**（`test_subsys FAILED(3)`、
+  `test_ipl FAILED(9)`，与基线一致，无新增失败）。
+- 用最终内核重建 ISO 后复跑 `test_cow`/`test_proc`/`test_mmap`/
+  `test_pthread` 全 PASS。
+- 8 核 80 轮 soak（`tools/soak_p1.sh 80 8 3072 1 0`）：418 条命令，
+  `pthread PASS 80`、`aiotest PASS 80`，TRAP/user fault/triple fault/
+  STACK OVERFLOW/no prompt/serial gaps 全 0，`qdrive rc 0`。
+
+**残留（下一步）**：`fs/tmpfs.c` 仍直接 `pmap_pte(&kernel_pmap_store, ...)`
+读数据页帧；应改为 `hal_pmap_pte_frame()` 或新增“内核窗口页帧”钩子。
+`vm/` 下的 4.5BSD 旧文件不在构建列表，暂不阻塞。

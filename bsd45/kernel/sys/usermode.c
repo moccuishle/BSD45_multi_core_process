@@ -30,8 +30,9 @@
 #include <vm/mem_plan.h>
 
 #include <machine/cpu.h>
-#include <machine/pmap.h>
 #include <machine/kva.h>	/* S488: kernel VA windows */
+#include "sys/pmap_as.h"	/* P3: user page tables are the port's business */
+#include "sys/phy_page.h"	/* P3: page allocator exported to the pmap layer */
 #include <machine/sigframe.h>	/* S491: signal frame + sigreturn trampoline */
 #include "arch/io.h"		/* cpu_relax/cpu_halt, resolved per port */
 
@@ -52,8 +53,6 @@
 #define	USER_LOAD	0x08048000
 #define	USER_STACK_TOP	0xBFC00000
 #define	USER_STACK_SIZE	0x200000	/* S411: fixed 2 MB user stack */
-#define	PG_COW		0x00000200	/* software COW marker (PG_FOD bit) */
-#define	PG_ZCOMP	0x00000400	/* not-present compressed-page entry */
 #define	USER_ARG_PAGE	(USER_STACK_TOP - PAGE_SIZE)
 #define	USER_ARGS_MAX	4096
 
@@ -68,85 +67,24 @@
 #define	UTHREAD_STACK_SIZE	0x200000
 #define	UTHREAD_STACKS		16
 /*
- * User address space ends at 0xC0000000 (PDE 0x300).  Everything at or
- * above 0x300 is a kernel window shared into every user PD, so fork/exit
- * must neither copy nor free those PDEs.  S411 moved the process table and
- * the stack pool below the old 0x3f6 boundary, which made this distinction
- * load-bearing.
- * 用户地址空间到 0xC0000000（PDE 0x300）为止；0x300 以上全是内核共享窗口，
- * fork/exit 都不能复制或释放。S411 把进程表/栈池移到旧 0x3f6 边界以下，
- * 这条边界因此变得关键。
+ * The user address space ends at 0xC0000000 (see PMAP_AS_USER_LIMIT in
+ * <sys/pmap_as.h>); everything above is a kernel window shared into every
+ * user directory, so fork/exit neither copy nor free it.  S411 moved the
+ * process table and the stack pool below the old 0x3f6 boundary, which made
+ * this distinction load-bearing.
+ * 用户地址空间到 0xC0000000 为止（见 <sys/pmap_as.h> 的 PMAP_AS_USER_LIMIT）；
+ * 以上全是共享给每个用户页目录的内核窗口，fork/exit 都不复制、不释放。
  */
-#define	USER_PDE_LIMIT		0x300
 
 /*
- * Scratch mapping window.  These three pages are rewritten by map_page() on
- * every physical-page access, so they must stay above the kernel image and
- * clear of every other fixed kernel object in the same 4 MB SYSTEM page
- * table (PDE 0x3F8): the process table at 0xFE340000 and the TCB pool at
- * 0xFE3C0000 live higher up in that very page table.  An overlap corrupts
- * kernel state silently instead of faulting (next_pa was zeroed that way
- * once), so main() checks it and panics.
- * 临时映射窗口：这三页每次访问物理页都会被重写，必须在内核镜像之上，且避开
- * 同一 4MB 系统页表（PDE 0x3F8）里的其他固定对象——进程表 0xFE340000、
- * TCB 池 0xFE3C0000 都在同一张页表里更高处。重叠只会静默踩坏内核状态
- * （next_pa 曾被清零），所以 main() 里带显式检查。
+ * The per-CPU scratch windows (PD / PT / data page, and the alternate group)
+ * moved to arch/i386/pmap_as.c with the rest of the page-table manager.  All
+ * layout hazards documented there still apply: the windows must stay clear of
+ * the device window and every other fixed kernel object in the same 4 MB
+ * system page table.
+ * 每 CPU 暂存窗口（页目录/页表/数据页，以及另一组）随页表管理器一起移到了
+ * arch/i386/pmap_as.c；那里记录的全部布局禁忌仍然有效。
  */
-/*
- * S420: scratch windows are PER-CPU.  They are fixed VAs rewritten by
- * map_page() on every physical-page access; with one shared set, an AP's
- * map_page() silently repointed the BSP's window mid-use (467 BKL-free
- * maps out of 54k in a proctest run), scribbling page tables and TCBs.
- * Each CPU now gets its own group of 6 pages (16 CPUs x 6 pages = 384 KB,
- * 0xFE300000..0xFE360000).  The PTEs are installed on demand by pmap_map().
- * See S7.9.3 below for why the base is not 0xFE200000: that region belongs to
- * the device window, and cpu1's page landed exactly on the VGA text page.
- */
-/*
- * S7.9.3: the base moved from 0xFE200000 to 0xFEC00000, and that is a
- * correctness fix, not cosmetics.
- *
- * The device window does not start where this macro assumed.  locore places
- * atdevbase at 0xFE1F0000 and the window is 1 MB wide, so it covers
- * 0xFE1F0000..0xFE2F0000; the VGA text page is at atdevbase+0x18000, i.e.
- * 0xFE208000 - exactly SCRATCH_PAGE of cpu 1 (0xFE200000 + 6*1*0x1000).
- * Every map_page() on an AP therefore pointed the console's page at some
- * arbitrary frame, and the console's own characters were written into that
- * frame instead.  The recorded symptoms are that one mechanism:
- *
- *   console: VGA PTE clobbered pte 06f3063 frame 6f3000 crt 0xfe208000
- *            (0x6f3000 = the page directory of /bin/spin)
- *   user fault: pid 3 tid 3 sig 11 eip 7200720 va 7200720
- *            (0x07200720 = two VGA cells: character 0x20 + attribute 0x07)
- *
- * I.e. the console painted text into a user stack, and the process returned
- * into it.
- *
- * The new base is 0xFE300000: just past the device window
- * (0xFE1F0000..0xFE2F0000) and safely below the CD image window at
- * 0xFE400000, which is the next thing in the layout.  96 pages (16 CPUs x 6)
- * end at 0xFE360000, so the range 0xFE300000..0xFE3FFFFF is left untouched by
- * every other window (COW table 0xFEC00000, TCB pool 0xFEF00000, tmpfs
- * 0xFE600000, buf 0xFE800000, page cache 0xFE900000, LAPIC 0xFEA00000, AP
- * trampoline 0xFEB00000).
- * 中文：基址从 0xFE200000 移到 0xFEC00000 是修正确性，不是美化。设备窗口
- * 实际从 atdevbase=0xFE1F0000 开始、宽 1MB，覆盖 0xFE1F0000..0xFE2F0000；
- * VGA 文本页在 atdevbase+0x18000 = 0xFE208000，正好是 cpu1 的 SCRATCH_PAGE
- * （0xFE200000 + 6*1*0x1000）。于是 AP 上每次 map_page() 都把控制台那一页
- * 指向别的帧，控制台的字反而写进那张帧。日志里两个症状都是这一个机理：
- * VGA PTE 被改成 0x6f3063（/bin/spin 的页目录），以及用户进程跳进 0x07200720
- * （两个 VGA 单元：字符 0x20 + 属性 0x07）。
- *
- * 新基址 0xFE300000：紧接设备窗口（0xFE1F0000..0xFE2F0000）之后，且安全地低于
- * 下一个窗口 CD 镜像（0xFE400000）。16 核 x 6 页 = 96 页，止于 0xFE360000，
- * 所以 0xFE300000..0xFE3FFFFF 与其它窗口（COW 表 0xFEC00000、TCB 池
- * 0xFEF00000、tmpfs 0xFE600000、buf 0xFE800000、页缓存 0xFE900000、
- * LAPIC 0xFEA00000、AP 跳板 0xFEB00000）都不相交。
- */
-#define	SCRATCH_GRP	(6 * cpu_id())
-#define	SCRATCH_PD	(KVA_SCRATCH_BASE + SCRATCH_GRP * 0x1000u)
-#define	SCRATCH_PT	(KVA_SCRATCH_BASE + 0x1000u + SCRATCH_GRP * 0x1000u)
-#define	SCRATCH_PAGE	(KVA_SCRATCH_BASE + 0x2000u + SCRATCH_GRP * 0x1000u)
 
 #define	NFD		16
 #define	WNOHANG		1
@@ -180,7 +118,6 @@ extern const unsigned int hello_elf_len, init_elf_len;
 extern int _ucodesel, _udatasel;
 extern void enter_user(unsigned pd, unsigned entry, unsigned esp);
 extern void syscall_entry(void);
-extern int IdlePTD;		/* physical address of the kernel page dir */
 extern int cngetc(void);
 extern void cnputc(int c);
 extern void console_write(const char *buf, unsigned len);
@@ -1579,7 +1516,7 @@ switch_pd_for(struct process *p)
 
 	/*
 	 * S421: compare against the LIVE CR3, not the cached cur_pd.
-	 * proc_exit() switches to IdlePTD with a direct
+	 * proc_exit() switches to the idle directory with a direct
 	 * hal_address_space_activate() that does not touch cur_pd, so the
 	 * cache can claim "already on p's PD" while CR3 actually points at
 	 * the kernel directory.  Returning 0 then makes resume_user keep the
@@ -1596,7 +1533,6 @@ switch_pd_for(struct process *p)
 
 static unsigned next_pa;	/* first free physical page, set by main() */
 static unsigned page_alloc(void);
-static void *map_page(unsigned va, unsigned pa);
 static void page_free(unsigned pa);
 static int ucopyin(void *udaddr, void *kaddr, unsigned len);
 static int ucopyout(void *kaddr, void *udaddr, unsigned len);
@@ -1624,41 +1560,12 @@ page_alloc_set_floor(unsigned pa)
  * 都这样分配，容量只受内存限制，不再受镜像布局限制。
  */
 /*
- * S410: install the page table for one 4 MB kernel window.
- *
- * locore only identity-maps 12 MB above KERNBASE (PDEs 0x3f8..0x3fa), and
- * pmap_enter() does *not* build page tables on demand - it calls pmap_pte(),
- * which returns 0 for a missing PDE, and then dereferences that 0 (reported
- * as TRAP 12 with cr2=0, which is exactly how the first attempt at this
- * layout died).  Every kernel window above 0xFEC00000 therefore has to be
- * opened explicitly before anything is mapped into it.
- * 为一个 4MB 内核窗口建页表。locore 只恒等映射 KERNBASE 以上 12MB
- * （PDE 0x3f8..0x3fa），而 pmap_enter() 不会按需建页表——它调 pmap_pte()，
- * 缺 PDE 时返回 0，随后解引用 0（表现为 TRAP 12 + cr2=0，S410 第一次尝试就是
- * 这么死的）。因此 0xFEC00000 以上的每个窗口都必须先显式打开。
+ * Range mapping of contiguous physical memory at a fixed kernel VA: opening
+ * the covering 4 MB page table and installing the PTEs is arch-specific and
+ * moved to pmap_as_kern_map(); the allocation policy stays here.
+ * 把连续物理内存映射到固定内核 VA：开 4MB 页表并装 PTE 属于端口细节，已移到
+ * pmap_as_kern_map()；分配策略留在这里。
  */
-static int
-kern_window_install(unsigned va)
-{
-	unsigned pdi = va >> 22;
-	unsigned *pd = (unsigned *)kernel_pmap->pm_pdir;
-	unsigned ptpa, *pt;
-	int i;
-
-	if (pdi >= 1024)
-		return (-1);
-	if (pd[pdi] & PG_V)
-		return (0);		/* already installed */
-	ptpa = page_alloc();
-	pt = map_page(SCRATCH_PT, ptpa);
-	for (i = 0; i < PAGE_SIZE / 4; i++)
-		pt[i] = 0;
-	/* supervisor-only: user page directories copy this PDE but the PTEs
-	 * pmap_map() installs are supervisor as well. */
-	pd[pdi] = ptpa | PG_V | PG_RW;
-	return (0);
-}
-
 void *
 kern_table_alloc(unsigned va, unsigned size)
 {
@@ -1674,15 +1581,7 @@ kern_table_alloc(unsigned va, unsigned size)
 		if (pa != pa0 + i * PAGE_SIZE)
 			panic("kern_table_alloc: non-contiguous pages at %x", pa);
 	}
-	for (i = 0; i < n; i++) {
-		/* open a new 4 MB kernel window when the range starts one */
-		if (((va + i * PAGE_SIZE) & ((4u * 1024 * 1024) - 1)) == 0)
-			(void)kern_window_install(va + i * PAGE_SIZE);
-		pmap_map((vm_offset_t)(va + i * PAGE_SIZE),
-		    (vm_offset_t)(pa0 + i * PAGE_SIZE),
-		    (vm_offset_t)(pa0 + (i + 1) * PAGE_SIZE),
-		    VM_PROT_READ | VM_PROT_WRITE);
-	}
+	pmap_as_kern_map(va, n * PAGE_SIZE, pa0);
 	bzero((void *)va, n * PAGE_SIZE);
 	return ((void *)va);
 }
@@ -1704,77 +1603,17 @@ static unsigned page_free_list;
 static unsigned page_nalloc, page_nfree, page_ninuse;
 
 /*
- * S431: guard for the user page tables (step 1 of the S430 roadmap: a lock
- * that is correct on its own, so the BKL can be dropped path by path).
- *
- * Scope: every write to a user page directory, a user page table or a user
- * PTE, plus the page-table page allocation that goes with it.  It is one
- * global lock rather than one per address space: page tables are walked from
- * more than one address space at a time (fork copies the parent while the
- * child's CR3 is live) and the hot path is a single PTE store, so per-space
- * locking would buy nothing but a lookup.
- *
- * It is deliberately *recursive on the owning CPU*.  user_map() has to
- * allocate a page-table page in the middle of an edit, page_alloc() may call
- * zcomp_reclaim(), and that walks the very page tables the caller is
- * editing.  Forbidding that re-entry would mean restructuring every helper
- * into "allocate first, edit second", and the reclaim would still be free to
- * compress the PTE we are about to overwrite.  Recursion makes the re-entry
- * harmless: same CPU, same edit sequence, no second lock.
- *
- * Ordering: pmap_lock -> page_lock (user_map allocates a table page while
- * holding it) and pmap_lock -> zcomp lock (free_address_space/zcomp_reclaim).
- * Nothing takes either of those and then asks for pmap_lock.
- *
- * 用户页表锁（S430 路线图第 1 步）。范围：用户页目录/页表/PTE 的任何写入，
- * 以及随之而来的页表页分配。用一把全局锁而不是每个地址空间一把：fork 会一边
- * 拷父进程一边让子进程的 CR3 生效，热点又只是一条 PTE 存储，按地址空间分锁
- * 只多一次查找。这把锁**对持有它的 CPU 可递归**：user_map 在编辑中途要分配
- * 页表页，page_alloc 可能进入 zcomp_reclaim，而后者恰好会遍历调用方正改的
- * 页表。禁止重入就得把每个辅助函数改成“先分配后编辑”，而且回收依然可以压缩
- * 我们即将覆盖的那个 PTE。递归让重入无害：同一个 CPU、同一段编辑、不取第二
- * 把锁。锁序：pmap_lock -> page_lock、pmap_lock -> zcomp 锁，反向没有路径。
+ * The user page-table lock moved with the page tables to
+ * arch/<port>/pmap_as.c (pmap_as_lock / pmap_as_unlock).  It is one global
+ * lock, recursive on the owning CPU, because the mapping helpers allocate
+ * page-table pages in the middle of an edit and page_alloc() can re-enter
+ * reclaim, which walks the tables being edited.  Lock order: pmap -> page,
+ * pmap -> zcomp; nothing takes either of those and then asks for pmap.
+ * 用户页表锁随页表一起移到了 arch/<port>/pmap_as.c（pmap_as_lock/unlock）。
+ * 一把全局锁，对持有 CPU 可递归：映射辅助函数在编辑中途分配页表页，而
+ * page_alloc 可能重入回收并遍历正在改的页表。锁序：pmap -> page、pmap -> zcomp，
+ * 反向没有路径。
  */
-static struct qspinlock	pmap_lock;
-static volatile int	pmap_owner = -1;	/* cpu_id() of the holder */
-static int		pmap_depth;		/* recursion depth (owner only) */
-
-static void
-pmap_lock_enter(void)
-{
-	int me = cpu_id();
-
-	/*
-	 * S433: the wrapper *is* the reentrancy gate.  A queued lock cannot be
-	 * reentered - the node is per-CPU and the holder is spinning on it -
-	 * so the owner check has to absorb the re-entry before qspin_lock()
-	 * is ever reached.  It does: the inner call returns here with one
-	 * more depth, never touching the lock.  That is why this lock could
-	 * be converted while page_lock (no owner wrapper) only can be after
-	 * its own recursion is restructured.
-	 * S433：这层包装就是重入闸门。排队锁不能重入（节点是每核的、持有者
-	 * 正在其上自旋），所以必须在到达 qspin_lock() 之前由属主判定吸收掉重
-	 * 入——内层调用在这里加一层深度就返回，完全不碰锁。正因如此 pmap_lock
-	 * 可以直接换，而 page_lock（没有属主包装）得先改造它自己的递归。
-	 */
-	if (pmap_owner == me) {
-		pmap_depth++;
-		return;
-	}
-	qspin_lock(&pmap_lock);
-	pmap_owner = me;
-	pmap_depth = 1;
-}
-
-static void
-pmap_lock_exit(void)
-{
-
-	if (--pmap_depth > 0)
-		return;
-	pmap_owner = -1;
-	qspin_unlock(&pmap_lock);
-}
 
 /*
  * COW reference counts (os.md mechanism 2/3).  One 16-bit count per physical
@@ -1970,9 +1809,7 @@ cd_map(unsigned size)
 	for (i = cd_mapped; i < need; i += PAGE_SIZE) {
 		unsigned pa = page_alloc();
 
-		pmap_map((vm_offset_t)(CD_IMAGE_VA + i), (vm_offset_t)pa,
-		    (vm_offset_t)pa + PAGE_SIZE,
-		    VM_PROT_READ | VM_PROT_WRITE);
+		pmap_as_kern_map(CD_IMAGE_VA + i, PAGE_SIZE, pa);
 	}
 	cd_mapped = need;
 	return ((unsigned char *)CD_IMAGE_VA);
@@ -2019,12 +1856,8 @@ vfs_page_free(unsigned pa)
 void
 vfs_page_unmap(unsigned va)
 {
-	struct pte *pte;
 
-	pte = pmap_pte(kernel_pmap, (vm_offset_t)va);
-	if (pte != 0)
-		*(int *)pte = 0;
-	tlbflush();
+	pmap_as_kern_clear(va);
 }
 
 /* 中文：返回页分配器的统计：已分配、已释放与当前在用页数 */
@@ -2065,22 +1898,25 @@ static int con_pte_warn;
 void
 console_pte_check(void)
 {
-	struct pte *pte;
-	unsigned v, pde;
+	unsigned v, frame;
 
 	if ((++con_pte_checks & 0x3ff) != 0)
 		return;
-	pte = pmap_pte(kernel_pmap, (vm_offset_t)Crtat);
-	if (pte == 0)
-		return;
-	v = *(unsigned *)pte;
-	if ((v & PG_FRAME) == 0xb8000)
+	frame = hal_pmap_pte_frame((unsigned)Crtat);
+	if (frame == 0xb8000)
 		return;
 	if (con_pte_warn++ >= 8)
 		return;
-	pde = ((unsigned *)kernel_pmap->pm_pdir)[(unsigned)Crtat >> 22];
-	printf("\nconsole: VGA PTE clobbered pte %08x frame %x crt %p "
-	    "pde %08x pid %d tid %d cpu %d\n", v, v & PG_FRAME, Crtat, pde,
+	/*
+	 * The raw PTE value is no longer available here; the port reports the
+	 * frame it resolves to and the covering directory entry, which is what
+	 * the diagnostic actually needs (the value only distinguished V/RW).
+	 * 通用层不再读原生 PTE；端口报告解析出的物理帧与所在目录项，这正是本
+	 * 诊断需要的（原生值只是额外区分 V/RW）。
+	 */
+	v = hal_pmap_pde_value((unsigned)Crtat);
+	printf("\nconsole: VGA PTE clobbered frame %x crt %p "
+	    "pde %08x pid %d tid %d cpu %d\n", frame, Crtat, v,
 	    cur != 0 ? cur->uk_pid : -1,
 	    cur_thread != 0 ? cur_thread->t_tid : -1, cpu_id());
 }
@@ -2183,27 +2019,13 @@ static int page_low_warn;
  * 下一次 ret 就跳到 0x07200720；页缓存填充 readraw() 明确返回 11 字节，微秒后
  * 同一窗口读回却是零。在释放点报出帧号，就不必再靠推断。
  */
-static int page_pt_warn;
-
 static void
 page_pt_report(const char *what, unsigned pa, void *ret)
 {
-	unsigned *pd = (unsigned *)kernel_pmap->pm_pdir;
-	int i, n = 0;
 
-	for (i = USER_PDE_LIMIT; i < 1024; i++) {
-		if ((pd[i] & PG_V) == 0 || (pd[i] & PG_FRAME) != pa)
-			continue;
-		if (page_pt_warn++ < 16)
-			printf("page: %s KERNEL PT %x (pde[%x] %08x) pid %d "
-			    "tid %d cpu %d ret %p\n", what, pa, i, pd[i],
-			    cur != 0 ? cur->uk_pid : -1,
-			    cur_thread != 0 ? cur_thread->t_tid : -1,
-			    cpu_id(), ret);
-		n++;
-	}
-	if (n == 0)
-		return;
+	hal_pmap_kernel_pt_report(what, pa, ret,
+	    cur != 0 ? cur->uk_pid : -1,
+	    cur_thread != 0 ? cur_thread->t_tid : -1, cpu_id());
 }
 
 static void
@@ -2216,9 +2038,8 @@ page_low_report(const char *what, unsigned pa, void *ret)
 	if (page_low_warn++ >= 16)
 		return;
 	p = 0;
-	if (pa != 0 && (pa & (PAGE_SIZE - 1)) == 0 &&
-	    pmap_kmap_fast((vm_offset_t)SCRATCH_PAGE, (vm_offset_t)pa) == 0)
-		p = (unsigned *)SCRATCH_PAGE;
+	if (pa != 0 && (pa & (PAGE_SIZE - 1)) == 0)
+		p = (unsigned *)pmap_as_kmap(pa);
 	printf("page: %s LOW pa %x pid %d tid %d cpu %d ret %p first %08x\n",
 	    what, pa, cur != 0 ? cur->uk_pid : -1,
 	    cur_thread != 0 ? cur_thread->t_tid : -1, cpu_id(), ret,
@@ -2238,7 +2059,7 @@ page_alloc(void)
 	 */
 	qspin_lock(&page_lock);
 	while (page_free_list != 0) {
-		unsigned *p = map_page(SCRATCH_PAGE, page_free_list);
+		unsigned *p = (unsigned *)pmap_as_kmap(page_free_list);
 
 		pa = page_free_list;
 		page_free_list = *p;
@@ -2272,7 +2093,7 @@ page_alloc(void)
 
 	qspin_lock(&page_lock);
 	while (page_free_list != 0) {
-		unsigned *p = map_page(SCRATCH_PAGE, page_free_list);
+		unsigned *p = (unsigned *)pmap_as_kmap(page_free_list);
 
 		pa = page_free_list;
 		page_free_list = *p;
@@ -2330,7 +2151,7 @@ page_free(unsigned pa)
 		return;
 	}
 	/* S7.8.5.7: never give a kernel page table back to the pool */
-	page_pt_report("free", pa & PG_FRAME, __builtin_return_address(0));
+	page_pt_report("free", pa & ~(PAGE_SIZE - 1), __builtin_return_address(0));
 	/*
 	 * S439: a page that reaches the free list with a live reference count
 	 * is the source of every "the process's own text page vanished" crash
@@ -2385,7 +2206,7 @@ page_free(unsigned pa)
 		}
 	}
 	qspin_lock(&page_lock);
-	p = map_page(SCRATCH_PAGE, pa);
+	p = (unsigned *)pmap_as_kmap(pa);
 	*p = page_free_list;
 	page_free_list = pa;
 	page_ref_set(pa, 0);
@@ -2393,6 +2214,50 @@ page_free(unsigned pa)
 	if (page_ninuse > 0)
 		page_ninuse--;
 	qspin_unlock(&page_lock);
+}
+
+/*
+ * Exported to the pmap layer (<sys/phy_page.h>).  Thin wrappers so the
+ * allocator's internal bookkeeping stays private: pmap_as.c builds page
+ * tables and clones address spaces, and therefore consumes physical pages.
+ * The names deliberately avoid vm_page_* (see the header).
+ * 导出给 pmap 层（<sys/phy_page.h>）。薄包装，分配器内部记账保持私有：
+ * pmap_as.c 建页表、克隆地址空间，因此要消费物理页。名字刻意避开
+ * vm_page_*（见头文件）。
+ */
+unsigned
+phy_page_alloc(void)
+{
+
+	return (page_alloc());
+}
+
+void
+phy_page_free(unsigned pa)
+{
+
+	page_free(pa);
+}
+
+void
+phy_page_put(unsigned pa)
+{
+
+	page_put(pa);
+}
+
+void
+phy_page_ref_inc(unsigned pa)
+{
+
+	page_ref_inc(pa);
+}
+
+unsigned
+phy_page_ref_get(unsigned pa)
+{
+
+	return (page_ref_get(pa));
 }
 
 /*
@@ -2421,34 +2286,20 @@ mem_report(void)
 /* 中文：释放整个用户地址空间：逐个释放用户页、压缩页槽、页表与页目录，内核映射区不碰；调用前须已切换 CR3 */
 /* EN: Release a whole user address space: free every user page, compressed-page slot, page table and the directory; kernel mappings untouched; caller must have switched CR3 away first */
 /*
- * S7.8.5 probe helper: read one PDE of a page directory without keeping the
- * window pointer.  Used to watch the directory that execve() has just built.
- * 中文：探针辅助函数：读某个页目录的一项 PDE，不保留窗口指针。用于盯 execve()
- * 刚建好的那个页目录。
+ * Release a whole user address space: every user page, every compression
+ * slot, then the page tables and the directory itself.  The caller must have
+ * switched CR3 away from this directory first.  The walk itself is port-side
+ * (pmap_as_next); what to do with a mapped page is VM policy, so it stays
+ * here.
+ * 释放整个用户地址空间：先处理每个用户页与压缩槽，再释放页表与页目录；
+ * 调用前须已切走 CR3。遍历本身在端口侧（pmap_as_next），"映射页怎么处理"属于
+ * VM 策略，留在这里。
  */
-static unsigned
-pd_peek(unsigned pdpa, unsigned idx, unsigned *presentp)
-{
-	unsigned *pd;
-	unsigned val = 0, present = 0;
-	int i;
-
-	preempt_disable();
-	pd = map_page(SCRATCH_PD, pdpa);
-	for (i = 0; i < USER_PDE_LIMIT; i++)
-		if ((pd[i] & PG_V) != 0)
-			present++;
-	val = pd[idx & (USER_PDE_LIMIT - 1)];
-	preempt_enable();
-	*presentp = present;
-	return (val);
-}
-
 static void
 free_address_space(unsigned pdpa, const char *tag)
 {
-	unsigned *pd = map_page(SCRATCH_PD, pdpa);
-	int i, j;
+	struct pmap_pte p;
+	unsigned va = 0;
 
 	/*
 	 * S7.8.5 probe: the shell (pid 1) once died with its own page
@@ -2463,54 +2314,17 @@ free_address_space(unsigned pdpa, const char *tag)
 	    pdpa, tag, cur != 0 ? cur->uk_pd : 0,
 	    cur != 0 ? cur->uk_pid : -1);
 
-	pmap_lock_enter();
-	for (i = 0; i < USER_PDE_LIMIT; i++) {
-		unsigned *pt;
-
-		if ((pd[i] & PG_V) == 0)
-			continue;
-		pt = map_page(SCRATCH_PT, pd[i] & PG_FRAME);
-		for (j = 0; j < PAGE_SIZE / 4; j++) {
-			if (pt[j] & PG_ZCOMP) {
-				/* compressed page: release its pool slot */
-				zcomp_free_slot((pt[j] & PG_FRAME) >> 12);
-				pt[j] = 0;
-			} else if (pt[j] & PG_V)
-				page_put(pt[j] & PG_FRAME);
-		}
-		page_free(pd[i] & PG_FRAME);
-		pd[i] = 0;
+	pmap_as_lock();
+	while (pmap_as_next(pdpa, va, PMAP_AS_USER_LIMIT, &va, &p)) {
+		if (p.zcomp)
+			/* compressed page: release its pool slot */
+			zcomp_free_slot(p.pa >> 12);
+		else if (p.present)
+			page_put(p.pa);
+		va += PAGE_SIZE;
 	}
-	page_free(pdpa);
-	pmap_lock_exit();
-}
-
-/* 中文：把物理页 pa 映射可读写到内核临时虚拟地址 va，并返回该虚拟地址 */
-/* EN: Map physical page pa read-write at the kernel scratch virtual address va and return that address */
-static void *
-map_page(unsigned va, unsigned pa)
-{
-
-	/*
-	 * S7.8.2.1: rewrite the window PTE in place and invalidate that one
-	 * page.  The window belongs to this CPU alone, so this needs no pv
-	 * entry, no malloc, no statistics and no cross-CPU shootdown; above
-	 * all it needs no pmap_enter(), whose splimp()/splx() bracket writes
-	 * the global 8259A mask and would unbalance a caller's critical
-	 * section (that is what broke proc_exit in 7.8.2).
-	 */
-	if (pmap_kmap_fast((vm_offset_t)va, (vm_offset_t)pa) == 0)
-		return ((void *)va);
-
-	/*
-	 * S7.8.1: the covering page table was never installed (only possible
-	 * before the boot-time window setup).  Fall back to the no-pv entry
-	 * path, which reports the missing page table instead of faulting at
-	 * address 0 (S410).
-	 */
-	pmap_map_nopv((vm_offset_t)va, (vm_offset_t)pa,
-	    (vm_offset_t)pa + PAGE_SIZE, VM_PROT_READ | VM_PROT_WRITE);
-	return ((void *)va);
+	pmap_as_destroy(pdpa);
+	pmap_as_unlock();
 }
 
 /* 中文：把物理页 pa 映射到临时窗口并整页清零 */
@@ -2518,114 +2332,44 @@ map_page(unsigned va, unsigned pa)
 static void
 zero_page(unsigned pa)
 {
-	char *p = map_page(SCRATCH_PAGE, pa);
+	char *p = pmap_as_kmap(pa);
 	int i;
 
 	for (i = 0; i < PAGE_SIZE; i++)
 		p[i] = 0;
 }
 
-/* 中文：创建用户页目录：分配一页并清零，仅共享内核高端与 proc0 内核栈映射，返回其物理地址 */
-/* EN: Create a user page directory: allocate and zero a page, share only the kernel high-half and proc0 stack mappings, return its physical address */
+/* 中文：创建用户页目录（分配清零一页并共享内核高端 PDE），返回其物理地址 */
+/* EN: Create a user page directory (zeroed page sharing the kernel high-half PDEs), return its physical address */
 static unsigned
 user_pd_create(void)
 {
-	unsigned pdpa;
-	unsigned *pd;
-	int i;
 
-	pmap_lock_enter();
-	pdpa = page_alloc();
-	pd = map_page(SCRATCH_PD, pdpa);
-
-	for (i = 0; i < PAGE_SIZE / 4; i++)
-		pd[i] = 0;
-	/*
-	 * Share the kernel windows: 0x3f6 was the original recursive-PTD
-	 * window, S410's tables live in 0x3fb, and S411 adds 0x3ec (process
-	 * table at 0xfb000000) and 0x3f0..0x3f3 (16 MB kernel stack pool at
-	 * 0xfc000000).  A user page directory that did not get those PDEs
-	 * would fault on its first user thread or process.
-	 * 共享内核窗口：0x3f6 是原有递归 PTD 窗口，0x3fb 是 S410 的表；
-	 * S411 增加 0x3ec（0xfb000000 进程表）与 0x3f0..0x3f3（0xfc000000 起的
-	 * 16MB 内核栈池）。用户页目录漏拷任何一个，第一次创建用户线程就会缺页。
-	 */
-	for (i = 0x3ec; i <= 0x3fd; i++)
-		pd[i] = ((unsigned *)kernel_pmap->pm_pdir)[i];
-	pmap_lock_exit();
-	return (pdpa);
+	return (pmap_as_create());
 }
 
 /*
- * Map one user page in a *specific* page directory.  The caller passes the
- * directory because after a fork/exec SCRATCH_PD no longer points at the
- * process we are editing (that bug silently unmapped the parent's heap).
+ * Map one user page in a *specific* page directory, always writable.  The
+ * directory is passed explicitly because after a fork/exec the per-CPU
+ * scratch window no longer points at the process being edited (that bug
+ * silently unmapped the parent's heap).
+ * 在指定页目录中映射一页，始终可写。必须显式传页目录：fork/exec 后每 CPU
+ * 暂存窗口已不指向正在编辑的进程（那个 bug 曾静默解除父进程堆的映射）。
  */
-/* 中文：在指定页目录中把用户虚拟地址 va 映射到物理页 pa（始终可写、用户态可访问），必要时分配页表 */
-/* EN: Map user virtual address va to physical page pa in a specific page directory (always writable, user accessible), allocating a page table if needed */
 static void
 user_map(unsigned pdpa, unsigned va, unsigned pa)
 {
-	unsigned pdi = va >> 22, pti = (va >> 12) & 0x3ff;
-	unsigned *pd, *pt;
-	unsigned ptpa;
-	int i;
 
-	pmap_lock_enter();
-	pd = map_page(SCRATCH_PD, pdpa);
-	if ((pd[pdi] & PG_V) == 0) {
-		ptpa = page_alloc();
-		pt = map_page(SCRATCH_PT, ptpa);
-		for (i = 0; i < PAGE_SIZE / 4; i++)
-			pt[i] = 0;
-		pd[pdi] = ptpa | PG_V | PG_RW | PG_u;
-	} else {
-		ptpa = pd[pdi] & PG_FRAME;
-		pt = map_page(SCRATCH_PT, ptpa);
-	}
-	pt[pti] = pa | PG_V | PG_RW | PG_u;
-	pmap_lock_exit();
+	(void)pmap_as_map(pdpa, va, pa, PROT_READ | PROT_WRITE);
 }
 
 /*
- * S17: map/unmap a single user page with explicit write permission and
- * inspect an existing PTE.  These are used by mmap()/munmap(); user_map()
- * above stays the "always writable" helper used by exec/brk/stack.
+ * S17: map/unmap a single user page with explicit write permission.  Used by
+ * mmap()/munmap(); user_map() above stays the "always writable" helper used
+ * by exec/brk/stack.
+ * S17：按 explicit prot 映射单页，供 mmap/munmap；user_map 仍是 exec/brk/栈
+ * 用的"始终可写"辅助。
  */
-/* S7.8.5: the _pa variant is defined below and used by user_pte_ptr(), so it
- * needs a prototype here.  GCC 14+ rejects the implicit 'int()' declaration
- * that gnu89 used to invent, which is why the kernel stopped building. */
-/* 中文：_pa 版本定义在下面、却被上面的 user_pte_ptr() 调用，必须在此前置声明；
- * GCC 14+ 不再接受 gnu89 的隐式 int() 声明，否则内核直接编译失败。 */
-static unsigned user_pte_ptr_pa(unsigned pdpa, unsigned va, unsigned **ptp,
-    unsigned *ptpa_out);
-
-/* 中文：查出用户地址 va 对应页表项指针，通过 ptp 回传；无有效页表返回 0 并把 *ptp 置空 */
-/* EN: Look up the page-table entry pointer for user address va via ptp; returns 0 and sets *ptp to NULL when no page table exists */
-static unsigned
-user_pte_ptr(unsigned pdpa, unsigned va, unsigned **ptp)
-{
-	unsigned ptpa;
-
-	return (user_pte_ptr_pa(pdpa, va, ptp, &ptpa));
-}
-
-static unsigned
-user_pte_ptr_pa(unsigned pdpa, unsigned va, unsigned **ptp, unsigned *ptpa_out)
-{
-	unsigned pdi = va >> 22, pti = (va >> 12) & 0x3ff;
-	unsigned *pd = map_page(SCRATCH_PD, pdpa);
-	unsigned *pt;
-
-	if ((pd[pdi] & PG_V) == 0) {
-		*ptp = 0;
-		return (0);
-	}
-	*ptpa_out = pd[pdi] & PG_FRAME;
-	pt = map_page(SCRATCH_PT, *ptpa_out);
-	*ptp = pt;
-	return (pti);
-}
 
 /*
  * S7.8.5 probe (temporary).  soak #2 killed aiotest with a corrupted user
@@ -2650,29 +2394,17 @@ user_pte_ptr_pa(unsigned pdpa, unsigned va, unsigned **ptp, unsigned *ptpa_out)
  * SCRATCH_PT 的活 PTE，页帧与 user_pte_ptr_pa() 刚映射的不符就喊出来——
  * 无论凶手是线程切换、中断还是嵌套重映射都能抓到。一切正常时完全静默。
  */
-static int	scratch_probe_hits;
-
-static void
-scratch_probe(unsigned want_pa, const char *who)
-{
-	struct pte *pte;
-	unsigned got;
-
-	if (scratch_probe_hits >= 8)
-		return;
-	pte = pmap_pte(kernel_pmap, (vm_offset_t)SCRATCH_PT);
-	if (pte == 0)
-		return;
-	got = *(unsigned *)pte & PG_FRAME;
-	if (got == want_pa)
-		return;
-	scratch_probe_hits++;
-	printf("scratch: %s window repointed want %x got %x cpu %d pid %d tid %d pcnt %d\n",
-	    who, want_pa, got, cpu_id(),
-	    cur != 0 ? cur->uk_pid : -1,
-	    cur_thread != 0 ? cur_thread->t_tid : -1,
-	    cur_thread != 0 ? cur_thread->t_preempt_cnt : -1);
-}
+/*
+ * The "window repointed" probe that used to sit here is gone: the port's
+ * pmap_as_lookup() keeps preemption off across "map the table" and "read
+ * the entry" itself, and user_copy_noswitch() already holds the preemption
+ * count across its whole loop, so no thread switch can repoint the window
+ * between the two steps any more.  Keeping a probe that reads the window it
+ * just mapped would only compare a value with itself.
+ * 这个"窗口被重指"探针已删除：端口的 pmap_as_lookup() 自己在"映射页表"与
+ * "读表项"之间关抢占，user_copy_noswitch() 又整段持有抢占计数，两步之间已
+ * 不可能切线程重指窗口。留一个"读刚映射的窗口"的探针只会拿一个值和它自己比。
+ */
 
 /*
  * S7.8.2: copy to/from another address space's user memory WITHOUT
@@ -2698,7 +2430,7 @@ static int
 user_copy_noswitch(unsigned pdpa, unsigned va, void *kbuf, unsigned n,
     int touser)
 {
-	unsigned off, chunk, pti, *pt;
+	unsigned off, chunk;
 	char *kv = (char *)kbuf;
 	int rv = 0;
 
@@ -2743,16 +2475,13 @@ user_copy_noswitch(unsigned pdpa, unsigned va, void *kbuf, unsigned n,
 	 */
 	preempt_disable();
 	while (n > 0) {
-		unsigned ptpa;
+		struct pmap_pte p;
 
-		pti = user_pte_ptr_pa(pdpa, va, &pt, &ptpa);
-		if (pt != 0)
-			scratch_probe(ptpa, "copy");
-		if (pt == 0 || (pt[pti] & PG_V) == 0) {
+		if (!pmap_as_lookup(pdpa, va, &p) || !p.present) {
 			rv = -EFAULT;
 			break;
 		}
-		if ((pt[pti] & PG_COW) != 0) {
+		if (p.cow) {
 			rv = -EAGAIN;
 			break;
 		}
@@ -2761,8 +2490,7 @@ user_copy_noswitch(unsigned pdpa, unsigned va, void *kbuf, unsigned n,
 		if (chunk > n)
 			chunk = n;
 		{
-			char *w = (char *)map_page(SCRATCH_PAGE,
-			    pt[pti] & PG_FRAME) + off;
+			char *w = (char *)pmap_as_kmap(p.pa) + off;
 
 			if (touser)
 				bcopy(kv, w, chunk);
@@ -2782,26 +2510,8 @@ user_copy_noswitch(unsigned pdpa, unsigned va, void *kbuf, unsigned n,
 static void
 user_map_prot(unsigned pdpa, unsigned va, unsigned pa, int prot)
 {
-	unsigned pdi = va >> 22, pti = (va >> 12) & 0x3ff;
-	unsigned *pd, *pt;
-	unsigned ptpa;
-	int i;
 
-	pmap_lock_enter();
-	pd = map_page(SCRATCH_PD, pdpa);
-	if ((pd[pdi] & PG_V) == 0) {
-		ptpa = page_alloc();
-		pt = map_page(SCRATCH_PT, ptpa);
-		for (i = 0; i < PAGE_SIZE / 4; i++)
-			pt[i] = 0;
-		pd[pdi] = ptpa | PG_V | PG_RW | PG_u;
-	} else {
-		ptpa = pd[pdi] & PG_FRAME;
-		pt = map_page(SCRATCH_PT, ptpa);
-	}
-	pt[pti] = pa | PG_V | PG_u |
-	    ((prot & PROT_WRITE) ? PG_RW : 0);
-	pmap_lock_exit();
+	(void)pmap_as_map(pdpa, va, pa, prot);
 }
 
 /*
@@ -2819,29 +2529,8 @@ user_map_prot(unsigned pdpa, unsigned va, unsigned pa, int prot)
 static int
 user_map_if_absent(unsigned pdpa, unsigned va, unsigned pa, int prot)
 {
-	unsigned pdi = va >> 22, pti = (va >> 12) & 0x3ff;
-	unsigned *pd, *pt;
-	unsigned ptpa;
-	int i, installed = 0;
 
-	pmap_lock_enter();
-	pd = map_page(SCRATCH_PD, pdpa);
-	if ((pd[pdi] & PG_V) == 0) {
-		ptpa = page_alloc();
-		pt = map_page(SCRATCH_PT, ptpa);
-		for (i = 0; i < PAGE_SIZE / 4; i++)
-			pt[i] = 0;
-		pd[pdi] = ptpa | PG_V | PG_RW | PG_u;
-	} else {
-		pt = map_page(SCRATCH_PT, pd[pdi] & PG_FRAME);
-	}
-	if ((pt[pti] & PG_V) == 0) {
-		pt[pti] = pa | PG_V | PG_u |
-		    ((prot & PROT_WRITE) ? PG_RW : 0);
-		installed = 1;
-	}
-	pmap_lock_exit();
-	return (installed);
+	return (pmap_as_map_if_absent(pdpa, va, pa, prot));
 }
 
 /* 中文：解除用户地址 va 的映射：清对应页表项并刷新 TLB，供 munmap 使用 */
@@ -2849,16 +2538,8 @@ user_map_if_absent(unsigned pdpa, unsigned va, unsigned pa, int prot)
 static void
 user_unmap(unsigned pdpa, unsigned va)
 {
-	unsigned *pt;
-	unsigned pti;
 
-	pmap_lock_enter();
-	pti = user_pte_ptr(pdpa, va, &pt);
-	if (pt != 0) {
-		pt[pti] = 0;
-		tlbflush();
-	}
-	pmap_lock_exit();
+	pmap_as_unmap(pdpa, va);
 }
 
 /*
@@ -2909,7 +2590,7 @@ user_scratch_window(unsigned pa)
 
 	if (pa == 0)
 		return (0);
-	return (map_page(SCRATCH_PAGE, pa));
+	return (pmap_as_kmap(pa));
 }
 
 /* 中文：查出用户地址 va 当前映射的物理页，未映射或不存在返回 0 */
@@ -2917,12 +2598,11 @@ user_scratch_window(unsigned pa)
 static unsigned
 user_getpa(unsigned pdpa, unsigned va)
 {
-	unsigned *pt;
-	unsigned pti = user_pte_ptr(pdpa, va, &pt);
+	struct pmap_pte p;
 
-	if (pt == 0 || (pt[pti] & PG_V) == 0)
+	if (!pmap_as_lookup(pdpa, va, &p) || !p.present)
 		return (0);
-	return (pt[pti] & PG_FRAME);
+	return (p.pa);
 }
 
 /* ---------------------------------------------------------------- mmap */
@@ -3081,7 +2761,7 @@ mmap_fault(unsigned va)
 	/* private file page: copy the cache page into a process-owned page */
 	{
 		unsigned pa2 = page_alloc();
-		char *dst = map_page(SCRATCH_PAGE, pa2);
+		char *dst = pmap_as_kmap(pa2);
 
 		zero_page(pa2);
 		bcopy(src, dst, PAGE_SIZE);
@@ -3099,8 +2779,8 @@ mmap_fault(unsigned va)
 static int
 zcomp_refault(unsigned va)
 {
-	unsigned *pt;
-	unsigned pti, slot, pa;
+	struct pmap_pte p;
+	unsigned slot, pa;
 	char *dst;
 
 	/*
@@ -3113,13 +2793,12 @@ zcomp_refault(unsigned va)
 	 * 槽时会各解压一遍，后写者覆盖先写者的 PTE，泄漏一页；而 zcomp_load()
 	 * 已经释放了槽，刚变成 present 的那个映射的数据也随之丢失。
 	 */
-	pmap_lock_enter();
-	pti = user_pte_ptr(cur->uk_pd, va & ~(PAGE_SIZE - 1), &pt);
-	if (pt == 0) {
-		pmap_lock_exit();
+	pmap_as_lock();
+	if (!pmap_as_lookup(cur->uk_pd, va & ~(PAGE_SIZE - 1), &p)) {
+		pmap_as_unlock();
 		return (0);
 	}
-	if ((pt[pti] & PG_V) != 0) {
+	if (p.present) {
 		/*
 		 * Already present and not COW: either another thread of this
 		 * process fixed it, or this is a protection fault (write to a
@@ -3133,24 +2812,25 @@ zcomp_refault(unsigned va)
 		 * 给别的核冲刷 TLB（ipi_tlb 恒为 0），过期的只读表项会让它一直
 		 * 缺页下去。
 		 */
-		pmap_lock_exit();
+		pmap_as_unlock();
 		return (0);
 	}
-	if ((pt[pti] & PG_ZCOMP) == 0) {
-		pmap_lock_exit();
+	if (!p.zcomp) {
+		pmap_as_unlock();
 		return (0);
 	}
-	slot = (pt[pti] & PG_FRAME) >> 12;
+	slot = p.pa >> 12;
 	pa = page_alloc();
-	dst = map_page(SCRATCH_PAGE, pa);
+	dst = pmap_as_kmap(pa);
 	if (zcomp_load(slot, dst) < 0) {
 		page_put(pa);
-		pt[pti] = 0;
-		pmap_lock_exit();
+		pmap_as_unmap(cur->uk_pd, va & ~(PAGE_SIZE - 1));
+		pmap_as_unlock();
 		return (0);
 	}
-	pt[pti] = pa | PG_V | PG_RW | PG_u;
-	pmap_lock_exit();
+	(void)pmap_as_replace(cur->uk_pd, va & ~(PAGE_SIZE - 1), pa,
+	    PROT_READ | PROT_WRITE);
+	pmap_as_unlock();
 	/*
 	 * S7.9.5: the slot just became a present page.  A sibling thread that
 	 * still caches "not present" for this address would refault and
@@ -3276,9 +2956,7 @@ aio_user_init(void)
 	aio_next_token = 1;
 	for (i = 0; i < NAIO; i++) {
 		pa = vfs_page_alloc();
-		pmap_map((vm_offset_t)(AIO_VA + i * PAGE_SIZE),
-		    (vm_offset_t)pa, (vm_offset_t)pa + PAGE_SIZE,
-		    VM_PROT_READ | VM_PROT_WRITE);
+		pmap_as_kern_map(AIO_VA + i * PAGE_SIZE, PAGE_SIZE, pa);
 		aios[i].a_kbuf = (unsigned char *)(AIO_VA + i * PAGE_SIZE);
 	}
 	printf("aio: %d submission slots at %x\n", NAIO, AIO_VA);
@@ -3812,8 +3490,7 @@ uring_setup_sys(unsigned entries)
 		return (-ENOMEM);
 	pa = vfs_page_alloc();
 	kva = URING_KVA + (unsigned)i * PAGE_SIZE;
-	pmap_map((vm_offset_t)kva, (vm_offset_t)pa,
-	    (vm_offset_t)pa + PAGE_SIZE, VM_PROT_READ | VM_PROT_WRITE);
+	pmap_as_kern_map(kva, PAGE_SIZE, pa);
 	bzero((void *)kva, PAGE_SIZE);
 	uva = URING_UVA + (unsigned)i * 0x10000;
 	user_map_prot(cur->uk_pd, uva, pa, PROT_READ | PROT_WRITE);
@@ -3930,8 +3607,9 @@ uring_teardown_sys(void)
 static int
 zcomp_reclaim(int n)
 {
-	unsigned *pd;
-	int i, j, done = 0;
+	struct pmap_pte p;
+	unsigned va = 0, limit = PMAP_AS_USER_LIMIT;
+	int done = 0;
 
 	if (in_zcomp || cur == 0)
 		return (0);
@@ -3939,50 +3617,45 @@ zcomp_reclaim(int n)
 	/*
 	 * S431: the candidate scan and the PTE rewrite are one critical
 	 * section with the pmap lock, and page_put() inside it can recurse
-	 * back into page_alloc() - which is why pmap_lock is recursive on the
-	 * owning CPU.  in_zcomp still keeps that recursion from looping.
+	 * back into page_alloc() - which is why the pmap lock is recursive on
+	 * the owning CPU.  in_zcomp still keeps that recursion from looping.
 	 * 候选扫描与 PTE 改写合成一段 pmap 临界区；里面的 page_put() 可能递归回到
-	 * page_alloc()，这正是 pmap_lock 对持有 CPU 可递归的原因。in_zcomp 仍然
+	 * page_alloc()，这正是 pmap 锁对持有 CPU 可递归的原因。in_zcomp 仍然
 	 * 阻止这种递归无限套下去。
 	 */
-	pmap_lock_enter();
-	pd = map_page(SCRATCH_PD, cur->uk_pd);
-	for (i = 0; i < USER_PDE_LIMIT && n > 0; i++) {
-		unsigned *pt;
-		unsigned pte;
+	pmap_as_lock();
+	while (n > 0 &&
+	    pmap_as_next(cur->uk_pd, va, limit, &va, &p)) {
+		unsigned pa, slot, len;
+		unsigned char *src;
 
-		if ((pd[i] & PG_V) == 0)
+		if (!p.present || !p.writable || !p.user || p.cow) {
+			va += PAGE_SIZE;
 			continue;
-		pt = map_page(SCRATCH_PT, pd[i] & PG_FRAME);
-		for (j = 0; j < (int)(PAGE_SIZE / 4) && n > 0; j++) {
-			unsigned va = ((unsigned)i << 22) |
-			    ((unsigned)j << 12);
-			unsigned pa, slot, len;
-			unsigned char *src;
-
-			pte = pt[j];
-			if ((pte & PG_V) == 0 || (pte & PG_RW) == 0 ||
-			    (pte & PG_u) == 0)
-				continue;
-			if (pte & PG_COW)
-				continue;
-			if (vma_find(cur, va) != 0)
-				continue;
-			pa = pte & PG_FRAME;
-			if (page_ref_get(pa) > 1)
-				continue;
-			src = map_page(SCRATCH_PAGE, pa);
-			if (zcomp_store(src, &slot, &len) < 0)
-				continue;
-			pt[j] = (slot << 12) | PG_ZCOMP | PG_u;
-			page_put(pa);
-			done++;
-			n--;
 		}
+		if (vma_find(cur, va) != 0) {
+			va += PAGE_SIZE;
+			continue;
+		}
+		pa = p.pa;
+		if (page_ref_get(pa) > 1) {
+			va += PAGE_SIZE;
+			continue;
+		}
+		src = pmap_as_kmap(pa);
+		if (zcomp_store(src, &slot, &len) < 0) {
+			va += PAGE_SIZE;
+			continue;
+		}
+		pmap_as_set_compressed(cur->uk_pd, va, slot);
+		page_put(pa);
 		hal_address_space_activate(cur->uk_pd);
+		done++;
+		n--;
+		va += PAGE_SIZE;
 	}
 	in_zcomp = 0;
-	pmap_lock_exit();
+	pmap_as_unlock();
 	/*
 	 * S7.9.5: this pass replaced present writable PTEs with PG_ZCOMP
 	 * entries and freed the frames behind them.  A sibling thread on another
@@ -4180,7 +3853,7 @@ load_elf(unsigned pdpa, const unsigned char *img, unsigned len, unsigned *entry)
 			if (chunk > PAGE_SIZE)
 				chunk = PAGE_SIZE;
 			zero_page(pa);
-			dst = map_page(SCRATCH_PAGE, pa);
+			dst = pmap_as_kmap(pa);
 			if (pos < fend) {
 				unsigned c = fend - pos;
 
@@ -4209,7 +3882,7 @@ build_args(unsigned pdpa, char **argv, int argc, char **envp, int envc)
 	int i, n;
 
 	zero_page(pa);
-	pg = map_page(SCRATCH_PAGE, pa);
+	pg = pmap_as_kmap(pa);
 
 	for (i = 0; i < envc; i++) {
 		n = strlen(envp[i]) + 1;
@@ -4901,144 +4574,46 @@ extern void resume_user(unsigned pd, struct sysregs *r);
 extern int vfs_absolutize(const char *, const char *, char *, unsigned);
 
 /*
- * S420: second per-CPU scratch group (see SCRATCH_GRP above).
- *
- * S462 (2026-12-05): these three VAs used to live at 0xFE203000.., i.e.
- * inside the 1 MB device window (atdevbase+0..atdevbase+0x100000, with the
- * VGA text page at atdevbase+0x18000).  S7.9.3 moved SCRATCH_PD/PT/PAGE to
- * 0xFE300000 to escape that window but left this second group behind; on
- * this kernel atdevbase sits high enough that the VGA text page lands on
- * 0xFE20F000, which is exactly SCRATCH2_PD of CPU 2 (0xFE203000 + 6*2*0x1000).
- * The result was the intermittent `sig 11 (eip == va)`:
- *   - fork's copy_address_space_cow() does map_page(SCRATCH2_PD, dstpd),
- *     which pmap_kmap_fast() satisfies by rewriting that one PTE in place;
- *     that PTE is the console's VGA PTE, so it now points at the child's
- *     new page directory;
- *   - every later printf() paints character/attribute bytes into that page
- *     directory, zeroing/garbling its PDEs (the dump showed pde[20] == 0 and
- *     page tables full of 0x07xxxxxx ASCII);
- *   - the child, reloaded with its own (now corrupted) PD and a correct CR3,
- *     faults on the first instruction fetch at its image entry: err=4,
- *     cr3 == ukpd, "no page table".
- * Each CPU's scratch allocation is a 6-page group (SCRATCH_GRP steps by
- * 6 pages) of which only the first three pages were used, so the second
- * group moves into the three unused slots of the *same* group:
- * pages 3/4/5 => 0xFE303000/40/50.  No new address space is touched, the
- * group still ends at 0xFE360000, and the device window is never reused.
- * The page table for this 4 MB PDE (0x3f8) already exists (kernel text is
- * in it), so pmap_kmap_fast() keeps working with no on-demand install.
+ * The second per-CPU scratch group (SCRATCH2_*) moved to
+ * arch/i386/pmap_as.c together with the first one.  The S462 note that
+ * explained why its base must not alias the VGA text page is preserved
+ * there.
+ * 第二组每 CPU 暂存窗口（SCRATCH2_*）随第一组一起移到了
+ * arch/i386/pmap_as.c；解释其基址为何不能与 VGA 文本页重叠的 S462 说明
+ * 也保存在那里。
  */
-#define	SCRATCH2_PD	(KVA_SCRATCH2_BASE + SCRATCH_GRP * 0x1000u)
-#define	SCRATCH2_PT	(KVA_SCRATCH2_BASE + 0x1000u + SCRATCH_GRP * 0x1000u)
-#define	SCRATCH2_PAGE	(KVA_SCRATCH2_BASE + 0x2000u + SCRATCH_GRP * 0x1000u)
 
 /*
- * Deep copy of a user address space: new page directory, new page tables
- * and new pages with the same contents.  The kernel's high mappings are
- * shared, as usual.
+ * Deep copy / COW clone of a user address space.  Both walks are port-side
+ * (pmap_as_copy / pmap_as_copy_cow); what a shared page costs in refcounts
+ * and which counter records it is VM policy, so that stays here.
+ * 深拷贝/写时复制克隆：两趟遍历都在端口侧（pmap_as_copy /
+ * pmap_as_copy_cow）；共享页的引用计数与统计口径属于 VM 策略，留在这里。
  */
-/* 中文：深拷贝用户地址空间：新建页目录与页表并逐页复制内容，内核高端映射共享 */
-/* EN: Deep-copy a user address space: create new page directory and tables and copy each page, sharing kernel high mappings */
 static unsigned
 copy_address_space(unsigned srcpd)
 {
-	unsigned dstpd;
-	unsigned *spd, *dpd;
-	int i, j;
 
-	pmap_lock_enter();
-	dstpd = user_pd_create();
-	spd = map_page(SCRATCH_PD, srcpd);
-	dpd = map_page(SCRATCH2_PD, dstpd);
-	for (i = 0; i < USER_PDE_LIMIT; i++) {
-		unsigned *spt, *dpt;
-		unsigned dptpa;
-
-		if ((spd[i] & PG_V) == 0)
-			continue;
-		dptpa = page_alloc();
-		spt = map_page(SCRATCH_PT, spd[i] & PG_FRAME);
-		dpt = map_page(SCRATCH2_PT, dptpa);
-		for (j = 0; j < PAGE_SIZE / 4; j++)
-			dpt[j] = 0;
-		for (j = 0; j < PAGE_SIZE / 4; j++) {
-			unsigned spa, dpa;
-			char *s, *d;
-
-			if ((spt[j] & PG_V) == 0)
-				continue;
-			spa = spt[j] & PG_FRAME;
-			dpa = page_alloc();
-			s = map_page(SCRATCH_PAGE, spa);
-			d = map_page(SCRATCH2_PAGE, dpa);
-			bcopy(s, d, PAGE_SIZE);
-			dpt[j] = dpa | (spt[j] & 0xfff);
-		}
-		dpd[i] = dptpa | (spd[i] & 0xfff);
-	}
-	pmap_lock_exit();
-	return (dstpd);
+	return (pmap_as_copy(srcpd));
 }
 
 /*
  * os.md mechanism 2/3: fork() installs copy-on-write mappings instead of
  * copying every page.  Both parent and child point at the same physical
- * page (PG_COW set, PG_RW clear); the first write in either one takes a
- * page fault and gets a private copy.  Pages that were already read-only
+ * page (COW marker set, write permission clear); the first write in either
+ * one faults and gets a private copy.  Pages that were already read-only
  * (text) are shared read-only as before.
+ * 写时复制：父子指向同一物理页（置 COW、清写权限），首次写入缺页并私有复制；
+ * 原本只读的（正文）照旧只读共享。
  */
-/* 中文：写时复制方式克隆用户地址空间：父子共享物理页并置 PG_COW、清 PG_RW，增加引用计数，首次写入再私有复制 */
-/* EN: Clone a user address space copy-on-write: parent and child share pages with PG_COW set and PG_RW cleared, bumping refcounts until first write */
 static unsigned
 copy_address_space_cow(unsigned srcpd)
 {
+	unsigned shared = 0;
 	unsigned dstpd;
-	unsigned *spd, *dpd;
-	int i, j;
 
-	/*
-	 * S431: this loop *writes the parent's PTEs* (clears PG_RW, sets
-	 * PG_COW) while the parent may be running on another CPU, and the
-	 * refcount bump it pairs with must be atomic.  Both happen under the
-	 * pmap lock, so a concurrent fault on the parent either sees the page
-	 * still writable (and does nothing) or sees PG_COW (and copies).
-	 * 这段循环**修改父进程的 PTE**（清 PG_RW、置 PG_COW），而父进程可能正在
-	 * 另一个 CPU 上跑；与之配对的引用计数自增也必须是原子的。两者都在 pmap
-	 * 锁内完成，因此父进程的并发缺页要么看到页仍可写（什么都不做），要么看到
-	 * PG_COW（去复制）。
-	 */
-	pmap_lock_enter();
-	dstpd = user_pd_create();
-	spd = map_page(SCRATCH_PD, srcpd);
-	dpd = map_page(SCRATCH2_PD, dstpd);
-	for (i = 0; i < USER_PDE_LIMIT; i++) {
-		unsigned *spt, *dpt;
-		unsigned dptpa;
-
-		if ((spd[i] & PG_V) == 0)
-			continue;
-		dptpa = page_alloc();
-		spt = map_page(SCRATCH_PT, spd[i] & PG_FRAME);
-		dpt = map_page(SCRATCH2_PT, dptpa);
-		for (j = 0; j < PAGE_SIZE / 4; j++)
-			dpt[j] = 0;
-		for (j = 0; j < PAGE_SIZE / 4; j++) {
-			unsigned pa;
-
-			if ((spt[j] & PG_V) == 0)
-				continue;
-			pa = spt[j] & PG_FRAME;
-			if (spt[j] & PG_RW) {
-				spt[j] &= ~PG_RW;
-				spt[j] |= PG_COW;
-			}
-			dpt[j] = spt[j];
-			page_ref_inc(pa);
-			cow_shared++;
-		}
-		dpd[i] = dptpa | (spd[i] & 0xfff);
-	}
-	pmap_lock_exit();
+	dstpd = pmap_as_copy_cow(srcpd, &shared);
+	cow_shared += shared;
 	return (dstpd);
 }
 
@@ -5110,17 +4685,16 @@ demand_page(unsigned va)
 static int
 cow_fault(unsigned va)
 {
-	unsigned *pt;
-	unsigned pti, pa, npa;
+	struct pmap_pte p;
+	unsigned pa, npa;
 	char *s, *d;
 
-	pmap_lock_enter();
-	pti = user_pte_ptr(cur->uk_pd, va & ~(PAGE_SIZE - 1), &pt);
-	if (pt == 0) {
-		pmap_lock_exit();
+	pmap_as_lock();
+	if (!pmap_as_lookup(cur->uk_pd, va & ~(PAGE_SIZE - 1), &p)) {
+		pmap_as_unlock();
 		return (0);
 	}
-	if ((pt[pti] & PG_V) != 0 && (pt[pti] & PG_COW) == 0) {
+	if (p.present && !p.cow) {
 		/*
 		 * Present and not COW: either another thread of this process
 		 * already fixed it, or this is a write to a read-only page.
@@ -5132,28 +4706,29 @@ cow_fault(unsigned va)
 		 * 维持原判"未处理"：报成功会重试指令，而本端口不给别的核冲刷 TLB
 		 * （ipi_tlb 恒为 0），过期的只读表项会让它一直缺页。
 		 */
-		pmap_lock_exit();
+		pmap_as_unlock();
 		return (0);
 	}
-	if ((pt[pti] & PG_V) == 0) {
-		pmap_lock_exit();
+	if (!p.present) {
+		pmap_as_unlock();
 		return (0);
 	}
-	pa = pt[pti] & PG_FRAME;
+	pa = p.pa;
 	cow_faults++;
 	if (page_ref_get(pa) <= 1) {
 		/* sole owner: keep the page, drop the COW marker */
-		pt[pti] = (pt[pti] & ~PG_COW) | PG_RW;
+		pmap_as_make_writable(cur->uk_pd, va & ~(PAGE_SIZE - 1));
 	} else {
 		npa = page_alloc();
-		s = map_page(SCRATCH_PAGE, pa);
-		d = map_page(SCRATCH2_PAGE, npa);
+		s = pmap_as_kmap(pa);
+		d = pmap_as_kmap_alt(npa);
 		bcopy(s, d, PAGE_SIZE);
 		page_put(pa);
-		pt[pti] = npa | PG_V | PG_RW | PG_u;
+		(void)pmap_as_replace(cur->uk_pd, va & ~(PAGE_SIZE - 1),
+		    npa, PROT_READ | PROT_WRITE);
 		cow_copies++;
 	}
-	pmap_lock_exit();
+	pmap_as_unlock();
 	/*
 	 * S7.9.5: the entry changed from read-only-COW to writable, or to a
 	 * private copy.  A sibling thread of this process may be running this
@@ -5913,9 +5488,9 @@ proc_sched(void)
 			 * switch_pd_for() compares against the live CR3, so the
 			 * reload happens automatically.
 			 */
-			if (hal_address_space_current() != (unsigned)IdlePTD) {
-				hal_address_space_activate((unsigned)IdlePTD);
-				cur_pd = (unsigned)IdlePTD;
+			if (hal_address_space_current() != hal_address_space_idle()) {
+				hal_address_space_activate(hal_address_space_idle());
+				cur_pd = hal_address_space_idle();
 			}
 			/*
 			 * S424: mark the CPU as parked on the kernel directory.
@@ -7683,8 +7258,8 @@ proc_exit(int code)
 		unsigned save = cur->uk_pd;
 
 		/* CR3 wants the *physical* address (IdlePTD), not pm_pdir's VA */
-		hal_address_space_activate((unsigned)IdlePTD);
-		cur_pd = (unsigned)IdlePTD;
+		hal_address_space_activate(hal_address_space_idle());
+		cur_pd = hal_address_space_idle();
 		if (!cur->uk_pd_pinned)
 			free_address_space(save, "proc_exit");
 		cur->uk_pd = 0;
@@ -7776,7 +7351,7 @@ proc_exit(int code)
  * below needs it and sits above them in the file.
  * 中文：与下面的 user_ok() 遍历器定义在一起；故障转储在文件中位置更靠上，故前置声明。
  */
-static int user_pte_val(unsigned pdpa, unsigned va, unsigned *valp,
+static int user_pte_val(unsigned pdpa, unsigned va, struct pmap_pte *p,
     const char *who);
 
 /*
@@ -7802,7 +7377,8 @@ static int user_pte_val(unsigned pdpa, unsigned va, unsigned *valp,
 static void
 user_stack_dump(unsigned usp)
 {
-	unsigned a, val, base;
+	unsigned a, base;
+	struct pmap_pte p;
 	int i, n = 24, printed = 0;
 
 	if (usp < USER_LOAD || usp >= 0xC0000000)
@@ -7814,8 +7390,8 @@ user_stack_dump(unsigned usp)
 		a = base + i * 4;
 
 		if ((i == 0 || (a & (PAGE_SIZE - 1)) == 0) &&
-		    (!user_pte_val(cur->uk_pd, a, &val, "faultdump.stack") ||
-		    (val & PG_V) == 0)) {
+		    (!user_pte_val(cur->uk_pd, a, &p, "faultdump.stack") ||
+		    !p.present)) {
 			printf(" [%08x unmapped]", a);
 			break;
 		}
@@ -7842,60 +7418,20 @@ user_fault_dump(unsigned eip, unsigned va, unsigned usp)
 {
 	static const char *what[3] = { "va", "eip", "stack" };
 	unsigned addr[3];
-	unsigned val;
-	unsigned *pd, pdi;
-	int i, present = 0;
+	struct pmap_pte p;
+	int i;
 
 	/*
 	 * S7.8.5: which directory are we even looking at?  "no page table"
 	 * for the *stack top* means the directory lost its user entries (or
-	 * cur->uk_pd points somewhere else).  Print the directory frame, how
-	 * many user PDEs are present, and the two entries that matter.
+	 * cur->uk_pd points somewhere else).  The port prints the directory
+	 * frame, how many user PDEs are present, the entries that matter and
+	 * the CR3 the CPU is actually running on.
 	 * 中文：先确认看的是哪个页目录。连*用户栈顶*都没有页表，意味着目录里的用户项
-	 * 没了（或者 cur->uk_pd 指到了别处）。打印目录物理帧、现有用户 PDE 个数，
-	 * 以及两个关键项。
+	 * 没了（或者 cur->uk_pd 指到了别处）。端口打印目录物理帧、现有用户 PDE 个数、
+	 * 关键项，以及 CPU 当前真正的 CR3。
 	 */
-	pdi = (eip >> 22) & (USER_PDE_LIMIT - 1);
-	preempt_disable();
-	pd = map_page(SCRATCH_PD, cur->uk_pd);
-	for (i = 0; i < USER_PDE_LIMIT; i++)
-		if ((pd[i] & PG_V) != 0)
-			present++;
-	/*
-	 * The three that matter: 0x20 is where an exec'd image lives, 0x2ff is
-	 * the user stack.  0 is *normally* absent, so printing pde[0] earlier
-	 * read as "the directory is empty" when it was not - list the text and
-	 * stack entries plus the entry that covers eip, and the CR3 the CPU is
-	 * actually running on.
-	 * 中文：关键的三项：0x20 是 exec 映像所在，0x2ff 是用户栈；0 本来就该缺，
-	 * 早先打印 pde[0] 会被误读成"目录是空的"。这里列出代码项、栈项、覆盖 eip
-	 * 的那一项，以及 CPU 当前真正的 CR3。
-	 */
-	printf("  fault dump pd %08x cr3 %08x present-pde %d pde[20] %08x "
-	    "pde[2ff] %08x pde[eip %x] %08x\n",
-	    cur->uk_pd, hal_address_space_current(), present, pd[0x20],
-	    pd[0x2ff], pdi, pd[pdi]);
-	/*
-	 * S7.8.5.5: which entries does the directory actually still have?  "3
-	 * present" for a running shell is normal (text + data/heap + stack), so
-	 * the count alone cannot say whether the space was freed under it -
-	 * the indexes can: 0x20 is the image, 0x2f8..0x2ff the stack.
-	 * 中文：目录到底还剩哪些项？活着的 shell 有 3 个 present 是正常的（代码 +
-	 * 数据/堆 + 栈），单看个数分不出"地址空间被抽走"，看下标才行：0x20 是映像，
-	 * 0x2f8..0x2ff 是栈。
-	 */
-	printf("  fault dump pde-present:");
-	{
-		int n = 0;
-
-		for (i = 0; i < USER_PDE_LIMIT && n < 12; i++)
-			if ((pd[i] & PG_V) != 0) {
-				printf(" %x=%08x", i, pd[i]);
-				n++;
-			}
-	}
-	printf("\n");
-	preempt_enable();
+	pmap_as_debug_dump(cur->uk_pd, eip, va, usp);
 
 	addr[0] = va;
 	addr[1] = eip;
@@ -7912,21 +7448,21 @@ user_fault_dump(unsigned eip, unsigned va, unsigned usp)
 	for (i = 0; i < 3; i++) {
 		unsigned a = addr[i] & ~(PAGE_SIZE - 1);
 
-		if (!user_pte_val(cur->uk_pd, a, &val, "faultdump")) {
+		if (!pmap_as_lookup(cur->uk_pd, a, &p)) {
 			printf("  fault dump %-5s %08x: no page table\n",
 			    what[i], addr[i]);
 			continue;
 		}
-		if ((val & PG_V) == 0) {
+		if (!p.present) {
 			printf("  fault dump %-5s %08x: PTE %08x not present\n",
-			    what[i], addr[i], val);
+			    what[i], addr[i], p.raw);
 			continue;
 		}
 		printf("  fault dump %-5s %08x: PTE %08x frame %x ref %d%s%s\n",
-		    what[i], addr[i], val, val & PG_FRAME,
-		    page_ref_get(val & PG_FRAME),
-		    (val & PG_RW) ? " rw" : " ro",
-		    (val & PG_COW) ? " cow" : "");
+		    what[i], addr[i], p.raw, p.pa,
+		    page_ref_get(p.pa),
+		    p.writable ? " rw" : " ro",
+		    p.cow ? " cow" : "");
 	}
 	user_stack_dump(usp);
 }
@@ -8430,46 +7966,34 @@ path_arg(unsigned uptr, char *buf, unsigned len)
 
 
 /*
- * S7.8.5: read ONE user PTE and return its value, never the pointer.
+ * S7.8.5: read ONE user PTE and return its translated value, never a window
+ * pointer.
  *
- * user_pte_ptr_pa() maps the page table that holds `va` into SCRATCH_PT and
- * returns a pointer into that window.  SCRATCH_PT is per-CPU scratch space,
- * not per-thread: if a clock tick preempts the walker between the map and the
- * dereference, the next thread on this CPU repoints the window and the
- * resumed walker reads a PTE out of an unrelated page table.  A misread
- * "not present" is not harmless - user_ok() then calls demand_page(), which
- * installs a fresh zero page over a live user page: argv strings turn into
- * zeros (`ls /bin` exec'd with argc 0) and a later return through that page
- * jumps into whatever the page now holds (the shell died at eip 7200720, a
- * page-free-list pointer).  So the window is entered with preemption off and
- * only a VALUE leaves it.
- * 中文：S7.8.5：只读取一个用户 PTE 的值，绝不把指针带出窗口。
+ * The old helper mapped the page table into SCRATCH_PT and returned a
+ * pointer into that per-CPU window; a clock tick between the map and the
+ * dereference let the next thread repoint the window, so the resumed walker
+ * read a PTE out of an unrelated page table.  A misread "not present" is not
+ * harmless - user_ok() then calls demand_page(), which installs a fresh zero
+ * page over a live user page: argv strings turn into zeros (`ls /bin` exec'd
+ * with argc 0) and a later return through that page jumps into whatever the
+ * page now holds (the shell died at eip 7200720, a page-free-list pointer).
+ * The port's lookup now keeps preemption off across map+read itself and only
+ * a value leaves it.
+ * 中文：S7.8.5：只读取一个用户 PTE 的翻译值，绝不把窗口指针带出去。
  *
- * user_pte_ptr_pa() 把 va 所在页表映射进 SCRATCH_PT 并返回窗口内指针。
- * SCRATCH_PT 是每 CPU 的暂存区而非每线程：时钟中断在"映射"与"解引用"之间
- * 切走遍历者，下一个线程就会把窗口改指，恢复执行的遍历者读到的是别的页表
- * 里的 PTE。误判成"不存在"并非无害——user_ok() 随后调用 demand_page()，
- * 在活着的用户页上装一张新的零页：argv 字符串变成 0（`ls /bin` 以 argc 0
- * 执行），之后从该页返回就跳到页里现在的内容（shell 死在 eip 7200720，
- * 一个页空闲链指针）。因此进窗口前关抢占，只把"值"带出来。
+ * 旧辅助函数把页表映射进 SCRATCH_PT 并返回每 CPU 窗口内的指针；时钟中断在
+ * "映射"与"解引用"之间切走遍历者，恢复后读到的是别的页表里的 PTE。误判成
+ * "不存在"并非无害——user_ok() 随后 demand_page() 会在活着的用户页上装一张
+ * 新零页：argv 变成 0（`ls /bin` 以 argc 0 执行），之后从该页返回就跳到页里
+ * 现在的内容（shell 死在 eip 7200720，一个页空闲链指针）。现在端口的 lookup
+ * 自己在映射+读期间关抢占，只把值带出来。
  */
 static int
-user_pte_val(unsigned pdpa, unsigned va, unsigned *valp, const char *who)
+user_pte_val(unsigned pdpa, unsigned va, struct pmap_pte *p, const char *who)
 {
-	unsigned *pt;
-	unsigned pti, ptpa, val = 0;
-	int ok = 0;
 
-	preempt_disable();
-	pti = user_pte_ptr_pa(pdpa, va, &pt, &ptpa);
-	if (pt != 0) {
-		scratch_probe(ptpa, who);
-		val = pt[pti];
-		ok = 1;
-	}
-	preempt_enable();
-	*valp = val;
-	return (ok);
+	(void)who;
+	return (pmap_as_lookup(pdpa, va, p));
 }
 
 /* 中文：校验用户缓冲 [p,p+len) 可读：逐页检查映射，必要时补页/COW 私有化，全部有效返回 1，否则 0 */
@@ -8491,10 +8015,10 @@ user_ok(unsigned p, unsigned len)
 	 * kernel (os.md mechanism 1, access_ok + copy_from_user).
 	 */
 	for (a = p; a < p + len; a = (a + PAGE_SIZE) & ~(PAGE_SIZE - 1)) {
-		unsigned val;
+		struct pmap_pte pte;
 
-		if (!user_pte_val(cur->uk_pd, a, &val, "user_ok") ||
-		    (val & PG_V) == 0) {
+		if (!user_pte_val(cur->uk_pd, a, &pte, "user_ok") ||
+		    !pte.present) {
 			/*
 			 * A legal heap address below brk is demand-paged here,
 			 * so syscall buffers on untouched heap work without a
@@ -8505,16 +8029,16 @@ user_ok(unsigned p, unsigned len)
 			if (!zcomp_refault(a) && !demand_page(a) &&
 			    !mmap_fault(a & ~(PAGE_SIZE - 1)))
 				return (0);
-			if (!user_pte_val(cur->uk_pd, a, &val, "user_ok.demand") ||
-			    (val & PG_V) == 0)
+			if (!user_pte_val(cur->uk_pd, a, &pte,
+			    "user_ok.demand") || !pte.present)
 				return (0);
 		}
-		if ((val & PG_COW) != 0) {
+		if (pte.cow) {
 			/* output paths write here: give the page a private copy */
 			if (!user_page_fault(a, 7))
 				return (0);
-			if (!user_pte_val(cur->uk_pd, a, &val, "user_ok.cow") ||
-			    (val & PG_V) == 0)
+			if (!user_pte_val(cur->uk_pd, a, &pte,
+			    "user_ok.cow") || !pte.present)
 				return (0);
 		}
 	}
@@ -8532,10 +8056,10 @@ user_ok_w(unsigned p, unsigned len)
 	if (!user_ok(p, len))
 		return (0);
 	for (a = p; a < p + len; a = (a + PAGE_SIZE) & ~(PAGE_SIZE - 1)) {
-		unsigned val;
+		struct pmap_pte pte;
 
-		if (!user_pte_val(cur->uk_pd, a, &val, "user_ok_w") ||
-		    (val & PG_RW) == 0)
+		if (!user_pte_val(cur->uk_pd, a, &pte, "user_ok_w") ||
+		    !pte.writable)
 			return (0);
 	}
 	return (1);
@@ -8782,19 +8306,19 @@ exec_image(const char *path, unsigned uargv, unsigned uenvp, struct sysregs *r)
 	{
 		unsigned pr, v20, v2ff;
 
-		v20 = pd_peek(pd, 0x20, &pr);
-		v2ff = pd_peek(pd, 0x2ff, &pr);
+		v20 = pmap_as_debug_pde(pd, 0x20, &pr);
+		v2ff = pmap_as_debug_pde(pd, 0x2ff, &pr);
 		printf("execve watch pd %x before-free pde20 %x pde2ff %x present %d\n",
 		    pd, v20, v2ff, pr);
 	}
-	if (oldpd != 0 && oldpd != pd && oldpd != (unsigned)IdlePTD &&
+	if (oldpd != 0 && oldpd != pd && oldpd != hal_address_space_idle() &&
 	    !cur->uk_pd_pinned && !pd_shared_with_other(oldpd, cur))
 		free_address_space(oldpd, "execve");
 	{
 		unsigned pr, v20, v2ff;
 
-		v20 = pd_peek(pd, 0x20, &pr);
-		v2ff = pd_peek(pd, 0x2ff, &pr);
+		v20 = pmap_as_debug_pde(pd, 0x20, &pr);
+		v2ff = pmap_as_debug_pde(pd, 0x2ff, &pr);
 		printf("execve watch pd %x after-free  pde20 %x pde2ff %x present %d\n",
 		    pd, v20, v2ff, pr);
 	}
@@ -9118,8 +8642,8 @@ thread_exit_current(int code)
 		cur->uk_p_maingone = 1;
 		cur->uk_p_nthreads--;		/* S424: single owner */
 		t->t_exitcode = code;
-		hal_address_space_activate((unsigned)IdlePTD);
-		cur_pd = (unsigned)IdlePTD;
+		hal_address_space_activate(hal_address_space_idle());
+		cur_pd = hal_address_space_idle();
 		sched_unrunnable(t, KT_ZOMBIE);	/* S428 */
 		prio_restore(t);
 		proc_sched();			/* zombie: not resumable */
@@ -9136,8 +8660,8 @@ thread_exit_current(int code)
 	 * pthpre-exit crash.  Publish the zombie state only after CR3 is on
 	 * the kernel directory.
 	 */
-	hal_address_space_activate((unsigned)IdlePTD);
-	cur_pd = (unsigned)IdlePTD;
+	hal_address_space_activate(hal_address_space_idle());
+	cur_pd = hal_address_space_idle();
 	t->t_exitcode = code;
 	sched_unrunnable(t, KT_ZOMBIE);	/* S428: off the queue */
 	/* release inherited priority: the resource (this thread) is done */

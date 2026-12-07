@@ -171,6 +171,7 @@ $c_sources = [ordered]@{
     "smp.o"      = @("c",   "$ws\kernel\arch\$Arch\smp.c")
     "atomic.o"   = @("c",   "$ws\kernel\arch\$Arch\atomic.c")
     "ctx.o"      = @("c",   "$ws\kernel\arch\$Arch\ctx.c")
+    "pmap_as.o"  = @("c",   "$ws\kernel\arch\$Arch\pmap_as.c")
     "timer.o"    = @("c",   "$ws\kernel\arch\$Arch\timer.c")
     "zcomp.o"    = @("c",   "$ws\kernel\vm\zcomp.c")
     "mem_plan.o" = @("c",   "$ws\kernel\vm\mem_plan.c")

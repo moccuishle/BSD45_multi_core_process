@@ -12,7 +12,7 @@ $(shell mkdir -p ${arch_mips_OBJ_DIR})
 CPPFLAGS := $(CPPFLAGS) -I$(MAKEFILE_DIR_arch_mips_mk)
 
 # C sources (explicit; architecture-portable core)
-arch_mips_CSRCS := smp.c atomic.c ctx.c timer.c trap.c
+arch_mips_CSRCS := smp.c atomic.c ctx.c timer.c trap.c pmap_as.c
 arch_mips_COBJS := $(patsubst %.c,$(arch_mips_OBJ_DIR)/%.o,$(arch_mips_CSRCS))
 
 # All kernel assembly lives under arch/ (asmble.md)

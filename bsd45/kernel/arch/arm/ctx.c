@@ -181,3 +181,40 @@ hal_machine_reset(void)
 	for (;;)
 		;
 }
+
+/*
+ * S509: kernel pmap helpers.  This port has no user or kernel page tables
+ * yet, so the entries are honestly empty instead of faking an i386 layout.
+ * 中文：S509 内核 pmap 辅助钩子。本端口还没有用户/内核页表，所以如实返回空，
+ * 不假装 i386 布局。
+ */
+unsigned
+hal_pmap_pde_value(unsigned va)
+{
+
+	(void)va;
+	return (0);
+}
+
+void *
+hal_pmap_bootstrap_alloc(unsigned size)
+{
+
+	(void)size;
+	return (0);
+}
+
+void
+hal_pmap_kernel_pt_report(const char *what, unsigned pa, void *ret, int pid,
+    int tid, int cpu)
+{
+
+	(void)what; (void)pa; (void)ret; (void)pid; (void)tid; (void)cpu;
+}
+
+unsigned
+hal_address_space_idle(void)
+{
+
+	return (0);
+}

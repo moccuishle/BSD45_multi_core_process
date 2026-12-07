@@ -201,3 +201,56 @@ hal_pmap_pte_frame(unsigned va)
 	pte = pmap_pte(kernel_pmap, (vm_offset_t)va);
 	return ((pte != NULL) ? (*(unsigned *)pte & PG_FRAME) : 0);
 }
+
+/* One page-directory entry of the kernel map (the console probe prints it). */
+unsigned
+hal_pmap_pde_value(unsigned va)
+{
+	unsigned *pd = (unsigned *)kernel_pmap->pm_pdir;
+
+	return (pd[(va >> 22) & 1023]);
+}
+
+/* Reserve kernel mapping space from the boot-time pmap allocator. */
+void *
+hal_pmap_bootstrap_alloc(unsigned size)
+{
+
+	return (pmap_bootstrap_alloc(size));
+}
+
+/* Physical address of the kernel/idle page directory. */
+unsigned
+hal_address_space_idle(void)
+{
+
+	return ((unsigned)IdlePTD);
+}
+
+/*
+ * Name the frame when a physical page is freed and some *kernel* page
+ * directory entry still claims it as a page table: those tables are shared
+ * by every address space and are supposed to live until reboot, so this
+ * turns "somebody recycled a page table" from inference into a log line.
+ * 在释放物理页时点出"它仍是某个内核页目录项指向的页表"的帧：这些页表由所有
+ * 地址空间共享，本该活到重启；打出来，"谁的页表被回收了"就不再靠推断。
+ */
+static int page_pt_warn;
+
+void
+hal_pmap_kernel_pt_report(const char *what, unsigned pa, void *ret, int pid,
+    int tid, int cpu)
+{
+	unsigned *pd = (unsigned *)kernel_pmap->pm_pdir;
+	int i, n = 0;
+
+	for (i = 0x300; i < 1024; i++) {
+		if ((pd[i] & PG_V) == 0 || (pd[i] & PG_FRAME) != pa)
+			continue;
+		if (page_pt_warn++ < 16)
+			printf("page: %s KERNEL PT %x (pde[%x] %08x) pid %d "
+			    "tid %d cpu %d ret %p\n", what, pa, i, pd[i],
+			    pid, tid, cpu, ret);
+		n++;
+	}
+}

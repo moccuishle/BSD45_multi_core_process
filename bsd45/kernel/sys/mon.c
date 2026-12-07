@@ -286,14 +286,14 @@ cmd_map(void)
 	void *p;
 	int i;
 
-	p = pmap_bootstrap_alloc(PAGE_SIZE);
+	p = hal_pmap_bootstrap_alloc(PAGE_SIZE);
 	if (p == NULL) {
-		printf("pmap_bootstrap_alloc failed\n");
+		printf("pmap bootstrap alloc failed\n");
 		return;
 	}
 	hal_debug_putc('m');
 	printf("mapped page at %p\n", p);
-	printf("pte new page: %x\n", *(int *)pmap_pte(kernel_pmap, (vm_offset_t)p));
+	printf("pte new page frame: %x\n", hal_pmap_pte_frame((unsigned)p));
 	((int *)p)[0] = 0x4f534442;	/* "BSDO" */
 	((int *)p)[1023] = 0x444e4521;
 	printf("readback %x %x\n", ((int *)p)[0], ((int *)p)[1023]);

@@ -51,6 +51,18 @@ void	hal_syscall_gate_init(void);
 void	hal_pmap_boot_report(void);
 void	hal_pmap_print_pte(unsigned va);
 unsigned hal_pmap_pte_frame(unsigned va);
+unsigned hal_pmap_pde_value(unsigned va);
+void   *hal_pmap_bootstrap_alloc(unsigned size);
+void	hal_pmap_kernel_pt_report(const char *what, unsigned pa, void *ret,
+	    int pid, int tid, int cpu);
+
+/*
+ * Physical address of the idle/kernel page directory, for the code paths
+ * that park a CPU or drop a dead address space.  A port without a page
+ * directory returns 0 and those paths treat it as "no switch needed".
+ * 空闲内核页目录的物理地址。没有页目录的端口返回 0，调用方据此视为无需切换。
+ */
+unsigned hal_address_space_idle(void);
 
 /*
  * ---- machine actions (S489) ----
