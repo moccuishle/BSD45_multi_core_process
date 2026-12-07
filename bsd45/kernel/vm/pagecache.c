@@ -32,22 +32,17 @@
 #include <machine/kva.h>		/* S488: kernel VA windows */
 
 /*
- * S7.8.5.8: the window PTE probe below needs pmap_pte(kernel_pmap, va).
+ * S508: the window PTE probe below asks the arch layer for the frame number.
+ * It used to declare kernel_pmap/pmap_pte()/PG_FRAME locally because
  * <machine/pmap.h> cannot be included here (it wants vm types such as
- * boolean_t and simple_lock_data_t that this file does not carry), and the
- * only thing required is the kernel directory's address, so both are
- * declared locally - pmap_pte() is unprototyped in this port anyway.
- * 中文：下面的窗口 PTE 校验需要 pmap_pte(kernel_pmap, va)。<machine/pmap.h>
- * 在本文件里展不开（它要 boolean_t / simple_lock_data_t 等 vm 类型），而这里
- * 只需要内核页目录的地址，所以就地声明——本端口的 pmap_pte() 本来也是无原型的。
+ * boolean_t and simple_lock_data_t that this file does not carry).  That
+ * declaration was an i386 page-table detail in portable C; the hook keeps
+ * the knowledge in arch/<port>/ctx.c.
+ * 中文：下面的窗口校验改为向 arch 层索取帧号。原来因为 <machine/pmap.h> 在本
+ * 文件里展不开，就地声明了 kernel_pmap/pmap_pte()/PG_FRAME——那是把 i386 页表
+ * 细节写进了通用 C。现在细节留在 arch/<port>/ctx.c。
  */
-struct pmap;
-extern struct pmap	kernel_pmap_store;
-extern struct pte	*pmap_pte();
-#define	kernel_pmap	(&kernel_pmap_store)
-#ifndef	PG_FRAME
-#define	PG_FRAME	0xfffff000
-#endif
+unsigned hal_pmap_pte_frame(unsigned va);
 
 #include "vfs.h"
 #include "thread/kthread.h"
@@ -705,18 +700,9 @@ pagecache_read(struct vnode *vp, unsigned off, void *buf, unsigned len)
 				 * 被改指了——和控制台 PTE 指到用户栈页同一个
 				 * 故障。
 				 */
-				{
-					struct pte *wpte;
-					unsigned f;
-
-					wpte = pmap_pte(kernel_pmap,
-					    (vm_offset_t)va);
-					f = (wpte != 0) ? (*(unsigned *)wpte &
-					    PG_FRAME) : 0;
-					printf("pagecache: window %p: pte "
-					    "frame %x expected %x\n", va, f,
-					    pa);
-				}
+				printf("pagecache: window %p: pte "
+				    "frame %x expected %x\n", va,
+				    hal_pmap_pte_frame((unsigned)va), pa);
 			}
 		}
 		/* S465: the reference stays pinned in pc_readslots[] for the

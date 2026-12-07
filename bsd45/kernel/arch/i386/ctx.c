@@ -15,6 +15,9 @@
 
 #include <machine/segments.h>
 
+#include <vm/vm.h>
+#include <machine/pmap.h>
+
 #include "arch/i386/io.h"
 #include "sys/platform.h"
 #include "sys/smp.h"
@@ -153,4 +156,48 @@ hal_syscall_gate_init(void)
 {
 
 	setidt(0x80, (char *)&syscall_entry, SDT_SYS386TGT, SEL_UPL);
+}
+
+/*
+ * S508: pmap introspection.  The monitor, the boot banner and the pagecache
+ * window check used to name kernel_pmap/pm_pdir/IdlePTD/PG_* directly in
+ * portable C; those names are i386 page-table details, so they live here.
+ * 中文：页表自省。monitor 的 pte 命令、启动横幅、页缓存窗口校验原来直接在
+ * 通用 C 里写 kernel_pmap/pm_pdir/IdlePTD/PG_*，这些都是 i386 页表细节，
+ * 现在集中在 arch 层。
+ */
+extern int IdlePTD;		/* physical address of the kernel page dir */
+
+void
+hal_pmap_boot_report(void)
+{
+
+	printf("pmap: kernel_pmap %p pdir %p IdlePTD %x\n",
+	    kernel_pmap, kernel_pmap->pm_pdir, IdlePTD);
+}
+
+void
+hal_pmap_print_pte(unsigned va)
+{
+	struct pte *pte;
+
+	pte = pmap_pte(kernel_pmap, (vm_offset_t)va);
+	if (pte == NULL) {
+		printf("%x: no page table\n", va);
+		return;
+	}
+	printf("%x: pte %x pfn %x%s%s%s\n", va, *(int *)pte,
+	    *(int *)pte >> 12,
+	    (*(int *)pte & PG_V) ? " V" : "",
+	    (*(int *)pte & PG_RW) ? " RW" : " RO",
+	    (*(int *)pte & PG_U) ? " U" : " K");
+}
+
+unsigned
+hal_pmap_pte_frame(unsigned va)
+{
+	struct pte *pte;
+
+	pte = pmap_pte(kernel_pmap, (vm_offset_t)va);
+	return ((pte != NULL) ? (*(unsigned *)pte & PG_FRAME) : 0);
 }

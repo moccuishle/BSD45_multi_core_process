@@ -110,6 +110,32 @@ hal_syscall_gate_init(void)
 	/* SVC vector installed by locore.s */
 }
 
+/*
+ * S508: pmap introspection.  The ARM port has no page-table walker wired into
+ * the common build yet (the ARMv7-A short-descriptor pmap is P3 step 3), so
+ * these hooks answer honestly instead of imitating an i386 layout.
+ * 中文：ARM 端口还没有接入通用构建的页表遍历（ARMv7-A 短描述符 pmap 属于
+ * P3 第 3 步），所以这里如实回答，不假装 i386 布局。
+ */
+void
+hal_pmap_boot_report(void)
+{
+	printf("pmap: no pmap report on this port yet\n");
+}
+
+void
+hal_pmap_print_pte(unsigned va)
+{
+	printf("%x: no pte layer on this port\n", va);
+}
+
+unsigned
+hal_pmap_pte_frame(unsigned va)
+{
+	(void)va;
+	return (0);
+}
+
 /*========================================================================
  * S496: hal_debug_putc / hal_machine_reset.
  * These are the two hooks every port owes the generic code since S489

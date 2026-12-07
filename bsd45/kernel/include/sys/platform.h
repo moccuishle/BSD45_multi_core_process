@@ -42,6 +42,17 @@ void	hal_cpu_idle(void);		/* S432: sti+hlt for the idle loop */
 void	hal_syscall_gate_init(void);
 
 /*
+ * ---- pmap introspection (arch/i386/ctx.c) ----
+ * The monitor's `pte` command, the boot banner and the pagecache window
+ * check used to reach into kernel_pmap/pm_pdir/IdlePTD/PG_* themselves.
+ * Each port now answers these three questions in its own terms; a port
+ * without a hardware page table says so instead of faking a layout.
+ */
+void	hal_pmap_boot_report(void);
+void	hal_pmap_print_pte(unsigned va);
+unsigned hal_pmap_pte_frame(unsigned va);
+
+/*
  * ---- machine actions (S489) ----
  * The monitor used to poke PC ports itself: 0xE9 for the Bochs/QEMU debug
  * console, 0x64/0xFE to reset the machine through the keyboard controller.

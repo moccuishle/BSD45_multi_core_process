@@ -110,6 +110,32 @@ hal_syscall_gate_init(void)
 	/* syscall exception vector installed by locore.s */
 }
 
+/*
+ * S508: pmap introspection.  The MIPS port maps through TLB entries, not a
+ * walked page table (P3 step 3), so these hooks answer honestly instead of
+ * imitating an i386 layout.
+ * 中文：MIPS 端口走 TLB 映射而不是遍历页表（见 P3 第 3 步），所以这里如实
+ * 回答，不假装 i386 布局。
+ */
+void
+hal_pmap_boot_report(void)
+{
+	printf("pmap: no pmap report on this port yet\n");
+}
+
+void
+hal_pmap_print_pte(unsigned va)
+{
+	printf("%x: no pte layer on this port\n", va);
+}
+
+unsigned
+hal_pmap_pte_frame(unsigned va)
+{
+	(void)va;
+	return (0);
+}
+
 /* Per-CPU kernel stack tops (replaces the i386 TSS esp0 slot). */
 
 /*========================================================================

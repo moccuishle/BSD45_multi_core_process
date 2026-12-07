@@ -43,7 +43,6 @@ extern int KPTphys;
 extern int Maxmem, physmem;
 extern void start_userland(const char *script);
 extern void start_prog(const char *path, const char *script);
-extern int IdlePTD;
 extern char etext[], edata[], end[];
 
 static char line[128];
@@ -131,22 +130,12 @@ static void
 cmd_pte(const char *arg)
 {
 	unsigned va;
-	struct pte *pte;
 
 	if (parsehex(arg, &va) == 0) {
 		printf("usage: pte <hex-address>\n");
 		return;
 	}
-	pte = pmap_pte(kernel_pmap, (vm_offset_t)va);
-	if (pte == NULL) {
-		printf("%x: no page table\n", va);
-		return;
-	}
-	printf("%x: pte %x pfn %x%s%s%s\n", va, *(int *)pte,
-	    *(int *)pte >> 12,
-	    (*(int *)pte & PG_V) ? " V" : "",
-	    (*(int *)pte & PG_RW) ? " RW" : " RO",
-	    (*(int *)pte & PG_U) ? " U" : " K");
+	hal_pmap_print_pte(va);
 }
 
 /*

@@ -26,8 +26,8 @@
 /*
  * S506/P2: trap() moved to arch/<port>/trap.c.  This file is now the generic
  * runtime - it must not read a machine trapframe or a control register.
+ * S508: nor the kernel page directory; hal_pmap_boot_report() owns that line.
  */
-#include <machine/pmap.h>
 #include <machine/kva.h>	/* S489b: layout guards use the VA table */
 #include "sys/intr.h"		/* S444: intr_local_disable/restore */
 #include "arch/io.h"		/* cpu_relax/cpu_halt, resolved per port */
@@ -666,7 +666,6 @@ void
 main(vm_offset_t firstaddr)
 {
 	extern vm_offset_t avail_start, avail_end, virtual_avail, virtual_end;
-	extern int IdlePTD;
 	extern int Maxmem, physmem;
 	extern void page_alloc_set_floor(unsigned);
 	extern void page_ref_init(void);
@@ -753,8 +752,7 @@ printf("\n");
 	    KERNBASE, firstaddr);
 	printf("Memory: maxmem %x, physmem %x, avail %x-%x\n",
 	    ctob(Maxmem), ctob(physmem), avail_start, avail_end);
-	printf("pmap: kernel_pmap %p pdir %p IdlePTD %x\n",
-	    kernel_pmap, kernel_pmap->pm_pdir, IdlePTD);
+	hal_pmap_boot_report();
 	printf("VM: virtual_avail %x virtual_end %x\n",
 	    virtual_avail, virtual_end);
 	printf("Console: VGA 80x25, COM1 %s\n",
