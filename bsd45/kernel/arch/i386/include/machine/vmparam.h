@@ -201,6 +201,17 @@
 #define UPT_MIN_ADDRESS		((vm_offset_t)0xFDC00000)
 #define UPT_MAX_ADDRESS		((vm_offset_t)0xFDFF7000)
 #define VM_MAX_ADDRESS		UPT_MAX_ADDRESS
+/*
+ * S514: capabilities the shared 4.4BSD VM sources ask about instead of
+ * testing the port's name.  This port keeps user page tables in the vm_map
+ * and filters non-memory frames through pmap_isvalidphys(); a port that does
+ * neither simply leaves these undefined (preprocessor -> 0).
+ * 中文：共享的 4.4BSD VM 源码改为询问端口能力，而不是判断端口名。本端口把
+ * 用户页表放在 vm_map 里，并用 pmap_isvalidphys() 过滤非内存帧；两者都不做
+ * 的端口不定义这些宏即可（预处理器按 0 处理）。
+ */
+#define	VM_PT_IN_MAP		1
+#define	VM_PAGE_PHYS_CHECK	1
 #define VM_MIN_KERNEL_ADDRESS	((vm_offset_t)0xFDFF7000)
 #define UPDT			VM_MIN_KERNEL_ADDRESS
 #define KPT_MIN_ADDRESS		((vm_offset_t)0xFDFF8000)

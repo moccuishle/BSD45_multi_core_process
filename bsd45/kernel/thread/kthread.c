@@ -539,12 +539,7 @@ kthread_spawn(const char *name, void (*entry)(void *), void *arg)
 	t->t_stack_top &= ~15u;
 
 	sp = (unsigned *)t->t_stack_top;
-	*--sp = (unsigned)kthread_trampoline;	/* kswitch ret target */
-	*--sp = 0;				/* ebp */
-	*--sp = 0;				/* ebx */
-	*--sp = 0;				/* esi */
-	*--sp = 0;				/* edi */
-	t->t_ksp = (unsigned)sp;
+	t->t_ksp = hal_kthread_stack_init(sp, kthread_trampoline);
 	t->t_lastcpu = 0;		/* no affinity yet */
 	sched_prio_init(t, PRI_NORMAL);
 	rq_enqueue(t);			/* runnable TCB enters the run queue */

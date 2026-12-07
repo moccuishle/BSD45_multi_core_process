@@ -56,6 +56,25 @@ hal_switch_stack(unsigned *old_sp, unsigned new_sp)
 	kswitch(old_sp, new_sp);
 }
 
+/*
+ * S514: build the first kswitch frame for a fresh kernel thread.  The ARM
+ * kswitch restores r4-r11 and lr with ldmia, so the frame is eight zero words
+ * followed by the entry address in the lr slot.  The entry is the highest
+ * word because stmdb pushed lr last.
+ * 中文：为新内核线程构造首个 kswitch 帧。ARM 的 kswitch 用 ldmia 恢复
+ * r4-r11 与 lr，因此帧是八个零字，最后（最高地址）是入口地址所在的 lr 槽。
+ */
+unsigned
+hal_kthread_stack_init(unsigned *sp, void (*entry)(void))
+{
+	int i;
+
+	*--sp = (unsigned)entry;	/* lr: kswitch returns here */
+	for (i = 0; i < 8; i++)		/* r11..r4, r4 lowest */
+		*--sp = 0;
+	return ((unsigned)sp);
+}
+
 /* User mode is CPSR mode 0x10. */
 int
 hal_intr_from_user(const struct sysregs *r)

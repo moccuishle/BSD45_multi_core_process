@@ -56,6 +56,24 @@ hal_switch_stack(unsigned *old_sp, unsigned new_sp)
 	kswitch(old_sp, new_sp);
 }
 
+/*
+ * S514: build the first kswitch frame for a fresh kernel thread.  The MIPS
+ * kswitch frame is 12 words: s0-s7, gp, fp and ra, plus one unused word at
+ * the base.  ra sits at the highest address; the rest start as zero.
+ * 中文：为新内核线程构造首个 kswitch 帧。MIPS 帧为 12 个字：s0-s7、gp、fp、
+ * ra，外加基址处一个未用字；ra 在最高地址，其余置零。
+ */
+unsigned
+hal_kthread_stack_init(unsigned *sp, void (*entry)(void))
+{
+	int i;
+
+	*--sp = (unsigned)entry;	/* ra: kswitch returns here */
+	for (i = 0; i < 11; i++)	/* fp,gp,s7..s0,unused */
+		*--sp = 0;
+	return ((unsigned)sp);
+}
+
 /* User mode is CP0 Status.UM. */
 int
 hal_intr_from_user(const struct sysregs *r)

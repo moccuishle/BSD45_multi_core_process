@@ -65,7 +65,7 @@ extern void	hal_outb(int, int);		/* shared-window proc table (usermode.c) */
 int	pccom_present(void);
 void	reboot_now(void);
 int	user_page_fault(unsigned va, unsigned err);
-void	user_fault(int sig, unsigned eip, unsigned va, unsigned usp, unsigned err);
+void	user_fault(int sig, unsigned pc, unsigned va, unsigned usp, unsigned err);
 
 /*
  * Called from pmap/machdep before page-size dependent code runs.

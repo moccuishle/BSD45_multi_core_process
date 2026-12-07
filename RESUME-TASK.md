@@ -8737,3 +8737,49 @@ tahoe 的 `pcb_savacc`，`thread/kipc.c` 冗余包含 `<machine/param.h>`，
   `SDT_SYS386TGT`），交叉只编目标文件；真正可运行前需按本端口定时器重写。
 - `arch/{arm,mips}/usermode_asm.s` 偏移与 `machine/segments.h`/`tss.h`/`npx.h`
   的残留同 §7.31.7。
+
+### 7.31.9 S514：通用层残余 x86 词汇与语义清理（P3 第五步）
+
+**问题**：S513 之后，非 arch 目录仍能 grep 到 x86 专属构造：`sys/ipi.c`
+用 `cpu_load_cr3(cpu_read_cr3())` 刷 TLB；`sys/glue.c`/`include/sys/pmap_as.h`
+的故障转储参数名是 `eip`；`vm/vm_glue.c`、`vm/vm_page.c` 用 `#ifdef i386`
+选择页表/U 区语义；`thread/kthread.c` 手写 i386 kswitch 帧
+（`ebp/ebx/esi/edi`）；`sys/intr_route.c` 直接读写 8259 端口并调用
+`lapic_eoi()`。
+
+**做法**：
+
+- `sys/ipi.c`：TLB IPI 改为
+  `hal_address_space_activate(hal_address_space_current())`——"重载当前页表根"
+  由端口钩子表达；i386 仍是重载 CR3，语义不变。
+- `sys/glue.c`、`include/sys/pmap_as.h`、`sys/usermode.c` 的
+  `user_fault()`/`user_fault_dump()` 参数与输出从 `eip` 改为 `pc`；arch 侧
+  同名定义不需改（参数名不参与 ABI）。
+- `vm/vm_glue.c`、`vm/vm_page.c`：`#ifdef i386` 改为端口能力宏
+  `VM_PT_IN_MAP`、`VM_PAGE_PHYS_CHECK`；i386 的 `machine/vmparam.h` 定义两者
+  为 1，ARM/MIPS 未定义即按 0 处理。这两个 4.5BSD 旧文件仍不在构建列表。
+- `thread/kthread.c`：新增端口钩子 `hal_kthread_stack_init()`，各端口在
+  `arch/<port>/ctx.c` 构造自己的 kswitch 初始帧（i386 5 字、ARM 9 字、
+  MIPS 12 字），kthread_spawn 不再写任何寄存器名。
+- `sys/intr_route.c`：8259 屏蔽与中断结束应答移入后端契约
+  `intr_backend_isa_mask()` / `intr_backend_eoi()`；i386 用 PC 端口与 LAPIC，
+  ARM/MIPS 的 ISA 屏蔽为空操作、EOI 走各自 `lapic_eoi()`。
+  `include/sys/intr_route.h` 同步后端契约。
+
+**验证（2026-12-08）**：
+
+- Windows i386：`build_kernel.ps1` → `built build\bsd45.elf`
+  （text 0x28800）。
+- Windows 交叉：`build_cross.ps1 -Arch arm` / `-Arch mips` → `objects built`。
+- 耦合门禁：9 项全 PASS，`coupling gate: OK`。
+- 用最终内核重建 ISO 后复跑 `test_cow`、`test_sig`、`test_proc`、
+  `test_mmap`、`test_cache` 全 PASS。
+
+**残留（下一步）**：
+
+- `include/sys/smp.h` 仍声明 `struct i386tss`、`cpu_tss*()`、
+  `CPU_TSS_SEL_BASE` 与 `ci_apicid`/`ci_lapic` 字段；
+  `net/net/netisr.h`、`include/sys/disklabel.h` 仍有 `#ifdef i386`。
+  这些是最终"非 arch 目录无 x86 专属构造"验收剩余的代码级词汇。
+- `arch/{arm,mips}/timer.c` 仍是 i386 PIT/8259 拷贝（arch 内允许），
+  真正可运行前需按本端口定时器重写。

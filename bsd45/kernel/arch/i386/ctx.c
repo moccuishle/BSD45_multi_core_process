@@ -76,6 +76,25 @@ hal_switch_stack(unsigned *old_sp, unsigned new_sp)
 	kswitch(old_sp, new_sp);
 }
 
+/*
+ * S514: build the first kswitch frame for a fresh kernel thread.  kswitch
+ * pops edi/esi/ebx/ebp and then returns to the address on top, so the frame
+ * is [edi,esi,ebx,ebp,ret].  The four callee-saved slots start as zero.
+ * 中文：为新内核线程构造首个 kswitch 帧。kswitch 依次弹出 edi/esi/ebx/ebp
+ * 后返回到栈顶地址，因此帧为 [edi,esi,ebx,ebp,ret]，四个被调用者保存槽置零。
+ */
+unsigned
+hal_kthread_stack_init(unsigned *sp, void (*entry)(void))
+{
+
+	*--sp = (unsigned)entry;	/* kswitch ret target */
+	*--sp = 0;			/* ebp */
+	*--sp = 0;			/* ebx */
+	*--sp = 0;			/* esi */
+	*--sp = 0;			/* edi */
+	return ((unsigned)sp);
+}
+
 /* 中文：判断一次中断是否来自用户态：检查保存的 CS 寄存器低两位是否为 3（ring 3） */
 /* EN: Determine whether an interrupt came from user mode by checking if the saved CS register's low two bits are 3 (ring 3) */
 int

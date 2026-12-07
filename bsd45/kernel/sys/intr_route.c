@@ -30,43 +30,10 @@
 #include "sys/intr.h"
 #include "sys/acpi.h"
 #include "sys/smp.h"
-#include "arch/io.h"
-
-/* EN: End of interrupt for the local APIC - the routed line is delivered by
- * the IOAPIC to this CPU's LAPIC, so the ack goes there, not to the 8259.
- * 中文：本地 APIC 的结束应答——被路由的线由 IOAPIC 投到本核 LAPIC，
- * 所以应答发给 LAPIC，而不是 8259。 */
-extern void lapic_eoi(void);
 
 static struct intr_route routes[INTR_NIRQ];
 static int route_inited;
 static int probe_count[MAXCPU];		/* deliveries of the probe vector */
-
-/* 8259 mask bits, kept here because activation has to hide the line. */
-#define	PIC1_MASK	0x21
-#define	PIC2_MASK	0xa1
-
-static void
-pic_mask_line(int irq, int mask)
-{
-	unsigned char cur;
-	unsigned port;
-
-	if (irq < 8) {
-		port = PIC1_MASK;
-	} else if (irq < 16) {
-		port = PIC2_MASK;
-		irq -= 8;
-	} else {
-		return;
-	}
-	cur = hal_inb(port);
-	if (mask)
-		cur |= (unsigned char)(1u << irq);
-	else
-		cur &= (unsigned char)~(1u << irq);
-	hal_outb(port, cur);
-}
 
 void
 intr_route_init(void)
@@ -215,7 +182,7 @@ intr_route_activate(int irq, int cpu)
 	 * 背后重新打开。边沿触发的线（ISA 默认）仍会经 8259 工作，所以先把
 	 * 探测向量搬过去才是安全的。
 	 */
-	pic_mask_line(irq, 1);
+	intr_backend_isa_mask(irq, 1);
 	r->backend = INTR_BACKEND_IOAPIC;
 	r->cpu = cpu;
 	r->masked = 0;
@@ -231,7 +198,7 @@ intr_route_deactivate(int irq)
 		return (-1);
 	if (r->backend == INTR_BACKEND_IOAPIC) {
 		(void)intr_backend_mask(r->gsi, 1);
-		pic_mask_line(irq, 0);
+		intr_backend_isa_mask(irq, 0);
 	}
 	r->backend = INTR_BACKEND_PIC;
 	r->masked = 0;
@@ -256,15 +223,15 @@ intr_route_probe(int vec)
 
 	intr_route_delivered(0, cid);	/* the only line moved in practice */
 	/*
-	 * Without this the LAPIC keeps the vector in service after the first
-	 * interrupt and never delivers a second one: the probe counter then
-	 * reads exactly 1 for ever, which looks like "routing works" but is
-	 * really "routing worked once".  Observed, then fixed.
-	 * 中文：不写这一句，LAPIC 会把该向量一直挂在 in-service，第一次之后再也
+	 * Without this the controller keeps the vector in service after the
+	 * first interrupt and never delivers a second one: the probe counter
+	 * then reads exactly 1 for ever, which looks like "routing works" but
+	 * is really "routing worked once".  Observed, then fixed.
+	 * 中文：不写这一句，控制器会把该向量一直挂在 in-service，第一次之后再也
 	 * 不投递；探测计数于是永远是 1——看起来"路由成功"，实际只是"成功了一次"。
 	 * 这是实测发现并修掉的。
 	 */
-	lapic_eoi();
+	intr_backend_eoi();
 	(void)vec;
 }
 

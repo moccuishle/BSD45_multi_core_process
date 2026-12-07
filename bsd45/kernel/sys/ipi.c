@@ -21,6 +21,7 @@
 #include <sys/param.h>
 #include <sys/systm.h>
 
+#include "sys/platform.h"
 #include "sys/ipi.h"
 #include "sys/smp.h"
 #include "sys/intr.h"
@@ -281,8 +282,15 @@ ipi_dispatch(int act)
 		cpu_wbinvd();
 		break;
 	case IPI_ACT_TLB:
-		/* Reload CR3: an inclusive flush of every non-global entry. */
-		cpu_load_cr3(cpu_read_cr3());
+		/*
+		 * Inclusive flush of every non-global entry: re-activating the
+		 * address space that is already current is the port's "reload
+		 * the page-table root" action (i386 reloads CR3; another port
+		 * flushes its TLB the same way).
+		 * 中文：刷新全部非全局项——重新激活当前已在用的地址空间，就是端口的
+		 * “重载页表根”动作（i386 重载 CR3，其它端口同样借此刷 TLB）。
+		 */
+		hal_address_space_activate(hal_address_space_current());
 		break;
 	default:
 		break;

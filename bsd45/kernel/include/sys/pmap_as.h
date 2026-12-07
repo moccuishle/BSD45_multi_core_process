@@ -91,7 +91,7 @@ void	pmap_as_kern_clear(unsigned va);
 
 /* ---- diagnostics ---- */
 unsigned pmap_as_debug_pde(pmap_as_t as, unsigned idx, unsigned *presentp);
-void	pmap_as_debug_dump(pmap_as_t as, unsigned eip, unsigned va,
+void	pmap_as_debug_dump(pmap_as_t as, unsigned pc, unsigned va,
 	    unsigned usp);
 
 #endif /* !_SYS_PMAP_AS_H_ */

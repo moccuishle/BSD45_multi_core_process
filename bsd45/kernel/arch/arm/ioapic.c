@@ -212,3 +212,25 @@ intr_backend_print(void)
 			    (lo & (1u << 13)) ? "low" : "high");
 	}
 }
+
+/*
+ * S514: this port has no legacy 8259 pair, so there is no line to hide.
+ * The routing policy asks the backend instead of poking PC ports itself.
+ * 中文：本端口没有传统 8259，因此没有线要藏。路由策略改为询问后端，而不是
+ * 自己直接读写 PC 端口。
+ */
+void
+intr_backend_isa_mask(int irq, int mask)
+{
+
+	(void)irq;
+	(void)mask;
+}
+
+/* End of interrupt for the controller that delivered the vector. */
+void
+intr_backend_eoi(void)
+{
+
+	lapic_eoi();
+}

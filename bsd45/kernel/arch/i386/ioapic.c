@@ -210,3 +210,43 @@ intr_backend_print(void)
 			    (lo & (1u << 13)) ? "low" : "high");
 	}
 }
+
+/*
+ * S514: hide a legacy PIC line while the same event is routed through the
+ * IOAPIC.  This is a property of this port's interrupt hardware, not of the
+ * routing policy, so it moved here from sys/intr_route.c.
+ * 中文：当同一事件改由 IOAPIC 投递时，藏起传统 PIC 的那条线。这属于本端口的
+ * 中断硬件，而不是路由策略，因此从 sys/intr_route.c 移到本文件。
+ */
+#define	PIC1_MASK	0x21
+#define	PIC2_MASK	0xa1
+
+void
+intr_backend_isa_mask(int irq, int mask)
+{
+	unsigned char cur;
+	unsigned port;
+
+	if (irq < 8) {
+		port = PIC1_MASK;
+	} else if (irq < 16) {
+		port = PIC2_MASK;
+		irq -= 8;
+	} else {
+		return;
+	}
+	cur = hal_inb(port);
+	if (mask)
+		cur |= (unsigned char)(1u << irq);
+	else
+		cur &= (unsigned char)~(1u << irq);
+	hal_outb(port, cur);
+}
+
+/* End of interrupt for the controller that delivered the vector. */
+void
+intr_backend_eoi(void)
+{
+
+	lapic_eoi();
+}

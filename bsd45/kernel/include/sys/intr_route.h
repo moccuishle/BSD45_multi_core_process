@@ -59,11 +59,21 @@ void	intr_route_print(void);
 void	intr_route_probe(int vec);		/* probe-vector handler      */
 void	intr_route_probe_print(void);
 
-/* ---- backend contract (arch/i386/ioapic.c) ---- */
+/* ---- backend contract (arch/<port>/ioapic.c) ---- */
 int	intr_backend_init(void);
 int	intr_backend_program(int gsi, int vec, int apicid, unsigned flags,
 	    int unmask);
 int	intr_backend_mask(int gsi, int mask);
 void	intr_backend_print(void);
+/*
+ * S514: the two controller actions the routing policy used to perform with
+ * PC port I/O and a local-APIC call.  A port without a legacy PIC masks
+ * nothing; a port without a local APIC acknowledges through its own
+ * controller (or does nothing).
+ * 中文：路由策略原先用 PC 端口 I/O 和本地 APIC 调用做的两个控制器动作。
+ * 没有传统 PIC 的端口无需屏蔽；没有本地 APIC 的端口用自己的控制器应答（或不做）。
+ */
+void	intr_backend_isa_mask(int irq, int mask);
+void	intr_backend_eoi(void);
 
 #endif /* _SYS_INTR_ROUTE_H_ */

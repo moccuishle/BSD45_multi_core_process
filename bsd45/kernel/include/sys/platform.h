@@ -94,6 +94,16 @@ void	hal_set_init_frame(struct process *p, void *fp);
 void	hal_backtrace(struct process *p);
 
 /*
+ * ---- first frame of a kernel thread (S514) ----
+ * kthread_spawn() used to hand-write the i386 kswitch frame: a return
+ * address followed by the four callee-saved registers.  That layout is the
+ * port's business, so the port builds it and hands back the initial ksp.
+ * 中文：kthread_spawn() 原先手写 i386 的 kswitch 帧（返回地址 + 四个被调用者
+ * 保存寄存器）。帧布局属于端口，因此由端口构造并返回初始 ksp。
+ */
+unsigned hal_kthread_stack_init(unsigned *top, void (*entry)(void));
+
+/*
  * ---- clockframe accessors (S513) ----
  * kern_clock.c used CLKF_USERMODE/BASEPRI/PC/INTR on `struct clockframe *`.
  * The layout of that frame is the port's business, so the four questions it

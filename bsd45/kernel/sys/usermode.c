@@ -7413,9 +7413,9 @@ user_stack_dump(unsigned usp)
  * 的活 PTE 与页引用计数：出错的 va、出错的 eip、用户栈顶。
  */
 static void
-user_fault_dump(unsigned eip, unsigned va, unsigned usp)
+user_fault_dump(unsigned pc, unsigned va, unsigned usp)
 {
-	static const char *what[3] = { "va", "eip", "stack" };
+	static const char *what[3] = { "va", "pc", "stack" };
 	unsigned addr[3];
 	struct pmap_pte p;
 	int i;
@@ -7430,10 +7430,10 @@ user_fault_dump(unsigned eip, unsigned va, unsigned usp)
 	 * 没了（或者 cur->uk_pd 指到了别处）。端口打印目录物理帧、现有用户 PDE 个数、
 	 * 关键项，以及 CPU 当前真正的 CR3。
 	 */
-	pmap_as_debug_dump(cur->uk_pd, eip, va, usp);
+	pmap_as_debug_dump(cur->uk_pd, pc, va, usp);
 
 	addr[0] = va;
-	addr[1] = eip;
+	addr[1] = pc;
 	/*
 	 * The stack page is the one holding usp, NOT 0xbfffff00: the user
 	 * stack grows down from 0xc0000000, so a live usp of 0xbfbffe14 lives
@@ -7467,13 +7467,13 @@ user_fault_dump(unsigned eip, unsigned va, unsigned usp)
 }
 
 void
-user_fault(int sig, unsigned eip, unsigned va, unsigned usp, unsigned err)
+user_fault(int sig, unsigned pc, unsigned va, unsigned usp, unsigned err)
 {
 	int i;
 
 	if (cur == 0) {
-		printf("\nfault in kernel context: sig %d eip %x va %x\n",
-		    sig, eip, va);
+		printf("\nfault in kernel context: sig %d pc %x va %x\n",
+		    sig, pc, va);
 		for (;;)
 			hal_cpu_halt();
 	}
@@ -7487,10 +7487,10 @@ user_fault(int sig, unsigned eip, unsigned va, unsigned usp, unsigned err)
 	 * "pid 2 sig 11 eip 1" 完全看不出是哪一个跳到了地址 1——也看不出这颗 CPU
 	 * 是不是在跑一个已经被别的核恢复过的 TCB。后面的 TCB 转储正是回答这个的。
 	 */
-	printf("\nuser fault: pid %d tid %d sig %d eip %x va %x "
+	printf("\nuser fault: pid %d tid %d sig %d pc %x va %x "
 	    "(cpu %d state %d oncpu %d rq %d)\n",
 	    cur->uk_pid,
-	    cur_thread != 0 ? cur_thread->t_tid : -1, sig, eip, va,
+	    cur_thread != 0 ? cur_thread->t_tid : -1, sig, pc, va,
 	    cpu_id(),
 	    cur_thread != 0 ? cur_thread->t_state : -1,
 	    cur_thread != 0 ? cur_thread->t_oncpu : -1,
@@ -7514,7 +7514,7 @@ user_fault(int sig, unsigned eip, unsigned va, unsigned usp, unsigned err)
 		    livepd == cur->uk_pd);
 	}
 	kthread_dump_all("user fault");
-	user_fault_dump(eip, va, usp);
+	user_fault_dump(pc, va, usp);
 	cur->uk_p_termsig = sig;
 	/* a thread-fatal signal ends the whole process (os.md 9.2/9.4) */
 	for (i = 0; i < nkthread; i++) {

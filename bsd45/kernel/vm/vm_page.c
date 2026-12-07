@@ -263,7 +263,7 @@ vm_page_startup(start, end)
 		m->flags = 0;
 		m->object = NULL;
 		m->phys_addr = pa;
-#ifdef i386
+#if VM_PAGE_PHYS_CHECK
 		if (pmap_isvalidphys(m->phys_addr)) {
 			TAILQ_INSERT_TAIL(&vm_page_queue_free, m, pageq);
 		} else {
@@ -271,9 +271,9 @@ vm_page_startup(start, end)
 			m->flags |= PG_FICTITIOUS | PG_BUSY;
 			cnt.v_free_count--;
 		}
-#else /* i386 */
+#else /* !VM_PAGE_PHYS_CHECK */
 		TAILQ_INSERT_TAIL(&vm_page_queue_free, m, pageq);
-#endif /* i386 */
+#endif /* VM_PAGE_PHYS_CHECK */
 		m++;
 		pa += PAGE_SIZE;
 	}
