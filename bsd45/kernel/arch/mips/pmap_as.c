@@ -1,189 +1,570 @@
 /*
  * Copyright (c) 2026 jialiang.  All rights reserved.
  *
- * pmap_as.c - MIPS port of the user address-space interface.
+ * pmap_as.c - MIPS32 user address-space manager.
  *
- * The MIPS32 TLB mappings are not implemented yet (P3 step 3 writes the real
- * machine/pmap.h, frame.h, ...).  Until then this port answers "no user page
- * tables" instead of pretending to have an i386 layout: pmap_as_supported()
- * is 0 and every operation fails honestly.
- * 中文：MIPS 用户地址空间接口。MIPS32 TLB 映射尚未实现（P3 第 3 步写真正的
- * machine/pmap.h、frame.h 等）。在此之前本端口如实回答"没有用户页表"，
- * 不假装 i386 布局：pmap_as_supported() 为 0，所有操作如实失败。
+ * MIPS32 translates through the TLB, so this file keeps a two-level software
+ * page table (root 1024 x leaf 1024, 4 KB pages) and loads the entry into a
+ * TLB slot whenever a mapping changes.  The root physical address doubles as
+ * the address-space id written to CP0 Context by hal_address_space_activate().
+ * 中文：MIPS32 通过 TLB 转换，因此本文件维护两级软件页表（根 1024 × 叶 1024，
+ * 4KB 页），映射变化时把表项装入 TLB 槽位。根物理地址同时作为地址空间标识，
+ * 由 hal_address_space_activate() 写入 CP0 Context。
  */
 #include <sys/param.h>
 #include <sys/systm.h>
 #include <sys/types.h>
+#include <sys/mman.h>
 
-#include <sys/pmap_as.h>
+#include <vm/vm.h>
+
+#include <machine/pmap.h>
+#include <machine/kva.h>
+
+#include "arch/mips/tlb.h"
+#include "sys/platform.h"
+#include "sys/smp.h"
+#include "sys/pmap_as.h"
+#include "sys/phy_page.h"
+
+#define	USER_ROOT_LIMIT	0x300		/* 0xC0000000 >> 22 */
+#define	ROOT_ENTRIES	1024
+#define	LEAF_ENTRIES	1024
+
+/* Software PTE layout (matches machine/pte.h bit positions). */
+#define	PTE_V		0x00000001u
+#define	PTE_G		0x00000002u
+#define	PTE_D		0x00000004u
+#define	PTE_C		0x00000070u
+#define	PTE_C_CACHED	0x00000030u
+#define	PTE_PFN_SHIFT	7
+#define	PTE_PFN_MASK	0x0fffff80u
+#define	PTE_PA(e)	((((e) & PTE_PFN_MASK) >> PTE_PFN_SHIFT) << PGSHIFT)
+#define	PTE_MAKE(pa, w) \
+	(PTE_V | PTE_C_CACHED | (((pa) >> PGSHIFT) << PTE_PFN_SHIFT) | \
+	 ((w) ? PTE_D : 0))
+
+/* Software state in the five reserved bits. */
+#define	PTE_COW		0x08000000u	/* bit 27 */
+#define	PTE_ZCOMP	0x10000000u	/* bit 28 */
+
+#define	ROOT_IDX(va)	(((unsigned)(va)) >> 22)
+#define	LEAF_IDX(va)	((((unsigned)(va)) >> 12) & 0x3ff)
+
+static struct qspinlock	pmap_lock;
+static volatile int	pmap_owner = -1;
+static int		pmap_depth;
+
+void
+pmap_as_lock(void)
+{
+	int me = cpu_id();
+
+	if (pmap_owner == me) {
+		pmap_depth++;
+		return;
+	}
+	qspin_lock(&pmap_lock);
+	pmap_owner = me;
+	pmap_depth = 1;
+}
+
+void
+pmap_as_unlock(void)
+{
+
+	if (--pmap_depth > 0)
+		return;
+	pmap_owner = -1;
+	qspin_unlock(&pmap_lock);
+}
+
+static unsigned *
+kva(unsigned pa)
+{
+
+	return ((unsigned *)MACHINE_PA_TO_KVA(pa));
+}
+
+static unsigned
+asid_of(pmap_as_t as)
+{
+
+	return ((as >> PGSHIFT) & 0xff);
+}
+
+/* Load one 4 KB page into a TLB slot (best effort without a refill handler). */
+static void
+tlb_load(unsigned va, unsigned pa, int writable, unsigned asid)
+{
+	unsigned hi, lo;
+
+	hi = (va & 0xffffe000u) | (asid & 0xff);
+	lo = ((pa >> PGSHIFT) << 6) | PTE_C_CACHED |
+	    (writable ? PTE_D : 0) | PTE_V;
+	__asm __volatile(
+	    "mtc0 %0, $10\n\t"		/* EntryHi */
+	    "mtc0 %1, $2\n\t"		/* EntryLo0 */
+	    "mtc0 $0, $3\n\t"		/* EntryLo1 */
+	    "nop\n\t"
+	    "tlbwr\n\t"
+	    "nop\n\t"
+	    "ehb\n\t"
+	    :: "r" (hi), "r" (lo) : "memory");
+}
 
 int
 pmap_as_supported(void)
 {
 
-	return (0);
+	return (1);
 }
 
 pmap_as_t
 pmap_as_create(void)
 {
+	unsigned as;
+	int i;
 
-	return (0);
+	pmap_as_lock();
+	as = phy_page_alloc();
+	if (as == 0) {
+		pmap_as_unlock();
+		return (0);
+	}
+	for (i = 0; i < ROOT_ENTRIES; i++)
+		kva(as)[i] = 0;
+	pmap_as_unlock();
+	return (as);
 }
 
 void
 pmap_as_destroy(pmap_as_t as)
 {
+	unsigned *root;
+	int i;
 
-	(void)as;
+	if (as == 0)
+		return;
+	pmap_as_lock();
+	root = kva(as);
+	for (i = 0; i < USER_ROOT_LIMIT; i++) {
+		if (root[i] != 0)
+			phy_page_free(root[i] & PG_FRAME);
+		root[i] = 0;
+	}
+	phy_page_free(as);
+	pmap_as_unlock();
+}
+
+/* Return the leaf table for va, optionally allocating one. */
+static unsigned *
+leaf_for(pmap_as_t as, unsigned va, int create)
+{
+	unsigned *root = kva(as);
+	unsigned idx = ROOT_IDX(va);
+	unsigned pa;
+
+	if (root[idx] != 0)
+		return (kva(root[idx] & PG_FRAME));
+	if (!create)
+		return (0);
+	pa = phy_page_alloc();
+	if (pa == 0)
+		return (0);
+	{
+		int i;
+
+		for (i = 0; i < LEAF_ENTRIES; i++)
+			kva(pa)[i] = 0;
+	}
+	root[idx] = pa;
+	return (kva(pa));
 }
 
 int
 pmap_as_map(pmap_as_t as, unsigned va, unsigned pa, int prot)
 {
+	unsigned *leaf;
+	int w = (prot & PROT_WRITE) != 0;
 
-	(void)as; (void)va; (void)pa; (void)prot;
-	return (-1);
+	pmap_as_lock();
+	leaf = leaf_for(as, va, 1);
+	if (leaf == 0) {
+		pmap_as_unlock();
+		return (-1);
+	}
+	leaf[LEAF_IDX(va)] = PTE_MAKE(pa, w);
+	tlb_load(va, pa, w, asid_of(as));
+	pmap_as_unlock();
+	return (0);
 }
 
 int
 pmap_as_map_if_absent(pmap_as_t as, unsigned va, unsigned pa, int prot)
 {
+	unsigned *leaf;
+	int w = (prot & PROT_WRITE) != 0;
+	int installed = 0;
 
-	(void)as; (void)va; (void)pa; (void)prot;
-	return (0);
+	pmap_as_lock();
+	leaf = leaf_for(as, va, 1);
+	if (leaf == 0) {
+		pmap_as_unlock();
+		return (0);
+	}
+	if ((leaf[LEAF_IDX(va)] & PTE_V) == 0) {
+		leaf[LEAF_IDX(va)] = PTE_MAKE(pa, w);
+		tlb_load(va, pa, w, asid_of(as));
+		installed = 1;
+	}
+	pmap_as_unlock();
+	return (installed);
 }
 
 int
 pmap_as_replace(pmap_as_t as, unsigned va, unsigned pa, int prot)
 {
+	unsigned *leaf;
+	int w = (prot & PROT_WRITE) != 0;
 
-	(void)as; (void)va; (void)pa; (void)prot;
-	return (-1);
+	pmap_as_lock();
+	leaf = leaf_for(as, va, 0);
+	if (leaf == 0) {
+		pmap_as_unlock();
+		return (-1);
+	}
+	leaf[LEAF_IDX(va)] = PTE_MAKE(pa, w);
+	tlb_load(va, pa, w, asid_of(as));
+	pmap_as_unlock();
+	return (0);
 }
 
 void
 pmap_as_unmap(pmap_as_t as, unsigned va)
 {
+	unsigned *leaf;
 
-	(void)as; (void)va;
+	pmap_as_lock();
+	leaf = leaf_for(as, va, 0);
+	if (leaf != 0) {
+		leaf[LEAF_IDX(va)] = 0;
+		mips_tlb_invalidate(va);
+	}
+	pmap_as_unlock();
+}
+
+static void
+pte_view(unsigned e, struct pmap_pte *out)
+{
+
+	out->raw = e;
+	out->pa = PTE_PA(e);
+	out->present = (e & PTE_V) != 0;
+	out->writable = out->present && (e & PTE_D) != 0;
+	out->user = out->present;
+	out->cow = (e & PTE_COW) != 0;
+	out->zcomp = (e & PTE_ZCOMP) != 0;
 }
 
 int
 pmap_as_lookup(pmap_as_t as, unsigned va, struct pmap_pte *out)
 {
+	unsigned *leaf;
+	unsigned e;
 
-	(void)as; (void)va;
-	if (out != 0)
-		out->pa = out->raw = 0;
-	if (out != 0)
-		out->present = out->writable = out->user = 0;
-	if (out != 0)
-		out->cow = out->zcomp = 0;
-	return (0);
+	if (out == 0)
+		return (0);
+	out->pa = 0;
+	out->raw = 0;
+	out->present = out->writable = out->user = 0;
+	out->cow = out->zcomp = 0;
+	preempt_disable();
+	leaf = leaf_for(as, va, 0);
+	if (leaf == 0) {
+		preempt_enable();
+		return (0);
+	}
+	e = leaf[LEAF_IDX(va)];
+	preempt_enable();
+	pte_view(e, out);
+	return (1);
 }
 
 int
 pmap_as_next(pmap_as_t as, unsigned from, unsigned limit, unsigned *va,
     struct pmap_pte *out)
 {
+	unsigned a = from & ~(PAGE_SIZE - 1);
+	unsigned *root, *leaf, e;
 
-	(void)as; (void)from; (void)limit; (void)va; (void)out;
+	while (a < limit && a < PMAP_AS_USER_LIMIT) {
+		if (LEAF_IDX(a) == 0) {
+			preempt_disable();
+			root = kva(as);
+			e = root[ROOT_IDX(a)];
+			preempt_enable();
+			if (e == 0) {
+				a = (ROOT_IDX(a) + 1) << 22;
+				continue;
+			}
+		}
+		preempt_disable();
+		leaf = leaf_for(as, a, 0);
+		if (leaf == 0) {
+			preempt_enable();
+			a = (ROOT_IDX(a) + 1) << 22;
+			continue;
+		}
+		e = leaf[LEAF_IDX(a)];
+		preempt_enable();
+		if ((e & (PTE_V | PTE_ZCOMP)) != 0) {
+			*va = a;
+			pte_view(e, out);
+			return (1);
+		}
+		a += PAGE_SIZE;
+	}
 	return (0);
 }
 
 void
 pmap_as_make_cow(pmap_as_t as, unsigned va)
 {
+	unsigned *leaf;
+	unsigned e;
 
-	(void)as; (void)va;
+	pmap_as_lock();
+	leaf = leaf_for(as, va, 0);
+	if (leaf != 0) {
+		e = leaf[LEAF_IDX(va)];
+		if ((e & PTE_V) != 0 && (e & PTE_D) != 0) {
+			e &= ~PTE_D;
+			e |= PTE_COW;
+			leaf[LEAF_IDX(va)] = e;
+			tlb_load(va, PTE_PA(e), 0, asid_of(as));
+		}
+	}
+	pmap_as_unlock();
 }
 
 void
 pmap_as_make_writable(pmap_as_t as, unsigned va)
 {
+	unsigned *leaf;
+	unsigned e;
 
-	(void)as; (void)va;
+	pmap_as_lock();
+	leaf = leaf_for(as, va, 0);
+	if (leaf != 0) {
+		e = leaf[LEAF_IDX(va)];
+		if ((e & PTE_V) != 0) {
+			e = (e & ~PTE_COW) | PTE_D;
+			leaf[LEAF_IDX(va)] = e;
+			tlb_load(va, PTE_PA(e), 1, asid_of(as));
+		}
+	}
+	pmap_as_unlock();
 }
 
 void
 pmap_as_set_compressed(pmap_as_t as, unsigned va, unsigned slot)
 {
+	unsigned *leaf;
 
-	(void)as; (void)va; (void)slot;
-}
-
-pmap_as_t
-pmap_as_copy(pmap_as_t src)
-{
-
-	(void)src;
-	return (0);
-}
-
-pmap_as_t
-pmap_as_copy_cow(pmap_as_t src, unsigned *sharedp)
-{
-
-	(void)src;
-	if (sharedp != 0)
-		*sharedp = 0;
-	return (0);
-}
-
-void
-pmap_as_lock(void)
-{
-}
-
-void
-pmap_as_unlock(void)
-{
+	pmap_as_lock();
+	leaf = leaf_for(as, va, 0);
+	if (leaf != 0)
+		leaf[LEAF_IDX(va)] = (slot << PGSHIFT) | PTE_ZCOMP;
+	pmap_as_unlock();
 }
 
 void *
 pmap_as_kmap(unsigned pa)
 {
 
-	(void)pa;
-	return (0);
+	return ((void *)kva(pa));
 }
 
 void *
 pmap_as_kmap_alt(unsigned pa)
 {
 
-	(void)pa;
-	return (0);
+	return ((void *)kva(pa));
+}
+
+pmap_as_t
+pmap_as_copy(pmap_as_t src)
+{
+	pmap_as_t dst;
+	unsigned *sroot;
+	int i, j;
+
+	pmap_as_lock();
+	dst = pmap_as_create();
+	if (dst == 0) {
+		pmap_as_unlock();
+		return (0);
+	}
+	sroot = kva(src);
+	for (i = 0; i < USER_ROOT_LIMIT; i++) {
+		unsigned *sleaf, *dleaf;
+		unsigned dpa;
+
+		if (sroot[i] == 0)
+			continue;
+		sleaf = kva(sroot[i] & PG_FRAME);
+		dpa = phy_page_alloc();
+		if (dpa == 0)
+			break;
+		dleaf = kva(dpa);
+		for (j = 0; j < LEAF_ENTRIES; j++) {
+			unsigned e = sleaf[j];
+
+			if ((e & PTE_V) == 0 || (e & PTE_ZCOMP) != 0) {
+				dleaf[j] = e;
+				continue;
+			}
+			{
+				unsigned np = phy_page_alloc();
+
+				if (np == 0)
+					continue;
+				bcopy(kva(PTE_PA(e)), kva(np), PAGE_SIZE);
+				dleaf[j] = PTE_MAKE(np, (e & PTE_D) != 0);
+			}
+		}
+		kva(dst)[i] = dpa;
+	}
+	pmap_as_unlock();
+	return (dst);
+}
+
+pmap_as_t
+pmap_as_copy_cow(pmap_as_t src, unsigned *sharedp)
+{
+	pmap_as_t dst;
+	unsigned *sroot, *droot;
+	unsigned shared = 0;
+	int i, j;
+
+	pmap_as_lock();
+	dst = pmap_as_create();
+	if (dst == 0) {
+		pmap_as_unlock();
+		return (0);
+	}
+	sroot = kva(src);
+	droot = kva(dst);
+	for (i = 0; i < USER_ROOT_LIMIT; i++) {
+		unsigned *sleaf, *dleaf;
+		unsigned dpa;
+
+		if (sroot[i] == 0)
+			continue;
+		sleaf = kva(sroot[i] & PG_FRAME);
+		dpa = phy_page_alloc();
+		if (dpa == 0)
+			break;
+		dleaf = kva(dpa);
+		for (j = 0; j < LEAF_ENTRIES; j++) {
+			unsigned e = sleaf[j];
+
+			if ((e & PTE_V) == 0 || (e & PTE_ZCOMP) != 0) {
+				dleaf[j] = e;
+				continue;
+			}
+			if ((e & PTE_D) != 0) {
+				e = (e & ~PTE_D) | PTE_COW;
+				sleaf[j] = e;
+			}
+			dleaf[j] = e;
+			phy_page_ref_inc(PTE_PA(e));
+			shared++;
+		}
+		droot[i] = dpa;
+	}
+	pmap_as_unlock();
+	if (sharedp != 0)
+		*sharedp = shared;
+	return (dst);
 }
 
 void
 pmap_as_kern_map(unsigned va, unsigned size, unsigned pa0)
 {
+	unsigned root = cpu_read_cr3();
+	unsigned off;
 
-	(void)va; (void)size; (void)pa0;
+	if (root == 0)
+		return;
+	for (off = 0; off < size; off += PAGE_SIZE) {
+		unsigned *leaf = leaf_for(root, va + off, 1);
+
+		if (leaf == 0)
+			return;
+		leaf[LEAF_IDX(va + off)] = PTE_MAKE(pa0 + off, 1);
+		tlb_load(va + off, pa0 + off, 1, asid_of(root));
+	}
 }
 
 void
 pmap_as_kern_clear(unsigned va)
 {
+	unsigned root = cpu_read_cr3();
+	unsigned *rootp;
+	unsigned *leaf;
 
-	(void)va;
+	if (root == 0)
+		return;
+	rootp = kva(root);
+	if (rootp[ROOT_IDX(va)] == 0)
+		return;
+	leaf = kva(rootp[ROOT_IDX(va)] & PG_FRAME);
+	leaf[LEAF_IDX(va)] = 0;
+	mips_tlb_invalidate(va);
 }
 
 unsigned
 pmap_as_debug_pde(pmap_as_t as, unsigned idx, unsigned *presentp)
 {
+	unsigned *root;
+	unsigned val;
+	int i, present = 0;
 
-	(void)as; (void)idx;
+	preempt_disable();
+	root = kva(as);
+	for (i = 0; i < USER_ROOT_LIMIT; i++)
+		if (root[i] != 0)
+			present++;
+	val = root[idx & (USER_ROOT_LIMIT - 1)];
+	preempt_enable();
 	if (presentp != 0)
-		*presentp = 0;
-	return (0);
+		*presentp = present;
+	return (val);
 }
 
 void
-pmap_as_debug_dump(pmap_as_t as, unsigned eip, unsigned va, unsigned usp)
+pmap_as_debug_dump(pmap_as_t as, unsigned pc, unsigned va, unsigned usp)
 {
+	unsigned *root, *leaf;
+	unsigned idx;
+	int i, present = 0;
 
-	(void)as; (void)eip; (void)va; (void)usp;
+	(void)va;
+	idx = ROOT_IDX(pc);
+	preempt_disable();
+	root = kva(as);
+	for (i = 0; i < USER_ROOT_LIMIT; i++)
+		if (root[i] != 0)
+			present++;
+	printf("  fault dump root %08x context %08x present-root %d root[%x] %08x\n",
+	    as, cpu_read_cr3(), present, idx, root[idx]);
+	if (root[idx] != 0) {
+		leaf = kva(root[idx] & PG_FRAME);
+		printf("  leaf[%x] %08x leaf[%x] %08x usp %x\n",
+		    LEAF_IDX(pc), leaf[LEAF_IDX(pc)],
+		    LEAF_IDX(pc - 0x1000), leaf[LEAF_IDX(pc - 0x1000)], usp);
+	}
+	preempt_enable();
 }

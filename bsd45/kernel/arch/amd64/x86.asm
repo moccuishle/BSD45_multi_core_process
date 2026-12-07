@@ -93,6 +93,15 @@ _cpu_read_cr3:
 	ret
 	.size	_cpu_read_cr3,.-_cpu_read_cr3
 
+/* unsigned long cpu_read_cr2(void) - faulting address for #PF */
+	.globl	_cpu_read_cr2
+	.type	_cpu_read_cr2,@function
+	.align	16
+_cpu_read_cr2:
+	movq	%cr2, %rax
+	ret
+	.size	_cpu_read_cr2,.-_cpu_read_cr2
+
 /* void cpu_halt(void) */
 	.globl	_cpu_halt
 	.type	_cpu_halt,@function

@@ -76,18 +76,22 @@ hal_user_stack_top(void)
 	return (0xBFC00000u);
 }
 
-/* Activate a page table root. */
+/* Activate a page table root: satp gets Sv32 mode plus the root PPN. */
 void
 hal_address_space_activate(unsigned pd)
 {
-	cpu_load_cr3(pd);
+	cpu_load_cr3(0x80000000u | ((pd >> PGSHIFT) & 0x3fffffu));
 }
 
-/* Read the current page table root. */
+/* Read the current page table root: return the root PA, 0 when paging is off. */
 unsigned
 hal_address_space_current(void)
 {
-	return (cpu_read_cr3());
+	unsigned v = cpu_read_cr3();
+
+	if ((v & 0x80000000u) == 0)
+		return (0);
+	return ((v & 0x3fffffu) << PGSHIFT);
 }
 
 /* Halt / idle hooks. */

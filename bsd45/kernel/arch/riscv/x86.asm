@@ -61,11 +61,12 @@ _hal_outsw:
 	ret
 	.size	_hal_outsw, .-_hal_outsw
 
-/* void cpu_load_cr3(unsigned pd) - load SATP */
+/* void cpu_load_cr3(unsigned pd) - load SATP, then flush stale translations */
 	.globl	_cpu_load_cr3
 	.type	_cpu_load_cr3,@function
 _cpu_load_cr3:
 	csrw	satp, a0
+	sfence.vma zero, zero
 	ret
 	.size	_cpu_load_cr3, .-_cpu_load_cr3
 

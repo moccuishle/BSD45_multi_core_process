@@ -8828,3 +8828,43 @@ tahoe 的 `pcb_savacc`，`thread/kipc.c` 冗余包含 `<machine/param.h>`，
 
 **结论**：非 arch 目录已无代码级 x86 专属构造，只剩注释与
 `arch/*/include/machine/` 端口契约头。P3 收尾完成。
+
+### 7.31.11 S516：arm/mips/amd64/riscv 用户态四件事收口
+
+**目标**：让四个非 i386 端口的用户态路径不再依赖桩——补齐地址空间管理、
+通用缺页/信号接入与按进程激活；按用户要求 arm/mips 只做对象级交叉编译，
+amd64/riscv 只写代码、不编译不测试。
+
+**端口实现**：
+
+- `arch/arm/pmap_as.c`：真实 ARMv7-A 短描述符两级页表（16KB L1 根、4KB L2
+  小页、AP 权限、COW/ZCOMP 软件位、copy/copy_cow、kmap 走
+  `MACHINE_PA_TO_KVA`）；`arch/arm/trap.c` 新增 `arm_err()`，把 DFSR 翻译成
+  通用缺页用的 i386 风格错误码（bit0 present / bit1 write / bit2 user），
+  用户态异常经 `kern_enter()` 调 `user_page_fault()`，失败交 `user_fault()`。
+- `arch/mips/pmap_as.c`：真实 MIPS32 两级软件页表 + TLB 装载/失效；
+  `arch/mips/trap.c` 的错误码改为 `0x4 | (T_TLBS|T_MOD ? 0x2) |
+  (T_MOD ? 0x1)`，用户 TLB miss/modified 先走通用缺页路径。
+- `arch/amd64/pmap_as.c`：PML4→PDPT→PD→PT 四级页表；用户半区固定在
+  PML4[0]，`pmap_as_create()` 从当前 CR3 复制 PML4[511] 内核半区；
+  `pmap_as_kern_map()` 会把引导阶段的 2MB 大页拆成 4KB 页表；kmap 走
+  `KERNBASE + pa` 直接映射；`arch/amd64/trap.c` 按 i386 约定用
+  `T_PAGEFLT` 接 `user_page_fault()`，`x86.asm` 增加 `cpu_read_cr2`。
+- `arch/riscv/pmap_as.c`：Sv32 两级（1024 项/级）；每个新根先装内核恒等
+  映射（CLINT/PLIC/UART 与 `0x80000000..0xBFFFFFFF` 的 4MB 大页），用户映射
+  落入时按需拆分；`arch/riscv/trap.c` 用 `sstatus.SPP` 判断用户态，页面类
+  异常（12/13/15）经 `pmap_as_lookup()` 补 present 位后接通用缺页；
+  `ctx.c` 的 `hal_address_space_activate/current` 改为 satp 值与根 PA 的
+  互转，`x86.asm` 的 `cpu_load_cr3` 写 satp 后执行 `sfence.vma`。
+
+**验证（2026-12-08）**：
+
+- 清空 `build/obj` 后 `build_cross.ps1 -Arch arm` → `objects built`，
+  46 个对象，`pmap_as.o`/`trap.o` 为 ELF32 LE machine 0x28（EM_ARM）。
+- 清空 `build/obj` 后 `build_cross.ps1 -Arch mips` → `objects built`，
+  46 个对象，`pmap_as.o`/`trap.o` 为 ELF32 LE machine 0x08（EM_MIPS）。
+- amd64/riscv 按要求只写代码，未编译、未启动 QEMU。
+
+**遗留**：四端口的 `locore.s` 仍是桩（无 MMU/TLB 启用、无异常向量、
+无 syscall 入口），所以"用户态真正跑起来"仍缺启动层 bring-up；arm/mips
+目前达到的是对象级编译通过。amd64/riscv 的实现待后续编译与运行验证。

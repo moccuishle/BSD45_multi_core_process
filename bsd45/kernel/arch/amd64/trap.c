@@ -1,32 +1,88 @@
 /*
  * Copyright (c) 2026 jialiang.  All rights reserved.
  *
- * trap.c - amd64 trap/exception report.
+ * trap.c - amd64 trap/exception entry.
  *
- * The generic kernel no longer contains any x86 frame handling; amd64 enters
- * here with its iretq frame.  Print the port's own fields and halt until the
- * generic signal/fault path is wired to this frame.
- * 中文：通用内核不再包含 x86 帧处理；amd64 带 iretq 帧进入这里。打印本端口
- * 自己的字段并停机，等待通用信号/缺页路径接入该帧。
+ * The iretq frame belongs to this port (machine/frame.h).  A fault taken in
+ * user mode goes through the generic page-fault handler first (COW, demand
+ * zero, mmap, compressed refill) and is otherwise delivered as a signal;
+ * only a kernel-mode fault halts the machine.
+ * 中文：amd64 陷阱/异常入口。帧由本端口定义（machine/frame.h）。用户态故障先
+ * 走通用缺页处理（COW、按需零页、mmap、压缩重填），否则交付为信号；只有内核态
+ * 故障才停机。
  */
 #include <sys/param.h>
 #include <sys/systm.h>
+#include <sys/signal.h>
 
 #include <machine/frame.h>
 #include <machine/trap.h>
 
-#include "sys/smp.h"		/* cpu_id() */
+#include "sys/smp.h"		/* kern_enter/kern_leave, cpu_id() */
 
-extern void	console_emergency(void);
+extern unsigned long	cpu_read_cr2(void);
+extern void		console_emergency(void);
+int	user_page_fault(unsigned va, unsigned err);
+void	user_fault(int sig, unsigned pc, unsigned va, unsigned sp,
+	    unsigned err);
 
 void
 trap(struct trapframe *frame)
 {
+	static const char *trapname[] = {
+		"divide", "debug", "nmi", "breakpoint", "overflow", "bounds",
+		"invalid opcode", "no coprocessor", "double fault",
+		"coprocessor overrun", "invalid tss", "segment not present",
+		"stack fault", "general protection", "page fault", "reserved",
+	};
+
+	if ((frame->tf_cs & 3) != 0) {
+		unsigned va = (unsigned)cpu_read_cr2();
+		unsigned err = (unsigned)frame->tf_err;
+		int sig = SIGSEGV;
+
+		kern_enter();
+		if (frame->tf_trapno == T_PAGEFLT &&
+		    user_page_fault(va, err)) {
+			kern_leave();
+			return;
+		}
+		switch (frame->tf_trapno) {
+		case T_DIVIDE:
+		case T_OFLOW:
+		case T_ARITHTRAP:
+		case T_FPOPFLT:
+			sig = SIGFPE;
+			break;
+		case T_TRCTRAP:
+		case T_BPTFLT:
+			sig = SIGTRAP;
+			break;
+		case T_RESOPFLT:
+		case T_PRIVINFLT:
+		case T_DNA:
+			sig = SIGILL;
+			break;
+		default:
+			sig = SIGSEGV;
+			break;
+		}
+		user_fault(sig, (unsigned)frame->tf_rip, va,
+		    (unsigned)frame->tf_rsp, err);
+	}
 
 	console_emergency();
-	printf("\n\n*** kernel TRAP (amd64) cpu=%d vector=%lu err=%lx rip=%lx rsp=%lx\n",
-	    cpu_id(), frame->tf_trapno, frame->tf_err, frame->tf_rip,
-	    frame->tf_rsp);
+	printf("\n\n*** kernel TRAP %d (%s) err=%x cpu=%d\n",
+	    (int)frame->tf_trapno,
+	    frame->tf_trapno < 16 ? trapname[frame->tf_trapno] : "unknown",
+	    (unsigned)frame->tf_err, cpu_id());
+	printf("rip=%lx cs=%lx rflags=%lx rsp=%lx ss=%lx\n",
+	    frame->tf_rip, frame->tf_cs, frame->tf_rflags, frame->tf_rsp,
+	    frame->tf_ss);
+	printf("rax=%lx rbx=%lx rcx=%lx rdx=%lx\n",
+	    frame->tf_rax, frame->tf_rbx, frame->tf_rcx, frame->tf_rdx);
+	printf("rsi=%lx rdi=%lx rbp=%lx cr2=%lx\n",
+	    frame->tf_rsi, frame->tf_rdi, frame->tf_rbp, cpu_read_cr2());
 	printf("system halted.\n");
 	for (;;)
 		;

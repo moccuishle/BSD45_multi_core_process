@@ -32,6 +32,9 @@
 #define	PDRSHIFT	20		/* LOG2(NBPDR) */
 
 #define	KERNBASE	0xC0000000	/* start of kernel virtual (KBOFF) */
+#define	MACHINE_PHYS_BASE	0x40000000	/* RAM base of the reference board */
+/* PA -> kernel VA for page-table pages: VA = PA + (KERNBASE - PHYS_BASE). */
+#define	MACHINE_PA_TO_KVA(pa)	((unsigned)(pa) + (KERNBASE - MACHINE_PHYS_BASE))
 #define	BTOPKERNBASE	((u_long)KERNBASE >> PGSHIFT)
 
 #define	DEV_BSIZE	512
