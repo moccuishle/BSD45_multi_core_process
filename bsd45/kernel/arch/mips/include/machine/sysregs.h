@@ -1,54 +1,40 @@
 /*
  * Copyright (c) 2026 jialiang.  All rights reserved.
  *
- * sysregs.h - the saved user context, i386 definition (reference port).
+ * sysregs.h - the saved user context, MIPS32 definition.
  *
- * S487: this struct used to be written out in the generic <sys/platform.h>,
- * which made the syscall/trap boundary itself an x86 data structure: every
- * port would have had to agree on ds,es,edi,esi,ebp,...,eip,cs,eflags.
- * The definition now lives in the machine layer.  <sys/platform.h> only
- * includes <machine/sysregs.h>, so a port provides its own file and the
- * generic code keeps compiling unchanged.
+ * S512: the i386 copy is gone.  MIPS32 has 32 general registers plus HI/LO and
+ * the CP0 Status/EPC pair; there are no segment selectors.  Generic code uses
+ * only the tf_* macros below.
  *
- * Field order must match the push order in that port's usermode_asm.s exactly;
- * resume_user() pops them in this order.  On i386 the hardware raises the
- * privilege transition, so the last three words (eip, cs, eflags) are the
- * iret frame and uesp/ss follow.
+ * ABI: v0 carries the syscall number and the return value, a0-a3 carry
+ * arguments 1-4, and the o32 fifth argument is kept in arg5.
+ * 中文：去掉 i386 拷贝。MIPS32 有 32 个通用寄存器、HI/LO 与 CP0 Status/EPC，
+ * 没有段选择子。通用代码只用下面的 tf_* 宏。ABI：v0 传系统调用号与返回值，
+ * a0-a3 传第 1-4 个参数，o32 的第五个参数放在 arg5。
  */
 #ifndef _MACHINE_SYSREGS_H_
 #define _MACHINE_SYSREGS_H_
 
 struct sysregs {
-	unsigned ds, es, edi, esi, ebp, esp, ebx, edx, ecx, eax;
-	unsigned eip, cs, eflags, uesp, ss;
+	int	zero, at, v0, v1;
+	int	a0, a1, a2, a3;
+	int	t0, t1, t2, t3, t4, t5, t6, t7;
+	int	s0, s1, s2, s3, s4, s5, s6, s7;
+	int	t8, t9, k0, k1, gp, sp, fp, ra;
+	int	hi, lo, pc, status, cause, badvaddr;
+	int	arg5;		/* o32 fifth syscall argument (stack-passed) */
 };
 
-/*
- * S490: the vocabulary generic code is allowed to use.
- *
- * Nothing outside this port directory should name a register.  Generic code
- * asks for "the syscall number", "argument 2", "the user PC" - what those are
- * physically is the port's business.  On i386 eax carries the syscall number
- * on the way in and the return value on the way out, so tf_sysno() and tf_ret()
- * are two names for the same field; a port where they are different words can
- * implement them differently without touching a single caller.
- *
- * These are lvalues on purpose: `tf_ret(r) = -EBADF;` is how a syscall reports
- * an error, and rewriting that into get/set calls would change 200 call sites
- * for no benefit.
- *
- * Not covered yet (still written directly, see RESUME-TASK §7.17.6):
- * ds, es, cs, ss, eflags, esp, ebp - segment/flag plumbing that only the
- * syscall entry and the context switch of this port touch.
- */
-#define	tf_sysno(r)	((r)->eax)	/* read: call number; also the ret slot */
-#define	tf_ret(r)	((r)->eax)	/* write: return value */
-#define	tf_arg1(r)	((r)->ebx)
-#define	tf_arg2(r)	((r)->ecx)
-#define	tf_arg3(r)	((r)->edx)
-#define	tf_arg4(r)	((r)->esi)
-#define	tf_arg5(r)	((r)->edi)
-#define	tf_pc(r)	((r)->eip)	/* user return PC */
-#define	tf_sp(r)	((r)->uesp)	/* user stack pointer */
+#define	tf_sysno(r)	((r)->v0)
+#define	tf_ret(r)	((r)->v0)
+#define	tf_arg1(r)	((r)->a0)
+#define	tf_arg2(r)	((r)->a1)
+#define	tf_arg3(r)	((r)->a2)
+#define	tf_arg4(r)	((r)->a3)
+#define	tf_arg5(r)	((r)->arg5)
+#define	tf_pc(r)	((r)->pc)
+#define	tf_sp(r)	((r)->sp)
+#define	tf_fp(r)	((r)->fp)	/* frame pointer */
 
 #endif /* !_MACHINE_SYSREGS_H_ */

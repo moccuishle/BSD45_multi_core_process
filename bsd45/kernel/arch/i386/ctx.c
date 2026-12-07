@@ -17,6 +17,7 @@
 
 #include <vm/vm.h>
 #include <machine/pmap.h>
+#include <machine/sigframe.h>
 
 #include "arch/i386/io.h"
 #include "sys/platform.h"
@@ -253,4 +254,36 @@ hal_pmap_kernel_pt_report(const char *what, unsigned pa, void *ret, int pid,
 			    pid, tid, cpu, ret);
 		n++;
 	}
+}
+
+/*
+ * S512: the machine half of the signal frame.  The generic path already moved
+ * the five argument words, PC and SP through the tf_ and sf_ macros; what is
+ * left is the i386 segment/flag/frame-pointer plumbing.  A port without
+ * segments leaves this empty instead of inventing x86 names.
+ * 信号帧的机器部分：通用路径已经用 tf_ 与 sf_ 宏搬了五个参数、PC 与 SP，剩下的是
+ * i386 的段/标志/帧指针；没有段的端口让这两个函数留空，而不是编造 x86 字段。
+ */
+void
+hal_sigframe_save(struct sigframe *fp, const struct sysregs *r)
+{
+
+	fp->ebp = r->ebp;
+	fp->ds = r->ds;
+	fp->es = r->es;
+	fp->cs = r->cs;
+	fp->eflags = r->eflags;
+	fp->ss = r->ss;
+}
+
+void
+hal_sigframe_restore(struct sysregs *r, const struct sigframe *fp)
+{
+
+	r->ebp = fp->ebp;
+	r->ds = fp->ds;
+	r->es = fp->es;
+	r->cs = fp->cs;
+	r->eflags = fp->eflags;
+	r->ss = fp->ss;
 }

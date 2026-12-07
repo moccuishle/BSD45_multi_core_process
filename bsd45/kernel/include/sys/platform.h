@@ -65,6 +65,22 @@ void	hal_pmap_kernel_pt_report(const char *what, unsigned pa, void *ret,
 unsigned hal_address_space_idle(void);
 
 /*
+ * ---- signal frame (S512) ----
+ * The generic signal path used to copy the remaining saved-context words
+ * (segment selectors, flags, frame pointer) straight out of struct sysregs
+ * into struct sigframe.  Those words are machine vocabulary; a port without
+ * segments has nothing to copy.  Generic code now calls these two hooks, and
+ * each port fills in whatever its frame actually carries.
+ * 通用信号路径原先直接把段选择子、标志、帧指针等保存上下文从 struct sysregs
+ * 抄进 struct sigframe；这些是机器词汇，没有段寄存器的端口无此概念。现在改由
+ * 这两个钩子处理，各端口只搬自己帧里真正存在的字段。
+ */
+struct sigframe;
+void	hal_sigframe_save(struct sigframe *fp, const struct sysregs *r);
+void	hal_sigframe_restore(struct sysregs *r, const struct sigframe *fp);
+
+
+/*
  * ---- machine actions (S489) ----
  * The monitor used to poke PC ports itself: 0xE9 for the Bochs/QEMU debug
  * console, 0x64/0xFE to reset the machine through the keyboard controller.

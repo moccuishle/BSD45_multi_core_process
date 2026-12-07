@@ -12,6 +12,7 @@
 #include <sys/systm.h>
 #include <sys/errno.h>
 #include <sys/smp.h>
+#include <sys/platform.h>		/* S512: hal_pmap_pte_frame() */
 #include <machine/kva.h>		/* S488: kernel VA windows */
 
 #ifndef PAGE_SIZE
@@ -48,10 +49,6 @@ extern unsigned strlen(const char *);
  * （节点下标被复用，或 vfs_page_unmap 重映射过）。本探针直接读 n->data 背后的
  * 活 PTE 与 n->pa 比对——结论取自硬件页表，不靠猜。
  */
-struct pte;
-extern struct pte *pmap_pte();
-extern struct pmap	kernel_pmap_store;
-
 static int	tmpfs_map_probe_hits;
 
 struct tmpfs_map_snap {
@@ -110,14 +107,11 @@ static struct vnode tmpfs_rootv;
 static void
 tmpfs_map_snap(struct tmpfs_map_snap *s, struct tmpfs_node *n)
 {
-	struct pte *pte;
-
 	s->node = (int)(n - tmpfs_nodes);
 	s->pa = n->pa;
 	s->va = (unsigned)n->data;
 	s->size = n->size;
-	pte = n->data != 0 ? pmap_pte(&kernel_pmap_store, (vm_offset_t)n->data) : 0;
-	s->pte = pte != 0 ? (*(unsigned *)pte & 0xfffff000) : 0;
+	s->pte = n->data != 0 ? hal_pmap_pte_frame((unsigned)n->data) : 0;
 }
 
 /*

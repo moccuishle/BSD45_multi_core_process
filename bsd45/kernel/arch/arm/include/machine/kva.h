@@ -1,81 +1,46 @@
 /*
  * Copyright (c) 2026 jialiang.  All rights reserved.
  *
- * kva.h - the kernel virtual address windows, i386 map (reference port).
+ * kva.h - the kernel virtual address windows, ARMv7-A map.
  *
- * S488: these numbers used to be #define'd separately inside six files
- * (sys/usermode.c, fs/tmpfs.c, fs/vfs_bio.c, vm/pagecache.c, vm/zcomp.c,
- * thread/kthread.h).  Nothing owned the whole map, so nobody could see that
- * two subsystems had picked the same address.  They did: the per-CPU scratch
- * group starts at 0xFE300000 and the zcomp page pool was mapped there too.
+ * S512: the i386 map (0xFE......) is replaced by windows inside the ARM kernel
+ * space.  KERNBASE is 0xC0000000 and VM_MAX_KERNEL_ADDRESS is 0xFFBFF000, so
+ * the windows live in 0xF0000000..0xFEFFFFFF, well above the identity-mapped
+ * image and clear of the user range (0..0xBFBFFFFF).
  *
- * Rules for this file:
- *  - it is a *virtual* address map; physical addresses never appear here.
- *  - every window is a run of page-aligned VAs carved out of the kernel's
- *    12 MB identity region (KERNBASE..KERNBASE+12 MB, i.e. 0xFE000000..
- *    0xFEC00000) unless noted otherwise;
- *  - a new window goes in this table first, with its size and its owner, and
- *    the gap is checked against every other row - not against a comment in
- *    one file;
- *  - a port that maps the kernel differently replaces this whole file.
- *
- * Current map.  Only the windows whose extent is fixed in code carry a size;
- * the others are sized by a runtime count (NAIO, NPCACHE, URING entries,
- * tmpfs nodes) and grow *upward* from their base, so a window is really
- * "base .. next base":
- *
- *   0xFC000000  KSTACK_VA / KVA_KSTACK        16 MB, 1024 x 16 KB
- *   0xFE300000  KVA_SCRATCH_BASE              384 KB, 16 CPUs x 6 pages
- *   0xFE370000  KVA_ZCOMP                     64 pages (128 slots / 2) = 256 KB
- *   0xFE400000  KVA_CD_IMAGE                  4 MB (code comment)
- *   0xFE500000  KVA_AIO                       NAIO pages
- *   0xFE600000  KVA_TMPFS                     one page per tmpfs node
- *   0xFE700000  KVA_URING                     one page per uring slot
- *   0xFE800000  KVA_BUF                       64 x 4 KB
- *   0xFE900000  KVA_PCACHE                    NPCACHE pages
- *   0xFEA00000  LAPIC_VA                      arch/i386/smp.c
- *   0xFEB00000  AP_TRAMP_WIN                  arch/i386/smp.c
- *   0xFEC00000  KVA_PAGE_REF                  2 MB ("2 B/page -> 4 GB")
- *   0xFEF00000  KTHREAD_TABLE_VA              TCB pool
- *
- * 0xFEC00000 is also the IOAPIC MMIO base on real x86.  They do not collide
- * here because one is a kernel VA and the other a physical address mapped by
- * arch/i386/ioapic.c - but a port that identity-maps the IOAPIC at that
- * address must move KVA_PAGE_REF first.
+ * Rules are unchanged from the i386 file: this is a virtual map only, every
+ * window is page aligned, and a new window claims a gap here before it is
+ * used anywhere else.
+ * 中文：用 ARM 内核空间里的窗口取代 i386 的 0xFE...... 映射。KERNBASE 为
+ * 0xC0000000，VM_MAX_KERNEL_ADDRESS 为 0xFFBFF000，窗口放在 0xF0000000..
+ * 0xFEFFFFFF，远离恒等映射的内核镜像，也不与用户区间（0..0xBFBFFFFF）重叠。
  */
 #ifndef _MACHINE_KVA_H_
 #define _MACHINE_KVA_H_
 
 /* per-CPU scratch: 6 pages per CPU, 16 CPUs = 96 pages = 384 KB */
-#define	KVA_SCRATCH_BASE	0xFE300000u
-#define	KVA_SCRATCH2_BASE	0xFE303000u	/* pages 3/4/5 of the same group */
+#define	KVA_SCRATCH_BASE	0xF1000000u
+#define	KVA_SCRATCH2_BASE	0xF1003000u	/* pages 3/4/5 of the same group */
+
+#define	KVA_ZCOMP		0xF1100000u	/* 64 pages = 256 KB */
 
 /*
- * zcomp pool.  S488: this was 0xFE300000, the same address as the scratch
- * group; zcomp_init() is called from glue.c, so both were live and the later
- * pmap_map() silently repointed the VA.  Moved into the gap between the
- * scratch group (ends 0xFE360000) and the CD window (0xFE400000).
- * Not verified: nothing was rebuilt after the move.
+ * VGA text pages.  The PC console driver (driver/pc/pccon.c) compiles on every
+ * port; on ARM there is no VGA, so these are only the VA contract, never used.
+ * 中文：VGA 文本页。driver/pc/pccon.c 在每个端口都参与编译；ARM 没有 VGA，
+ * 这两个只是 VA 契约，实际不会使用。
  */
-#define	KVA_ZCOMP		0xFE370000u
+#define	KVA_VGA_TEXT_COLOR	0xC00B8000u	/* KERNBASE + 0xB8000 */
+#define	KVA_VGA_TEXT_MONO	0xC00B0000u	/* KERNBASE + 0xB0000 */
 
-/*
- * VGA text pages: the identity map above KERNBASE covers them, so the kernel
- * VA is simply KERNBASE + physical.  S494: these two constants were written
- * directly in driver/pc/pccon.c; the map belongs in one place even when the
- * only user is a PC driver.
- */
-#define	KVA_VGA_TEXT_COLOR	0xFE0B8000u	/* KERNBASE + 0xB8000 */
-#define	KVA_VGA_TEXT_MONO	0xFE0B0000u	/* KERNBASE + 0xB0000 */
-
-#define	KVA_CD_IMAGE		0xFE400000u	/* up to 4 MB */
-#define	KVA_AIO			0xFE500000u
-#define	KVA_TMPFS		0xFE600000u
-#define	KVA_URING		0xFE700000u
-#define	KVA_BUF			0xFE800000u
-#define	KVA_PCACHE		0xFE900000u
-#define	KVA_PAGE_REF		0xFEC00000u	/* 2 MB: 2 B/page covers 4 GB */
-#define	KVA_KSTACK		0xFC000000u	/* 16 MB below the image */
-#define	KVA_KTHREAD_TABLE	0xFEF00000u
+#define	KVA_CD_IMAGE		0xF2000000u	/* up to 4 MB */
+#define	KVA_AIO			0xF3000000u
+#define	KVA_TMPFS		0xF4000000u
+#define	KVA_URING		0xF5000000u
+#define	KVA_BUF			0xF6000000u
+#define	KVA_PCACHE		0xF7000000u
+#define	KVA_PAGE_REF		0xF9000000u	/* 2 MB: 2 B/page covers 4 GB */
+#define	KVA_KSTACK		0xF0000000u	/* 16 MB */
+#define	KVA_KTHREAD_TABLE	0xFE000000u
 
 #endif /* !_MACHINE_KVA_H_ */

@@ -8625,3 +8625,56 @@ CR3 语义，通用层因此无法移植。`mon.c` 的 `cmd_map` 也直接读
 **残留（下一步）**：`fs/tmpfs.c` 仍直接 `pmap_pte(&kernel_pmap_store, ...)`
 读数据页帧；应改为 `hal_pmap_pte_frame()` 或新增“内核窗口页帧”钩子。
 `vm/` 下的 4.5BSD 旧文件不在构建列表，暂不阻塞。
+
+### 7.31.7 S512：真实 ARM/MIPS machine 头（P3 第三步）
+
+**问题**：ARM/MIPS 的 `machine/` 目录里，`frame.h`、`cpu.h`、`sysregs.h`、
+`sigframe.h`、`kva.h`、`pte.h`、`pmap.h`、`pcb.h` 仍是 i386 拷贝；通用层
+虽然用 `tf_*`/`sf_*` 宏，但仍直接写 `struct sigframe` 的段/标志字段和
+`p->uk_regs.eax/eip/uesp/ebp`，所以“非 arch 源码在非 x86 头下编译”并未成立。
+
+**做法**：
+
+- `fs/tmpfs.c`：最后两处直接读内核 PTE 改为 `hal_pmap_pte_frame()`，删除
+  `struct pte`/`pmap_pte()`/`kernel_pmap_store` 的本地声明；`sys/mon.c`
+  删除已无用的 `<machine/pmap.h>`。
+- 信号帧契约：`<sys/platform.h>` 新增 `hal_sigframe_save/restore()`；
+  `sys/usermode.c` 不再写 `fp->ebp/ds/es/cs/eflags/ss`，也不再写
+  `uk_regs.eax/eip/uesp/ebp`，改用 `tf_ret/tf_pc/tf_sp/tf_fp`。
+  `tf_fp()` 三个端口都已提供（i386 ebp、ARM r11、MIPS fp）。
+- ARM 真实头：
+  - `frame.h`：r0-r12/sp/lr/pc/spsr + trapno/far/dfsr；
+  - `cpu.h`：`clockframe` 包 `trapframe`，`CLKF_USERMODE` 看 SPSR 模式，
+    `cpu_setstack` 用 r13，去掉 i386 CPU 型号与段选择子；
+  - `sysregs.h`：r0-r12/sp/lr/pc/cpsr，`tf_sysno=r7`（EABI）、返回值 r0；
+  - `sigframe.h`：ARM 寄存器帧 + `mov r7,#103; svc #0` 跳板；
+  - `kva.h`：窗口移到 0xF0000000..0xFE000000（内核空间内）；
+  - `pte.h`/`pmap.h`：ARMv7-A 短描述符 L1/L2 位域、L1 表根、无 CR3；
+  - `pcb.h`：ksp/TTBR0/pc/cpsr/onfault，去掉 TSS 与 287/387 保存区。
+- MIPS 真实头：同样的 `frame.h`/`cpu.h`/`sysregs.h`/`sigframe.h`/`kva.h`/
+  `pte.h`/`pmap.h`/`pcb.h`；帧为 32 通用寄存器 + HI/LO + PC/Status/Cause/
+  BadVAddr；`CLKF_USERMODE` 看 Status.KSU；`kva.h` 用 kseg2
+  （0xC0000000..0xCE000000）；PTE 为 TLB 端口使用的软件 PTE。
+- `arch/{arm,mips}/ctx.c` 改用本端口状态（CPSR / CP0 Status）实现
+  `hal_intr_from_user`、`hal_intr_user_resume` 并实现信号帧钩子；
+  `timer.c` 改调 `hal_intr_from_user()`；`smp.c` 显式包含
+  `<machine/tss.h>`（`pcb.h` 不再代拉 x86 TSS）。
+
+**验证（2026-12-08）**：
+
+- Windows i386：`build_kernel.ps1` → `built build\bsd45.elf`。
+- Windows 交叉：`build_cross.ps1 -Arch arm` → `objects built`；
+  `-Arch mips` → `objects built`（均使用各端口自己的 machine 头）。
+- 耦合门禁：9 项全 PASS，`coupling gate: OK`。
+- 用最终内核重建 ISO 后复跑 `test_cow`、`test_sig`、`test_proc`、
+  `test_mmap` 全 PASS。
+
+**残留（下一步）**：
+
+- `arch/{arm,mips}/usermode_asm.s` 里的偏移仍按旧 16 字 ABI 书写；两个端口
+  目前不可运行（`pmap_as_supported()==0`、trap 停机），交叉构建只编目标
+  文件，因此不影响构建，但恢复可运行前必须按新 `struct sysregs` 重写。
+- `machine/segments.h`、`tss.h`、`npx.h` 仍是 x86 内容，只被 arch 端口代码
+  引用；通用层已不再包含它们。
+- 通用层还剩 `kern_exit.c` 的 `pcb_savacc` 与 4 个 `machine/cpu.h` 使用者，
+  属于下一阶段（P3 第四步）。

@@ -1,136 +1,66 @@
-/*-
- * Copyright (c) 1990, 1993
- *	The Regents of the University of California.  All rights reserved.
- *
- * This code is derived from software contributed to Berkeley by
- * William Jolitz.
- *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions
- * are met:
- * 1. Redistributions of source code must retain the above copyright
- *    notice, this list of conditions and the following disclaimer.
- * 2. Redistributions in binary form must reproduce the above copyright
- *    notice, this list of conditions and the following disclaimer in the
- *    documentation and/or other materials provided with the distribution.
- * 3. All advertising materials mentioning features or use of this software
- *    must display the following acknowledgement:
- *	This product includes software developed by the University of
- *	California, Berkeley and its contributors.
- * 4. Neither the name of the University nor the names of its contributors
- *    may be used to endorse or promote products derived from this software
- *    without specific prior written permission.
- *
- * THIS SOFTWARE IS PROVIDED BY THE REGENTS AND CONTRIBUTORS ``AS IS'' AND
- * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED.  IN NO EVENT SHALL THE REGENTS OR CONTRIBUTORS BE LIABLE
- * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
- * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
- * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
- * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
- * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
- * SUCH DAMAGE.
- *
- *	@(#)pte.h	8.1 (Berkeley) 6/11/93
- */
-
 /*
- * 386 page table entry and page table directory
- * W.Jolitz, 8/89
+ * Copyright (c) 2026 jialiang.  All rights reserved.
  *
- * There are two major kinds of pte's: those which have ever existed (and are
- * thus either now in core or on the swap device), and those which have
- * never existed, but which will be filled on demand at first reference.
- * There is a structure describing each.  There is also an ancillary
- * structure used in page clustering.
+ * pte.h - ARMv7-A short-descriptor translation entries.
+ *
+ * S512: replaces the i386 pte.  The short-descriptor format has two levels:
+ * an L1 entry (invalid / page table / 1 MB section / 16 MB supersection) and
+ * an L2 entry (small 4 KB page and its permissions).  The bitfield below is
+ * the 32-bit descriptor common view; the macros name the type and permission
+ * fields for both levels.
+ * 中文：取代 i386 的 pte。短描述符格式有两级：L1 项（无效/页表/1MB 段/16MB
+ * 超段）与 L2 项（4KB 小页及其权限）。下面的位域是 32 位描述符的共同视图，
+ * 宏给出两级共有的类型与权限字段。
  */
+#ifndef _MACHINE_PTE_H_
+#define _MACHINE_PTE_H_
 
-#ifndef LOCORE
-struct pde
-{
-unsigned int	
-		pd_v:1,			/* valid bit */
-		pd_prot:2,		/* access control */
-		pd_mbz1:2,		/* reserved, must be zero */
-		pd_u:1,			/* hardware maintained 'used' bit */
-		:1,			/* not used */
-		pd_mbz2:2,		/* reserved, must be zero */
-		:3,			/* reserved for software */
-		pd_pfnum:20;		/* physical page frame number of pte's*/
+struct pte {
+	unsigned int
+		pg_type:2,	/* 0 invalid, 1 page table, 2 section, 3 SS */
+		pg_b:1,		/* bufferable */
+		pg_c:1,		/* cacheable */
+		pg_xn:1,	/* execute-never */
+		pg_domain:4,	/* domain number */
+		pg_ap2:1,	/* access permission bit 2 */
+		pg_ap:2,	/* access permission bits 0..1 */
+		pg_tex:3,	/* memory type extension */
+		pg_s:1,		/* shareable */
+		pg_ng:1,	/* not global */
+		pg_ss:1,	/* supersection */
+		pg_ns:1,	/* non-secure */
+		pg_pfn:12;	/* base address: section[31:20] / L2[31:12] */
 };
-struct pte
-{
-unsigned int	
-		pg_v:1,			/* valid bit */
-		pg_prot:2,		/* access control */
-		pg_mbz1:2,		/* reserved, must be zero */
-		pg_u:1,			/* hardware maintained 'used' bit */
-		pg_m:1,			/* hardware maintained modified bit */
-		pg_mbz2:2,		/* reserved, must be zero */
-		pg_fod:1,		/* is fill on demand (=0) */
-		:1,			/* must write back to swap (unused) */
-		pg_nc:1,		/* 'uncacheable page' bit */
-		pg_pfnum:20;		/* physical page frame number */
-};
-struct hpte
-{
-unsigned int	
-		pg_high:12,		/* special for clustering */
-		pg_pfnum:20;
-};
-struct fpte
-{
-unsigned int	
-		pg_v:1,			/* valid bit */
-		pg_prot:2,		/* access control */
-		:5,
-		pg_fileno:1,		/* file mapped from or TEXT or ZERO */
-		pg_fod:1,		/* is fill on demand (=1) */
-		pg_blkno:22;		/* file system block number */
-};
-#endif
 
-#define	PD_MASK		0xffc00000	/* page directory address bits */
-#define	PD_SHIFT	22		/* page directory address bits */
+typedef struct pte	pt_entry_t;
+typedef struct pte	pd_entry_t;
 
-#define	PG_V		0x00000001
-#define	PG_PROT		0x00000006 /* all protection bits . */
-#define	PG_FOD		0x00000200
-#define	PG_SWAPM	0x00000400
-#define PG_N		0x00000800 /* Non-cacheable */
-#define	PG_M		0x00000040
-#define PG_U		0x00000020 /* not currently used */
-#define	PG_FRAME	0xfffff000
+/* L1 descriptor type field */
+#define	L1_TYPE_INVALID	0
+#define	L1_TYPE_PT	1	/* points to an L2 table */
+#define	L1_TYPE_SECT	2	/* 1 MB section */
+#define	L1_TYPE_SSECT	3	/* 16 MB supersection */
+#define	L1_TYPE_MASK	3
 
-#define	PG_FZERO	0
-#define	PG_FTEXT	1
-#define	PG_FMAX		(PG_FTEXT)
+/* L1 page-table descriptor: base[31:10], 1 KB aligned */
+#define	L1_PT_ADDR	0xfffffc00u
+#define	L1_PT_SHIFT	10
+/* L1 section descriptor: base[31:20], 1 MB aligned */
+#define	L1_SECT_ADDR	0xfff00000u
+#define	L1_SECT_SHIFT	20
 
-#define	PG_NOACC	0
-#define	PG_KR		0x00000000
-#define	PG_KW		0x00000002
-#define	PG_URKR		0x00000004
-#define	PG_URKW		0x00000004
-#define	PG_UW		0x00000006
+/* L2 entry type: 0b10 = small page (4 KB) */
+#define	L2_TYPE_SMALL	2
+#define	L2_TYPE_MASK	3
+#define	L2_PAGE_ADDR	0xfffff000u
 
-/*
- * Page Protection Exception bits
- */
+/* Permission combinations (AP field, with AP2 for the extended encodings) */
+#define	AP_KERN_RW	0x1
+#define	AP_USER_RW	0x3
+#define	AP_USER_RO	0x2
 
-#define PGEX_P		0x01	/* Protection violation vs. not present */
-#define PGEX_W		0x02	/* during a Write cycle */
-#define PGEX_U		0x04	/* access from User mode (UPL) */
+/* Generic compatibility names used by the shared pmap callers */
+#define	PG_V		L1_TYPE_PT
+#define	PG_FRAME	0xfffff000u
 
-/*
- * Pte related macros
- */
-#define	dirty(pte)	((pte)->pg_m)
-
-#ifndef LOCORE
-#ifdef KERNEL
-/* utilities defined in pmap.c */
-extern	struct pte *Sysmap;
-#endif
-#endif
+#endif /* !_MACHINE_PTE_H_ */

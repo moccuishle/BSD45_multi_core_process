@@ -1,21 +1,13 @@
 /*
  * Copyright (c) 2026 jialiang.  All rights reserved.
  *
- * sigframe.h - the signal frame handed to a user handler, i386 definition.
+ * sigframe.h - the signal frame handed to a user handler, MIPS32 definition.
  *
- * S491: this struct and the sigreturn trampoline bytes used to be written
- * inside the generic sys/usermode.c.  Both are pure i386:
- *
- *  - the struct mirrors the register set the kernel saves for the handler and
- *    the words `sigreturn` reads back to restore it, so its layout is fixed by
- *    that port's push/iret order, not by anything generic;
- *  - the trampoline is eight bytes of instruction encodings
- *    (movl $103,%eax ; int $0x80 ; hlt).  Opcode bytes are the least portable
- *    thing that can appear in a C file, so they live here.
- *
- * A port supplies its own file: a different struct layout, and its own
- * "call syscall 103 and return" sequence (on a port without `int 0x80` that is
- * whatever trap instruction it has).
+ * S512: replaces the i386 copy.  The frame mirrors the MIPS register file the
+ * handler is entered with; the trampoline re-enters sigreturn (syscall 103)
+ * with v0 = 103 and `syscall`.
+ * 中文：替换 i386 拷贝。帧对应处理器进入信号处理函数时的 MIPS 寄存器组；跳板以
+ * v0 = 103 加 `syscall` 重入 sigreturn（系统调用 103）。
  */
 #ifndef _MACHINE_SIGFRAME_H_
 #define _MACHINE_SIGFRAME_H_
@@ -24,40 +16,34 @@ struct sigframe {
 	unsigned	magic;
 	unsigned	sig;
 	unsigned	mask;
-	unsigned	eax, ebx, ecx, edx, esi, edi, ebp;
-	unsigned	ds, es;
-	unsigned	eip, cs, eflags, uesp, ss;
+	unsigned	zero, at, v0, v1;
+	unsigned	a0, a1, a2, a3;
+	unsigned	t0, t1, t2, t3, t4, t5, t6, t7;
+	unsigned	s0, s1, s2, s3, s4, s5, s6, s7;
+	unsigned	t8, t9, k0, k1, gp, sp, fp, ra;
+	unsigned	hi, lo, pc, status;
+	unsigned	arg5;
 };
 
 #define	SIGFRAME_MAGIC	0x53494746	/* "SIGF" - deliberately port-independent */
 #define	SIGFRAME_SIZE	(sizeof(struct sigframe))
 
 /*
- * The trampoline the handler returns into: sigreturn is syscall 103 on this
- * port, reached with `int $0x80`; `hlt` only runs if sigreturn ever returns.
+ * addiu v0, zero, 103 ; syscall ; break 0
+ * 0x24020067           0x0000000c   0x0000000d  (little-endian bytes below)
  */
-#define	SIGTRAMP_LEN	8
-#define	SIGTRAMP_BYTES	{ 0xb8, 0x67, 0x00, 0x00, 0x00,	/* movl $103,%eax */ \
-			  0xcd, 0x80,			/* int $0x80      */ \
-			  0xf4 }			/* hlt            */
+#define	SIGTRAMP_LEN	12
+#define	SIGTRAMP_BYTES	{ 0x67, 0x00, 0x02, 0x24,	/* addiu v0,zero,103 */ \
+			  0x0c, 0x00, 0x00, 0x00,	/* syscall          */ \
+			  0x0d, 0x00, 0x00, 0x00 }	/* break 0          */
 
-/*
- * S492: the same vocabulary as sysregs.h, for the frame as the *user handler*
- * sees it.  Generic code saves the running context into a sigframe and reads
- * it back on sigreturn; it should not have to know that the saved "argument 3"
- * happens to live in the word after "argument 2".
- *
- * Segment selectors and flags (ds, es, cs, ss, eflags, ebp) stay direct: they
- * are not part of the neutral up-to-5-arguments model, and a port without
- * segments usually drops them from its frame instead of renaming them.
- */
-#define	sf_ret(f)	((f)->eax)	/* saved return value / call number */
-#define	sf_arg1(f)	((f)->ebx)
-#define	sf_arg2(f)	((f)->ecx)
-#define	sf_arg3(f)	((f)->edx)
-#define	sf_arg4(f)	((f)->esi)
-#define	sf_arg5(f)	((f)->edi)
-#define	sf_pc(f)	((f)->eip)	/* where the handler returns to */
-#define	sf_sp(f)	((f)->uesp)	/* user stack the handler runs on */
+#define	sf_ret(f)	((f)->v0)
+#define	sf_arg1(f)	((f)->a0)
+#define	sf_arg2(f)	((f)->a1)
+#define	sf_arg3(f)	((f)->a2)
+#define	sf_arg4(f)	((f)->a3)
+#define	sf_arg5(f)	((f)->arg5)
+#define	sf_pc(f)	((f)->pc)
+#define	sf_sp(f)	((f)->sp)
 
 #endif /* !_MACHINE_SIGFRAME_H_ */

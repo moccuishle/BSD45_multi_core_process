@@ -50,5 +50,6 @@ struct sysregs {
 #define	tf_arg5(r)	((r)->edi)
 #define	tf_pc(r)	((r)->eip)	/* user return PC */
 #define	tf_sp(r)	((r)->uesp)	/* user stack pointer */
+#define	tf_fp(r)	((r)->ebp)	/* frame pointer */
 
 #endif /* !_MACHINE_SYSREGS_H_ */

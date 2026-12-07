@@ -3130,7 +3130,7 @@ aio_soft(void *arg)
 	if (p != 0 && p->uk_state == P_BLOCKED &&
 	    p->uk_aio_wait_token == s->a_token) {
 		p->uk_aio_wait_token = 0;
-		p->uk_regs.eax = (unsigned)s->a_result;
+		tf_ret(&p->uk_regs) = (unsigned)s->a_result;
 		proc_wake(p);
 		vn_put(s->a_ki.ki_vp);
 		s->a_used = 0;
@@ -3459,7 +3459,7 @@ uring_wake(struct uring_ring *rg)
 		}
 	if (p != 0 && p->uk_state == P_BLOCKED) {
 		p->uk_uring_wait = 0;
-		p->uk_regs.eax = (unsigned)rg->r_wait_result;
+		tf_ret(&p->uk_regs) = (unsigned)rg->r_wait_result;
 		proc_wake(p);
 	}
 	rg->r_wait_pid = 0;
@@ -4337,7 +4337,7 @@ ipc_deliver_waiter(unsigned port, const struct ipc_msg *m)
 		/* EN: copy the message into the waiter's user buffer under its PD */
 		pipe_copy(p->uk_pd, p->uk_ipc_msguser, m, sizeof(*m), 1);
 		p->uk_ipc_waiting = 0;
-		p->uk_regs.eax = 0;
+		tf_ret(&p->uk_regs) = 0;
 		proc_wake(p);
 		return (1);
 	}
@@ -4362,7 +4362,7 @@ ipc_fail_waiters(unsigned port)
 		    p->uk_ipc_port != port)
 			continue;
 		p->uk_ipc_waiting = 0;
-		p->uk_regs.eax = (unsigned)-EIO;
+		tf_ret(&p->uk_regs) = (unsigned)-EIO;
 		proc_wake(p);
 	}
 }
@@ -4388,7 +4388,7 @@ pipe_wake_reader_locked(struct pipe *pp, int eof)
 	if (p == 0 || p->uk_state != P_BLOCKED || p->uk_pipeidx != pp - pipes)
 		return;
 	if (eof) {
-		p->uk_regs.eax = 0;
+		tf_ret(&p->uk_regs) = 0;
 		proc_wake(p);
 		return;
 	}
@@ -4403,7 +4403,7 @@ pipe_wake_reader_locked(struct pipe *pp, int eof)
 		pipe_copy(p->uk_pd, p->uk_pipeat + first, pp->buf, n - first, 1);
 	pp->rpos = (pp->rpos + n) % PIPESZ;
 	pp->count -= n;
-	p->uk_regs.eax = n;
+	tf_ret(&p->uk_regs) = n;
 	proc_wake(p);
 }
 
@@ -4422,7 +4422,7 @@ pipe_wake_writer_locked(struct pipe *pp, int epipe)
 	if (p == 0 || p->uk_state != P_BLOCKED || p->uk_pipeidx != pp - pipes)
 		return;
 	if (epipe) {
-		p->uk_regs.eax = (unsigned)-EPIPE;
+		tf_ret(&p->uk_regs) = (unsigned)-EPIPE;
 		proc_wake(p);
 		return;
 	}
@@ -4438,7 +4438,7 @@ pipe_wake_writer_locked(struct pipe *pp, int epipe)
 		pipe_copy(p->uk_pd, p->uk_pipeat + first, pp->buf, n - first, 0);
 	pp->wpos = (pp->wpos + n) % PIPESZ;
 	pp->count += n;
-	p->uk_regs.eax = n;
+	tf_ret(&p->uk_regs) = n;
 	proc_wake(p);
 }
 
@@ -6976,7 +6976,7 @@ do_fork(struct sysregs *r)
 		qspin_unlock(fd_lock_of(cur));
 	}
 	p->uk_regs = *r;
-	p->uk_regs.eax = 0;		/* the child returns 0 from fork() */
+	tf_ret(&p->uk_regs) = 0;		/* the child returns 0 from fork() */
 	/*
 	 * S413: publish the child last.  The TCB was created KT_BLOCK, so no
 	 * CPU could dispatch it while uk_pd / uk_regs were still being filled;
@@ -7029,7 +7029,7 @@ do_vfork(struct sysregs *r)
 	bcopy(cur->uk_p_comm, p->uk_p_comm, sizeof(p->uk_p_comm));
 	bcopy(cur->uk_fds, p->uk_fds, sizeof(p->uk_fds));
 	p->uk_regs = *r;
-	p->uk_regs.eax = 0;
+	tf_ret(&p->uk_regs) = 0;
 	p->uk_vfork_child = 1;
 	/* S413: same publish-last rule as do_fork(). */
 	if (p->uk_p_thread != 0) {
@@ -7161,7 +7161,7 @@ proc_exit(int code)
 			continue;
 		if (p->uk_vfork_wait) {
 			p->uk_vfork_wait = 0;
-			p->uk_regs.eax = cur->uk_pid;
+			tf_ret(&p->uk_regs) = cur->uk_pid;
 			proc_wake(p);
 			continue;
 		}
@@ -7197,7 +7197,7 @@ proc_exit(int code)
 				cur_pd = save;
 			}
 		}
-		p->uk_regs.eax = cur->uk_pid;
+		tf_ret(&p->uk_regs) = cur->uk_pid;
 		proc_wake(p);
 		reaped = 1;		/* the parent's wait4 gets the status */
 	}
@@ -7590,7 +7590,7 @@ sig_send(struct process *p, int sig)
 	/* a blocked process gets EINTR and is made runnable again */
 	if (p->uk_state == P_BLOCKED) {
 		proc_wake(p);
-		p->uk_regs.eax = (unsigned)-EINTR;
+		tf_ret(&p->uk_regs) = (unsigned)-EINTR;
 	}
 }
 
@@ -7637,10 +7637,10 @@ sig_setup(struct process *p, struct sysregs *r, int sig)
 	fp->sig = sig;
 	fp->mask = p->uk_p_sigmask;
 	sf_ret(fp) = tf_sysno(r); sf_arg1(fp) = tf_arg1(r); sf_arg2(fp) = tf_arg2(r); sf_arg3(fp) = tf_arg3(r);
-	sf_arg4(fp) = tf_arg4(r); sf_arg5(fp) = tf_arg5(r); fp->ebp = r->ebp;
-	fp->ds = r->ds; fp->es = r->es;
-	sf_pc(fp) = tf_pc(r); fp->cs = r->cs; fp->eflags = r->eflags;
-	sf_sp(fp) = tf_sp(r); fp->ss = r->ss;
+	sf_arg4(fp) = tf_arg4(r); sf_arg5(fp) = tf_arg5(r);
+	hal_sigframe_save(fp, r);
+	sf_pc(fp) = tf_pc(r);
+	sf_sp(fp) = tf_sp(r);
 
 	sp -= SIGTRAMP;
 	stub = sp;
@@ -7691,7 +7691,7 @@ sig_stop(struct process *p, int sig)
 			*(int *)pp->uk_wait_status = st;
 			hal_address_space_activate(cur->uk_pd);
 		}
-		pp->uk_regs.eax = p->uk_pid;
+		tf_ret(&pp->uk_regs) = p->uk_pid;
 		proc_wake(pp);
 	}
 }
@@ -8331,7 +8331,7 @@ exec_image(const char *path, unsigned uargv, unsigned uenvp, struct sysregs *r)
 		cur->uk_vfork_child = 0;
 		if (pp != 0 && pp->uk_state == P_BLOCKED && pp->uk_vfork_wait) {
 			pp->uk_vfork_wait = 0;
-			pp->uk_regs.eax = cur->uk_pid;
+			tf_ret(&pp->uk_regs) = cur->uk_pid;
 			proc_wake(pp);
 			cur->uk_regs = *r;
 			cur->uk_state = P_RUN;
@@ -8597,10 +8597,10 @@ thread_create(struct sysregs *r)
 	if (t == 0)
 		return (-EAGAIN);
 	t->t_regs = *r;
-	t->t_regs.eip = tf_arg1(r);		/* entry */
-	t->t_regs.eax = tf_arg2(r);		/* arg */
-	t->t_regs.uesp = top;		/* user stack top */
-	t->t_regs.ebp = 0;
+	tf_pc(&t->t_regs) = tf_arg1(r);		/* entry */
+	tf_ret(&t->t_regs) = tf_arg2(r);	/* arg */
+	tf_sp(&t->t_regs) = top;		/* user stack top */
+	tf_fp(&t->t_regs) = 0;
 	t->t_sigmask = (cur_thread != 0) ? cur_thread->t_sigmask :
 	    cur->uk_p_sigmask;
 	/* S428: publish through the queue, see sched_runnable() */
@@ -8686,10 +8686,10 @@ thread_exit_current(int code)
 		j->t_join_tid = 0;
 		j->t_blocked_on = -1;	/* inherited priority released on wake */
 		if (j->t_tid == j->t_proc->uk_pid) {
-			j->t_proc->uk_regs.eax = code;
+			tf_ret(&j->t_proc->uk_regs) = code;
 			proc_wake(j->t_proc);
 		} else {
-			j->t_regs.eax = code;
+			tf_ret(&j->t_regs) = code;
 			sched_runnable(j, j->t_oncpu >= 0 ? j->t_oncpu :
 			    cpu_id());
 		}
@@ -9667,9 +9667,9 @@ bsd45_syscall(struct sysregs *r)
 		}
 		tf_ret(r) = sf_ret(fp); tf_arg1(r) = sf_arg1(fp); tf_arg2(r) = sf_arg2(fp);
 		tf_arg3(r) = sf_arg3(fp); tf_arg4(r) = sf_arg4(fp); tf_arg5(r) = sf_arg5(fp);
-		r->ebp = fp->ebp; r->ds = fp->ds; r->es = fp->es;
-		tf_pc(r) = sf_pc(fp); r->cs = fp->cs; r->eflags = fp->eflags;
-		tf_sp(r) = sf_sp(fp); r->ss = fp->ss;
+		hal_sigframe_restore(r, fp);
+		tf_pc(r) = sf_pc(fp);
+		tf_sp(r) = sf_sp(fp);
 		cur->uk_p_sigmask = fp->mask;
 		break;
 	}

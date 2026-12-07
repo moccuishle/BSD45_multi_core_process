@@ -17,8 +17,7 @@
 #include <vm/vm_page.h>
 #include <vm/vm_kern.h>
 
-/* S486: cpu.h unused */
-#include <machine/pmap.h>
+/* S486: cpu.h unused; S512: pmap.h unused (hal_pmap_* in sys/platform.h) */
 
 #include "ata.h"
 #include "isofs.h"

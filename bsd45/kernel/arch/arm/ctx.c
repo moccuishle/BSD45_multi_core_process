@@ -15,6 +15,9 @@
 #include "sys/smp.h"
 #include "thread/kthread.h"
 
+#include <machine/psl.h>
+#include <machine/sigframe.h>
+
 struct sysregs;
 void	hal_kernel_stack_set(unsigned top);
 void	hal_switch_stack(unsigned *old_sp, unsigned new_sp);
@@ -57,8 +60,7 @@ hal_switch_stack(unsigned *old_sp, unsigned new_sp)
 int
 hal_intr_from_user(const struct sysregs *r)
 {
-	/* return (r != 0 && (r->cs & 3) == 3); */
-	return (r != 0);
+	return (r != 0 && (r->cpsr & PSR_MODE_MASK) == PSR_MODE_USR);
 }
 
 /* Keep interrupts enabled when returning to user mode. */
@@ -66,7 +68,7 @@ void
 hal_intr_user_resume(struct sysregs *r)
 {
 	if (r != 0)
-		r->eflags |= 0x200;	/* logical IF bit in struct sysregs */
+		r->cpsr &= ~(PSR_I | PSR_F);
 }
 
 /* Preset user-mode stack top. */
@@ -217,4 +219,29 @@ hal_address_space_idle(void)
 {
 
 	return (0);
+}
+
+/*
+ * S512: ARM half of the signal frame.  Generic code already moved r0-r4, PC
+ * and SP; the remaining register file words are copied here.
+ * 信号帧的 ARM 部分：通用代码已经搬了 r0-r4、PC 与 SP，其余寄存器在此复制。
+ */
+void
+hal_sigframe_save(struct sigframe *fp, const struct sysregs *r)
+{
+
+	fp->r5 = r->r5; fp->r6 = r->r6; fp->r7 = r->r7;
+	fp->r8 = r->r8; fp->r9 = r->r9; fp->r10 = r->r10;
+	fp->r11 = r->r11; fp->r12 = r->r12;
+	fp->lr = r->lr; fp->cpsr = r->cpsr;
+}
+
+void
+hal_sigframe_restore(struct sysregs *r, const struct sigframe *fp)
+{
+
+	r->r5 = fp->r5; r->r6 = fp->r6; r->r7 = fp->r7;
+	r->r8 = fp->r8; r->r9 = fp->r9; r->r10 = fp->r10;
+	r->r11 = fp->r11; r->r12 = fp->r12;
+	r->lr = fp->lr; r->cpsr = fp->cpsr;
 }

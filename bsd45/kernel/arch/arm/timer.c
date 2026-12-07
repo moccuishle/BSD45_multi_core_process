@@ -218,7 +218,7 @@ clock_irq(struct sysregs *r)
 	 */
 	intr_exit(INTR_VEC_CLOCK);
 
-	if (r != 0 && (r->cs & 3) == 3)
+	if (r != 0 && hal_intr_from_user(r))
 		sched_tick(r);
 }
 

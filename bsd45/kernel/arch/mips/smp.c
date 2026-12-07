@@ -9,6 +9,7 @@
 #include <sys/systm.h>
 
 #include <machine/pcb.h>	/* S413: struct i386tss for the per-CPU TSS */
+#include <machine/tss.h>	/* S512: pcb.h no longer pulls the x86 TSS in */
 
 #include "sys/smp.h"
 #include "sys/intr.h"		/* S440: per-CPU interrupt context */

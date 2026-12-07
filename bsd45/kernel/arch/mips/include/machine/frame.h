@@ -1,116 +1,33 @@
-/*-
- * Copyright (c) 1990, 1993
- *	The Regents of the University of California.  All rights reserved.
- *
- * This code is derived from software contributed to Berkeley by
- * William Jolitz.
- *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions
- * are met:
- * 1. Redistributions of source code must retain the above copyright
- *    notice, this list of conditions and the following disclaimer.
- * 2. Redistributions in binary form must reproduce the above copyright
- *    notice, this list of conditions and the following disclaimer in the
- *    documentation and/or other materials provided with the distribution.
- * 3. All advertising materials mentioning features or use of this software
- *    must display the following acknowledgement:
- *	This product includes software developed by the University of
- *	California, Berkeley and its contributors.
- * 4. Neither the name of the University nor the names of its contributors
- *    may be used to endorse or promote products derived from this software
- *    without specific prior written permission.
- *
- * THIS SOFTWARE IS PROVIDED BY THE REGENTS AND CONTRIBUTORS ``AS IS'' AND
- * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED.  IN NO EVENT SHALL THE REGENTS OR CONTRIBUTORS BE LIABLE
- * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
- * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
- * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
- * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
- * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
- * SUCH DAMAGE.
- *
- *	@(#)frame.h	8.1 (Berkeley) 6/11/93
- */
-
 /*
- * System stack frames.
+ * Copyright (c) 2026 jialiang.  All rights reserved.
+ *
+ * frame.h - MIPS32 exception stack frames.
+ *
+ * S512: replaces the i386 copy.  MIPS has no ds/es/eip; an exception saves the
+ * 32 general registers, HI/LO and the CP0 state the handler needs (EPC in
+ * tf_pc, Status, Cause, BadVAddr).
+ * 中文：替换 i386 拷贝。MIPS 没有 ds/es/eip；异常保存 32 个通用寄存器、HI/LO
+ * 以及处理程序需要的 CP0 状态（EPC 放 tf_pc，另有 Status、Cause、BadVAddr）。
  */
-
-/*
- * Exception/Trap Stack Frame
- */
+#ifndef _MACHINE_FRAME_H_
+#define _MACHINE_FRAME_H_
 
 struct trapframe {
-	int	tf_es;
-	int	tf_ds;
-	int	tf_edi;
-	int	tf_esi;
-	int	tf_ebp;
-	int	tf_isp;
-	int	tf_ebx;
-	int	tf_edx;
-	int	tf_ecx;
-	int	tf_eax;
-	int	tf_trapno;
-	/* below portion defined in 386 hardware */
-	int	tf_err;
-	int	tf_eip;
-	int	tf_cs;
-	int	tf_eflags;
-	/* below only when transitting rings (e.g. user to kernel) */
-	int	tf_esp;
-	int	tf_ss;
+	int	tf_zero, tf_at, tf_v0, tf_v1;
+	int	tf_a0, tf_a1, tf_a2, tf_a3;
+	int	tf_t0, tf_t1, tf_t2, tf_t3, tf_t4, tf_t5, tf_t6, tf_t7;
+	int	tf_s0, tf_s1, tf_s2, tf_s3, tf_s4, tf_s5, tf_s6, tf_s7;
+	int	tf_t8, tf_t9, tf_k0, tf_k1, tf_gp, tf_sp, tf_fp, tf_ra;
+	int	tf_hi, tf_lo;
+	int	tf_pc;		/* CP0 EPC */
+	int	tf_status;	/* CP0 Status */
+	int	tf_cause;	/* CP0 Cause */
+	int	tf_badvaddr;	/* CP0 BadVAddr */
+	int	tf_trapno;	/* T_* from machine/trap.h */
 };
-
-/* Interrupt stack frame */
 
 struct intrframe {
-	int	if_vec;
-	int	if_ppl;
-	int	if_es;
-	int	if_ds;
-	int	if_edi;
-	int	if_esi;
-	int	if_ebp;
-	int	:32;
-	int	if_ebx;
-	int	if_edx;
-	int	if_ecx;
-	int	if_eax;
-	int	:32;		/* for compat with trap frame - trapno */
-	int	:32;		/* for compat with trap frame - err */
-	/* below portion defined in 386 hardware */
-	int	if_eip;
-	int	if_cs;
-	int	if_eflags;
-	/* below only when transitting rings (e.g. user to kernel) */
-	int	if_esp;
-	int	if_ss;
+	struct trapframe if_tf;
 };
 
-/*
- * Call Gate/System Call Stack Frame
- */
-
-struct syscframe {
-	int	sf_edi;
-	int	sf_esi;
-	int	sf_ebp;
-	int	:32;		/* redundant save of isp */
-	int	sf_ebx;
-	int	sf_edx;
-	int	sf_ecx;
-	int	sf_eax;
-	int	sf_eflags;
-	/* below portion defined in 386 hardware */
-/*	int	sf_args[N]; 	/* if call gate copy args enabled!*/
-	int	sf_eip;
-	int	sf_cs;
-	/* below only when transitting rings (e.g. user to kernel) */
-	int	sf_esp;
-	int	sf_ss;
-};
+#endif /* !_MACHINE_FRAME_H_ */

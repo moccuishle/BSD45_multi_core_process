@@ -15,6 +15,9 @@
 #include "sys/smp.h"
 #include "thread/kthread.h"
 
+#include <machine/psl.h>
+#include <machine/sigframe.h>
+
 struct sysregs;
 void	hal_kernel_stack_set(unsigned top);
 void	hal_switch_stack(unsigned *old_sp, unsigned new_sp);
@@ -57,8 +60,7 @@ hal_switch_stack(unsigned *old_sp, unsigned new_sp)
 int
 hal_intr_from_user(const struct sysregs *r)
 {
-	/* return (r != 0 && (r->cs & 3) == 3); */
-	return (r != 0);
+	return (r != 0 && (r->status & SR_KSU_MASK) == SR_KSU_U);
 }
 
 /* Keep interrupts enabled when returning to user mode. */
@@ -66,7 +68,7 @@ void
 hal_intr_user_resume(struct sysregs *r)
 {
 	if (r != 0)
-		r->eflags |= 0x200;	/* logical IF bit in struct sysregs */
+		r->status |= SR_IE;
 }
 
 /* Preset user-mode stack top. */
@@ -213,4 +215,39 @@ hal_address_space_idle(void)
 {
 
 	return (0);
+}
+
+/*
+ * S512: MIPS half of the signal frame.  Generic code already moved v0, the
+ * four argument registers, PC and SP; the remaining register file words are
+ * copied here.
+ * 信号帧的 MIPS 部分：通用代码已经搬了 v0、四个参数寄存器、PC 与 SP，其余
+ * 寄存器在此复制。
+ */
+void
+hal_sigframe_save(struct sigframe *fp, const struct sysregs *r)
+{
+
+	fp->at = r->at; fp->v1 = r->v1;
+	fp->t0 = r->t0; fp->t1 = r->t1; fp->t2 = r->t2; fp->t3 = r->t3;
+	fp->t4 = r->t4; fp->t5 = r->t5; fp->t6 = r->t6; fp->t7 = r->t7;
+	fp->s0 = r->s0; fp->s1 = r->s1; fp->s2 = r->s2; fp->s3 = r->s3;
+	fp->s4 = r->s4; fp->s5 = r->s5; fp->s6 = r->s6; fp->s7 = r->s7;
+	fp->t8 = r->t8; fp->t9 = r->t9; fp->k0 = r->k0; fp->k1 = r->k1;
+	fp->gp = r->gp; fp->fp = r->fp; fp->ra = r->ra;
+	fp->hi = r->hi; fp->lo = r->lo; fp->status = r->status;
+}
+
+void
+hal_sigframe_restore(struct sysregs *r, const struct sigframe *fp)
+{
+
+	r->at = fp->at; r->v1 = fp->v1;
+	r->t0 = fp->t0; r->t1 = fp->t1; r->t2 = fp->t2; r->t3 = fp->t3;
+	r->t4 = fp->t4; r->t5 = fp->t5; r->t6 = fp->t6; r->t7 = fp->t7;
+	r->s0 = fp->s0; r->s1 = fp->s1; r->s2 = fp->s2; r->s3 = fp->s3;
+	r->s4 = fp->s4; r->s5 = fp->s5; r->s6 = fp->s6; r->s7 = fp->s7;
+	r->t8 = fp->t8; r->t9 = fp->t9; r->k0 = fp->k0; r->k1 = fp->k1;
+	r->gp = fp->gp; r->fp = fp->fp; r->ra = fp->ra;
+	r->hi = fp->hi; r->lo = fp->lo; r->status = fp->status;
 }
