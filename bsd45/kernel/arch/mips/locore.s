@@ -20,10 +20,11 @@ start:
 	jr	$t0
 	nop
 1:
-	/* Interrupts off, and out of ERL/EXL: mapped kseg2 windows (the KVA_*
-	 * family) only go through the TLB when ERL=EXL=0. */
+	/* Interrupts off, out of ERL/EXL, BEV=0: mapped kseg2 windows (the
+	 * KVA_* family) only go through the TLB when ERL=EXL=0, and BEV=0
+	 * moves the exception vectors to 0x80000000 (.vectors in kernel.ld). */
 	mfc0	$t0, $12
-	li	$t1, 0xfffffff8		/* clear IE(0), EXL(1), ERL(2) */
+	li	$t1, 0xffbffff8		/* clear IE(0), EXL(1), ERL(2), BEV(22) */
 	and	$t0, $t0, $t1
 	mtc0	$t0, $12
 	mtc0	$zero, $6		/* Wired = 0: all 32 TLB slots usable */
@@ -81,3 +82,103 @@ start:
 	.align	2
 	.globl	tmpstk
 tmpstk:	.space	16384
+
+/*
+ * BEV=0 exception vectors, linked at 0x80000000 by boot/mips/kernel.ld.
+ *
+ * The TLB refill entry saves every caller-saved GPR (plus hi/lo) because the
+ * C handler runs on the interrupted kernel stack and eret re-executes the
+ * faulting load/store; the general entry only reports and halts.
+ * 中文：BEV=0 异常向量。TLB refill 入口保存所有调用者保存寄存器与 hi/lo，
+ * 因为 C 处理程序回来后 eret 要重新执行缺页指令；通用入口只报告并停机。
+ */
+	.section .vectors, "ax"
+	.set	noreorder
+	.globl	mips_tlb_refill_vector
+mips_tlb_refill_vector:
+	addiu	$sp, $sp, -80
+	sw	$at, 0($sp)
+	sw	$v0, 4($sp)
+	sw	$v1, 8($sp)
+	sw	$a0, 12($sp)
+	sw	$a1, 16($sp)
+	sw	$a2, 20($sp)
+	sw	$a3, 24($sp)
+	sw	$t0, 28($sp)
+	sw	$t1, 32($sp)
+	sw	$t2, 36($sp)
+	sw	$t3, 40($sp)
+	sw	$t4, 44($sp)
+	sw	$t5, 48($sp)
+	sw	$t6, 52($sp)
+	sw	$t7, 56($sp)
+	sw	$t8, 60($sp)
+	sw	$t9, 64($sp)
+	sw	$ra, 68($sp)
+	mfhi	$k1
+	sw	$k1, 72($sp)
+	mflo	$k1
+	sw	$k1, 76($sp)
+	mfc0	$k0, $8			/* BadVAddr */
+	move	$a0, $k0
+	jal	_mips_tlb_refill
+	nop
+	lw	$k1, 76($sp)
+	mtlo	$k1
+	lw	$k1, 72($sp)
+	mthi	$k1
+	lw	$at, 0($sp)
+	lw	$v0, 4($sp)
+	lw	$v1, 8($sp)
+	lw	$a0, 12($sp)
+	lw	$a1, 16($sp)
+	lw	$a2, 20($sp)
+	lw	$a3, 24($sp)
+	lw	$t0, 28($sp)
+	lw	$t1, 32($sp)
+	lw	$t2, 36($sp)
+	lw	$t3, 40($sp)
+	lw	$t4, 44($sp)
+	lw	$t5, 48($sp)
+	lw	$t6, 52($sp)
+	lw	$t7, 56($sp)
+	lw	$t8, 60($sp)
+	lw	$t9, 64($sp)
+	lw	$ra, 68($sp)
+	addiu	$sp, $sp, 80
+	eret
+	nop
+
+	.org	0x180
+	.globl	mips_general_vector
+mips_general_vector:
+	/*
+	 * A TLB entry that exists but has V=0 (the odd half of a pair) raises
+	 * "TLB invalid" here, not at the refill vector.  Route both TLB causes
+	 * back through the refill stub; everything else is reported.
+	 * 中文：TLB 表项存在但 V=0（一对页里的奇页）会走通用入口的 "TLB
+	 * invalid"，不是 refill 入口。两类 TLB 异常都转回 refill 存根，其余
+	 * 原因才报告。
+	 */
+	mfc0	$k0, $13
+	srl	$k0, $k0, 2
+	andi	$k0, $k0, 0x1f
+	li	$k1, 2			/* TLB load */
+	beq	$k0, $k1, 1f
+	nop
+	li	$k1, 3			/* TLB store */
+	beq	$k0, $k1, 1f
+	nop
+	addiu	$sp, $sp, -24
+	sw	$ra, 0($sp)
+	sw	$a0, 4($sp)
+	sw	$a1, 8($sp)
+	mfc0	$a0, $14		/* EPC */
+	mfc0	$a1, $13		/* Cause */
+	jal	_mips_trap
+	nop
+2:	b	2b
+	nop
+1:	j	mips_tlb_refill_vector
+	nop
+

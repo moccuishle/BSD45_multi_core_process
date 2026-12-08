@@ -20,11 +20,24 @@ KBOFF = 0x80000000;
 ENTRY(start)
 PHDRS
 {
+	vec PT_LOAD FLAGS(5);		/* exception vectors at 0x80000000 */
 	text PT_LOAD FLAGS(5);		/* R+X */
 	data PT_LOAD FLAGS(6);		/* R+W */
 }
 SECTIONS
 {
+	/*
+	 * BEV=0 vectors: TLB refill at 0x80000000 and the general exception
+	 * entry at 0x80000180 (.org 0x180 inside the section).  Landing them
+	 * in their own PT_LOAD keeps the 1 MB gap out of the text segment.
+	 * 中文：BEV=0 的异常向量：0x80000000 做 TLB refill，0x80000180 是通用
+	 * 异常入口（段内 .org 0x180）。单独 PT_LOAD，避免 1MB 空洞进 text 段。
+	 */
+	. = 0x80000000;
+	.vectors : AT(ADDR(.vectors) - KBOFF) {
+		KEEP(*(.vectors))
+	} :vec
+
 	. = 0x80101000;
 	.text : AT(ADDR(.text) - KBOFF) {
 		*(.text*)

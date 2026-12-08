@@ -7,14 +7,14 @@
 
 ### 一、当前状态
 
-- 最新提交：S521（提交号见 `git log -1`，本文件与代码同一次提交）。`origin`
+- 最新提交：S522（提交号见 `git log -1`，本文件与代码同一次提交）。`origin`
   配了两个 pushurl，`git push origin main` 一次同时更新主仓与镜像仓。
 - 统一构建入口：`make arch=x86|arm|amd64|mips`（Windows 走 PowerShell，
   Ubuntu 走 bash），每个端口使用独立对象目录 `build/obj-<arch>`。
 - 基线：i386 可全量构建、链接并在 QEMU 跑回归；ARM/amd64 对象级交叉编译
-  通过；MIPS 已能编译、链接并在 QEMU Malta 启动到内核 banner、COW 引用
-  计数表、ATA/ATAPI 探测，当前受 16 条 TLB 限制停在缓冲区窗口访问（下一步
-  做 TLB refill 处理程序）；x86 耦合门禁 9 项 PASS。
+  通过；MIPS 已能编译、链接并在 QEMU Malta 启动到 `BSD/386 monitor` 提示符，
+  `help`/`mem` 等 monitor 命令可执行（TLB refill 处理程序已接通，缓冲区窗口
+  不再卡死）；x86 耦合门禁 9 项 PASS。
 - **S506（P1，`2712d34`）**：构建不再脚本生成头/源。`<machine/*.h>`、
   `assym.s`、`vector.s`、`embed.c` 都是各端口签入的真实文件，构建只做存在性检查。
 - **S507（P2 第一步）**：
@@ -98,18 +98,28 @@
   写 EntryLo0/EntryLo1（旧代码只写 Lo0，第二个 4KB 页必缺页），并固定 COW
   引用计数窗口的 TLB 槽。MIPS 现已启动到内核 banner、COW 表、ATA/ATAPI；
   受 24Kc 仅 16 条 TLB 限制，缓冲区窗口仍会缺页，S522 做 refill 处理程序。
+- **S522（MIPS TLB refill）**：`boot/mips/kernel.ld` 新增 `.vectors` 段
+  （`KEEP` 防止 `--gc-sections` 丢弃），`locore.s` 清 `Status.BEV` 并给出
+  0x80000000 refill 存根（保存 80 字节现场）与 0x80000180 通用入口
+  （Cause ExcCode 2/3 转回 refill，其余进 `_mips_trap` 打印停机）；
+  `pmap_as.c` 新增 `kern_root()` 懒分配内核根页表、`mips_tlb_refill()`
+  按软件页表查 PTE 并同时映射 sibling 页，`pmap_as_kern_map/clear` 固定用
+  内核根页表。MIPS 现已启动到 `BSD/386 monitor` 并跑通 `help`/`mem`
+  （`Maxmem 32768 pages`）。
 - **8 核压测（S509 后）**：4000 轮混合负载（pthread/aiotest/ls/ps/date +
   每 10 轮 rdstress + 每 20 轮 vmstat + 每 25 轮 pthpre/pthmain），按
   0.5/1/1.5/…/8.5 分钟共 17 次轮询：每次 `loops/ai/rd/pthpre` 单调增长，
   `TRAP=0 user fault=0 no-prompt=0 gaps=0`；8.5 分钟时 1094 轮，vmstat 的
   `pages inuse` 1432→1460、`vnode used` 12→14，无泄漏。
 
-### 二、下一步（S522：MIPS TLB refill）
+### 二、下一步（S523：MIPS 运行自动化 + 通用层 KVA 常量）
 
-1. 在 `boot/mips/kernel.ld` 增加向量段（0x80000000 的 TLB refill、0x80000180
-   的通用异常），`locore.s` 清 `Status.BEV`。
-2. 实现 `mips_tlb_refill()`：按软件页表查 PTE，装入 TLB 后 `eret`；
-   解决 16 条 TLB 表项放不下 64 个缓冲页的矛盾。
+1. 新增 `tools/test_mips.ps1` / `tools/test_mips.sh` 与 `make test-mips`：
+   `-device loader` 启动 QEMU Malta，注入 `help`/`mem`，校验
+   `BSD/386 monitor` 与 `Maxmem`；Windows/Ubuntu 双宿主同一判据。
+2. 把 `sys/usermode.c` 里 i386 专用的 `PROC_TABLE_VA 0xFB000000`、
+   `FD_SLOT_VA 0xFD000000` 改成各端口 `machine/kva.h` 常量（四个端口
+   都要给值），消除通用层硬编码。
 3. 每阶段收尾：更新本文件 → 提交（带下方签名）→ `git push origin main`。
 
 ### 三、构建与验证（判据）
@@ -192,7 +202,9 @@ bash tools/check-x86-coupling.sh
 - S500（§7.23 全量复核）、S501（§7.25 中性符号迁出）、S506（P1 去生成）、
   S507（P2 第一步：trap 下沉 + ARM/MIPS 部分真实头）、
   S508（Windows 上直接构建 ARM/MIPS）、S509（P3 第一步：pmap 自省下沉）、
-  S510（文档）、S511（P3 第二步：用户地址空间 pmap 下沉，见 §7.31.6）。
+  S510（文档）、S511（P3 第二步：用户地址空间 pmap 下沉，见 §7.31.6）、
+  S519（通用层解耦收尾）、S520（统一 `make arch=` 入口）、
+  S521（MIPS 到 ATAPI）、S522（MIPS TLB refill 到 monitor）。
 - 标“实验、已回退”的卡只读结论，不要重复尝试。
 
 ## 0. 最新状态（2026-11-17）
@@ -9063,3 +9075,56 @@ atapi: capacity 1 sectors
 随后在缓冲区窗口 `0xC6000000` 首次写入时缺页：`bio_init()` 一次性映射
 64 页（32 对）远超 24Kc 的 16 条 TLB，固定 8 条给 COW 表后剩余槽位轮转
 不够。S522 用 TLB refill 异常处理替代“全部预装”。
+
+### 7.31.15 S522：MIPS TLB refill，启动到 monitor
+
+**问题**：24Kc 只有 16 条 TLB，缓冲区窗口 64 页无法预装；写未映射页时
+触发 TLB 异常直接停机。
+
+**修改**：
+
+1. `boot/mips/kernel.ld`：新增 `vec` 段，`.vectors` 放在
+   VMA `0x80000000`、LMA `0x80000000-KBOFF`；必须用
+   `KEEP(*(.vectors))`，否则 `--gc-sections` 会把没有 C 引用的向量段丢弃
+   （表现为 `.vectors` 大小 0、不落盘）。
+2. `arch/mips/locore.s`：清 `Status.BEV`（之后 refill 在 0x80000000、
+   通用异常在 0x80000180）；新增 `.vectors`：refill 存根保存
+   at/v0/v1/a0-a3/t0-t9/ra/hi/lo 共 80 字节现场，`mfc0 $k0,$8` 取
+   BadVAddr 后 `jal _mips_tlb_refill`，恢复现场 `eret`；通用入口按
+   Cause ExcCode 2/3（TLB load/store）跳回 refill，其余 `jal _mips_trap`。
+3. `arch/mips/pmap_as.c`：`kern_root()` 懒分配内核根页表；
+   `mips_tlb_refill()` 按 `va>=0xC0000000` 选内核根页表、否则用
+   `cpu_read_cr3()`，查叶 PTE 后 `tlb_load()`，并同时映射 sibling 页
+   `va ^ PAGE_SIZE`（否则邻居页 V=0 会走 TLB invalid 而不是 refill）；
+   `pmap_as_kern_map`/`pmap_as_kern_clear` 固定操作 `kern_root()`。
+4. `mips_trap()`：裸 COM1 打印 `EXC epc=... cause=... bad=...` 后停机，
+   便于后续定位。
+
+**结果**（QEMU 11.1.4，`qemu-system-mipsel -M malta -cpu 24Kc -m 128`，
+loader 设备载入；ELF 370040 B，`.vectors` 0x1d4）：
+
+```text
+4.5BSD-Lite2 ELF kernel
+...
+usermode: 1024 proc slots at fb000000 (1856 KB)
+smp: per-CPU ready, 1 CPU (SMP disabled)
+clock: 100 Hz, IRQ0 enabled, quantum 2 ticks
+
+BSD/386 monitor - type 'help' for commands
+bsd45> help
+help  mem  vstat  vstress  pte <addr>  map  banner  usermode  shell  test ...
+bsd45> mem
+Maxmem    32768 pages  (134217728K)
+physmem   32768 pages  (134217728K)
+avail     200000 - 8000000
+virtual   80200000 - ffbff000
+kernel    text 80135788 data 8013a6cc end 801bf000
+bsd45>
+```
+
+已知噪声（不影响启动）：`console: VGA PTE clobbered frame 0 ...` 是 MIPS
+端口控制台复用 i386 校验路径的告警；`atapi: capacity 1 sectors` 为无盘
+配置。MIPS 尚未挂 ISO 跑用户态 shell。
+
+**验证**：`make arch=mips` exit 0；QEMU 串口出现 `BSD/386 monitor`、
+`help` 列表与 `Maxmem 32768 pages`；`make arch=x86` 回归 `test_cow` PASS。

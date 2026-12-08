@@ -607,11 +607,9 @@ pmap_as_copy_cow(pmap_as_t src, unsigned *sharedp)
 void
 pmap_as_kern_map(unsigned va, unsigned size, unsigned pa0)
 {
-	unsigned root = cpu_read_cr3();
+	unsigned root = kern_root();
 	unsigned off;
 
-	if (root == 0)
-		root = kern_root();
 	if (root == 0)
 		return;
 	for (off = 0; off < size; off += PAGE_SIZE) {
@@ -624,15 +622,112 @@ pmap_as_kern_map(unsigned va, unsigned size, unsigned pa0)
 	}
 }
 
+/*
+ * TLB refill, C half.  locore.s calls this from the 0x80000000 vector after
+ * saving every caller-saved register; the software page tables live in kseg0
+ * and stay reachable with EXL=1.  The port only has 16 TLB entries, while
+ * the buffer cache alone maps 64 pages, so relying on preloaded entries was
+ * hopeless; a miss now walks the same page table and reloads one entry.
+ * 中文：TLB refill 的 C 半部。locore.s 从 0x80000000 向量保存全部调用者保存
+ * 寄存器后调用它；软件页表在 kseg0，EXL=1 时仍可访问。24Kc 只有 16 条 TLB，
+ * 仅缓冲缓存就要 64 页，靠预装不可行，缺页时按页表重装一条即可。
+ */
+void
+mips_tlb_refill(unsigned va)
+{
+	unsigned root, *leaf, e;
+
+	root = (va >= 0xc0000000u) ? kern_root() : cpu_read_cr3();
+	if (root == 0)
+		return;
+	leaf = leaf_for(root, va, 0);
+	if (leaf == 0)
+		return;
+	e = leaf[LEAF_IDX(va)];
+	if ((e & PTE_V) == 0)
+		return;
+	tlb_load(va, PTE_PA(e), (e & PTE_D) != 0, asid_of(root));
+	/* Map the sibling page too: one TLB entry covers an even/odd pair, and
+	 * leaving the other half V=0 turns the next page into a TLB-invalid
+	 * exception instead of a refill. */
+	{
+		unsigned sib = va ^ PAGE_SIZE;
+		unsigned se = leaf[LEAF_IDX(sib)];
+
+		if ((se & PTE_V) != 0)
+			tlb_load(sib, PTE_PA(se), (se & PTE_D) != 0,
+			    asid_of(root));
+	}
+}
+
+/*
+ * General exception entry: report EPC/Cause/BadVAddr on the raw Malta COM1
+ * and halt.  Deliberately not printf(): this must work from any context.
+ * 中文：通用异常入口：在裸 COM1 上打印 EPC/Cause/BadVAddr 后停机，故意不用
+ * printf()，保证任意上下文都能出字。
+ */
+static void
+mips_putc(char c)
+{
+	volatile unsigned char *uart = (volatile unsigned char *)0xb00003f8;
+	int i;
+
+	*uart = (unsigned char)c;
+	for (i = 0; i < 2000; i++)
+		;
+}
+
+static void
+mips_puthex(unsigned v)
+{
+	int i;
+
+	for (i = 28; i >= 0; i -= 4)
+		mips_putc("0123456789abcdef"[(v >> i) & 0xf]);
+}
+
+void
+mips_trap(unsigned epc, unsigned cause)
+{
+	unsigned bad;
+
+	__asm __volatile("mfc0 %0, $8" : "=r" (bad));
+	mips_putc('\n');
+	mips_putc('E');
+	mips_putc('X');
+	mips_putc('C');
+	mips_putc(' ');
+	mips_putc('e');
+	mips_putc('p');
+	mips_putc('c');
+	mips_putc('=');
+	mips_puthex(epc);
+	mips_putc(' ');
+	mips_putc('c');
+	mips_putc('a');
+	mips_putc('u');
+	mips_putc('s');
+	mips_putc('e');
+	mips_putc('=');
+	mips_puthex(cause);
+	mips_putc(' ');
+	mips_putc('b');
+	mips_putc('a');
+	mips_putc('d');
+	mips_putc('=');
+	mips_puthex(bad);
+	mips_putc('\n');
+	for (;;)
+		;
+}
+
 void
 pmap_as_kern_clear(unsigned va)
 {
-	unsigned root = cpu_read_cr3();
+	unsigned root = kern_root();
 	unsigned *rootp;
 	unsigned *leaf;
 
-	if (root == 0)
-		root = kern_root_pa;
 	if (root == 0)
 		return;
 	rootp = kva(root);
