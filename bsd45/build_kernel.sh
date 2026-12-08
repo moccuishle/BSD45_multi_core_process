@@ -26,6 +26,17 @@ bld="$ws/build"
 # objects.  The default stays build/obj for the historic i386 path.
 obj="${BSD45_OBJDIR:-$bld/obj}"
 mkdir -p "$bld" "$obj"
+# S525: one ELF per port.  Every arch used to write build/bsd45.elf, so
+# `make arch=x86` followed by `make arch=mips` left a MIPS image where
+# build_iso.ps1 expects the i386 kernel.  i386 keeps the historic name for the
+# ISO/stage2 scripts; the cross ports get build/bsd45-<arch>.elf.
+# 中文：每个端口一个 ELF。此前所有 arch 都写 build/bsd45.elf，先 x86 再 mips
+# 会把 i386 内核覆盖成 MIPS 镜像，build_iso.ps1 会静默打进错误内核。i386 保留
+# 历史名字给 ISO/stage2 脚本，交叉端口改用 build/bsd45-<arch>.elf。
+kelf="$bld/bsd45.elf"
+if [ "$ARCH" != i386 ]; then
+	kelf="$bld/bsd45-$ARCH.elf"
+fi
 toolchain_banner
 
 no_link=0
@@ -348,7 +359,7 @@ if [ "$TOOLCHAIN" = mingw ]; then
 		-o "$bld/kernel.pe" "${objects[@]}" 2>&1 | head -40
 	[ -f "$bld/kernel.pe" ] || { echo "link pass2 failed" >&2; exit 1; }
 
-	"$OBJCOPY" -O elf32-i386 -R .idata -R .reloc "$bld/kernel.pe" "$bld/bsd45.elf" ||
+	"$OBJCOPY" -O elf32-i386 -R .idata -R .reloc "$bld/kernel.pe" "$kelf" ||
 		{ echo "objcopy failed" >&2; exit 1; }
 else
 	# Native/cross ELF: gcc already emitted target ELF, so the script does
@@ -377,11 +388,13 @@ else
 		libgcc=""
 	fi
 	"$LD" -m "$ld_emu" -T "$ld_script" -e start --gc-sections \
-		-o "$bld/bsd45.elf" "${objects[@]}" $libgcc ||
+		-o "$kelf" "${objects[@]}" $libgcc ||
 		{ echo "link failed" >&2; exit 1; }
 fi
 
 mkdir -p "$ws/out"
-cp -f "$bld/bsd45.elf" "$ws/out/BSD45.ELF" 2>/dev/null
-echo "built $bld/bsd45.elf ($(fsize "$bld/bsd45.elf") bytes)"
-"$OBJDUMP" -h "$bld/bsd45.elf" | head -12
+if [ "$ARCH" = i386 ]; then
+	cp -f "$kelf" "$ws/out/BSD45.ELF" 2>/dev/null
+fi
+echo "built $kelf ($(fsize "$kelf") bytes)"
+"$OBJDUMP" -h "$kelf" | head -12

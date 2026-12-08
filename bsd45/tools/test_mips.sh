@@ -10,7 +10,7 @@
 # bash's /dev/tcp, same as run_qemu_test.sh.
 set -uo pipefail
 ws="$(cd "$(dirname "$0")/.." && pwd)"
-elf="build/bsd45.elf"
+elf="build/bsd45-mips.elf"
 mem=128
 timeout=60
 keys="help|mem"

@@ -22,7 +22,7 @@ param(
 $ErrorActionPreference = "Stop"
 if ($Keys.Count -eq 1 -and $Keys[0].Contains('|')) { $Keys = $Keys[0].Split('|') }
 $ws = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
-if (!$Elf) { $Elf = Join-Path $ws "build\bsd45.elf" }
+if (!$Elf) { $Elf = Join-Path $ws "build\bsd45-mips.elf" }
 . (Join-Path $ws "tools-find.ps1")
 
 function Get-QemuMipsel {
