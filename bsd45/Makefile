@@ -4,6 +4,7 @@
 #   make arch=arm        ARM:  objects only (cross)
 #   make arch=amd64      amd64: objects only (cross)
 #   make arch=mips       MIPS: objects + ELF link, boot test under QEMU
+#   make test-mips       MIPS: run QEMU Malta, drive help/mem, check output
 #
 # Windows runs the PowerShell drivers, Ubuntu runs the bash drivers.  This
 # file only dispatches; the build rules stay in build_kernel.* and
@@ -33,7 +34,7 @@ else
 HOST_OS := unix
 endif
 
-.PHONY: all x86 arm amd64 mips check
+.PHONY: all x86 arm amd64 mips test-mips check
 
 all: $(ARCH)
 
@@ -63,6 +64,13 @@ ifeq ($(HOST_OS),windows)
 	CROSS_LINK=1 powershell -NoProfile -ExecutionPolicy Bypass -File tools/build_cross.ps1 -Arch mips
 else
 	CROSS_LINK=1 bash tools/build_cross.sh mips
+endif
+
+test-mips:
+ifeq ($(HOST_OS),windows)
+	powershell -NoProfile -ExecutionPolicy Bypass -File tools/test_mips.ps1
+else
+	bash tools/test_mips.sh
 endif
 
 check:

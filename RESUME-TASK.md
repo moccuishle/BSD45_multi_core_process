@@ -7,7 +7,7 @@
 
 ### 一、当前状态
 
-- 最新提交：S522（提交号见 `git log -1`，本文件与代码同一次提交）。`origin`
+- 最新提交：S523（提交号见 `git log -1`，本文件与代码同一次提交）。`origin`
   配了两个 pushurl，`git push origin main` 一次同时更新主仓与镜像仓。
 - 统一构建入口：`make arch=x86|arm|amd64|mips`（Windows 走 PowerShell，
   Ubuntu 走 bash），每个端口使用独立对象目录 `build/obj-<arch>`。
@@ -106,21 +106,23 @@
   按软件页表查 PTE 并同时映射 sibling 页，`pmap_as_kern_map/clear` 固定用
   内核根页表。MIPS 现已启动到 `BSD/386 monitor` 并跑通 `help`/`mem`
   （`Maxmem 32768 pages`）。
+- **S523（MIPS 运行自动化）**：新增 `tools/test_mips.ps1`、`tools/test_mips.sh`
+  与 `make test-mips`：`qemu-system-mipsel -M malta -cpu 24Kc` 加
+  `-device loader,file=build/bsd45.elf,cpu-num=0`，串口走 TCP 自动注入
+  `help`/`mem`，校验 `BSD/386 monitor`、`Maxmem`、`physmem`、`avail`，
+  出现 `EXC epc=`/`kernel TRAP` 即失败；Windows 与 Ubuntu 同一判据。
 - **8 核压测（S509 后）**：4000 轮混合负载（pthread/aiotest/ls/ps/date +
   每 10 轮 rdstress + 每 20 轮 vmstat + 每 25 轮 pthpre/pthmain），按
   0.5/1/1.5/…/8.5 分钟共 17 次轮询：每次 `loops/ai/rd/pthpre` 单调增长，
   `TRAP=0 user fault=0 no-prompt=0 gaps=0`；8.5 分钟时 1094 轮，vmstat 的
   `pages inuse` 1432→1460、`vnode used` 12→14，无泄漏。
 
-### 二、下一步（S523：MIPS 运行自动化 + 通用层 KVA 常量）
+### 二、下一步（S524：通用层 KVA 常量）
 
-1. 新增 `tools/test_mips.ps1` / `tools/test_mips.sh` 与 `make test-mips`：
-   `-device loader` 启动 QEMU Malta，注入 `help`/`mem`，校验
-   `BSD/386 monitor` 与 `Maxmem`；Windows/Ubuntu 双宿主同一判据。
-2. 把 `sys/usermode.c` 里 i386 专用的 `PROC_TABLE_VA 0xFB000000`、
-   `FD_SLOT_VA 0xFD000000` 改成各端口 `machine/kva.h` 常量（四个端口
-   都要给值），消除通用层硬编码。
-3. 每阶段收尾：更新本文件 → 提交（带下方签名）→ `git push origin main`。
+1. 把 `sys/usermode.c` 里 i386 专用的 `PROC_TABLE_VA 0xFB000000`、
+   `FD_SLOT_VA 0xFD000000` 改成各端口 `machine/kva.h` 常量（x86/arm/amd64/
+   mips 都要给值），消除通用层硬编码。
+2. 每阶段收尾：更新本文件 → 提交（带下方签名）→ `git push origin main`。
 
 ### 三、构建与验证（判据）
 
@@ -132,6 +134,7 @@ make arch=x86        # i386：全量编译 + 链接
 make arch=arm        # ARM：对象级交叉编译
 make arch=amd64      # amd64：对象级交叉编译
 make arch=mips       # MIPS：对象 + ELF 链接（lld）
+make test-mips       # MIPS：QEMU Malta 启动 + 自动执行 help/mem
 ```
 
 MIPS 运行（QEMU Malta，`-kernel` 在本机 QEMU 上不跳转，改用 loader 设备）：
@@ -165,8 +168,9 @@ bash tools/check-x86-coupling.sh
 
 - i386 判据：输出 `built .../bsd45.elf`，exit 0（S520 为 299692 B）。
 - ARM/amd64 判据：输出 `objects built`，exit 0。
-- MIPS 判据：输出 `built .../bsd45.elf`；QEMU 串口应出现
-  `Bmem: detected ...` 和 `mem: plan ...`（S520 已到达，后续启动仍在修）。
+- MIPS 判据：输出 `built .../bsd45.elf`；`make test-mips` 输出
+  `mips monitor: PASSED`（串口出现 `BSD/386 monitor` 与 `Maxmem`，
+  无 `EXC epc=`/`kernel TRAP`）。
 - 门禁判据：`coupling gate: OK`。
 - MIPS 工具链：clang（`--target=mipsel-linux-gnu`）+ `lld`；两者都经
   `tools/mipsel-clang`（过滤 GCC 专用 flag）和 `tools/mips-ld`
@@ -204,7 +208,8 @@ bash tools/check-x86-coupling.sh
   S508（Windows 上直接构建 ARM/MIPS）、S509（P3 第一步：pmap 自省下沉）、
   S510（文档）、S511（P3 第二步：用户地址空间 pmap 下沉，见 §7.31.6）、
   S519（通用层解耦收尾）、S520（统一 `make arch=` 入口）、
-  S521（MIPS 到 ATAPI）、S522（MIPS TLB refill 到 monitor）。
+  S521（MIPS 到 ATAPI）、S522（MIPS TLB refill 到 monitor）、
+  S523（`make test-mips` 运行自动化）。
 - 标“实验、已回退”的卡只读结论，不要重复尝试。
 
 ## 0. 最新状态（2026-11-17）
