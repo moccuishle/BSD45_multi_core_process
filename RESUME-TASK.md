@@ -1,16 +1,50 @@
 # BSD45 任务恢复文本（全项目唯一恢复入口）
 
-> ## ★ 唯一恢复入口（2026-12-09，S519）
+> ## ★ 唯一恢复入口（2026-12-09，S531）
 >
 > 新机器只读这一节即可恢复；从 §0 起都是历史记录，与本节冲突时以本节为准。
 > 本节是**全文件唯一的恢复入口**，其余标“历史参考”的小节只用于查细节。
+
+### 〇、新机器 5 分钟恢复（克隆即开工）
+
+1. **克隆**（主仓即完整源码；镜像仓内容相同，只作备份）：
+   ```bash
+   git clone git@github.com:moccuishle/BSD45_multi_core_process.git work
+   cd work          # 仓库根：RESUME-TASK.md 在这里，源码在 bsd45/
+   ```
+2. **工具链**：
+   - Windows：MSYS2（`make`、`gcc`）+ MinGW-w64（`gcc/ld/objcopy`）+
+     `xorriso` + QEMU（`qemu-system-i386` 等）+ 带 OpenSSH 的 `git`/`ssh`。
+     脚本用 `tools-find.ps1` 自动找工具，找不到时按提示设 `QEMU` 等环境变量。
+   - Ubuntu：`gcc make clang lld qemu-system-x86 qemu-system-arm
+     qemu-system-mipsel`（交叉端口另装 `arm-none-eabi-gcc`）。
+3. **构建**（生成物都不入库）：
+   ```bash
+   cd bsd45
+   make arch=x86      # i386：全量编译 + 链接 build/bsd45.elf
+   # Windows 追加 ISO（Makefile 只出内核，不出 ISO）：
+   powershell -NoProfile -ExecutionPolicy Bypass -File build_iso.ps1
+   make arch=arm      # 其余端口：arm | mips | amd64（对象/链接）
+   make test-mips     # MIPS 自动启动并校验 monitor
+   ```
+4. **快速验收**（Windows）：
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File tools\test_hdd_install.ps1
+   # 期望：install: SUCCESS + *** DISK BOOT OK ***
+   bash tools/all_tests.sh    # 26 套；固定 24 PASS + 2 个已知失效
+   ```
+5. **从哪继续**：直接看下面“二、下一步”（当前是 S532）。历史细节在归档里查，
+   不要把任何“历史参考 / 开工清单”当作入口。
+
+> 生成物 `bsd45/build/`、`bsd45/out/`、`bsd45/hdd/BSD45.JLFS`、`BSD45.FFS`、
+> `*.iso`、`*.img` 均不入库，克隆后由脚本重建；不要提交它们。
 
 ### 一、当前状态
 
 - 最新提交：S531（JLFS 安装镜像扩到 64 MiB、CG 位图与 ipg 动态化、内核
   LBA 后移到镜像之后、mkfs 递归打包项目树；顺带修掉 inode 表寻址漏乘
-  frag 的老 bug。S529 的 amd64 首次启动仍停在 monitor 暂停，见 S529 小节）。`origin` 配了两个 pushurl，
-  `git push origin main` 一次同时更新主仓与镜像仓。
+  frag 的老 bug。S529 的 amd64 首次启动仍停在 monitor 暂停，见 S529 小节）。
+  推送用 `origin main` + `alloc main`（镜像仓是独立远端），见“四、仓库与提交签名”。
 - 统一构建入口：`make arch=x86|arm|amd64|mips`（Windows 走 PowerShell，
   Ubuntu 走 bash），每个端口使用独立对象目录 `build/obj-<arch>`。
 - 基线：i386 可全量构建、链接并在 QEMU 跑回归；ARM 已能编译、链接并在
@@ -363,10 +397,23 @@ bash tools/check-x86-coupling.sh
   S523（`make test-mips` 运行自动化）、S524（通用层 KVA 常量四端口化）、
   S525（按端口命名内核 ELF）、S526（ARM/amd64 链接打通）、
   S527（`make link-arm`/`link-amd64` 入口）、
-  S528（ARM MMU 段表 + PL011 串口桥接，启动到 monitor）。
+  S528（ARM MMU 段表 + PL011 串口桥接，启动到 monitor）、
+  S530（JLFS 二级间接块，单文件上限 4 GiB）、
+  S531（JLFS 64 MiB / ipg 4096、内核 LBA 后移、项目树递归打包、inode 寻址修复）。
+- S529 只做“amd64 从 ISO 启动到 monitor”这一段，已封板；剩余 ATAPI 大块 PIO /
+  isofs 根写在顶部“二、下一步”。
 - 标“实验、已回退”的卡只读结论，不要重复尝试。
 
-## 0. 最新状态（2026-11-17）
+---
+
+# 附录：历史归档（非恢复入口）
+
+> **以下全部是历史记录（2026-11-14 至 2026-12-09），已完成或已封板。**
+> 本文件唯一的恢复入口是上面的“★ 唯一恢复入口”一节。下列各节里的
+> “下一步 / 待办 / 未完成 / 暂停点 / 开工清单”都是当时的记录，已过时，
+> 只用于查细节，不得作为开工依据；与顶部冲突时一律以顶部为准。
+
+## 0. 历史状态（2026-11-17，已归档）
 
 ### 0.1 内核目录合并（commit `d54ecaf`）
 
@@ -385,12 +432,12 @@ bash tools/check-x86-coupling.sh
 - `docs/cache-mmap.md` 中的 `usermode.c`、
   `pagecache.c`、`glue.c` 等路径已更新
 
-### 0.3 下一步
+### 0.3 当时的后续整理建议（未采纳，归档）
 
 如果要继续整理，可做 `arch/legacy`（hp300/vax 等空占位）或
 `fs/legacy`、`net/proto` 的归并。
 
-### 0.4 历史参考：新机器快速恢复（已被顶部唯一入口取代）
+### 0.4 历史参考：当时的拉码方式（已归档，勿作为入口）
 
 **① 拉代码（5 个仓，树必须一致）**
 
@@ -748,7 +795,7 @@ ALL SUITES PASSED
 
 ---
 
-## 6. 2026-11-24 更新：当前状态与未完成任务清单
+## 6. 2026-11-24 更新：当时状态与未完成清单（历史，已归档）
 
 > 本节在全项目重命名重构之后追加，记录**截至目前仍未完成 / 仍待验证**的事项。
 > 已完成的历史（S411–S421、重命名）细节见 `os_smp.md` 与
@@ -766,7 +813,7 @@ ALL SUITES PASSED
   `struct proc` → `struct process`（909 处 / 151 文件）；
   `struct procstat/proclist/prochd` 与 `sys/kproc.h` 保持不变。
 
-### 6.1 SMP / TRAP 12（判定收敛，但未彻底收口）— 最高优先
+### 6.1 SMP / TRAP 12（✅ 已收口：S462，见 §A；历史）
 
 1. **`smp_user_dispatch` 默认值已改为 1（S432 收口）**。user fault 已清零、
    BSP TRAP 12 判定收敛（S421 后累计多轮加压 0 复现，见 `os_smp.md` §15.6）；
@@ -813,7 +860,7 @@ ALL SUITES PASSED
   语义；AP 只在 idle 路径（CR3=IdlePTD）里 poll，避免在别人的地址空间里跑
   内核线程。
 
-### 6.2.2 BKL 拆分状态（#10，未完成）
+### 6.2.2 BKL 拆分状态（#10，✅ 主体已完成：§6.2.9–§6.2.17；历史）
 
 已完成的地基：页分配器有独立 `page_lock`（列表/计数/水位），`proc_alloc()`
 早有 `proc_table_lock`，用户线程运行队列有每核 `sc_rqlock`。加锁顺序
@@ -1615,7 +1662,9 @@ CPU 时间不涨），改用 `-serial file:` 手工起 QEMU 只证明了 8 核�
 
 ---
 
-## 7. 历史开工清单（2026-11-25，已被顶部唯一入口取代）
+## 7. 历史开工清单（2026-11-25，已归档，非入口）
+
+> 本节所有未完成项已收敛到顶部“二、下一步”，这里只保留当时的任务卡与证据。
 
 > 把 §6.1 / §6.2.2 / §6.3 / §6.4 里"未完成"的事项收敛成任务卡：每张卡都给出
 > **代码起点 → 前置依赖 → 动手步骤 → 验收命令 → 已知坑**。
@@ -3307,7 +3356,7 @@ S439 已经做了"panic 时绕过控制台锁"，但绕过之后**两个核都�
 **闸门未闭合**：本轮 soak 暴露出一个**间歇性**的 aio/tmpfs 数据损坏（与本节
 改动无关，见 §7.8.5），因此不能宣布本卡"全绿"。
 
-### 7.8.5 进行中：`aiotest` 间歇性数据损坏 / 用户栈被写坏（下一张卡）
+### 7.8.5 `aiotest` 间歇性数据损坏 / 用户栈被写坏（✅ 已收口：S439c/d/e + §6.2.20；历史）
 
 **状态（2026-12-03 更新）**：aio 数据链**已闭合**（§7.8.5.1，根因在页缓存作废，
 不在 aio）；两份 tmpfs **已合并**（§7.8.5.2）；剩下"用户页目录被回收后仍在用"
@@ -3603,7 +3652,7 @@ tmpfs `0xFE600000`）的页表。这一带在 `PPDROFF` 之上，页表由所有
 `aiotest` 零 FAIL、零 `served zeros`）；**`user fault` 这半未达标**
 （约 1/3 启动会在 1–120 轮内出一次）。
 
-### 7.9 让用户线程真正跑在多个核上（2026-12-03 起，当前主线）
+### 7.9 让用户线程真正跑在多个核上（2026-12-03 起，历史主线，已归档）
 
 **7.9.1 已确认的两件事**
 
@@ -3861,7 +3910,7 @@ TSS(esp0) + 每线程 16KB 内核栈，因此这里保存的是**每核记账 + 
   （排队锁）防锁序反转；④ 只做 HDD 主线，SSD 的 TRIM/ZNS 只在 host 原型验证；
   ⑤ 别碰已删除的微内核路线、无 ATA 驱动的 UFS/FFS、前提未凑齐的 turnstile。
 
-### 7.8.7 历史参考：bootstrap 速查（已被顶部唯一入口取代）
+### 7.8.7 历史参考：bootstrap 速查（已归档，非入口）
 
 构建（Windows）：
 
@@ -4994,7 +5043,7 @@ shell 脚本天天用 `> /dev/null`，先做这三个字符设备。不需要真
 **约定**：完成后 commit + push，仓库地址用用户当次给的（当前是
 `BSD45_libexec_fulll_userland`，新地址以用户消息为准）。
 
-## 0.7 历史暂停点（2026-11-14，已被顶部唯一入口取代）
+## 0.7 历史暂停点（2026-11-14，已归档，非入口）
 
 ### 当前状态（暂停时）
 
@@ -5015,7 +5064,7 @@ PID PPID PGRP STAT
 2 1 2 RUN
 ```
 
-### 恢复后按顺序做这几步
+### 当时的恢复步骤（已过时，勿照做）
 
 ```bash
 # 0) 所有命令都走 bash（见 work/shell.md）
@@ -6250,7 +6299,7 @@ if (0xFE300000u < (unsigned)atdevbase + 0x100000u)
   更罕见**的形态有效，与本次主因无关。
 - **不是 exec-vs-migration**：`cr3==ukpd==1`，故障核用的就是这个进程自己的页目录。
 
-## A.7 下一步 / 收尾项
+## A.7 当时的下一步 / 收尾项（历史，归档）
 
 修复本身已完成并验收（A.8）。**可选的后续**（不再阻塞任何卡）：
 
@@ -7082,7 +7131,7 @@ FFS/UFS1 实现**，因此单文件 4.24 MB、路径分量 47 字节、只有单
 | 4 | "`qspin_lock` 快路径不关抢占" | 784 行无条件 `preempt_disable()`，注释指的是 unlock 里的移交 | 判断"机制缺失"必须给出函数完整控制流行号 |
 | 5 | "`ls /tmp/a` 漏列 `g.txt`（readdir 回归）" | 异步 smp dump 把相邻行拆开，全文计数证明列了 | 有异步输出时按关键字计数，不读相邻行 |
 
-## 7.15.5 下次开工的第一件事
+## 7.15.5 当时的“下次开工第一件事”（历史，归档）
 
 1. 等你定 `/tmp` 归属（A 并进 jlfs / B 保留 tmpfs）；
 2. 按 §7.14.39 落地：`mounts[]` 扩到 8 并给满表加告警 → `sysfs_lookup_child()` → 挂 `/src` `/sbin` `/core` `/include`；
@@ -7900,6 +7949,9 @@ JLFS 组装那一步，而不是入口处提示"先跑 build_userland"——下�
 （`486a464`/`bc3b144`/`9007944`/`e432601`）它就是**跟着构建一起提交**的，所以本轮
 也提交——但要知道：**每次构建都会让工作区变脏**，`git status` 出现它属于正常。
 
+> **2026-12-09（S531）更新**：`bsd45/hdd/BSD45.JLFS` 与 `BSD45.FFS` 已从索引移除并
+> 写入 `.gitignore`，改由 `hdd/make_install_*` 构建时生成；“跟着提交”的做法已废止。
+
 **仍未启动**：没有 QEMU、没有真机、没有 26 套验收、没有 soak。ISO 只是"做得出来"，
 不是"能跑起来"。
 
@@ -8168,10 +8220,10 @@ check-asm: PASS
   补跑时机不理想（应该在测试之前），但结论可用：**S496 往 `arch/*/ctx.c` 里加的
   内联汇编没有破坏 `asmble.md` 的规矩**——`arch/` 内 50 个汇编源，`arch/` 外 0 个。
 
-# 7.23 全量复核：文档 与 实际系统（2026-12-07 04:10）
+# 7.23 全量复核：文档 与 实际系统（2026-12-07，历史，已归档）
 
-> 用户要求"把文档里写的和实际系统一一比对，完成的置为完成，并把接下来的事追加进来"。
-> 本节是**唯一权威的现状表**：上面各节的"未完成/未验证"是历史记录，以本表为准。
+> 用户当时要求"把文档里写的和实际系统一一比对，完成的置为完成，并把接下来的事追加进来"。
+> **已归档**：本节不再是“唯一权威现状表”，现状以顶部“★ 唯一恢复入口”为准。
 > 每一条都给了**可重跑的命令**，不是判断。
 
 ## 7.23.1 本次核实为"已完成"（从"未完成"翻转）
@@ -8187,7 +8239,7 @@ check-asm: PASS
 | ISO 能否启动 | QEMU 11.1.4 起 ISO，约 10 秒到 `bsd45>`，`sendkey` 敲 `banner` 有回显（§7.21） |
 | 验收套件是否仍可跑 | 26 套：**24 PASSED / 2 FAILED**，2 个失败是 2026-11-18 的旧账（§7.22.3） |
 
-## 7.23.2 仍然未完成（逐条复核，全部仍未做）
+## 7.23.2 仍未完成（逐条复核；2026-12-09 按 S530/S531 更新 jlfs 一行）
 
 | # | 项 | 现状证据 | 结论 |
 |---|---|---|---|
@@ -8195,7 +8247,7 @@ check-asm: PASS
 | 2 | `mmap` 非零偏移 | `do_mmap(unsigned addr, unsigned len, int prot, int flags, int fd)`（`usermode.c:2981`）**没有 offset 形参** | 未做 |
 | 3 | swap | `grep -c "swap_pager" build_kernel.sh build_kernel.ps1` → **0 / 0** | 未做（`vm/swap_pager.c` 不入构建） |
 | 4 | 权限/身份模型 | `case 24: case 25: case 43: case 47: /* uid/gid */`（`usermode.c:6586`）落在"无锁系统调用"表里，`syscall_bkl_free()` 对该组直接返回 0 | 未做（uid/gid 全是桩） |
-| 5 | jlfs 单文件上限 / 目录单块 | `jlfs.c:29 #define NDADDR 12` + `f_nindir` 一级间接；`dirbuf[4096]` | 未做（上限仍在） |
+| 5 | jlfs 单文件上限 / 目录单块 | `jlfs.c` 已支持 `di_ib[1]` 双间接（S530），单文件上限 4 GiB；目录仍是单个 4 KiB 块（`dirbuf[4096]`） | **单文件已解决（S530）**；目录单块仍未做 |
 | 6 | `sysfs` 参与构建 | `grep -c "sysfs" build_kernel.sh build_kernel.ps1` → **0 / 0** | 未做（源码副本，未编入） |
 | 7 | L3′ 内核抢占 | `kthread_poll()` 对用户 TCB `t_ksp == 0` 直接 panic；tick 只在用户返回时切换 | **判定不做**（§7.15.3A：240 万次入口只有 21 次超 2 ticks） |
 
@@ -8203,7 +8255,7 @@ check-asm: PASS
 
 | 项 | 现状 | 拍板结果 |
 |---|---|---|
-| `/tmp` 归属 | 未定 | **B 保留独立 tmpfs**（2026-12-07）：不受 jlfs 4.24 MB 单文件限，零改动 |
+| `/tmp` 归属 | 未定 | **B 保留独立 tmpfs**（2026-12-07）：不受 jlfs 单文件限（S530 后为 4 GiB），零改动 |
 | 过期套件 `test_subsys` / `test_ipl` | 对着已删功能断言（`36a84a1`，2026-11-18），`all_tests.sh` 因此**永远无法 ALL SUITES PASSED** | **留红（2026-12-07）**；判据固定为 24/2，勿当回归 |
 | sysfs/jlfs 角色化（`uk_uid` + `vfs_may_write` + 挂四树 + `mounts[]` 扩到 8） | 你此前明确"暂时不要改动" | **继续搁置（2026-12-07）** |
 | fd 槽锁争抢优化（"最低空槽优先"） | `F_DUPFD: lowest free fd >= arg`（`usermode.c:10518`）语义未动 | **不做（2026-12-07）** |
@@ -8212,10 +8264,10 @@ check-asm: PASS
 
 | 项 | 证据 | 结论 |
 |---|---|---|
-| 非 i386 端口真编译 | `build/` 下 234 个 `.o` 全为 i386 产物 | 未做（本机无交叉工具链） |
-| `include/<port>/` 机器头分叉 | 七个端口的 `arch/<port>/include/machine/` **各只有 `README.md`**，真实头覆盖 **0 个** | 未做（刻意不盲写） |
-| `genassym` 跨架构偏移 | `build_kernel.sh:146` 仍打印 `ILP32 layout, not measured on the target` | 未做（仅告警） |
-| amd64 的 ISO 实跑 | 混合位宽路径（16 位 stage1 + 64 位 stage2）在脚本里但未执行 | 未做 |
+| 非 i386 端口真编译 | `make arch=arm|amd64|mips` 全部 exit 0；`make link-arm`/`link-amd64` 产出 ELF；MIPS `make test-mips` PASS（S508/S520/S525–S527） | **已完成** |
+| `include/<port>/` 机器头分叉 | 各端口 `machine/*.h` 已换真实定义（S506/S507/S511–S515） | **已完成** |
+| `genassym` 跨架构偏移 | `build_kernel.sh` 仍打印 `ILP32 layout, not measured on the target` | 未做（仅告警） |
+| amd64 的 ISO 实跑 | 混合位宽路径已从 BIOS 走到 `BSD/386 monitor`（S529） | **已完成到 monitor**；ATAPI 大块 PIO / isofs 未完成 |
 | tahoe / vax | `tools-find.sh` 主动拒绝（GNU ld 无对应 emulation） | **设计如此**，不是欠账 |
 | userland 多架构 | `out/userland/*.elf` 全为 i386 ELF32 | **设计现状**，不是遗漏 |
 
@@ -8240,7 +8292,7 @@ check-asm: PASS
 > 结果：`machine/cpu.h` 包含者 **11 → 4**（只剩 `init_main.c`、`kern_lock.c`、
 > `kern_clock.c`、`usermode.c`，每一个都确有机器依赖）。详见 §7.25。
 
-# 7.24 历史参考：新机器冷启动（已被顶部唯一入口取代）
+# 7.24 历史参考：新机器冷启动（已归档，非入口）
 
 > 目标：**在一台干净机器上，30 分钟内从 clone 到"能启动 + 能跑验收"**。
 > 顺序不能反，每一步都标了"怎么知道成了"。
@@ -8304,7 +8356,7 @@ C:/msys64/ucrt64/bin/qemu-system-i386.exe \
 | 解耦做了什么、凭什么说没改语义 | §7.17 全节 + §7.18.4（基线对照） |
 | 多架构剩下什么 | §7.23.4 + `bsd45/toolchains/README.md` |
 
-## 7.24.5 当前快照（2026-12-07 S501，换机后先对一遍）
+## 7.24.5 历史快照（2026-12-07 S501，已归档）
 
 ```
 HEAD            S501 中性符号迁出 i386 头（验收 24/26，与 S499 一致）
