@@ -21,6 +21,56 @@
 struct sysregs;
 void	hal_kernel_stack_set(unsigned top);
 void	hal_switch_stack(unsigned *old_sp, unsigned new_sp);
+
+/*
+ * VM bootstrap globals.  The generic sys/glue.c banner, mon.c and mem_plan.c
+ * reference these names; the i386 port defines them in arch/i386/isa/pmap.c,
+ * but the MIPS port has no pmap.c yet.  QEMU Malta with -m 128 starts RAM at
+ * physical 0 and has 128 MB (32768 4K pages); the kernel image ends below
+ * 0x200000.  atdevbase is 0 because MIPS has no ISA window at the top of the
+ * address space.  Promote these to firmware probes when the port grows one.
+ * 中文：通用层的 glue/mon/mem_plan 引用这些 VM 启动全局量；i386 在
+ * arch/i386/isa/pmap.c 定义，MIPS 还没有 pmap.c，先由端口自己给出与
+ * QEMU Malta（-m 128）一致的值。将来有固件探测再替换。
+ */
+vm_offset_t	avail_start = 0x00200000;
+vm_offset_t	avail_end = 0x08000000;
+vm_offset_t	virtual_avail = 0x80200000;
+vm_offset_t	virtual_end = 0xFFBFF000;
+vm_offset_t	atdevbase = 0;
+int		Maxmem = 32768;
+int		physmem = 32768;
+
+/*
+ * The i386 port gets bzero/bcopy from arch/i386/isa/locore.s; the MIPS port
+ * has no assembly versions yet, so provide the portable definitions the
+ * generic kernel expects.  bcopy keeps memmove semantics (overlap-safe).
+ */
+void
+bzero(void *p, unsigned n)
+{
+	unsigned char *d = p;
+
+	while (n-- != 0)
+		*d++ = 0;
+}
+
+void
+bcopy(const void *src, void *dst, unsigned n)
+{
+	const unsigned char *s = src;
+	unsigned char *d = dst;
+
+	if (d < s) {
+		while (n-- != 0)
+			*d++ = *s++;
+	} else {
+		s += n;
+		d += n;
+		while (n-- != 0)
+			*--d = *--s;
+	}
+}
 int	hal_intr_from_user(const struct sysregs *r);
 void	hal_intr_user_resume(struct sysregs *r);
 unsigned hal_user_stack_top(void);

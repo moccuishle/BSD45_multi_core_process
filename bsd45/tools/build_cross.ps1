@@ -9,13 +9,13 @@
         powershell tools/build_cross.ps1 -Arch arm -NoLink
         powershell tools/build_cross.ps1 -Arch arm -- --only ctx.o
 
-    arm runs locally with arm-none-eabi-gcc from MSYS2.  mips runs locally
-    with clang from MSYS2 (--target=mipsel-linux-gnu); the cross ports build
-    objects only, so no MIPS binutils are needed for the default --no-link
-    build.
+    arm runs locally with arm-none-eabi-gcc from MSYS2.  mips and amd64 run
+    locally with clang from MSYS2 (--target=mipsel-linux-gnu /
+    x86_64-linux-gnu); the cross ports build objects only, so no target
+    binutils are needed for the default --no-link build.
 
 .PARAMETER Arch
-    arm or mips.
+    arm, amd64 or mips.
 
 .PARAMETER NoLink
     Accepted for symmetry; build_cross.sh already defaults to --no-link.
@@ -25,7 +25,7 @@
 #>
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('arm', 'mips')]
+    [ValidateSet('arm', 'amd64', 'mips')]
     [string]$Arch = 'arm',
 
     [switch]$NoLink,

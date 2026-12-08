@@ -32,6 +32,14 @@ struct pcb {
 #define	PCB_NEEDSRESTORE 0x0004
 #define	PCB_USESEMC	0x0008
 
+/*
+ * Machine-dependent part of a core dump.  <sys/user.h> embeds this by value,
+ * so every port must define it (the i386 port uses the same empty shape).
+ */
+struct md_coredump {
+	int	pad;
+};
+
 #ifdef KERNEL
 extern struct pcb *curpcb;
 #endif

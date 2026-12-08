@@ -1,0 +1,53 @@
+#!/bin/bash
+#
+# mips-ld - ld.lld driver for the BSD45 MIPS port.
+#
+# MSYS2 ships clang and lld but no MIPS binutils.  Clang 21+ also removed
+# -fleading-underscore, so C objects carry `main', `kswitch', ... while the
+# port's assembly still defines/uses `_main', `_kswitch', ... .  This driver
+# invents one --defsym alias for every cross-ABI reference and then links
+# with lld's ELF32 little-endian MIPS target.
+#
+# The caller passes `-m <emulation>' like any GNU ld; lld gets the right
+# target from the objects, so the option is dropped here.
+set -u
+
+outargs=()
+objs=()
+skip=0
+for a in "$@"; do
+	if [ "$skip" = 1 ]; then
+		skip=0
+		continue
+	fi
+	case "$a" in
+	-m)	skip=1 ;;
+	*.o)	objs+=("$a"); outargs+=("$a") ;;
+	*)	outargs+=("$a") ;;
+	esac
+done
+
+[ ${#objs[@]} -gt 0 ] || { echo "mips-ld: no object files" >&2; exit 2; }
+
+tmp="$(mktemp)" || exit 2
+trap 'rm -f "$tmp"' EXIT
+for o in "${objs[@]}"; do
+	objdump -t "$o" 2>/dev/null
+done > "$tmp"
+
+undefs=" $(awk '$2 ~ /^\*/ || $0 ~ /\*UND\*/ {print $NF}' "$tmp" | sort -u | tr '\n' ' ') "
+defined=" $(awk '$2 ~ /g/ {print $NF}' "$tmp" | sort -u | tr '\n' ' ') "
+
+defs=()
+while read -r name; do
+	[ -n "$name" ] || continue
+	case "$name" in
+	_*)	alt="${name#_}" ;;
+	*)	alt="_$name" ;;
+	esac
+	case "$undefs" in *" $alt "*) ;; *) continue ;; esac
+	case "$defined" in *" $alt "*) continue ;; esac
+	defs+=("--defsym=$alt=$name")
+done < <(awk '$2 ~ /g/ {print $NF}' "$tmp" | sort -u)
+
+exec ld.lld -m elf32ltsmip "${defs[@]}" "${outargs[@]}"

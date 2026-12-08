@@ -86,6 +86,32 @@ kva(unsigned pa)
 	return ((unsigned *)MACHINE_PA_TO_KVA(pa));
 }
 
+/*
+ * Root page table for kernel-only mappings.  cpu_read_cr3() is 0 until the
+ * first user address space exists, but generic code (page_ref_init, zcomp,
+ * kstacks, buffers) needs kseg2 windows much earlier than that.  Allocate
+ * the root lazily from the physical bump allocator.
+ * 中文：内核专用根页表。第一个用户地址空间出现前 cpu_read_cr3() 为 0，而通用层
+ * 在更早的 page_ref_init/zcomp/kstack/buffer 就要用 kseg2 窗口，因此按需从
+ * 物理页分配器取根页表。
+ */
+static unsigned kern_root_pa;
+
+static unsigned
+kern_root(void)
+{
+	int i;
+
+	if (kern_root_pa == 0) {
+		kern_root_pa = phy_page_alloc();
+		if (kern_root_pa == 0)
+			return (0);
+		for (i = 0; i < ROOT_ENTRIES; i++)
+			kva(kern_root_pa)[i] = 0;
+	}
+	return (kern_root_pa);
+}
+
 static unsigned
 asid_of(pmap_as_t as)
 {
@@ -94,23 +120,31 @@ asid_of(pmap_as_t as)
 }
 
 /* Load one 4 KB page into a TLB slot (best effort without a refill handler). */
+static unsigned next_tlb;
+
 static void
 tlb_load(unsigned va, unsigned pa, int writable, unsigned asid)
 {
-	unsigned hi, lo;
+	unsigned hi, lo, idx;
 
 	hi = (va & 0xffffe000u) | (asid & 0xff);
+	/* EntryLo layout: G(0) V(1) D(2) C(3..5) PFN(6..).  The old code used
+	 * the software PTE bit values here, which set G and left V clear, so
+	 * the loaded entry was never valid. */
 	lo = ((pa >> PGSHIFT) << 6) | PTE_C_CACHED |
-	    (writable ? PTE_D : 0) | PTE_V;
+	    (writable ? 0x4u : 0u) | 0x2u /* V */ | 0x1u /* G */;
+	idx = next_tlb & 31;
+	next_tlb++;
 	__asm __volatile(
 	    "mtc0 %0, $10\n\t"		/* EntryHi */
 	    "mtc0 %1, $2\n\t"		/* EntryLo0 */
 	    "mtc0 $0, $3\n\t"		/* EntryLo1 */
+	    "mtc0 %2, $0\n\t"		/* Index */
 	    "nop\n\t"
-	    "tlbwr\n\t"
+	    "tlbwi\n\t"
 	    "nop\n\t"
 	    "ehb\n\t"
-	    :: "r" (hi), "r" (lo) : "memory");
+	    :: "r" (hi), "r" (lo), "r" (idx) : "memory");
 }
 
 int
@@ -497,6 +531,8 @@ pmap_as_kern_map(unsigned va, unsigned size, unsigned pa0)
 	unsigned off;
 
 	if (root == 0)
+		root = kern_root();
+	if (root == 0)
 		return;
 	for (off = 0; off < size; off += PAGE_SIZE) {
 		unsigned *leaf = leaf_for(root, va + off, 1);
@@ -515,6 +551,8 @@ pmap_as_kern_clear(unsigned va)
 	unsigned *rootp;
 	unsigned *leaf;
 
+	if (root == 0)
+		root = kern_root_pa;
 	if (root == 0)
 		return;
 	rootp = kva(root);

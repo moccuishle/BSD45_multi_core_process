@@ -81,11 +81,13 @@ static int smp_idt_done;
 unsigned
 intr_local_disable(void)
 {
-	unsigned flags;
+	unsigned long flags;
 
-	__asm __volatile("pushfl; popl %0; cli" : "=r" (flags) : : "memory");
+	/* Long mode has no pushfl/popl: save all 64 bits, callers test RFLAGS
+	 * bits through the low 32-bit return value. */
+	__asm __volatile("pushfq; popq %0; cli" : "=r" (flags) : : "memory");
 	intr_ctx[cpu_id()].ic_cli++;
-	return (flags);
+	return ((unsigned)flags);
 }
 
 void

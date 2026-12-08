@@ -7,11 +7,14 @@
 
 ### 一、当前状态
 
-- 最新提交：S519（提交号见 `git log -1`，本文件与代码同一次提交）。`origin`
+- 最新提交：S520（提交号见 `git log -1`，本文件与代码同一次提交）。`origin`
   配了两个 pushurl，`git push origin main` 一次同时更新主仓与镜像仓。
-- 基线：i386 内核可全量构建、链接并在 QEMU 运行；ARM/amd64 可对象级交叉
-  编译（默认 `--no-link`）；MIPS 通用层源码同步维护，但按要求暂不编译、
-  不运行；x86 耦合门禁 9 项 PASS。
+- 统一构建入口：`make arch=x86|arm|amd64|mips`（Windows 走 PowerShell，
+  Ubuntu 走 bash），每个端口使用独立对象目录 `build/obj-<arch>`。
+- 基线：i386 可全量构建、链接并在 QEMU 跑回归；ARM/amd64 对象级交叉编译
+  通过；MIPS 已能用 clang+lld 编译、链接并在 QEMU Malta 启动到
+  `mem: plan ...`，当前卡在 `page_ref_init()` 的内核窗口映射，下一步继续；
+  x86 耦合门禁 9 项 PASS。
 - **S506（P1，`2712d34`）**：构建不再脚本生成头/源。`<machine/*.h>`、
   `assym.s`、`vector.s`、`embed.c` 都是各端口签入的真实文件，构建只做存在性检查。
 - **S507（P2 第一步）**：
@@ -83,22 +86,25 @@
   `pmap_as_kern_map(va, size, pa)`。五个文件是构建源里最后的非 arch 硬耦合；
   i386 全量构建通过（text 0x2881c），ARM 对象级交叉编译 49 个 `.o` 通过，
   门禁 9 项 PASS。
+- **S520（统一构建入口）**：新增 `bsd45/Makefile`，`make arch=x86|arm|amd64|
+  mips` 四个入口；每端口独立 `build/obj-<arch>`（`BSD45_OBJDIR`）。amd64
+  补 `tools/amd64-clang`（clang --target=x86_64-linux-gnu），修 `md_coredump`
+  缺失、`segments.h` 的 `d_type` 宏污染 `<sys/conf.h>`、`smp.c` 的 32 位
+  `pushfl/popl`；MIPS 补 `tools/mips-ld`（lld + 下划线别名）与 `CROSS_NO_LIBGCC`，
+  已能链接并在 QEMU Malta 启动到 `mem: plan`，`page_ref_init()` 仍在修。
 - **8 核压测（S509 后）**：4000 轮混合负载（pthread/aiotest/ls/ps/date +
   每 10 轮 rdstress + 每 20 轮 vmstat + 每 25 轮 pthpre/pthmain），按
   0.5/1/1.5/…/8.5 分钟共 17 次轮询：每次 `loops/ai/rd/pthpre` 单调增长，
   `TRAP=0 user fault=0 no-prompt=0 gaps=0`；8.5 分钟时 1094 轮，vmstat 的
   `pages inuse` 1432→1460、`vnode used` 12→14，无泄漏。
 
-### 二、下一步（S520：统一构建入口）
+### 二、下一步（S521：MIPS 启动续）
 
-1. 在 `bsd45/Makefile` 提供统一入口：
-   `make arch=x86`、`make arch=arm`、`make arch=amd64`、`make arch=mips`；
-   Windows 走 PowerShell 脚本，Ubuntu 走 bash 脚本，二者复用现有构建逻辑。
-2. `x86` 必须编译、链接成功并能启动 QEMU 跑回归；`arm`、`amd64` 做到
-   对象级交叉编译通过；`mips` 只保持通用层源码一致，按要求暂不编译、不运行。
-3. `amd64` 主机没有 `x86_64-linux-gnu-gcc`，用 MSYS2 ucrt64 `clang`
-   （`--target=x86_64-linux-gnu`）做驱动包装，挂在 `tools/build_cross` 里。
-4. 每阶段收尾：更新本文件 → 提交（带下方签名）→ `git push origin main`。
+1. 定位 `page_ref_init()` 在 MIPS 上的卡点：给 `kern_table_alloc()` /
+   `page_alloc()` 加串口标记，确认是分配器死循环还是 kseg2 窗口映射异常。
+2. 修通内核窗口（TLB 条目 / 异常向量），让 MIPS 越过 `page_ref_init`，
+   打印内核 banner；随后接入一个可在 Malta 运行的串口自检。
+3. 每阶段收尾：更新本文件 → 提交（带下方签名）→ `git push origin main`。
 
 ### 三、构建与验证（判据）
 
@@ -109,7 +115,15 @@ cd bsd45
 make arch=x86        # i386：全量编译 + 链接
 make arch=arm        # ARM：对象级交叉编译
 make arch=amd64      # amd64：对象级交叉编译
-make arch=mips       # MIPS：入口保留；按要求暂不编译、不运行
+make arch=mips       # MIPS：对象 + ELF 链接（lld）
+```
+
+MIPS 运行（QEMU Malta，`-kernel` 在本机 QEMU 上不跳转，改用 loader 设备）：
+
+```powershell
+qemu-system-mipsel -M malta -cpu 24Kc -m 128 `
+  -device loader,file=build/bsd45.elf,cpu-num=0 `
+  -display none -serial file:build/mips-serial.log -monitor stdio -no-reboot
 ```
 
 底层命令（与上面等价，便于单独排查）：
@@ -133,14 +147,18 @@ bash tools/build_cross.sh amd64          # amd64
 bash tools/check-x86-coupling.sh
 ```
 
-- i386 判据：输出 `built .../bsd45.elf`，exit 0（S507 为 271784 B）。
+- i386 判据：输出 `built .../bsd45.elf`，exit 0（S520 为 299692 B）。
 - ARM/amd64 判据：输出 `objects built`，exit 0。
+- MIPS 判据：输出 `built .../bsd45.elf`；QEMU 串口应出现
+  `Bmem: detected ...` 和 `mem: plan ...`（S520 已到达，后续启动仍在修）。
 - 门禁判据：`coupling gate: OK`。
-- MIPS 工具链：Ubuntu 用 `clang` + `binutils-mipsel-linux-gnu`；Windows 用
-  MSYS2 ucrt64 `clang`（`--no-link` 不需要 MIPS binutils）。两者都经
-  `tools/mipsel-clang` 包装（过滤 clang 不认的 GCC 专用 flag）。
+- MIPS 工具链：clang（`--target=mipsel-linux-gnu`）+ `lld`；两者都经
+  `tools/mipsel-clang`（过滤 GCC 专用 flag）和 `tools/mips-ld`
+  （补 `_name`/`name` 别名后调用 `ld.lld`）驱动。
 - amd64 工具链：主机没有 `x86_64-linux-gnu-gcc`，用 `tools/amd64-clang`
   包装 MSYS2 ucrt64 `clang --target=x86_64-linux-gnu`。
+- 对象目录：`BSD45_OBJDIR`，默认 i386 仍是 `build/obj`，交叉端口是
+  `build/obj-<arch>`，切换 arch 不会串用旧对象。
 
 ### 四、仓库与提交签名
 
@@ -8926,3 +8944,74 @@ ARMv7-A 短描述符、MIPS32 软件页表 + TLB、amd64 四级页表、riscv Sv
 **已知限制（后续处理）**：`pmap_as.h` 的 `pmap_as_t` 与 va/pa 参数仍是
 32 位 `unsigned`；i386/arm/mips/riscv 足够，amd64 的内核地址会截断。
 等 amd64 进入运行验证时再统一改为 `unsigned long`（或 `vm_offset_t`）。
+
+### 7.31.13 S520：四端口统一构建入口与 MIPS 启动
+
+**统一入口**：`bsd45/Makefile`
+
+```text
+make arch=x86 | make arch=arm | make arch=amd64 | make arch=mips
+```
+
+- 同时接受 `arch=`（文档写法）与 `ARCH=`；Windows 用 `OS=Windows_NT`
+  判断后调 PowerShell，Ubuntu 调 bash，构建规则仍在原脚本里。
+- 新增 `BSD45_OBJDIR`（`build_kernel.sh` / `build_kernel.ps1`）：i386 默认
+  `build/obj`，交叉端口由 `build_cross.sh` 设为 `build/obj-<arch>`。
+  这修掉了一个真实问题：先 `make arch=x86` 再 `make arch=mips` 时，
+  旧的 i386 对象（`pmap.o`、`machdep.o`）会被一起链接。
+- 实测：x86 `built .../bsd45.elf`；arm/amd64 `objects built`（49 个对象）；
+  mips `built .../bsd45.elf`（299692 B）。
+
+**amd64 端口修复**（对象级第一次真正编译）：
+
+1. `arch/amd64/include/machine/pcb.h`：补 `struct md_coredump`，
+   `<sys/user.h>` 按值内嵌它，缺定义时 `coredump.c` 无法编译。
+2. `arch/amd64/include/machine/segments.h`：删除对象宏
+   `#define d_type gd.gd_type`。amd64 经 `<machine/tss.h>` 先引入该头，
+   宏会把 `<sys/conf.h>` 里 `struct bdevsw` 的 `d_type` 字段一并替换，
+   `cons.c` 编译失败；三个辅助宏改为直接写 `s->gd.gd_type`。
+3. `arch/amd64/smp.c`：`pushfl/popl` 是 32 位指令，长模式改用
+   `pushfq/popfq`，标志保存在 `unsigned long` 再窄化返回。
+4. `tools/amd64-clang`：主机没有 `x86_64-linux-gnu-gcc`，包装
+   MSYS2 `clang --target=x86_64-linux-gnu`，过滤 clang 已删除的
+   `-fleading-underscore` 与 `-fno-tree-loop-distribute-patterns`。
+
+**MIPS 从“只编译”到“能链接、能启动”**：
+
+1. `tools/mips-ld`：clang 不再支持 `-fleading-underscore`，C 对象是
+   `main`，汇编仍是 `_main`。驱动扫描所有对象符号表，为每一个跨 ABI
+   引用生成 `--defsym` 别名，再调 `ld.lld -m elf32ltsmip`。
+2. `build_kernel.sh`：`CROSS_NO_LIBGCC=1` 时不再把宿主 libgcc 塞给
+   交叉链接（clang 的 `-print-libgcc-file-name` 返回的是 x86 归档）。
+3. `arch/mips/pmap_as.c`：内核根页表按需分配（`kern_root()`），不再依赖
+   第一个用户地址空间；TLB 装载改为按 `Index` 的 `tlbwi`，并修正
+   EntryLo 的 G/V 位（旧代码把软件 PTE 的数值直接当 EntryLo，V 位为 0，
+   条目永远无效）。
+4. `arch/mips/locore.s`：先跳到 kseg0 再清 ERL/EXL（QEMU loader 从物理
+   LMA 0x101000 进入，清 ERL 后 kuseg 取指会触发地址异常）；清 Wired/
+   PageMask；在 `main()` 前调用 `cninit()`（i386 是在 machdep 里调，
+   MIPS 没有 machdep）。
+5. `arch/mips/ctx.c`：补通用层引用的 `avail_start/avail_end/
+   virtual_avail/virtual_end/atdevbase/Maxmem/physmem`，以及
+   `bzero/bcopy`（i386 来自 locore.s 汇编）。
+6. `arch/mips/param.h`：补 `MACHINE_PHYS_BASE`、`MACHINE_PA_TO_KVA`。
+7. `arch/mips/x86.asm`：x86 端口 I/O 翻译到 Malta PIIX 窗口
+   （物理 0x10000000，kseg0 0x90000000），COM1 0x3f8 -> 0x900003f8，
+   这样通用 pccon 的串口镜像能出字；`insw/outsw` 修正为 16 位访问；
+   为 i386 专用 SMP/IDT/ACPI 符号提供如实空实现（单核、TLB 路径）。
+8. `boot/mips/kernel.ld`：补 `etext/edata/end` 别名（`sys/mon.c` 使用）。
+
+**实测启动**（QEMU 11.1.4，`-M malta -cpu 24Kc -m 128`，loader 设备载入）：
+
+```text
+Bmem: detected 128 MB (phys limit 7f00000)
+mem: plan total 128 MB: kheap 48 MB, uheap 64 MB, mmap 16 MB
+mem: threads 32 x (kstack 16 KB + ustack 2048 KB), policy 32
+```
+
+`B` 是 locore 的早期串口标记，随后是通用层的 mem_plan 输出；当前停在
+`page_ref_init()` 内（内核窗口映射尚未完全打通），S521 继续。
+
+**验证**：`make arch=x86`、`make arch=arm`、`make arch=amd64`、
+`make arch=mips` 均 exit 0；x86 `test_cow` QEMU 回归 PASS
+（`shared=60 faults=12 copies=8`）；耦合门禁 9 项 PASS。

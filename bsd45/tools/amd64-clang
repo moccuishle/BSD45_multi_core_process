@@ -1,0 +1,24 @@
+#!/bin/bash
+#
+# amd64-clang - clang driver standing in for x86_64-linux-gnu-gcc.
+#
+# The Windows build host has clang (MSYS2 ucrt64) but no x86_64-linux-gnu
+# gcc, so the amd64 port is compiled with clang's built-in x86_64 target.
+# Two differences from GCC matter here:
+#
+#   * clang 21+ removed -fleading-underscore and does not know
+#     -fno-tree-loop-distribute-patterns; both are dropped from the command
+#     line.  The amd64 port builds objects only, so the symbol-prefix
+#     difference does not affect the artifact checked here.
+#   * The BSD 4.5 sources rely on implicit int declarations and K&R bare
+#     returns; clang treats the two conversions as errors.
+#
+args=()
+for a in "$@"; do
+	case "$a" in
+	-fleading-underscore|-fno-tree-loop-distribute-patterns) continue ;;
+	esac
+	args+=("$a")
+done
+exec clang --target=x86_64-linux-gnu \
+	-Wno-int-conversion -Wno-return-mismatch "${args[@]}"

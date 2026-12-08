@@ -51,4 +51,10 @@ SECTIONS
 	__bss_start = _bss;
 	__bss_end = _ebss;
 	_end = .;
+
+	/* sys/mon.c declares char etext[], edata[], end[]; keep the historic
+	 * names so the generic kernel links on this port too. */
+	etext = _etext;
+	edata = _edata;
+	end = _end;
 }

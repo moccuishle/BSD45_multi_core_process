@@ -100,7 +100,15 @@ union	descriptor	{
 	struct	segment_descriptor sd;
 	struct	gate_descriptor gd;
 };
-#define	d_type	gd.gd_type
+/*
+ * The old BSD sources aliased s->d_type to s->gd.gd_type here.  An object-like
+ * macro named d_type also rewrites struct bdevsw's d_type field in <sys/conf.h>
+ * (amd64 pulls this header through <machine/tss.h>), so the alias is gone and
+ * the helpers below spell the member out.
+ * 中文：旧代码用对象宏 d_type 别名到 gd.gd_type；amd64 经 tss.h 先引入本头，
+ * 会把 <sys/conf.h> 的 bdevsw.d_type 字段一起替换掉，故删除该宏，下面的
+ * 辅助宏直接写成员名。
+ */
 
 	/* system segments and gate types */
 #define	SDT_SYSNULL	 0	/* system null */
@@ -139,15 +147,15 @@ union	descriptor	{
 #define	SDT_MEMERAC	31	/* memory execute read accessed conforming */
 
 /* is memory segment descriptor pointer ? */
-#define ISMEMSDP(s)	((s->d_type) >= SDT_MEMRO && (s->d_type) <= SDT_MEMERAC)
+#define ISMEMSDP(s)	((s->gd.gd_type) >= SDT_MEMRO && (s->gd.gd_type) <= SDT_MEMERAC)
 
 /* is 286 gate descriptor pointer ? */
-#define IS286GDP(s)	(((s->d_type) >= SDT_SYS286CGT \
-				 && (s->d_type) < SDT_SYS286TGT))
+#define IS286GDP(s)	(((s->gd.gd_type) >= SDT_SYS286CGT \
+				 && (s->gd.gd_type) < SDT_SYS286TGT))
 
 /* is 386 gate descriptor pointer ? */
-#define IS386GDP(s)	(((s->d_type) >= SDT_SYS386CGT \
-				&& (s->d_type) < SDT_SYS386TGT))
+#define IS386GDP(s)	(((s->gd.gd_type) >= SDT_SYS386CGT \
+				&& (s->gd.gd_type) < SDT_SYS386TGT))
 
 /* is gate descriptor pointer ? */
 #define ISGDP(s)	(IS286GDP(s) || IS386GDP(s))

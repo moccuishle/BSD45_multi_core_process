@@ -32,6 +32,9 @@
 #define	PDRSHIFT	22
 
 #define	KERNBASE	0x80000000	/* kseg0 virtual base (KBOFF) */
+#define	MACHINE_PHYS_BASE	0	/* RAM starts at physical 0 on Malta */
+/* kseg0 identity: VA = PA + KERNBASE (same relation boot/mips/kernel.ld uses). */
+#define	MACHINE_PA_TO_KVA(pa)	((unsigned)(pa) + KERNBASE)
 #define	BTOPKERNBASE	((u_long)KERNBASE >> PGSHIFT)
 
 #define	DEV_BSIZE	512

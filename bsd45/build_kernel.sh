@@ -21,7 +21,10 @@ ARCH="${ARCH:-i386}"
 
 src="$ws/kernel"
 bld="$ws/build"
-obj="$bld/obj"
+# BSD45_OBJDIR lets the unified Makefile keep one object tree per port, so
+# `make arch=x86` followed by `make arch=mips` cannot link stale foreign
+# objects.  The default stays build/obj for the historic i386 path.
+obj="${BSD45_OBJDIR:-$bld/obj}"
 mkdir -p "$bld" "$obj"
 toolchain_banner
 
@@ -366,9 +369,15 @@ else
 	esac
 	ld_script="$ws/boot/$ARCH/kernel.ld"
 	[ -f "$ld_script" ] || ld_script="$ws/boot/i386/kernel.ld"
+	# A clang-driven cross port (mips via tools/mipsel-clang) cannot name a
+	# target libgcc: -print-libgcc-file-name returns the host archive.  The
+	# freestanding kernel does not link libgcc, so the driver can omit it.
+	libgcc="$("$CC" "${TARGET32[@]}" -print-libgcc-file-name)"
+	if [ -n "${CROSS_NO_LIBGCC:-}" ]; then
+		libgcc=""
+	fi
 	"$LD" -m "$ld_emu" -T "$ld_script" -e start --gc-sections \
-		-o "$bld/bsd45.elf" "${objects[@]}" \
-		"$("$CC" "${TARGET32[@]}" -print-libgcc-file-name)" ||
+		-o "$bld/bsd45.elf" "${objects[@]}" $libgcc ||
 		{ echo "link failed" >&2; exit 1; }
 fi
 

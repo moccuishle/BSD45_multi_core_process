@@ -12,7 +12,8 @@ $ErrorActionPreference = "Continue"
 $ws   = Split-Path -Parent $MyInvocation.MyCommand.Path
 $src  = Join-Path $ws "kernel"
 $bld  = Join-Path $ws "build"
-$obj  = Join-Path $bld "obj"
+# Mirror build_kernel.sh: BSD45_OBJDIR keeps one object tree per port.
+$obj  = if ($env:BSD45_OBJDIR) { $env:BSD45_OBJDIR } else { Join-Path $bld "obj" }
 
 # The Windows path links with the mingw32 ld, which only speaks PE, and the
 # compile flags here are 32-bit.  Every non-i386 port goes to build_kernel.sh.

@@ -2,8 +2,9 @@
 #
 # build_cross.sh - build a non-i386 port with its cross toolchain.
 #
-#   Ubuntu:           bash tools/build_cross.sh mips
+#   Ubuntu:           bash tools/build_cross.sh arm|amd64|mips
 #   Windows (MSYS2):  powershell tools/build_cross.ps1 -Arch arm
+#                     powershell tools/build_cross.ps1 -Arch amd64
 #                     powershell tools/build_cross.ps1 -Arch mips
 #                     (or: bash tools/build_cross.sh <arch>)
 #
@@ -47,13 +48,34 @@ mips)
 		export PATH="/usr/bin:/c/msys64/ucrt64/bin:/c/msys64/mingw32/bin:$PATH"
 	fi
 	cc="$ws/tools/mipsel-clang"
-	ld=mipsel-linux-gnu-ld
-	objcopy=mipsel-linux-gnu-objcopy
-	objdump=mipsel-linux-gnu-objdump
+	# clang never names a target libgcc; skip that argument in build_kernel.sh.
+	export CROSS_NO_LIBGCC=1
+	if command -v ld.lld >/dev/null 2>&1; then
+		# LLD has the MIPS target but no MIPS binutils exist on Windows.
+		ld="$ws/tools/mips-ld"
+		objcopy=objcopy
+		objdump=objdump
+	else
+		ld=mipsel-linux-gnu-ld
+		objcopy=mipsel-linux-gnu-objcopy
+		objdump=mipsel-linux-gnu-objdump
+	fi
+	hostcc="${HOSTCC:-gcc}"
+	;;
+amd64)
+	# No x86_64-linux-gnu-gcc on the Windows host; tools/amd64-clang is the
+	# same clang driver trick used for MIPS, targeting elf64-x86-64.
+	if [ "$host_os" = windows ]; then
+		export PATH="/usr/bin:/c/msys64/ucrt64/bin:/c/msys64/mingw32/bin:$PATH"
+	fi
+	cc="$ws/tools/amd64-clang"
+	ld=x86_64-linux-gnu-ld
+	objcopy=x86_64-linux-gnu-objcopy
+	objdump=x86_64-linux-gnu-objdump
 	hostcc="${HOSTCC:-gcc}"
 	;;
 *)
-	echo "build_cross.sh: unsupported arch '$arch' (expected arm or mips)" >&2
+	echo "build_cross.sh: unsupported arch '$arch' (expected arm, amd64 or mips)" >&2
 	exit 2
 	;;
 esac
@@ -78,6 +100,8 @@ if [ -n "$missing" ]; then
 	      echo "  MSYS2:  pacman -S mingw-w64-ucrt-x86_64-clang" >&2 ;;
 	arm)  echo "  MSYS2:  pacman -S mingw-w64-ucrt-x86_64-arm-none-eabi-gcc" >&2
 	      echo "  Ubuntu: sudo apt-get install -y gcc-arm-none-eabi" >&2 ;;
+	amd64) echo "  MSYS2:  pacman -S mingw-w64-ucrt-x86_64-clang" >&2
+	       echo "  Ubuntu: sudo apt-get install -y gcc-x86-64-linux-gnu" >&2 ;;
 	esac
 	exit 1
 fi
@@ -89,8 +113,11 @@ fi
 
 log="${CROSS_LOG:-$ws/build/${arch}_build.log}"
 mkdir -p "$ws/build"
+# One object tree per port: switching arches must not reuse foreign objects.
+export BSD45_OBJDIR="${BSD45_OBJDIR:-$ws/build/obj-$arch}"
 echo "cross: $arch with $cc (host cc $hostcc)"
 echo "cross: log $log"
+echo "cross: objects $BSD45_OBJDIR"
 
 (
 	cd "$ws" || exit 1

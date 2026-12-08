@@ -12,11 +12,26 @@
 	.text
 	.align	2
 
+/* Translate a legacy x86 port number to the Malta PIIX I/O window.
+ * QEMU/Linux map the PIIX I/O space at physical 0x10000000, which is
+ * kseg0 0x90000000, so COM1 0x3f8 becomes 0x900003f8.  Ports >= 64K
+ * already carry an address and are used as-is.
+ * 中文：把 x86 端口号翻译到 Malta PIIX 的 I/O 窗口（物理 0x10000000，
+ * kseg0 即 0x90000000），COM1 0x3f8 -> 0x900003f8。 */
+	.macro	MIPS_IO_ADDR reg, tmp
+	li	\tmp, 0x10000
+	bgeu	\reg, \tmp, 9f
+	lui	\tmp, 0x9000
+	addu	\reg, \reg, \tmp
+9:
+	.endm
+
 /* unsigned char hal_inb(int port) - MMIO byte load */
 	.globl	_hal_inb
 	.ent	_hal_inb
 _hal_inb:
-	lbu	$a0, 0($a0)
+	MIPS_IO_ADDR $a0, $t0
+	lbu	$v0, 0($a0)
 	jr	$ra
 	nop
 	.end	_hal_inb
@@ -26,6 +41,7 @@ _hal_inb:
 	.globl	_hal_outb
 	.ent	_hal_outb
 _hal_outb:
+	MIPS_IO_ADDR $a0, $t0
 	sb	$a1, 0($a0)
 	jr	$ra
 	nop
@@ -36,6 +52,7 @@ _hal_outb:
 	.globl	_hal_outw
 	.ent	_hal_outw
 _hal_outw:
+	MIPS_IO_ADDR $a0, $t0
 	sh	$a1, 0($a0)
 	jr	$ra
 	nop
@@ -46,10 +63,11 @@ _hal_outw:
 	.globl	_hal_insw
 	.ent	_hal_insw
 _hal_insw:
-1:	lw	$t0, 0($a0)
-	sw	$t0, 0($a1)
-	addiu	$a0, $a0, 4
-	addiu	$a1, $a1, 4
+	MIPS_IO_ADDR $a0, $t0
+1:	lhu	$t0, 0($a0)
+	sh	$t0, 0($a1)
+	addiu	$a0, $a0, 2
+	addiu	$a1, $a1, 2
 	addiu	$a2, $a2, -1
 	bgtz	$a2, 1b
 	nop
@@ -62,9 +80,10 @@ _hal_insw:
 	.globl	_hal_outsw
 	.ent	_hal_outsw
 _hal_outsw:
-1:	lw	$t0, 0($a1)
-	sw	$t0, 0($a0)
-	addiu	$a1, $a1, 4
+	MIPS_IO_ADDR $a0, $t0
+1:	lhu	$t0, 0($a1)
+	sh	$t0, 0($a0)
+	addiu	$a1, $a1, 2
 	addiu	$a2, $a2, -1
 	bgtz	$a2, 1b
 	nop
@@ -302,3 +321,85 @@ _cpu_restore_flags:
 	jr	$ra
 	nop
 	.end	_cpu_restore_flags
+
+/*
+ * ---- x86-only SMP/IDT/ACPI hooks, unimplemented on MIPS32 ----------------
+ *
+ * arch/mips/smp.c still carries the i386 AP bring-up shape (IDT/GDT, AP
+ * trampoline) and acpi.c carries i386 PTmap references.  This port runs
+ * uniprocessor with the TLB off, so the hooks below are honest no-ops
+ * instead of pretending to program an x86 IDT.  They exist so the generic
+ * kernel links and the single-CPU boot path can run.
+ * 中文：arch/mips/smp.c 仍保留 i386 的 AP 启动形状，acpi.c 仍引用 PTmap；
+ * 本端口以单 CPU、TLB 关闭运行，这些 x86 钩子如实空实现，保证通用内核能链接
+ * 并启动单核路径。
+ */
+	.text
+	.set	noreorder
+
+	.globl	_cpuid
+	.ent	_cpuid
+_cpuid:
+	move	$v0, $zero
+	jr	$ra
+	nop
+	.end	_cpuid
+
+	.globl	_setidt
+	.ent	_setidt
+_setidt:
+	jr	$ra
+	nop
+	.end	_setidt
+
+	.globl	_lgdt
+	.ent	_lgdt
+_lgdt:
+	jr	$ra
+	nop
+	.end	_lgdt
+
+	.globl	_lidt
+	.ent	_lidt
+_lidt:
+	jr	$ra
+	nop
+	.end	_lidt
+
+	.globl	_smp_gdt_set_tss
+	.ent	_smp_gdt_set_tss
+_smp_gdt_set_tss:
+	jr	$ra
+	nop
+	.end	_smp_gdt_set_tss
+
+	.globl	_rtcin
+	.ent	_rtcin
+_rtcin:
+	move	$v0, $zero
+	jr	$ra
+	nop
+	.end	_rtcin
+
+	.globl	_pmap_map
+	.ent	_pmap_map
+_pmap_map:
+	jr	$ra
+	nop
+	.end	_pmap_map
+
+	.data
+	.align	4
+	.globl	_IdlePTD
+_IdlePTD:
+	.word	0
+	.globl	_r_gdt
+_r_gdt:
+	.word	0, 0, 0
+	.globl	_r_idt
+_r_idt:
+	.word	0, 0, 0
+	.globl	_PTmap
+_PTmap:
+	.word	0, 0, 0, 0
+
