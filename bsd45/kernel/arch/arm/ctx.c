@@ -18,6 +18,62 @@
 #include <machine/psl.h>
 #include <machine/sigframe.h>
 
+/*
+ * S526: VM bootstrap globals.  The generic sys/glue.c banner, mon.c and
+ * mem_plan.c reference these names; the i386 port defines them in
+ * arch/i386/isa/pmap.c and MIPS in its ctx.c, the ARM port had none, which is
+ * where `_physmem` in the link error came from.  The values mirror the ARM
+ * linker script: the image loads at physical 0x00100000 (VA 0xC0100000) and
+ * the reference board (QEMU virt) has 128 MB.  Promote these to a firmware
+ * probe when the port grows one.
+ * 中文：通用层 glue/mon/mem_plan 引用的 VM 启动全局量；i386 在 pmap.c、MIPS 在
+ * 自己的 ctx.c，ARM 原来没有，链接错误里的 `_physmem` 就是它。取值与 ARM 链接
+ * 脚本一致：镜像物理装载 0x00100000（VA 0xC0100000），参考板（QEMU virt）
+ * 128MB。将来有固件探测再替换。
+ */
+vm_offset_t	avail_start = 0x00200000;
+vm_offset_t	avail_end = 0x08000000;
+vm_offset_t	virtual_avail = 0xC0200000;
+vm_offset_t	virtual_end = 0xFFBFF000;
+vm_offset_t	atdevbase = 0;
+int		Maxmem = 32768;
+int		physmem = 32768;
+
+/*
+ * The i386 port gets bzero/bcopy from arch/i386/isa/locore.s and MIPS from its
+ * ctx.c; the ARM port had neither, which is the only thing that kept the ARM
+ * link from completing (S526).  Provide the portable definitions the generic
+ * kernel expects.  bcopy keeps memmove semantics (overlap-safe).
+ * 中文：i386 的 bzero/bcopy 在 locore.s，MIPS 在自己的 ctx.c；ARM 两者都没有，
+ * 这正是 ARM 链接差的两个符号（S526）。这里给出通用层的可移植实现，
+ * bcopy 保持 memmove 语义（可重叠）。
+ */
+void
+bzero(void *p, unsigned n)
+{
+	unsigned char *d = p;
+
+	while (n-- != 0)
+		*d++ = 0;
+}
+
+void
+bcopy(const void *src, void *dst, unsigned n)
+{
+	const unsigned char *s = src;
+	unsigned char *d = dst;
+
+	if (d < s) {
+		while (n-- != 0)
+			*d++ = *s++;
+	} else {
+		s += n;
+		d += n;
+		while (n-- != 0)
+			*--d = *--s;
+	}
+}
+
 struct sysregs;
 void	hal_kernel_stack_set(unsigned top);
 void	hal_switch_stack(unsigned *old_sp, unsigned new_sp);

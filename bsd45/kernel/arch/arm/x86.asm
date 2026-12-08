@@ -228,4 +228,67 @@ _cpu_restore_flags:
 	msr	cpsr_c, r0
 	bx	lr
 
+/* ---- x86-only symbol stubs (S526) -------------------------------------- */
+/*
+ * Generic code still names a handful of i386 port hooks (timer.c calls
+ * setidt(), SMP code names lgdt/lidt, cpuid probes, ACPI names rtcin, the
+ * VM bootstrap names pmap_map).  ARM has no IDT/GDT/CPUID/ISA RTC; keep the
+ * exact symbol names (leading underscore like the rest of this file) and
+ * answer honestly: no-op, or zero.
+ * 中文：通用代码还引用少量 i386 端口钩子（timer.c 调 setidt，SMP 引用 lgdt/lidt，
+ * cpuid 探测、ACPI 的 rtcin、VM 引导的 pmap_map）。ARM 没有 IDT/GDT/CPUID/ISA
+ * RTC，保留同名符号（与本文件其余部分一样带下划线），如实返回空或 0。
+ */
+	.globl	_setidt
+	.align	2
+_setidt:
+	bx	lr
+
+	.globl	_lgdt
+	.align	2
+_lgdt:
+	bx	lr
+
+	.globl	_lidt
+	.align	2
+_lidt:
+	bx	lr
+
+	.globl	_smp_gdt_set_tss
+	.align	2
+_smp_gdt_set_tss:
+	bx	lr
+
+	.globl	_pmap_map
+	.align	2
+_pmap_map:
+	bx	lr
+
+	.globl	_cpuid
+	.align	2
+_cpuid:
+	mov	r0, #0
+	bx	lr
+
+	.globl	_rtcin
+	.align	2
+_rtcin:
+	mov	r0, #0
+	bx	lr
+
+	.data
+	.align	4
+	.globl	_IdlePTD
+_IdlePTD:
+	.word	0
+	.globl	_r_gdt
+_r_gdt:
+	.word	0, 0, 0
+	.globl	_r_idt
+_r_idt:
+	.word	0, 0, 0
+	.globl	_PTmap
+_PTmap:
+	.word	0, 0, 0, 0
+
 	.section	.note.GNU-stack,"",%progbits

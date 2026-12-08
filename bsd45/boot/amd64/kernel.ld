@@ -9,7 +9,13 @@
  * The entry point is `start` from arch/amd64/locore.s.
  */
 
-#define	KBOFF	0xFFFFFFFF80000000
+/*
+ * KBOFF is a linker-script symbol, not a cpp macro: GNU ld and lld do not run
+ * the C preprocessor over a script, and a `#define` line is just a comment.
+ * 中文：KBOFF 必须是链接脚本里的真实赋值。GNU ld/lld 不会对脚本跑 C 预处理器，
+ * `#define` 行只是注释，KBOFF 会变成未定义符号（S526 之前从未真正链接过）。
+ */
+KBOFF = 0xFFFFFFFF80000000;
 
 ENTRY(start)
 PHDRS
@@ -49,4 +55,15 @@ SECTIONS
 	__bss_start = _bss;
 	__bss_end = _ebss;
 	_end = .;
+
+	/*
+	 * S526: amd64 C is compiled without -fleading-underscore (clang 21
+	 * removed the flag), so mon.c reads `etext'/'edata'/'end' while this
+	 * script defines the underscore names.  Provide both spellings.
+	 * 中文：amd64 的 C 侧没有前导下划线（clang 21 删了该 flag），mon.c 读
+	 * `etext`/`edata`/`end`，而脚本定义的是下划线名；两种拼写都给。
+	 */
+	etext = _etext;
+	edata = _edata;
+	end = _end;
 }

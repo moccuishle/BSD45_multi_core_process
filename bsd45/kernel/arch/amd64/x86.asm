@@ -294,4 +294,93 @@ _cpu_restore_flags:
 	popfq
 	ret
 
+/* ---- descriptor-table loads (S526) -------------------------------------- */
+/* void lgdt(void *desc) / void lidt(void *desc) - the C side passes the 10-byte
+ * pseudo-descriptor (limit:16, base:64) in rdi.  These are real instructions,
+ * not stubs: smp.c loads the IDT before bringing an AP up.
+ * 中文：C 侧把 10 字节伪描述符（limit:16, base:64）放在 rdi；这是真实指令，
+ * 不是空桩——smp.c 在拉起 AP 前会加载 IDT。
+ */
+	.globl	_lgdt
+	.align	4
+_lgdt:
+	lgdt	(%rdi)
+	ret
+
+	.globl	_lidt
+	.align	4
+_lidt:
+	lidt	(%rdi)
+	ret
+
+/*
+ * void smp_gdt_set_tss(int id, struct i386tss *t)
+ *
+ * The i386 port installs the AP's TSS descriptor into its GDT (machdep.c).
+ * The amd64 port has no GDT yet - locore.s builds none - so there is nowhere
+ * to install a descriptor.  Answer honestly instead of pretending: SMP AP
+ * bring-up stays off on this port until the long-mode GDT lands.
+ * 中文：i386 在 machdep.c 把 AP 的 TSS 描述符装进 GDT；amd64 的 locore.s 还
+ * 没有建 GDT，没有可安装的位置。这里如实返回，不假装成功——该端口的 SMP AP
+ * 启动要等长模式 GDT 落地后才能做。
+ */
+	.globl	_smp_gdt_set_tss
+	.align	4
+_smp_gdt_set_tss:
+	ret
+
+/*
+ * void setidt(int idx, void *func, int typ, int dpl)
+ *
+ * i386 installs a gate into its IDT array (machdep.c).  The amd64 port has no
+ * IDT array yet - r_idt below is an unloaded pseudo-descriptor - so there is
+ * no gate table to write.  Honest no-op; interrupts stay off on this port
+ * until the long-mode IDT lands.
+ * 中文：i386 把门描述符写进 IDT 数组（machdep.c）；amd64 还没有 IDT 数组
+ * （下面的 r_idt 只是未加载的伪描述符），没有可写的门表。如实空实现；
+ * 在长模式 IDT 落地前该端口不开中断。
+ */
+	.globl	_setidt
+	.align	4
+_setidt:
+	ret
+
+/*
+ * vm_offset_t pmap_map(va, pa, end, prot)
+ *
+ * The i386 port maps a kernel window here (arch/i386/isa/pmap.c).  The amd64
+ * port has no pmap.c yet; the identity/high-half tables are not built, so a
+ * window cannot be opened.  Zero is the honest answer (the callers already
+ * tolerate a failed window mapping on MIPS/ARM).
+ * 中文：i386 在这里建立内核窗口映射；amd64 还没有 pmap.c，恒等/高半区页表
+ * 尚未建立，无法开窗。返回 0 是如实回答（MIPS/ARM 的调用方已能处理失败）。
+ */
+	.globl	_pmap_map
+	.align	4
+_pmap_map:
+	xorl	%eax, %eax
+	ret
+
+/*
+ * Data the generic SMP path names.  i386 gets these from locore.s; the amd64
+ * port has no GDT/IDT builder yet, so they are zero-filled placeholders that
+ * keep the symbols honest (a zero pseudo-descriptor means "not loaded").
+ * 中文：通用 SMP 路径引用的数据。i386 来自 locore.s；amd64 还没有 GDT/IDT
+ * 构建器，这里放零填充占位，符号不撒谎（全零伪描述符表示"未加载"）。
+ */
+	.data
+	.align	8
+	.globl	_IdlePTD
+_IdlePTD:
+	.quad	0
+	.globl	_r_gdt
+_r_gdt:
+	.quad	0, 0, 0
+	.globl	_r_idt
+_r_idt:
+	.quad	0, 0, 0
+	.globl	_PTmap
+_PTmap:
+	.quad	0, 0, 0, 0
+
 	.section	.note.GNU-stack,"",@progbits

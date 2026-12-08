@@ -7,7 +7,7 @@
 
 ### 一、当前状态
 
-- 最新提交：S525（提交号见 `git log -1`，本文件与代码同一次提交）。`origin`
+- 最新提交：S526（提交号见 `git log -1`，本文件与代码同一次提交）。`origin`
   配了两个 pushurl，`git push origin main` 一次同时更新主仓与镜像仓。
 - 统一构建入口：`make arch=x86|arm|amd64|mips`（Windows 走 PowerShell，
   Ubuntu 走 bash），每个端口使用独立对象目录 `build/obj-<arch>`。
@@ -125,18 +125,36 @@
   `build_iso.ps1` 会静默打包错误内核。`tools/test_mips.*` 默认改用
   `build/bsd45-mips.elf`。实测 `bsd45.elf` e_machine=3（i386）、
   `bsd45-mips.elf` e_machine=8，`make test-mips` PASS。
+- **S526（ARM/amd64 链接打通）**：
+  - ARM：`arm/ctx.c` 补 `bzero/bcopy` 与 VM 启动全局量（原来链接只差这两类）、
+    `arm/x86.asm` 补 `_setidt/_lgdt/_lidt/_smp_gdt_set_tss/_pmap_map/_cpuid/
+    _rtcin` 与 `_IdlePTD/_r_gdt/_r_idt/_PTmap` 占位；`build_kernel.sh` 对 ARM
+    生成 `___aeabi_*` → `__aeabi_*` 的 defsym 别名。产物
+    `build/bsd45-arm.elf`（219136 B，VMA 0xC0100000 / LMA 0x00100000）。
+  - amd64：新增 `tools/amd64-ld`（lld + `_name`/`name` 双向别名，clang 21
+    删除 `-fleading-underscore` 后 C 与汇编符号不一致）；`boot/amd64/kernel.ld`
+    的 `#define KBOFF` 改成真实赋值（ld/lld 不跑 C 预处理，旧写法里 KBOFF
+    未定义、AT() 全错），并补 `etext/edata/end` 无下划线别名；`amd64/ctx.c`
+    补 `rtcin()`（真实 CMOS 读）、`bzero/bcopy` 与 VM 全局量；
+    `amd64/x86.asm` 补真实 `lgdt/lidt`、`pmap_map` 返回 0、以及
+    `setidt/smp_gdt_set_tss` 的如实空实现（该端口尚无 GDT/IDT）。
+    产物 `build/bsd45-amd64.elf`（236344 B，VMA 0xFFFFFFFF80101000 /
+    LMA 0x101000）。
+  - 复核：四个 `make arch=...` 默认入口全部 exit 0，MIPS `make test-mips`
+    仍 PASS。
 - **8 核压测（S509 后）**：4000 轮混合负载（pthread/aiotest/ls/ps/date +
   每 10 轮 rdstress + 每 20 轮 vmstat + 每 25 轮 pthpre/pthmain），按
   0.5/1/1.5/…/8.5 分钟共 17 次轮询：每次 `loops/ai/rd/pthpre` 单调增长，
   `TRAP=0 user fault=0 no-prompt=0 gaps=0`；8.5 分钟时 1094 轮，vmstat 的
   `pages inuse` 1432→1460、`vnode used` 12→14，无泄漏。
 
-### 二、下一步（S526：ARM/amd64 链接）
+### 二、下一步（S527：ARM/amd64 首次启动）
 
-1. ARM：用 `arm-none-eabi-ld` + `boot/arm/kernel.ld` 走 `CROSS_LINK=1`，
-   按链接错误补端口缺失符号；目标 `build/bsd45-arm.elf`。
-2. amd64：用 `ld.lld -m elf_x86_64`（或主机 `x86_64-linux-gnu-ld`）走
-   `CROSS_LINK=1`，修正长模式相关重定位；目标 `build/bsd45-amd64.elf`。
+1. ARM：`qemu-system-arm -M virt -cpu cortex-a15` 加载
+   `build/bsd45-arm.elf`（loader 设备，LMA 0x00100000），看第一条异常/串口
+   输出；PL011 在 0x09000000，需先确认 `boot/arm/stage2` 或 locore 是否建映射。
+2. amd64：`qemu-system-x86_64` 加载 `build/bsd45-amd64.elf`（LMA 0x101000），
+   确认长模式入口与串口；该端口还没有 GDT/IDT，先只验证能进入 locore。
 3. 每阶段收尾：更新本文件 → 提交（带下方签名）→ `git push origin main`。
 
 ### 三、构建与验证（判据）
@@ -182,7 +200,8 @@ bash tools/check-x86-coupling.sh
 ```
 
 - i386 判据：输出 `built .../bsd45.elf`，exit 0（S520 为 299692 B）。
-- ARM/amd64 判据：输出 `objects built`，exit 0。
+- ARM/amd64 判据：输出 `objects built`，exit 0；`CROSS_LINK=1` 时输出
+  `built .../bsd45-arm.elf` 或 `bsd45-amd64.elf`。
 - MIPS 判据：输出 `built .../bsd45-mips.elf`；`make test-mips` 输出
   `mips monitor: PASSED`（串口出现 `BSD/386 monitor` 与 `Maxmem`，
   无 `EXC epc=`/`kernel TRAP`）。
@@ -225,7 +244,7 @@ bash tools/check-x86-coupling.sh
   S519（通用层解耦收尾）、S520（统一 `make arch=` 入口）、
   S521（MIPS 到 ATAPI）、S522（MIPS TLB refill 到 monitor）、
   S523（`make test-mips` 运行自动化）、S524（通用层 KVA 常量四端口化）、
-  S525（按端口命名内核 ELF）。
+  S525（按端口命名内核 ELF）、S526（ARM/amd64 链接打通）。
 - 标“实验、已回退”的卡只读结论，不要重复尝试。
 
 ## 0. 最新状态（2026-11-17）

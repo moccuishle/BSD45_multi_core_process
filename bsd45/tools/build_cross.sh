@@ -69,9 +69,20 @@ amd64)
 		export PATH="/usr/bin:/c/msys64/ucrt64/bin:/c/msys64/mingw32/bin:$PATH"
 	fi
 	cc="$ws/tools/amd64-clang"
-	ld=x86_64-linux-gnu-ld
-	objcopy=x86_64-linux-gnu-objcopy
-	objdump=x86_64-linux-gnu-objdump
+	# clang cannot name a target libgcc (it returns the host archive).
+	export CROSS_NO_LIBGCC=1
+	if command -v ld.lld >/dev/null 2>&1; then
+		# S526: lld links elf64-x86-64 and is the only option on this host;
+		# tools/amd64-ld adds the _name/name aliases the underscore split
+		# between assembly and C leaves behind.
+		ld="$ws/tools/amd64-ld"
+		objcopy=objcopy
+		objdump=objdump
+	else
+		ld=x86_64-linux-gnu-ld
+		objcopy=x86_64-linux-gnu-objcopy
+		objdump=x86_64-linux-gnu-objdump
+	fi
 	hostcc="${HOSTCC:-gcc}"
 	;;
 *)

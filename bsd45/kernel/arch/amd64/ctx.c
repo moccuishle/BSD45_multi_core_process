@@ -23,6 +23,73 @@
 #include "thread/kthread.h"
 
 /*
+ * S526: CMOS RTC read.  The i386 port implements rtcin() in its locore.s; the
+ * amd64 port has no assembly version, but the ISA ports are the same, so the
+ * C implementation is exact: select the register on 0x70, read 0x71.
+ * 中文：i386 的 rtcin() 在 locore.s，amd64 没有汇编版；ISA 端口完全一样，
+ * 所以 C 实现就是真实行为：先写 0x70 选寄存器，再从 0x71 读。
+ */
+unsigned
+rtcin(int reg)
+{
+	hal_outb(0x70, reg);
+	return (hal_inb(0x71));
+}
+
+/*
+ * S526: VM bootstrap globals.  The generic banner/mon/mem_plan reference
+ * these; i386 defines them in arch/i386/isa/pmap.c and MIPS/ARM in their
+ * ctx.c.  The amd64 values mirror boot/amd64/kernel.ld: the image loads at
+ * physical 0x101000 below the -2 GiB KERNBASE, and the reference machine has
+ * 128 MB.  Promote these to a firmware probe when the port grows one.
+ * 中文：通用层 banner/mon/mem_plan 引用的 VM 启动全局量；i386 在 pmap.c，
+ * MIPS/ARM 在各自 ctx.c。amd64 取值与 boot/amd64/kernel.ld 一致：镜像物理
+ * 装载 0x101000，位于 -2GiB 的 KERNBASE 之下，参考机 128MB。将来有固件探测再替换。
+ */
+vm_offset_t	avail_start = 0x00200000;
+vm_offset_t	avail_end = 0x08000000;
+vm_offset_t	virtual_avail = 0xFFFFFFFF80200000UL;
+vm_offset_t	virtual_end = 0xFFFFFFFFBFBFF000UL;
+vm_offset_t	atdevbase = 0;
+int		Maxmem = 32768;
+int		physmem = 32768;
+
+
+/*
+ * S526: the i386 port gets bzero/bcopy from arch/i386/isa/locore.s; the amd64
+ * port has no assembly versions yet, so provide the portable definitions the
+ * generic kernel expects.  bcopy keeps memmove semantics (overlap-safe).
+ * 中文：i386 的 bzero/bcopy 在 locore.s，amd64 还没有汇编版本，这里给出通用层
+ * 期望的可移植实现；bcopy 保持 memmove 语义（可重叠）。
+ */
+void
+bzero(void *p, unsigned n)
+{
+	unsigned char *d = p;
+
+	while (n-- != 0)
+		*d++ = 0;
+}
+
+void
+bcopy(const void *src, void *dst, unsigned n)
+{
+	const unsigned char *s = src;
+	unsigned char *d = dst;
+
+	if (d < s) {
+		while (n-- != 0)
+			*d++ = *s++;
+	} else {
+		s += n;
+		d += n;
+		while (n-- != 0)
+			*--d = *--s;
+	}
+}
+
+
+/*
  * Context-switch hooks (formerly declared in hal/context.h).  These are the
  * generic kernel-side entry points the scheduler calls; the i386 specifics
  * (TSS esp0, kswitch, CR3, IF flag, IDT gate) live here.

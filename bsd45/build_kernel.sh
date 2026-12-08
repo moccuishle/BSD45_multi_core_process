@@ -387,8 +387,31 @@ else
 	if [ -n "${CROSS_NO_LIBGCC:-}" ]; then
 		libgcc=""
 	fi
+	# S526: with -fleading-underscore gcc asks for ___aeabi_uidiv{,mod} while
+	# arm-none-eabi libgcc exports the two-underscore ABI names.  Alias them
+	# instead of dropping the flag (the assembly and the generic symbol names
+	# all depend on it).
+	# 中文：-fleading-underscore 下 gcc 引用 ___aeabi_uidiv{,mod}，而
+	# arm-none-eabi libgcc 导出的是双下划线 ABI 名；用 defsym 起别名，不能去掉
+	# 该 flag（汇编与通用符号名都依赖它）。
+	ld_extra=()
+	if [ "$ARCH" = arm ]; then
+		ld_extra=(
+			--defsym ___aeabi_uidiv=__aeabi_uidiv
+			--defsym ___aeabi_uidivmod=__aeabi_uidivmod
+			--defsym ___aeabi_idiv=__aeabi_idiv
+			--defsym ___aeabi_idivmod=__aeabi_idivmod
+			--defsym ___aeabi_uldivmod=__aeabi_uldivmod
+			--defsym ___aeabi_ldivmod=__aeabi_ldivmod
+		)
+	fi
+	if [ "$ARCH" = amd64 ]; then
+		# tools/amd64-ld generates the _name/name aliases from the objects
+		# (including _main=main); nothing extra is needed here.
+		ld_extra=()
+	fi
 	"$LD" -m "$ld_emu" -T "$ld_script" -e start --gc-sections \
-		-o "$kelf" "${objects[@]}" $libgcc ||
+		-o "$kelf" "${objects[@]}" "${ld_extra[@]}" $libgcc ||
 		{ echo "link failed" >&2; exit 1; }
 fi
 
