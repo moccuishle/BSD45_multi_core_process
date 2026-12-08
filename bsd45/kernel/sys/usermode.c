@@ -211,7 +211,7 @@ static struct qspinlock devbuf_lock;
  * from 0xA0000 up, so the staged image is capped at 576 KB), and 24 x
  * sizeof(struct process) fitted exactly.  Both constraints are gone:
  *
- *   - procs[] is no longer part of .bss: it lives in the PROC_TABLE_VA
+ *   - procs[] is no longer part of .bss: it lives in the KVA_PROC_TABLE
  *     window, backed by pages taken from the bump allocator, so the table
  *     costs zero bytes in the image the BIOS has to stage;
  *   - stage 2's ELF-header snapshot moved above 1 MB (0x8F000 -> 0x600000)
@@ -236,7 +236,7 @@ static struct qspinlock devbuf_lock;
  * that 745 children still map.
  * 进程表容量（S407）。旧的 24 是**引导器**上限：.bss 必须在 0x90000 的 stage2
  * 之下（INT 13h 也不写 0xA0000 以上，暂存镜像上限 576KB），24 x 1808 刚好塞满。
- * 现在两个约束都没了：procs[] 不再属于 .bss，而在 PROC_TABLE_VA 窗口里（物理页
+ * 现在两个约束都没了：procs[] 不再属于 .bss，而在 KVA_PROC_TABLE 窗口里（物理页
  * 由 bump 分配器预留，镜像里零字节）；stage2 的 ELF 头快照搬到 1MB 以上
  * （0x8F000 → 0x600000），内核本身也链接在物理 0x101000（S408），.bss 完全不
  * 再受 0x10000..0x90000 那块空洞限制；而且零初始化静态量现在真的进 .bss
@@ -321,24 +321,24 @@ static struct qspinlock devbuf_lock;
  *     execve read argc 0, which is why S408 moved it to 0xFE340000;
  *   - 1024 slots need 1.77 MB, which does not fit the 768 KB gap between the
  *     zcomp pool and the CD window any more (S410).
- * So the table now lives at 0xFB000000, below the kernel image, in a kernel
+ * So the table now lives at KVA_PROC_TABLE, below the kernel image, in a kernel
  * window whose page table is shared into every user page directory (see
  * user_pd_create).  S411 moved it down from 0xFED00000 to make room for the
- * 2 MB COW table that covers 4 GB of RAM:
+ * 2 MB COW table that covers 4 GB of RAM; S524 moved the constant into
+ * <machine/kva.h> so all four ports own their own value:
  *
- *   0xFB000000  1.77M  this process table (1024 x 1808)
- *   0xFC000000  16 MB  kernel stacks, 1024 x 16 KB (kthread.h)
- *   0xFEF00000  1 MB   TCB pool (kernel/thread/kthread.h)
- *   0xFEC00000  2 MB   COW refcount table (16-bit entries, 4 GB of RAM)
+ *   KVA_PROC_TABLE  1.77M  this process table (1024 x 1808)
+ *   KVA_KSTACK      16 MB  kernel stacks, 1024 x 16 KB (kthread.h)
+ *   KVA_KTHREAD_TABLE 1 MB TCB pool (kernel/thread/kthread.h)
+ *   KVA_PAGE_REF    2 MB   COW refcount table (16-bit entries, 4 GB of RAM)
  *
  * None of these can collide with a CD image, a page-cache page or a user
  * mapping, and they sit above the 12 MB identity window locore builds.
  * 进程表放在内核 VA 窗口而不是 .bss，正是这一点让 NPROC 摆脱了引导器 0x90000
  * 的天花板；kern_table_alloc() 返回一段连续内存，procs[i] 语义不变。
  * S411 把表从 0xFED00000 下移到 0xFB000000，腾出空间给覆盖 4GB 的 2MB COW 表；
- * 这些窗口的页表都会拷进每个用户页目录（见 user_pd_create）。
+ * S524 把地址常量移入 <machine/kva.h>，四个端口各用自己的窗口。
  */
-#define	PROC_TABLE_VA	0xFB000000
 static struct process	*procs;
 /* S413: serialises slot allocation in the shared process table. */
 static struct qspinlock	proc_table_lock;
@@ -1656,7 +1656,7 @@ static unsigned page_nalloc, page_nfree, page_ninuse;
  *     The table moved to 0xFEC00000, which nothing else uses.
  *
  * The window is 1 MB, so 1 MB / 2 bytes = 524288 pages = 2 GB of RAM.  A
- * larger guest would need a 2 MB window (see the VA map at PROC_TABLE_VA -
+ * larger guest would need a 2 MB window (see the VA map at KVA_PROC_TABLE -
  * there is no room left above 0xFEC00000 for one).
  * COW 引用计数表。16 位 + 独占窗口，两个独立缺陷逼出来的：
  *   - 原来是字节计数，page_ref_inc() 在 255 饱和；1000 个子进程共享父进程的页
@@ -1666,7 +1666,7 @@ static unsigned page_nalloc, page_nfree, page_ninuse;
  *     tmpfs/ffs/jlfs 读文件会把缓存页直接映射到引用计数表上，page_ref_get()
  *     读回的就是文件内容。现在搬到没人用的 0xFEC00000。
  * 窗口 1MB，即 1MB/2 = 524288 页 = 2GB 内存；更大的 guest 需要 2MB 窗口，而
- * 0xFEC00000 以上已经没有空间（见 PROC_TABLE_VA 处的表的 VA 图）。
+ * 0xFEC00000 以上已经没有空间（见 KVA_PROC_TABLE 处的表的 VA 图）。
  */
 #define	PAGE_REF_VA	KVA_PAGE_REF	/* S411: 2 MB window: 2 B/page -> 4 GB */
 #define	PAGE_REF_MAX	(2u * 1024 * 1024 / 2)	/* entries, not bytes */
@@ -4026,7 +4026,7 @@ isofile_exists(const char *path)
  * lives beside the table, indexed by slot.
  *
  * The locks live in their own array rather than in struct process because
- * the process table is allocated as one block at PROC_TABLE_VA (sized by the
+ * the process table is allocated as one block at KVA_PROC_TABLE (sized by the
  * loader's low-memory ceiling); growing every slot by a cache line would
  * move that block's size, and the array costs the same memory in .bss
  * without touching a structure that assembly and the loader both look at.
@@ -4034,7 +4034,7 @@ isofile_exists(const char *path)
  * 全局锁会让所有核上的所有 fd 操作互相排队——`fdbench 8 20000` 里 BKL 外的
  * read/lseek/close 大部分时间就耗在这把锁上。进程之间不共享 fd 表，所以锁跟着
  * 表走、按槽下标取。锁单独放一个数组而不是塞进 struct process：进程表是按
- * 加载器低端内存上限一次性分配在 PROC_TABLE_VA 的整块内存，给每个槽加一条
+ * 加载器低端内存上限一次性分配在 KVA_PROC_TABLE 的整块内存，给每个槽加一条
  * cache line 会改变这块内存的大小；放 .bss 花同样的内存，却不动汇编和加载器
  * 都要看的那个结构。
  */
@@ -4082,18 +4082,17 @@ fd_lock_of(struct process *p)
  * which moved atdevbase (the device window base tracks the image end) up and
  * made the 1 MB device window overlap the 0xFE300000 scratch window - the
  * new S462 boot guard caught it as a panic.  kern_table_alloc() maps these at
- * 0xFD000000 instead (the 16 MB gap between the 16 MB kernel-stack window at
- * 0xFC000000 and the kernel image at 0xFE000000), exactly like procs[] and
+ * KVA_FD_SLOT instead (the 16 MB gap between the 16 MB kernel-stack window at
+ * KVA_KSTACK and the kernel image), exactly like procs[] and
  * the TCB pool, so the image stays small and atdevbase stays low.
  * 中文：槽锁放在固定内核 VA 窗口，**不进 .bss**。qspinlock 按设计占一整条
  * 缓存行（64B），NPROC*8=8192 把就是 512KB：放 .bss 会把 _end 从 0xFE1F1000
  * 顶到 0xFE271000，进而把 atdevbase（设备窗口基址随镜像末尾走）抬高、让 1MB
  * 设备窗口压到 0xFE300000 的 scratch 上——新加的 S462 启动护栏当场 panic。
- * 改为用 kern_table_alloc() 映射到 0xFD000000（0xFC000000 的 16MB 内核栈窗口
- * 与 0xFE000000 内核镜像之间那段空闲 16MB），与 procs[]/TCB 池同法，镜像不变大，
- * atdevbase 也就留在低位。
+ * 改为用 kern_table_alloc() 映射到 KVA_FD_SLOT（KVA_KSTACK 的 16MB 内核栈窗口
+ * 与内核镜像之间的空闲处），与 procs[]/TCB 池同法，镜像不变大，
+ * atdevbase 也就留在低位。S524 地址常量移入 <machine/kva.h>。
  */
-#define	FD_SLOT_VA	0xFD000000
 static struct qspinlock *fd_slot_locks;
 
 static struct qspinlock *
@@ -4948,16 +4947,16 @@ proc_table_init(void)
 			qspin_init(&fd_tab_locks[i]);
 	}
 	qspin_init(&devbuf_lock);
-	procs = (struct process *)kern_table_alloc((unsigned)PROC_TABLE_VA,
+	procs = (struct process *)kern_table_alloc((unsigned)KVA_PROC_TABLE,
 	    (unsigned)NPROC * (unsigned)sizeof(struct process));
 	printf("usermode: %d proc slots at %x (%d KB)\n", NPROC,
-	    PROC_TABLE_VA, (NPROC * sizeof(struct process)) / 1024);
+	    (unsigned)KVA_PROC_TABLE, (NPROC * sizeof(struct process)) / 1024);
 	/*
 	 * S454/S463: the per-slot shard locks.  Allocated here (not .bss) so
-	 * the image and atdevbase stay small; see FD_SLOT_VA above.
+	 * the image and atdevbase stay small; see KVA_FD_SLOT above.
 	 */
 	fd_slot_locks = (struct qspinlock *)kern_table_alloc(
-	    (unsigned)FD_SLOT_VA,
+	    (unsigned)KVA_FD_SLOT,
 	    (unsigned)NPROC * FD_SLOT_LANES * (unsigned)sizeof(struct qspinlock));
 	{
 		int i, s;
@@ -4966,7 +4965,7 @@ proc_table_init(void)
 			for (s = 0; s < FD_SLOT_LANES; s++)
 				qspin_init(&fd_slot_locks[i * FD_SLOT_LANES + s]);
 	}
-	printf("usermode: fd slot locks at %x (%d KB)\n", FD_SLOT_VA,
+	printf("usermode: fd slot locks at %x (%d KB)\n", (unsigned)KVA_FD_SLOT,
 	    (NPROC * FD_SLOT_LANES * (int)sizeof(struct qspinlock)) / 1024);
 }
 

@@ -42,5 +42,7 @@
 #define	KVA_PAGE_REF		0xF9000000u	/* 2 MB: 2 B/page covers 4 GB */
 #define	KVA_KSTACK		0xF0000000u	/* 16 MB */
 #define	KVA_KTHREAD_TABLE	0xFE000000u
+#define	KVA_PROC_TABLE		0xFB000000u	/* S524: 1024 process slots */
+#define	KVA_FD_SLOT		0xFD000000u	/* S524: per-slot fd shard locks */
 
 #endif /* !_MACHINE_KVA_H_ */

@@ -7,7 +7,7 @@
 
 ### 一、当前状态
 
-- 最新提交：S523（提交号见 `git log -1`，本文件与代码同一次提交）。`origin`
+- 最新提交：S524（提交号见 `git log -1`，本文件与代码同一次提交）。`origin`
   配了两个 pushurl，`git push origin main` 一次同时更新主仓与镜像仓。
 - 统一构建入口：`make arch=x86|arm|amd64|mips`（Windows 走 PowerShell，
   Ubuntu 走 bash），每个端口使用独立对象目录 `build/obj-<arch>`。
@@ -111,18 +111,27 @@
   `-device loader,file=build/bsd45.elf,cpu-num=0`，串口走 TCP 自动注入
   `help`/`mem`，校验 `BSD/386 monitor`、`Maxmem`、`physmem`、`avail`，
   出现 `EXC epc=`/`kernel TRAP` 即失败；Windows 与 Ubuntu 同一判据。
+- **S524（通用层 KVA 常量）**：`sys/usermode.c` 不再硬编码 i386 的
+  `0xFB000000`/`0xFD000000`，改用 `<machine/kva.h>` 的 `KVA_PROC_TABLE`、
+  `KVA_FD_SLOT`；四个端口各给值（i386 `FB000000`/`FD000000`、ARM
+  `FB000000`/`FD000000`、amd64 `KERNBASE+0x0B000000`/`+0x0D000000`、MIPS
+  `CB000000`/`CD000000` 落在 kseg2）。MIPS 实测打印 `proc slots at cb000000`
+  / `fd slot locks at cd000000`，`make test-mips` PASS；i386 `test_cow` PASS
+  （`shared=60 faults=12 copies=8`）。
 - **8 核压测（S509 后）**：4000 轮混合负载（pthread/aiotest/ls/ps/date +
   每 10 轮 rdstress + 每 20 轮 vmstat + 每 25 轮 pthpre/pthmain），按
   0.5/1/1.5/…/8.5 分钟共 17 次轮询：每次 `loops/ai/rd/pthpre` 单调增长，
   `TRAP=0 user fault=0 no-prompt=0 gaps=0`；8.5 分钟时 1094 轮，vmstat 的
   `pages inuse` 1432→1460、`vnode used` 12→14，无泄漏。
 
-### 二、下一步（S524：通用层 KVA 常量）
+### 二、下一步（S525：按端口命名内核 ELF）
 
-1. 把 `sys/usermode.c` 里 i386 专用的 `PROC_TABLE_VA 0xFB000000`、
-   `FD_SLOT_VA 0xFD000000` 改成各端口 `machine/kva.h` 常量（x86/arm/amd64/
-   mips 都要给值），消除通用层硬编码。
-2. 每阶段收尾：更新本文件 → 提交（带下方签名）→ `git push origin main`。
+1. 现状：`build_kernel.ps1`/`build_cross.*` 都输出 `build/bsd45.elf`，
+   连续执行 `make arch=x86` 后再 `make arch=mips` 会把 i386 ELF 覆盖成 MIPS，
+   `build_iso.ps1` 会静默打包错误内核。
+2. 改动：交叉端口输出 `build/bsd45-<arch>.elf`（i386 保持 `build/bsd45.elf`
+   以兼容 ISO 脚本），`tools/test_mips.*` 默认路径同步。
+3. 每阶段收尾：更新本文件 → 提交（带下方签名）→ `git push origin main`。
 
 ### 三、构建与验证（判据）
 
@@ -209,7 +218,7 @@ bash tools/check-x86-coupling.sh
   S510（文档）、S511（P3 第二步：用户地址空间 pmap 下沉，见 §7.31.6）、
   S519（通用层解耦收尾）、S520（统一 `make arch=` 入口）、
   S521（MIPS 到 ATAPI）、S522（MIPS TLB refill 到 monitor）、
-  S523（`make test-mips` 运行自动化）。
+  S523（`make test-mips` 运行自动化）、S524（通用层 KVA 常量四端口化）。
 - 标“实验、已回退”的卡只读结论，不要重复尝试。
 
 ## 0. 最新状态（2026-11-17）

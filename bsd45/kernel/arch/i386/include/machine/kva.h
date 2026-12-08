@@ -37,6 +37,8 @@
  *   0xFEB00000  AP_TRAMP_WIN                  arch/i386/smp.c
  *   0xFEC00000  KVA_PAGE_REF                  2 MB ("2 B/page -> 4 GB")
  *   0xFEF00000  KTHREAD_TABLE_VA              TCB pool
+ *   0xFB000000  KVA_PROC_TABLE                1.77 MB (1024 x sizeof process)
+ *   0xFD000000  KVA_FD_SLOT                   512 KB (NPROC x 64 x 64 B)
  *
  * 0xFEC00000 is also the IOAPIC MMIO base on real x86.  They do not collide
  * here because one is a kernel VA and the other a physical address mapped by
@@ -77,5 +79,7 @@
 #define	KVA_PAGE_REF		0xFEC00000u	/* 2 MB: 2 B/page covers 4 GB */
 #define	KVA_KSTACK		0xFC000000u	/* 16 MB below the image */
 #define	KVA_KTHREAD_TABLE	0xFEF00000u
+#define	KVA_PROC_TABLE		0xFB000000u	/* S524: 1024 process slots */
+#define	KVA_FD_SLOT		0xFD000000u	/* S524: per-slot fd shard locks */
 
 #endif /* !_MACHINE_KVA_H_ */
