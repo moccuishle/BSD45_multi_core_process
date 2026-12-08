@@ -227,8 +227,9 @@ bash tools/check-x86-coupling.sh
 
 - 主仓：`git@github.com:moccuishle/BSD45_multi_core_process.git`
 - 镜像：`git@github.com:moccuishle/BSD45_multiprocess_allocation.git`
-- `origin` 有两个 pushurl，每阶段只敲一次 `git push origin main` 即双仓更新；
-  `alloc` 是独立远端，用于单独核对或补推。
+- 2026-12-09 起本机克隆里 `origin` 只有主仓一个 URL，镜像用独立远端 `alloc`：
+  每阶段结束先 `git push origin main`，再 `git push alloc main`（S527 已补推，
+  两仓 main 同为 `4fa2e64`）。
 - 提交注释必须带：
 
 ```
