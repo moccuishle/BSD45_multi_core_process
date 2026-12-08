@@ -7,7 +7,7 @@
 
 ### 一、当前状态
 
-- 最新提交：S526（提交号见 `git log -1`，本文件与代码同一次提交）。`origin`
+- 最新提交：S527（提交号见 `git log -1`，本文件与代码同一次提交）。`origin`
   配了两个 pushurl，`git push origin main` 一次同时更新主仓与镜像仓。
 - 统一构建入口：`make arch=x86|arm|amd64|mips`（Windows 走 PowerShell，
   Ubuntu 走 bash），每个端口使用独立对象目录 `build/obj-<arch>`。
@@ -142,19 +142,26 @@
     LMA 0x101000）。
   - 复核：四个 `make arch=...` 默认入口全部 exit 0，MIPS `make test-mips`
     仍 PASS。
+- **S527（链接入口收口）**：`bsd45/Makefile` 新增 `make link-arm`、
+  `make link-amd64`（`CROSS_LINK=1`，Windows/Ubuntu 同一分发逻辑），
+  实测产出 `build/bsd45-arm.elf`（219136 B）、`build/bsd45-amd64.elf`
+  （236344 B）。首次启动尝试：`qemu-system-arm -M virt -cpu cortex-a15` 与
+  `qemu-system-x86_64` 用 loader 载入均无串口输出（ARM 的 PL011 还没有映射/
+  初始化；amd64 还没有长模式 GDT/IDT），下一阶段做首次启动定位。
 - **8 核压测（S509 后）**：4000 轮混合负载（pthread/aiotest/ls/ps/date +
   每 10 轮 rdstress + 每 20 轮 vmstat + 每 25 轮 pthpre/pthmain），按
   0.5/1/1.5/…/8.5 分钟共 17 次轮询：每次 `loops/ai/rd/pthpre` 单调增长，
   `TRAP=0 user fault=0 no-prompt=0 gaps=0`；8.5 分钟时 1094 轮，vmstat 的
   `pages inuse` 1432→1460、`vnode used` 12→14，无泄漏。
 
-### 二、下一步（S527：ARM/amd64 首次启动）
+### 二、下一步（S528：ARM 首次串口输出）
 
-1. ARM：`qemu-system-arm -M virt -cpu cortex-a15` 加载
-   `build/bsd45-arm.elf`（loader 设备，LMA 0x00100000），看第一条异常/串口
-   输出；PL011 在 0x09000000，需先确认 `boot/arm/stage2` 或 locore 是否建映射。
-2. amd64：`qemu-system-x86_64` 加载 `build/bsd45-amd64.elf`（LMA 0x101000），
-   确认长模式入口与串口；该端口还没有 GDT/IDT，先只验证能进入 locore。
+1. ARM `-M virt` 的串口是 0x09000000 的 PL011；通用控制台走 COM1（0x3f8）
+   经 `hal_outb`，ARM 目前按 MMIO 原样访问 0x3f8，所以一个字都出不来。
+   先在 `arch/arm/x86.asm`/cons 层把 0x3F8 窗口翻译到 0x09000000，或在
+   locore 建 PL011 早期输出。
+2. 用 `qemu-system-arm -M virt -cpu cortex-a15 -kernel build/bsd45-arm.elf`
+   或 loader 设备验证 banner；再定位第一条异常。
 3. 每阶段收尾：更新本文件 → 提交（带下方签名）→ `git push origin main`。
 
 ### 三、构建与验证（判据）
@@ -167,6 +174,8 @@ make arch=x86        # i386：全量编译 + 链接
 make arch=arm        # ARM：对象级交叉编译
 make arch=amd64      # amd64：对象级交叉编译
 make arch=mips       # MIPS：对象 + ELF 链接（lld）
+make link-arm        # ARM：对象 + ELF 链接（bsd45-arm.elf）
+make link-amd64      # amd64：对象 + ELF 链接（bsd45-amd64.elf）
 make test-mips       # MIPS：QEMU Malta 启动 + 自动执行 help/mem
 ```
 
@@ -244,7 +253,8 @@ bash tools/check-x86-coupling.sh
   S519（通用层解耦收尾）、S520（统一 `make arch=` 入口）、
   S521（MIPS 到 ATAPI）、S522（MIPS TLB refill 到 monitor）、
   S523（`make test-mips` 运行自动化）、S524（通用层 KVA 常量四端口化）、
-  S525（按端口命名内核 ELF）、S526（ARM/amd64 链接打通）。
+  S525（按端口命名内核 ELF）、S526（ARM/amd64 链接打通）、
+  S527（`make link-arm`/`link-amd64` 入口）。
 - 标“实验、已回退”的卡只读结论，不要重复尝试。
 
 ## 0. 最新状态（2026-11-17）
