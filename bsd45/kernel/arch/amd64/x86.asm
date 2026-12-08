@@ -52,9 +52,9 @@ _hal_outw:
 	.type	_hal_insw,@function
 	.align	16
 _hal_insw:
-	movl	%edi, %edx
-	movq	%rsi, %rdi
-	movl	%edx, %ecx
+	movl	%edx, %ecx		/* count (3rd arg) before edx is reused */
+	movl	%edi, %edx		/* port */
+	movq	%rsi, %rdi		/* buffer */
 	cld
 	rep
 	insw
@@ -66,9 +66,8 @@ _hal_insw:
 	.type	_hal_outsw,@function
 	.align	16
 _hal_outsw:
-	movl	%edi, %edx
-	movq	%rsi, %rsi
-	movl	%edx, %ecx
+	movl	%edx, %ecx		/* count (3rd arg) before edx is reused */
+	movl	%edi, %edx		/* port */
 	cld
 	rep
 	outsw

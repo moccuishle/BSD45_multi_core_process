@@ -7,14 +7,17 @@
 
 ### 一、当前状态
 
-- 最新提交：S528（提交号见 `git log -1`，本文件与代码同一次提交）。`origin`
-  配了两个 pushurl，`git push origin main` 一次同时更新主仓与镜像仓。
+- 最新提交：S529（amd64 首次启动打通到 monitor，**暂停**；ATAPI 大块 PIO 读
+  与 isofs 挂载待修，见下方 S529 小节）。`origin` 配了两个 pushurl，
+  `git push origin main` 一次同时更新主仓与镜像仓。
 - 统一构建入口：`make arch=x86|arm|amd64|mips`（Windows 走 PowerShell，
   Ubuntu 走 bash），每个端口使用独立对象目录 `build/obj-<arch>`。
 - 基线：i386 可全量构建、链接并在 QEMU 跑回归；ARM 已能编译、链接并在
   QEMU virt（`cortex-a15`）启动到 `BSD/386 monitor`，串口输出与 `help`/`mem`
-  可用；amd64 对象级交叉编译通过；MIPS 已能编译、链接并在 QEMU Malta 启动到
-  `BSD/386 monitor` 提示符；x86 耦合门禁 9 项 PASS。
+  可用；amd64 已能从 BIOS 引导经 stage1/stage2 进长模式，启动到
+  `BSD/386 monitor`（`help` 可用；isofs 大块 PIO 读仍有问题，见 S529）；
+  MIPS 已能编译、链接并在 QEMU Malta 启动到 `BSD/386 monitor` 提示符；
+  x86 耦合门禁 9 项 PASS。
 - **S506（P1，`2712d34`）**：构建不再脚本生成头/源。`<machine/*.h>`、
   `assym.s`、`vector.s`、`embed.c` 都是各端口签入的真实文件，构建只做存在性检查。
 - **S507（P2 第一步）**：
@@ -176,20 +179,49 @@
     输出 `mem: detected 128 MB (phys base 40000000 limit 47f00000)`、
     完整 banner、`BSD/386 monitor`；`help`/`mem` 往返正常。四端口构建
     exit 0，`make test-mips` 仍 PASSED。
+- **S529（amd64 首次启动；已打通到 monitor，暂停）**：
+  - `boot/amd64/stage1.s` 实际有 648 B，超过 512 B 引导扇区（此前 amd64 只
+    链接过 ELF，从未真正构建 ISO）。删除 VGA 诊断字符串、`puts` 与 0xE9
+    探针后回到 512 B（`boot.img` 512 B、stage2 439 B）；stage1 仍把内核
+    从 LBA 8192 读入 0x10000，stage2 负责 ELF64 装载与长模式跳转。
+  - `kernel/arch/amd64/locore.s` 三个启动缺陷：
+    - 清 BSS 的 `rep stosb` 把 `_ebss` **地址**当成了计数（少了
+      `sub %rdi,%rcx`），一开跑就从 BSS 清穿整个低内存；
+    - 栈用 `tmpstk` 基址向下长，直接覆盖 `.data`（含返回地址），实测
+      `ret` 到 0 → #GP → 三重故障；改为 `tmpstk+16384` 顶端；
+    - 没有调用 `cninit()`/`vm_set_page_size()`，也没给 `main(firstaddr)`
+      传参（SysV `%rdi`），导致早期 banner 静默、firstaddr 为垃圾。
+  - `kernel/arch/amd64/x86.asm`：`hal_insw`/`hal_outsw` 先把端口号写进
+    `%edx`，随后又拿 `%edx` 当 `rep` 计数——ATAPI 探测时按 0x177 个端口值
+    读了 750 B，冲掉栈上返回地址。改为先取 count（`%edx`）再装 port。
+  - `tools/amd64-clang` 在仓库里是 `100644`，Ubuntu 上 `command -v` 判定
+    缺失；改成 `100755`。
+  - 构建环境：Ubuntu VM（VMnet8 NAT `192.168.29.129`，用户 `jialiang`，
+    2 vCPU，TCG）需 `build-essential git qemu-system-x86 genisoimage clang
+    lld gcc-multilib`；`build_iso.sh` 因缺 userland（JLFS）会提前失败，本次
+    用临时脚本只打 El Torito 引导镜像 + 内核放在 LBA 8192。
+  - 实测：完整 banner → `BSD/386 monitor`，`help` 命令列表正常。
+  - **遗留（暂停点）**：ATAPI 2048 B PIO 读回全 0（INQUIRY、READ CAPACITY
+    正常；主机侧 `od` 确认 ISO 第 16 扇区是合法 `01 "CD001"` PVD），
+    因此 `isofs: not a primary volume descriptor`，根回退空 tmpfs。下一步
+    从这里继续，重点查大块 PIO 的 DRQ/分块时序（已试 512 B 分块轮询未解决）。
 - **8 核压测（S509 后）**：4000 轮混合负载（pthread/aiotest/ls/ps/date +
   每 10 轮 rdstress + 每 20 轮 vmstat + 每 25 轮 pthpre/pthmain），按
   0.5/1/1.5/…/8.5 分钟共 17 次轮询：每次 `loops/ai/rd/pthpre` 单调增长，
   `TRAP=0 user fault=0 no-prompt=0 gaps=0`；8.5 分钟时 1094 轮，vmstat 的
   `pages inuse` 1432→1460、`vnode used` 12→14，无泄漏。
 
-### 二、下一步（S529：amd64 首次启动）
+### 二、下一步（S530：amd64 ATAPI/isofs 收尾，S529 从此继续）
 
-1. amd64 目前只有对象级构建与 ELF 链接，还没有长模式启动路径：需要给
-   `boot/amd64` 加最小编排（多引导/loader 入口 → 建临时页表 → 进长模式 →
-   设 GDT/IDT → 进 C `main()`）。参照 ARM S528 的做法，先让 banner 出来。
-2. ARM 可顺手补 `tools/test_arm.*` + `make test-arm`（照 MIPS S523 的判据：
+1. 先查 amd64 的 ATAPI 大块 PIO：INQUIRY（36 B）与 READ CAPACITY（8 B）
+   正常，READ(12) 2048 B 回全 0；对照 i386 同一份 `atapi.c` 的差异，重点看
+   QEMU legacy IDE 的 DRQ 分块、`hal_insw` 调用宽度与 ATA 状态轮询。
+   判据：`isofs: not a primary volume descriptor` 消失、`iso_mount()` 成功。
+2. amd64 补齐 IDT/异常处理（目前无 IDT，任何异常直接三重故障，调试全靠
+   QEMU `-d int`）。
+3. ARM 可顺手补 `tools/test_arm.*` + `make test-arm`（照 MIPS S523 的判据：
    串口出现 `BSD/386 monitor`/`Maxmem`，`help`/`mem` 往返成功）。
-3. 每阶段收尾：更新本文件 → 提交（带下方签名）→ `git push origin main` →
+4. 每阶段收尾：更新本文件 → 提交（带下方签名）→ `git push origin main` →
    `git push alloc main`。
 
 ### 三、构建与验证（判据）
@@ -256,7 +288,7 @@ bash tools/check-x86-coupling.sh
 - 主仓：`git@github.com:moccuishle/BSD45_multi_core_process.git`
 - 镜像：`git@github.com:moccuishle/BSD45_multiprocess_allocation.git`
 - 2026-12-09 起本机克隆里 `origin` 只有主仓一个 URL，镜像用独立远端 `alloc`：
-  每阶段结束先 `git push origin main`，再 `git push alloc main`（S528 提交后
+  每阶段结束先 `git push origin main`，再 `git push alloc main`（S529 暂停时
   两仓 main 同步更新）。
 - 提交注释必须带：
 
@@ -268,9 +300,11 @@ bash tools/check-x86-coupling.sh
 - 本机（Windows）git 不在 PATH：用
   `C:\Users\Administrator\.workbuddy\binaries\PortableGit\versions\1.3.0\cmd\git.exe`，
   推送时设 `GIT_SSH_COMMAND=C:/Windows/System32/OpenSSH/ssh.exe`。
-- Ubuntu 虚拟机：VMnet8 NAT，`192.168.233.129`，用户 `jialiang`（4 vCPU，密码
-  不写进仓库）。仓库以 `~/bsd45` 为根克隆，构建目录 `~/bsd45/bsd45`；虚拟机到
-  GitHub 的 HTTPS 被重置，代码用 `git bundle`/`scp` 从 Windows 传。
+- Ubuntu 虚拟机：VMnet8 NAT，`192.168.29.129`，用户 `jialiang`（2 vCPU，密码
+  不写进仓库；IP 由 VMware NAT 分配，可能随重启变化，可用
+  `vmrun getGuestIPAddress` 取）。仓库以 `~/bsd45` 为根克隆，构建目录
+  `~/bsd45/bsd45`；虚拟机到 GitHub 的 HTTPS 被重置，代码用 `git bundle`/
+  `scp` 从 Windows 传。amd64 构建/启动所需包见 S529 小节。
 
 ### 五、已封板（不要重做）
 

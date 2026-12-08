@@ -48,8 +48,6 @@ _start:
 	movw	$0x7C00, %sp
 	cld
 	movb	%dl, boot_drive
-	movb	$0x31, %al
-	outb	%al, $0xE9
 
 	/*
 	 * BIOS memory query, same contract as the i386 stage 1: leave
@@ -73,9 +71,6 @@ _start:
 	movl	$0x4D454D31, 0x9000
 1:
 
-	movw	$msg_hello, %si
-	call	puts
-
 	/* ---- read the ELF64 kernel from the manifest LBA to 0x10000 ---- */
 	movl	manifest+4, %eax	/* kernel LBA (2048-byte CD sectors) */
 	movl	%eax, dap_lba
@@ -84,9 +79,6 @@ _start:
 	shrl	$11, %eax
 	movl	%eax, remaining
 	movw	$0x1000, bufseg
-
-	movw	$msg_load, %si
-	call	puts
 
 read_loop:
 	cmpl	$0, remaining
@@ -110,11 +102,6 @@ read_loop:
 	addw	%ax, bufseg
 	jmp	read_loop
 read_done:
-	movb	$0x32, %al
-	outb	%al, $0xE9
-
-	movw	$msg_stage2, %si
-	call	puts
 
 	/* ---- relocate stage 2 to 0x90000 (above the staged kernel) ---- */
 	movw	manifest+12, %cx	/* stage 2 bytes */
@@ -180,8 +167,6 @@ read_done:
 
 	/* ---- enter long mode ---- */
 	cli
-	movb	$0x33, %al
-	outb	%al, $0xE9
 	lgdt	gdt_desc
 
 	movl	$PML4_ADDR, %eax
@@ -214,23 +199,10 @@ retry:
 	movb	$0x42, %ah
 	int	$0x13
 	jnc	ok
-	movw	$msg_err, %si
-	call	puts
 	decw	%cx
 	jnz	retry
 	jmp	halt
 ok:
-	ret
-
-puts:
-	lodsb
-	testb	%al, %al
-	jz	1f
-	movb	$0x0E, %ah
-	movw	$7, %bx
-	int	$0x10
-	jmp	puts
-1:
 	ret
 
 halt:
@@ -266,11 +238,6 @@ remaining:	.long	0
 chunk:		.long	0
 bufseg:		.word	0
 boot_drive:	.byte	0
-
-msg_hello:	.asciz "BSD45-ELF-amd64 boot\r\n"
-msg_load:	.asciz "loading ELF64 kernel...\r\n"
-msg_stage2:	.asciz "entering long mode...\r\n"
-msg_err:	.asciz "disk read error\r\n"
 
 	.org	510
 	.word	0xAA55
