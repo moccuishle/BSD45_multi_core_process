@@ -50,10 +50,13 @@ start:
 	/* kernel stack */
 	la	$sp, tmpstk
 
-	/* The i386 port calls cninit() from machdep before main(); this port
-	 * has no machdep layer, so select the console here, after BSS and the
-	 * stack exist and before the first printf in main(). */
+	/* The i386 port calls cninit() and vm_set_page_size() from machdep
+	 * before main(); this port has no machdep layer, so do both here.
+	 * PAGE_SIZE is cnt.v_page_size, which is 0 until vm_set_page_size()
+	 * runs, and main() divides by it before any VM init. */
 	jal	_cninit
+	nop
+	jal	_vm_set_page_size
 	nop
 
 	/*

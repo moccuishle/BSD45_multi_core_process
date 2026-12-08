@@ -7,14 +7,14 @@
 
 ### 一、当前状态
 
-- 最新提交：S520（提交号见 `git log -1`，本文件与代码同一次提交）。`origin`
+- 最新提交：S521（提交号见 `git log -1`，本文件与代码同一次提交）。`origin`
   配了两个 pushurl，`git push origin main` 一次同时更新主仓与镜像仓。
 - 统一构建入口：`make arch=x86|arm|amd64|mips`（Windows 走 PowerShell，
   Ubuntu 走 bash），每个端口使用独立对象目录 `build/obj-<arch>`。
 - 基线：i386 可全量构建、链接并在 QEMU 跑回归；ARM/amd64 对象级交叉编译
-  通过；MIPS 已能用 clang+lld 编译、链接并在 QEMU Malta 启动到
-  `mem: plan ...`，当前卡在 `page_ref_init()` 的内核窗口映射，下一步继续；
-  x86 耦合门禁 9 项 PASS。
+  通过；MIPS 已能编译、链接并在 QEMU Malta 启动到内核 banner、COW 引用
+  计数表、ATA/ATAPI 探测，当前受 16 条 TLB 限制停在缓冲区窗口访问（下一步
+  做 TLB refill 处理程序）；x86 耦合门禁 9 项 PASS。
 - **S506（P1，`2712d34`）**：构建不再脚本生成头/源。`<machine/*.h>`、
   `assym.s`、`vector.s`、`embed.c` 都是各端口签入的真实文件，构建只做存在性检查。
 - **S507（P2 第一步）**：
@@ -92,18 +92,24 @@
   缺失、`segments.h` 的 `d_type` 宏污染 `<sys/conf.h>`、`smp.c` 的 32 位
   `pushfl/popl`；MIPS 补 `tools/mips-ld`（lld + 下划线别名）与 `CROSS_NO_LIBGCC`，
   已能链接并在 QEMU Malta 启动到 `mem: plan`，`page_ref_init()` 仍在修。
+- **S521（MIPS 启动推进）**：`locore.s` 在 `main()` 前调用 `vm_set_page_size()`
+  （`PAGE_SIZE` 是 `cnt.v_page_size`，不初始化会在 `kern_table_alloc()` 里
+  除零）；`pmap_as.c` 的 TLB 装载改成按 (VPN2,ASID) 的软件镜像，偶/奇页分别
+  写 EntryLo0/EntryLo1（旧代码只写 Lo0，第二个 4KB 页必缺页），并固定 COW
+  引用计数窗口的 TLB 槽。MIPS 现已启动到内核 banner、COW 表、ATA/ATAPI；
+  受 24Kc 仅 16 条 TLB 限制，缓冲区窗口仍会缺页，S522 做 refill 处理程序。
 - **8 核压测（S509 后）**：4000 轮混合负载（pthread/aiotest/ls/ps/date +
   每 10 轮 rdstress + 每 20 轮 vmstat + 每 25 轮 pthpre/pthmain），按
   0.5/1/1.5/…/8.5 分钟共 17 次轮询：每次 `loops/ai/rd/pthpre` 单调增长，
   `TRAP=0 user fault=0 no-prompt=0 gaps=0`；8.5 分钟时 1094 轮，vmstat 的
   `pages inuse` 1432→1460、`vnode used` 12→14，无泄漏。
 
-### 二、下一步（S521：MIPS 启动续）
+### 二、下一步（S522：MIPS TLB refill）
 
-1. 定位 `page_ref_init()` 在 MIPS 上的卡点：给 `kern_table_alloc()` /
-   `page_alloc()` 加串口标记，确认是分配器死循环还是 kseg2 窗口映射异常。
-2. 修通内核窗口（TLB 条目 / 异常向量），让 MIPS 越过 `page_ref_init`，
-   打印内核 banner；随后接入一个可在 Malta 运行的串口自检。
+1. 在 `boot/mips/kernel.ld` 增加向量段（0x80000000 的 TLB refill、0x80000180
+   的通用异常），`locore.s` 清 `Status.BEV`。
+2. 实现 `mips_tlb_refill()`：按软件页表查 PTE，装入 TLB 后 `eret`；
+   解决 16 条 TLB 表项放不下 64 个缓冲页的矛盾。
 3. 每阶段收尾：更新本文件 → 提交（带下方签名）→ `git push origin main`。
 
 ### 三、构建与验证（判据）
@@ -9015,3 +9021,45 @@ mem: threads 32 x (kstack 16 KB + ustack 2048 KB), policy 32
 **验证**：`make arch=x86`、`make arch=arm`、`make arch=amd64`、
 `make arch=mips` 均 exit 0；x86 `test_cow` QEMU 回归 PASS
 （`shared=60 faults=12 copies=8`）；耦合门禁 9 项 PASS。
+
+### 7.31.14 S521：MIPS 从 mem_plan 走到 ATAPI
+
+**现象与定位**：
+
+- 启动停在 `mem: plan ...` 之后。QEMU `-d int` 显示第一次异常是
+  `TLB store @ 0xC9001000`，EPC 在 `kern_table_alloc()` 调用的 `bzero()`。
+- 第二个 4 KB 页缺页的原因：MIPS 一条 TLB 表项管一对页（EntryLo0 偶页 /
+  EntryLo1 奇页），旧 `tlb_load()` 永远只写 EntryLo0，奇页从未有效。
+- `PAGE_SIZE` 是 `cnt.v_page_size`，MIPS 没有 machdep 去调
+  `vm_set_page_size()`，所以为 0，`kern_table_alloc()` 第一次除法就除零。
+
+**修改**：
+
+1. `arch/mips/locore.s`：`main()` 前依次调用 `cninit()`、
+   `vm_set_page_size()`。
+2. `arch/mips/pmap_as.c`：`tlb_load()` 增加 16 条软件镜像
+   `tlb_vpn2/tlb_lo0/tlb_lo1/tlb_asid`，同 `(VPN2,ASID)` 复用一个槽，
+   偶/奇页分别写 Lo0/Lo1；COW 表窗口（`KVA_PAGE_REF`..+2MB）标记 pinned，
+   淘汰时跳过，避免每次 `page_alloc()` 都缺页。
+
+**结果**（QEMU Malta，`-cpu 24Kc -m 128`）：
+
+```text
+Bmem: detected 128 MB (phys limit 7f00000)
+mem: plan total 128 MB: kheap 48 MB, uheap 64 MB, mmap 16 MB
+mem: threads 32 x (kstack 16 KB + ustack 2048 KB), policy 32
+usermode: COW refcount 32768 pages (64 KB, 16-bit) at c9000000
+
+4.5BSD-Lite2 ELF kernel
+Kernel: KERNBASE 80000000, first free page 1c6000
+Memory: maxmem 8000000, physmem 8000000, avail 200000-8000000
+pmap: no pmap report on this port yet
+VM: virtual_avail 80200000 virtual_end ffbff000
+Console: VGA 80x25, COM1 present
+ata: no ATA disk
+atapi: capacity 1 sectors
+```
+
+随后在缓冲区窗口 `0xC6000000` 首次写入时缺页：`bio_init()` 一次性映射
+64 页（32 对）远超 24Kc 的 16 条 TLB，固定 8 条给 COW 表后剩余槽位轮转
+不够。S522 用 TLB refill 异常处理替代“全部预装”。

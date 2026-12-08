@@ -119,32 +119,112 @@ asid_of(pmap_as_t as)
 	return ((as >> PGSHIFT) & 0xff);
 }
 
-/* Load one 4 KB page into a TLB slot (best effort without a refill handler). */
-static unsigned next_tlb;
+/*
+ * Software mirror of the TLB, one entry per (VPN2, ASID).  MIPS maps a
+ * 4 KB page pair per entry: VPN2 covers both the even and the odd page,
+ * selected by EntryLo0/EntryLo1.  The previous code always wrote EntryLo0,
+ * so every odd 4 KB page (for example the second page of the COW refcount
+ * table at 0xC9001000) was unmapped even though the first one worked.
+ * 中文：TLB 软件镜像，每个 (VPN2, ASID) 一条。MIPS 一条表项管一对 4KB 页：
+ * EntryLo0 管偶页，EntryLo1 管奇页。旧代码只写 EntryLo0，导致每个奇页
+ * （例如 0xC9001000）没有映射。
+ */
+#define	MIPS_TLB_ENTRIES	16	/* 24Kc: Config1.MMUSize */
+
+static unsigned	tlb_vpn2[MIPS_TLB_ENTRIES];
+static unsigned	tlb_lo0[MIPS_TLB_ENTRIES];
+static unsigned	tlb_lo1[MIPS_TLB_ENTRIES];
+static unsigned	tlb_asid[MIPS_TLB_ENTRIES];
+static int	tlb_used[MIPS_TLB_ENTRIES];
+static int	tlb_pinned[MIPS_TLB_ENTRIES];
+static unsigned	tlb_nextslot;
+
+/*
+ * The COW refcount table is touched by every page allocation, so its TLB
+ * entries must survive the later window mappings.  Without a TLB refill
+ * handler the kernel has only 16 entries and round-robin replacement would
+ * evict the refcount pages (observed as a store fault at 0xC9000448 while
+ * page_alloc() was running).  Pin the table's window; the remaining slots
+ * still rotate for the other KVA windows.
+ * 中文：COW 引用计数表被每次页分配访问，其 TLB 表项必须活过后面的窗口映射。
+ * 没有 refill 处理程序时只有 16 条表项，轮转替换会把它换出去（实测在
+ * page_alloc() 里 store 到 0xC9000448 触发异常）。这里固定该窗口，其余槽位
+ * 继续轮转。
+ */
+#define	TLB_PIN_START	KVA_PAGE_REF
+#define	TLB_PIN_END	(KVA_PAGE_REF + 0x00200000u)
+
+static int
+tlb_is_pinned(unsigned vpn2)
+{
+
+	return (vpn2 >= TLB_PIN_START && vpn2 < TLB_PIN_END);
+}
+
+/* EntryLo: G(0) V(1) D(2) C(3..5) PFN(6..). */
+static unsigned
+entrylo(unsigned pa, int writable)
+{
+
+	return (((pa >> PGSHIFT) << 6) | PTE_C_CACHED |
+	    (writable ? 0x4u : 0u) | 0x2u /* V */ | 0x1u /* G */);
+}
 
 static void
 tlb_load(unsigned va, unsigned pa, int writable, unsigned asid)
 {
-	unsigned hi, lo, idx;
+	unsigned vpn2 = va & 0xffffe000u;
+	unsigned lo = entrylo(pa, writable);
+	unsigned hi;
+	int i, slot = -1;
 
-	hi = (va & 0xffffe000u) | (asid & 0xff);
-	/* EntryLo layout: G(0) V(1) D(2) C(3..5) PFN(6..).  The old code used
-	 * the software PTE bit values here, which set G and left V clear, so
-	 * the loaded entry was never valid. */
-	lo = ((pa >> PGSHIFT) << 6) | PTE_C_CACHED |
-	    (writable ? 0x4u : 0u) | 0x2u /* V */ | 0x1u /* G */;
-	idx = next_tlb & 31;
-	next_tlb++;
+	asid &= 0xff;
+	for (i = 0; i < MIPS_TLB_ENTRIES; i++)
+		if (tlb_used[i] && tlb_vpn2[i] == vpn2 && tlb_asid[i] == asid) {
+			slot = i;
+			break;
+		}
+	if (slot < 0) {
+		for (i = 0; i < MIPS_TLB_ENTRIES; i++)
+			if (!tlb_used[i]) {
+				slot = i;
+				break;
+			}
+		if (slot < 0) {
+			/* Evict only unpinned slots; fall back if every one is
+			 * pinned (cannot happen with the current layout: 8 of the
+			 * 16 entries belong to the 64 KB refcount table). */
+			int tries;
+
+			for (tries = 0; tries < MIPS_TLB_ENTRIES; tries++) {
+				slot = (int)(tlb_nextslot++ % MIPS_TLB_ENTRIES);
+				if (!tlb_pinned[slot])
+					break;
+			}
+		}
+		tlb_used[slot] = 1;
+		tlb_vpn2[slot] = vpn2;
+		tlb_asid[slot] = asid;
+		tlb_pinned[slot] = tlb_is_pinned(vpn2);
+		tlb_lo0[slot] = 0;
+		tlb_lo1[slot] = 0;
+	}
+	if ((va >> 12) & 1)
+		tlb_lo1[slot] = lo;
+	else
+		tlb_lo0[slot] = lo;
+	hi = vpn2 | asid;
 	__asm __volatile(
 	    "mtc0 %0, $10\n\t"		/* EntryHi */
-	    "mtc0 %1, $2\n\t"		/* EntryLo0 */
-	    "mtc0 $0, $3\n\t"		/* EntryLo1 */
-	    "mtc0 %2, $0\n\t"		/* Index */
+	    "mtc0 %1, $2\n\t"		/* EntryLo0 (even page) */
+	    "mtc0 %2, $3\n\t"		/* EntryLo1 (odd page) */
+	    "mtc0 %3, $0\n\t"		/* Index */
 	    "nop\n\t"
 	    "tlbwi\n\t"
 	    "nop\n\t"
 	    "ehb\n\t"
-	    :: "r" (hi), "r" (lo), "r" (idx) : "memory");
+	    :: "r" (hi), "r" (tlb_lo0[slot]), "r" (tlb_lo1[slot]),
+	       "r" ((unsigned)slot) : "memory");
 }
 
 int
