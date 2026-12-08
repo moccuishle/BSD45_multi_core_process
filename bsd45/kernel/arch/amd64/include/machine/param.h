@@ -30,6 +30,7 @@
 
 #define	KERNBASE	0xFFFFFFFF80000000UL	/* kernel virtual base */
 #define	KBOFF		KERNBASE
+#define	MACHINE_PHYS_BASE	0	/* PC: RAM starts at physical 0 */
 #define	BTOPKERNBASE	(KERNBASE >> PGSHIFT)
 
 #define	DEV_BSIZE	512

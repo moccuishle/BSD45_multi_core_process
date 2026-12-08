@@ -260,6 +260,10 @@ sources=(
 	"c:$src/vm/pagecache.c"
 	"c:$src/fs/vfs.c"
 )
+# S528: the ARM port bridges the COM1 port window onto the QEMU virt PL011.
+if [ "$ARCH" = arm ]; then
+	sources+=("c:$src/arch/arm/uart.c")
+fi
 # S503: for the non-i386 ports arch_pmap/arch_machdep point at ctx.c/smp.c,
 # which are also listed explicitly below.  Deduplicate by path so those two
 # objects are compiled and linked once (duplicate definitions otherwise).
@@ -410,6 +414,13 @@ else
 		# (including _main=main); nothing extra is needed here.
 		ld_extra=()
 	fi
+	# S528 note: `-e start' wins over ENTRY() in the script, so the ELF entry
+	# stays 0xC0100000; QEMU's loader maps it onto the p_paddr load address
+	# (0x40100000), which is why locore.s starts with the MMU off but still
+	# has to compute the VA-PA delta.
+	# 中文：`-e start` 会覆盖链接脚本里的 ENTRY()，ELF 入口仍是 0xC0100000；
+	# QEMU 装载器把它落到 p_paddr 装载地址（0x40100000），所以 locore.s 在 MMU
+	# 关闭时启动，必须自己算出 VA-PA 差值。
 	"$LD" -m "$ld_emu" -T "$ld_script" -e start --gc-sections \
 		-o "$kelf" "${objects[@]}" "${ld_extra[@]}" $libgcc ||
 		{ echo "link failed" >&2; exit 1; }

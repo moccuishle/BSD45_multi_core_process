@@ -61,6 +61,7 @@
 #define	PDRSHIFT	22		/* LOG2(NBPDR) */
 
 #define	KERNBASE	0xFE000000	/* start of kernel virtual */
+#define	MACHINE_PHYS_BASE	0	/* PC: RAM starts at physical 0 */
 #define	BTOPKERNBASE	((u_long)KERNBASE >> PGSHIFT)
 
 #define	DEV_BSIZE	512

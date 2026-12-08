@@ -82,14 +82,24 @@ int
 atomic_cmpxchg(atomic_t *v, int old, int new)
 {
 	unsigned t, s;
+	/*
+	 * Return the value that was in *v (the compare operand's partner), not
+	 * the value we stored.  Returning `new' made every caller that compares
+	 * the result against `old' conclude the exchange failed; qspin_lock()
+	 * then walked all eight node bits and reported "no free node" on its
+	 * first acquisition.
+	 * 返回 *v 里原来的值，而不是刚写进去的新值。原来返回 new，所有拿结果与
+	 * old 比较的调用者都判定"交换失败"；qspin_lock() 因此把 8 个节点位全
+	 * 扫完并在第一次取锁时就报 "no free node"。
+	 */
 	__asm __volatile(
 	    "1: ldrex %0, [%2]\n\t"
 	    "cmp %0, %3\n\t"
-	    "moveq %0, %4\n\t"
-	    "strexeq %1, %0, [%2]\n\t"
+	    "bne 2f\n\t"
+	    "strex %1, %4, [%2]\n\t"
 	    "cmp %1, #0\n\t"
 	    "bne 1b\n\t"
-	    "dmb sy"
+	    "2: dmb sy"
 	    : "=&r"(t), "=&r"(s)
 	    : "r"(v), "r"((unsigned)old), "r"((unsigned)new)
 	    : "cc", "memory");
@@ -123,7 +133,7 @@ atomic_xadd16(unsigned short *v, int x)
 	    "bne 1b\n\t"
 	    "dmb sy"
 	    : "=&r"(t), "=&r"(r), "=&r"(s) : "r"(v), "r"(x) : "cc", "memory");
-	return (int)(t & 0xffff);
+	return (int)(r & 0xffff);	/* return the new halfword, not the old */
 }
 
 void

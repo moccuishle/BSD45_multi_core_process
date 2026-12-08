@@ -7,14 +7,14 @@
 
 ### 一、当前状态
 
-- 最新提交：S527（提交号见 `git log -1`，本文件与代码同一次提交）。`origin`
+- 最新提交：S528（提交号见 `git log -1`，本文件与代码同一次提交）。`origin`
   配了两个 pushurl，`git push origin main` 一次同时更新主仓与镜像仓。
 - 统一构建入口：`make arch=x86|arm|amd64|mips`（Windows 走 PowerShell，
   Ubuntu 走 bash），每个端口使用独立对象目录 `build/obj-<arch>`。
-- 基线：i386 可全量构建、链接并在 QEMU 跑回归；ARM/amd64 对象级交叉编译
-  通过；MIPS 已能编译、链接并在 QEMU Malta 启动到 `BSD/386 monitor` 提示符，
-  `help`/`mem` 等 monitor 命令可执行（TLB refill 处理程序已接通，缓冲区窗口
-  不再卡死）；x86 耦合门禁 9 项 PASS。
+- 基线：i386 可全量构建、链接并在 QEMU 跑回归；ARM 已能编译、链接并在
+  QEMU virt（`cortex-a15`）启动到 `BSD/386 monitor`，串口输出与 `help`/`mem`
+  可用；amd64 对象级交叉编译通过；MIPS 已能编译、链接并在 QEMU Malta 启动到
+  `BSD/386 monitor` 提示符；x86 耦合门禁 9 项 PASS。
 - **S506（P1，`2712d34`）**：构建不再脚本生成头/源。`<machine/*.h>`、
   `assym.s`、`vector.s`、`embed.c` 都是各端口签入的真实文件，构建只做存在性检查。
 - **S507（P2 第一步）**：
@@ -148,21 +148,49 @@
   （236344 B）。首次启动尝试：`qemu-system-arm -M virt -cpu cortex-a15` 与
   `qemu-system-x86_64` 用 loader 载入均无串口输出（ARM 的 PL011 还没有映射/
   初始化；amd64 还没有长模式 GDT/IDT），下一阶段做首次启动定位。
+- **S528（ARM 首次串口输出）**：
+  - `arch/arm/locore.s` 按真实 ARMv7 启动流程重写：从物理入口
+    （0x40100000）开始，用 PC 相对指令算 VA-PA 差值，按物理地址清 BSS；
+    建 1MB 粒度 L1 段表——内核窗口 0xC0000000→PA 0x40000000 共 32MB
+    （属性 `0x0C0E`）、内核物理 32MB 恒等映射（开 MMU 后头几条指令仍在
+    物理 PC 取指，必须可翻译）、PL011 0x09000000 设备段（`0x0C06`）；
+    TLBIALL/ICIALLU、TTBR0/TTBCR/DACR 就绪后置 SCTLR.M=1，`bx` 到虚拟
+    地址；栈从 `tmpstk` **顶端**向下（用基址会穿过 L1 表与 BSS），随后
+    `cninit()`、`vm_set_page_size()`，再以物理 firstaddr 调 `main()`。
+  - 新增 `arch/arm/uart.c`：把通用层使用的 COM1（0x3f8..0x3ff）16550
+    寄存器桥接到 PL011（DR/LSR/SCR；LSR 由 FR 的 RXFE/TXFF 合成）；
+    <64K 且非 COM1 的端口返回 0xff（读）/忽略（写），≥64K 按 MMIO 访问。
+    通用控制台与 com 驱动据此原样出字，不再需要 x86 端口空间。
+  - `vm/mem_plan.c` 的物理上界加上 `MACHINE_PHYS_BASE`（ARM 0x40000000，
+    i386/amd64/MIPS 为 0）：原先 `limit = physmem - 1MB` 假定 RAM 从 0
+    开始，ARM 上把 0x40100000 的内核镜像误判为越界，`page_ref_init()`
+    第一次 `page_alloc()` 就 panic。四个端口的 `machine/param.h` 都给出该
+    常量。
+  - 同阶段修复：`arch/arm/x86.asm` 多个 asm 桩缺 `bx lr`（`cpu_read_esp`、
+    `hal_rdtsc`、`cpu_write_esp`、`cpu_load_cr3`/`cpu_read_cr3`、`cpu_cli`/
+    `cpu_sti`/`cpu_idle`、`hal_insw`/`hal_outsw`、VFP 系列）——顺序执行会流入
+    下一个函数，例如 `_hal_rdtsc` 会把 sp 改成计数器值、`cpu_load_cr3` 会掉进
+    `cpu_halt`；`atomic_cmpxchg` 应返回旧值（返回新值使 qspin 首次取锁即报
+    no free node）。
+  - 实测：`qemu-system-arm -M virt -cpu cortex-a15 -m 128` + loader 启动，
+    输出 `mem: detected 128 MB (phys base 40000000 limit 47f00000)`、
+    完整 banner、`BSD/386 monitor`；`help`/`mem` 往返正常。四端口构建
+    exit 0，`make test-mips` 仍 PASSED。
 - **8 核压测（S509 后）**：4000 轮混合负载（pthread/aiotest/ls/ps/date +
   每 10 轮 rdstress + 每 20 轮 vmstat + 每 25 轮 pthpre/pthmain），按
   0.5/1/1.5/…/8.5 分钟共 17 次轮询：每次 `loops/ai/rd/pthpre` 单调增长，
   `TRAP=0 user fault=0 no-prompt=0 gaps=0`；8.5 分钟时 1094 轮，vmstat 的
   `pages inuse` 1432→1460、`vnode used` 12→14，无泄漏。
 
-### 二、下一步（S528：ARM 首次串口输出）
+### 二、下一步（S529：amd64 首次启动）
 
-1. ARM `-M virt` 的串口是 0x09000000 的 PL011；通用控制台走 COM1（0x3f8）
-   经 `hal_outb`，ARM 目前按 MMIO 原样访问 0x3f8，所以一个字都出不来。
-   先在 `arch/arm/x86.asm`/cons 层把 0x3F8 窗口翻译到 0x09000000，或在
-   locore 建 PL011 早期输出。
-2. 用 `qemu-system-arm -M virt -cpu cortex-a15 -kernel build/bsd45-arm.elf`
-   或 loader 设备验证 banner；再定位第一条异常。
-3. 每阶段收尾：更新本文件 → 提交（带下方签名）→ `git push origin main`。
+1. amd64 目前只有对象级构建与 ELF 链接，还没有长模式启动路径：需要给
+   `boot/amd64` 加最小编排（多引导/loader 入口 → 建临时页表 → 进长模式 →
+   设 GDT/IDT → 进 C `main()`）。参照 ARM S528 的做法，先让 banner 出来。
+2. ARM 可顺手补 `tools/test_arm.*` + `make test-arm`（照 MIPS S523 的判据：
+   串口出现 `BSD/386 monitor`/`Maxmem`，`help`/`mem` 往返成功）。
+3. 每阶段收尾：更新本文件 → 提交（带下方签名）→ `git push origin main` →
+   `git push alloc main`。
 
 ### 三、构建与验证（判据）
 
@@ -228,8 +256,8 @@ bash tools/check-x86-coupling.sh
 - 主仓：`git@github.com:moccuishle/BSD45_multi_core_process.git`
 - 镜像：`git@github.com:moccuishle/BSD45_multiprocess_allocation.git`
 - 2026-12-09 起本机克隆里 `origin` 只有主仓一个 URL，镜像用独立远端 `alloc`：
-  每阶段结束先 `git push origin main`，再 `git push alloc main`（S527 已补推，
-  两仓 main 同为 `4fa2e64`）。
+  每阶段结束先 `git push origin main`，再 `git push alloc main`（S528 提交后
+  两仓 main 同步更新）。
 - 提交注释必须带：
 
 ```
@@ -255,7 +283,8 @@ bash tools/check-x86-coupling.sh
   S521（MIPS 到 ATAPI）、S522（MIPS TLB refill 到 monitor）、
   S523（`make test-mips` 运行自动化）、S524（通用层 KVA 常量四端口化）、
   S525（按端口命名内核 ELF）、S526（ARM/amd64 链接打通）、
-  S527（`make link-arm`/`link-amd64` 入口）。
+  S527（`make link-arm`/`link-amd64` 入口）、
+  S528（ARM MMU 段表 + PL011 串口桥接，启动到 monitor）。
 - 标“实验、已回退”的卡只读结论，不要重复尝试。
 
 ## 0. 最新状态（2026-11-17）

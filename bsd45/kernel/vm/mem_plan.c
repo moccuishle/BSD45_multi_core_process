@@ -106,16 +106,26 @@ mem_plan_init(void)
 	 * area, clamp to the 32-bit address space.  actual (not total) is used
 	 * so a 127 MB BIOS report does not make page_alloc walk past RAM.
 	 * With >4 GB RAM the extra memory is simply not reachable until PAE.
+	 *
+	 * S528: RAM does not always start at physical 0.  On the ARM virt
+	 * board it begins at 0x40000000, so the limit must be offset by
+	 * MACHINE_PHYS_BASE or page_alloc() would think the kernel image
+	 * (already at 0x40100000) is past the end of memory.
+	 * 物理上界：顶部留 1MB 给引导/msgbuf，钳到 32 位地址空间。
+	 * S528：RAM 未必从物理 0 开始（ARM virt 从 0x40000000 起），上界必须
+	 * 加上 MACHINE_PHYS_BASE，否则 page_alloc() 会把 0x40100000 的内核
+	 * 镜像当成已超出内存末尾。
 	 */
 	limit = (actual > 0x100000ULL) ? actual - 0x100000ULL : 0ULL;
+	limit += (unsigned long long)MACHINE_PHYS_BASE;
 	if (limit > 0xFFF00000ULL)
 		limit = 0xFFF00000ULL;
 	mem_phys_limit = (unsigned)limit;
 
 	nkthread = (int)mem_plan.nthreads_usable;
 
-	printf("mem: detected %d MB (phys limit %x)\n",
-	    (int)(mem_detected_bytes >> 20), mem_phys_limit);
+	printf("mem: detected %d MB (phys base %x limit %x)\n",
+	    (int)(mem_detected_bytes >> 20), (unsigned)MACHINE_PHYS_BASE, mem_phys_limit);
 	printf("mem: plan total %d MB: kheap %d MB, uheap %d MB, mmap %d MB\n",
 	    (int)(mem_plan.total_kb / 1024u),
 	    (int)(mem_plan.kheap_kb / 1024u),

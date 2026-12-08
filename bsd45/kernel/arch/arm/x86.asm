@@ -5,9 +5,13 @@
  *
  * This file keeps the exact symbol names of the x86 twin so the generic C
  * code links unchanged (asmble.md: all assembly lives under arch/).  ARM has
- * no x86 port I/O space, so hal_inb/hal_outb/hal_insw/hal_outsw are implemented
- * as memory-mapped I/O at the port address; CR3 becomes TTBR0; TSC becomes
+ * no x86 port I/O space, so the byte/halfword port accessors live in uart.c
+ * (which bridges COM1 onto the PL011); hal_insw/hal_outsw remain here as
+ * memory-mapped loops at the port address.  CR3 becomes TTBR0; TSC becomes
  * the 32-bit cycle counter (PMCCNTR); FPU state uses vfp save/restore.
+ *
+ * 中文：S528 起 hal_inb/hal_outb/hal_outw 移到 uart.c（把 COM1 桥接到 PL011），
+ * 本文件保留 MMIO 方式的 hal_insw/hal_outsw。
  *
  * Symbols carry a leading underscore because the C side is compiled with
  * -fleading-underscore (tools-find.sh).
@@ -17,27 +21,6 @@
 	.text
 	.align	2
 
-/* unsigned char hal_inb(int port) - MMIO byte load */
-	.global	_hal_inb
-	.type	_hal_inb,%function
-_hal_inb:
-	ldrb	r0, [r0]
-	.size	_hal_inb, .-_hal_inb
-
-/* void hal_outb(int port, int value) - MMIO byte store */
-	.global	_hal_outb
-	.type	_hal_outb,%function
-_hal_outb:
-	strb	r1, [r0]
-	.size	_hal_outb, .-_hal_outb
-
-/* void hal_outw(int port, unsigned value) - MMIO halfword store */
-	.global	_hal_outw
-	.type	_hal_outw,%function
-_hal_outw:
-	strh	r1, [r0]
-	.size	_hal_outw, .-_hal_outw
-
 /* void hal_insw(int port, void *addr, unsigned count) - MMIO word loop */
 	.global	_hal_insw
 	.type	_hal_insw,%function
@@ -46,6 +29,7 @@ _hal_insw:
 	str	r3, [r1], #4
 	subs	r2, r2, #1
 	bne	1b
+	bx	lr
 	.size	_hal_insw, .-_hal_insw
 
 /* void hal_outsw(int port, const void *addr, unsigned count) */
@@ -56,6 +40,7 @@ _hal_outsw:
 	str	r3, [r0]
 	subs	r2, r2, #1
 	bne	1b
+	bx	lr
 	.size	_hal_outsw, .-_hal_outsw
 
 /* void cpu_load_cr3(unsigned pd) - load TTBR0 */
@@ -64,6 +49,7 @@ _hal_outsw:
 _cpu_load_cr3:
 	mcr	p15, 0, r0, c2, c0, 0
 	isb
+	bx	lr
 	.size	_cpu_load_cr3, .-_cpu_load_cr3
 
 /* unsigned cpu_read_cr3(void) - read TTBR0 */
@@ -71,6 +57,7 @@ _cpu_load_cr3:
 	.type	_cpu_read_cr3,%function
 _cpu_read_cr3:
 	mrc	p15, 0, r0, c2, c0, 0
+	bx	lr
 	.size	_cpu_read_cr3, .-_cpu_read_cr3
 
 /* void cpu_halt(void) */
@@ -87,6 +74,7 @@ _cpu_halt:
 	.type	_cpu_cli,%function
 _cpu_cli:
 	cpsid	i
+	bx	lr
 	.size	_cpu_cli, .-_cpu_cli
 
 /* void cpu_sti(void) - enable IRQ */
@@ -94,6 +82,7 @@ _cpu_cli:
 	.type	_cpu_sti,%function
 _cpu_sti:
 	cpsie	i
+	bx	lr
 	.size	_cpu_sti, .-_cpu_sti
 
 /* void cpu_idle(void) - enable IRQ and wait */
@@ -102,6 +91,7 @@ _cpu_sti:
 _cpu_idle:
 	cpsie	i
 	wfi
+	bx	lr
 	.size	_cpu_idle, .-_cpu_idle
 
 /* unsigned cpu_read_esp(void) - stack pointer */
@@ -109,6 +99,7 @@ _cpu_idle:
 	.type	_cpu_read_esp,%function
 _cpu_read_esp:
 	mov	r0, sp
+	bx	lr
 	.size	_cpu_read_esp, .-_cpu_read_esp
 
 /* unsigned hal_rdtsc(void) - 32-bit cycle counter PMCCNTR */
@@ -116,6 +107,7 @@ _cpu_read_esp:
 	.type	_hal_rdtsc,%function
 _hal_rdtsc:
 	mrc	p15, 0, r0, c9, c13, 0
+	bx	lr
 	.size	_hal_rdtsc, .-_hal_rdtsc
 
 /* void cpu_write_esp(unsigned) - set stack pointer */
@@ -123,13 +115,18 @@ _hal_rdtsc:
 	.type	_cpu_write_esp,%function
 _cpu_write_esp:
 	mov	sp, r0
+	bx	lr
 	.size	_cpu_write_esp, .-_cpu_write_esp
 
-/* void cpu_breakpoint(void) */
+/* void cpu_breakpoint(void) - no-op: there is no debugger stub on this port.
+ * A real BKPT would take the undefined vector (none installed yet) and wedge
+ * the CPU, so just return.
+ * 中文：本端口没有调试桩，真发 BKPT 会进未安装的异常向量而死机，故直接返回。
+ */
 	.global	_cpu_breakpoint
 	.type	_cpu_breakpoint,%function
 _cpu_breakpoint:
-	bkpt	0
+	bx	lr
 	.size	_cpu_breakpoint, .-_cpu_breakpoint
 
 /* void kgdb_return_to_user(void) - restore trap frame and return */
@@ -149,7 +146,9 @@ _npx_init:
 	orr	r0, r0, #(0xf << 20)
 	mcr	p15, 0, r0, c1, c0, 2
 	isb
+	mov	r0, #0x40000000		/* FPEXC.EN */
 	fmxr	fpexc, r0
+	bx	lr
 	.size	_npx_init, .-_npx_init
 
 	.global	_npx_init_finite
@@ -169,6 +168,7 @@ _npx_clear:
 	.type	_npx_save,%function
 _npx_save:
 	fstmiax	r0!, {d0-d15}
+	bx	lr
 	.size	_npx_save, .-_npx_save
 
 /* void npx_restore(void *area) */
@@ -176,6 +176,7 @@ _npx_save:
 	.type	_npx_restore,%function
 _npx_restore:
 	fldmiax	r0!, {d0-d15}
+	bx	lr
 	.size	_npx_restore, .-_npx_restore
 
 /* unsigned short npx_get_control(void) */
@@ -183,6 +184,7 @@ _npx_restore:
 	.type	_npx_get_control,%function
 _npx_get_control:
 	fmrx	r0, fpscr
+	bx	lr
 	.size	_npx_get_control, .-_npx_get_control
 
 /* unsigned short npx_get_status(void) */
@@ -190,6 +192,7 @@ _npx_get_control:
 	.type	_npx_get_status,%function
 _npx_get_status:
 	fmrx	r0, fpscr
+	bx	lr
 	.size	_npx_get_status, .-_npx_get_status
 
 /* void npx_set_control(unsigned short) */
@@ -197,6 +200,7 @@ _npx_get_status:
 	.type	_npx_set_control,%function
 _npx_set_control:
 	fmxr	fpscr, r0
+	bx	lr
 	.size	_npx_set_control, .-_npx_set_control
 /* ---- generic-code hooks (asmble.md: assembly stays under arch/) -------- */
 	.text

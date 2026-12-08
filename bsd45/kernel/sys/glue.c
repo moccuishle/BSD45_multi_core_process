@@ -746,7 +746,7 @@ main(vm_offset_t firstaddr)
 			    (unsigned)atdevbase + 0x100000u, KVA_SCRATCH_BASE);
 	}
 
-printf("\n");
+	printf("\n");
 	printf("4.5BSD-Lite2 ELF kernel\n");
 	printf("Kernel: KERNBASE %x, first free page %x\n",
 	    KERNBASE, firstaddr);
