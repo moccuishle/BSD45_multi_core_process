@@ -7,8 +7,9 @@
 
 ### 一、当前状态
 
-- 最新提交：S529（amd64 首次启动打通到 monitor，**暂停**；ATAPI 大块 PIO 读
-  与 isofs 挂载待修，见下方 S529 小节）。`origin` 配了两个 pushurl，
+- 最新提交：S530（JLFS 支持二级间接块，单文件上限从 ~4.05 MiB 提升到受
+  32 位 `di_size` 限制的 4 GiB；S529 的 amd64 首次启动仍停在 monitor 暂停，
+  见下方 S529 小节）。`origin` 配了两个 pushurl，
   `git push origin main` 一次同时更新主仓与镜像仓。
 - 统一构建入口：`make arch=x86|arm|amd64|mips`（Windows 走 PowerShell，
   Ubuntu 走 bash），每个端口使用独立对象目录 `build/obj-<arch>`。
@@ -18,6 +19,9 @@
   `BSD/386 monitor`（`help` 可用；isofs 大块 PIO 读仍有问题，见 S529）；
   MIPS 已能编译、链接并在 QEMU Malta 启动到 `BSD/386 monitor` 提示符；
   x86 耦合门禁 9 项 PASS。
+- i386 的 JLFS 已支持二级间接块，单文件上限从 ~4.05 MiB 提升到 4 GiB
+  （S530）；安装镜像仍是 3 MiB、内核固定在 LBA 8192，放 32 MiB 项目需先
+  改镜像大小与内核 LBA（见“下一步”）。
 - **S506（P1，`2712d34`）**：构建不再脚本生成头/源。`<machine/*.h>`、
   `assym.s`、`vector.s`、`embed.c` 都是各端口签入的真实文件，构建只做存在性检查。
 - **S507（P2 第一步）**：
@@ -210,19 +214,38 @@
   0.5/1/1.5/…/8.5 分钟共 17 次轮询：每次 `loops/ai/rd/pthpre` 单调增长，
   `TRAP=0 user fault=0 no-prompt=0 gaps=0`；8.5 分钟时 1094 轮，vmstat 的
   `pages inuse` 1432→1460、`vnode used` 12→14，无泄漏。
+- **S530（JLFS 单文件上限扩展）**：
+  - `kernel/fs/jlfs/jlfs.c` 补二级间接块（`di_ib[1]`）：`jlfs_map_frag()`
+    在 `lbn >= NDADDR + nindir` 时分配 double-indirect 块和下一级 indirect
+    块，`jlfs_lbn_to_frag()` 同步解析，`jlfs_freefile()` 递归释放二级树。
+    单文件上限由 12+1024 块（~4.05 MiB）提高到 12+1024+1024² 块，实际受
+    32 位 `di_size` 限制为 4 GiB。
+  - 顺带修正 `cg_rebuild()`：旧的单级间接扫描只读第一个 512 B 扇区（128
+    项），大于 512 KiB 的文件在无位图镜像上重建时后 896 项未标占用，会覆盖
+    已有数据；改为整块 `block_read()`，并补二级间接扫描。`jlfs_freefile()`
+    的释放同样改为整块读取。
+  - 新分配的 indirect 块统一先 `block_zero()` 清零再挂到 inode，失败路径
+    回收已分配的块，避免旧实现“先挂 din 再分配叶块、失败留下未初始化块”
+    的隐患。
+  - 验证：
+    - 主机侧回归：把 `jlfs.c` 原样编进 RAM 盘测试程序（16 MiB 镜像由
+      `hdd/mkjlfs.ps1 -size 16777216` 生成），写 6 MiB 文件（跨过旧上限
+      4.05 MiB）→ 全量读回逐字节一致 → 二级区间内 5 字节局部改写正确 →
+      `freefile()` 后位图空闲块数与写前一致（无泄漏）：`PASS`。
+    - `make arch=x86` 全量构建通过；`tools/test_hdd_install.ps1` 磁盘安装 +
+      从 JLFS 启动回归通过（`DISK BOOT OK`）。
 
-### 二、下一步（S530：amd64 ATAPI/isofs 收尾，S529 从此继续）
+### 二、下一步（S531：把 32 MiB 项目放进 JLFS）
 
-1. 先查 amd64 的 ATAPI 大块 PIO：INQUIRY（36 B）与 READ CAPACITY（8 B）
-   正常，READ(12) 2048 B 回全 0；对照 i386 同一份 `atapi.c` 的差异，重点看
-   QEMU legacy IDE 的 DRQ 分块、`hal_insw` 调用宽度与 ATA 状态轮询。
-   判据：`isofs: not a primary volume descriptor` 消失、`iso_mount()` 成功。
-2. amd64 补齐 IDT/异常处理（目前无 IDT，任何异常直接三重故障，调试全靠
-   QEMU `-d int`）。
-3. ARM 可顺手补 `tools/test_arm.*` + `make test-arm`（照 MIPS S523 的判据：
-   串口出现 `BSD/386 monitor`/`Maxmem`，`help`/`mem` 往返成功）。
-4. 每阶段收尾：更新本文件 → 提交（带下方签名）→ `git push origin main` →
-   `git push alloc main`。
+1. `hdd/make_install_jlfs.*` 的 `-size 3145728` 改为 32/64 MiB，并按文件数
+   调大 `-ipg`（默认 128，文件多时用 1024 量级），否则 inode 先耗尽。
+2. 把内核固定 LBA 8192（4 MiB）后移：`build_iso.*` 的 `kernel_lba`、
+   `boot/*/stage1` 清单补丁、`install.c` 的 `D_KERNEL_LBA` 要一起改到镜像
+   之后（如 64 MiB），否则 32 MiB 镜像会与内核区域重叠。
+3. 打包：`mkjlfs` 的 spec 支持多层目录并自动建父目录，写一个递归生成
+   `dest=src` 的脚本即可把任意项目树打进去；注意只支持普通文件和目录
+   （符号链接需解引用或跳过）。
+4. 之后回到 amd64：ATAPI 大块 PIO 与 IDT（原 S530 内容，顺延为 S532）。
 
 ### 三、构建与验证（判据）
 

@@ -119,6 +119,69 @@ frag_to_sec(unsigned frag)
     return (frag << f_fsbtodb);
 }
 
+/* ---------- indirect block helpers ---------- */
+/*
+ * One f_bsize metadata block holds f_nindir 32-bit entries spread over
+ * f_bsize/SECSZ sectors.  indir_get() returns 0 both for a hole and for an
+ * I/O error, which is what every caller wants: no usable block.
+ */
+static unsigned
+indir_get(unsigned blk, unsigned idx)
+{
+    unsigned char secbuf[SECSZ];
+    unsigned sec, pos;
+
+    if (blk == 0 || f_nindir == 0 || idx >= f_nindir)
+        return (0);
+    sec = frag_to_sec(blk) + (idx * 4) / SECSZ;
+    pos = (idx * 4) % SECSZ;
+    if (jlfs_readsector(sec, secbuf) < 0)
+        return (0);
+    return (le32(secbuf + pos));
+}
+
+static int
+indir_set(unsigned blk, unsigned idx, unsigned val)
+{
+    unsigned char secbuf[SECSZ];
+    unsigned sec, pos;
+
+    if (blk == 0 || idx >= f_nindir)
+        return (-1);
+    sec = frag_to_sec(blk) + (idx * 4) / SECSZ;
+    pos = (idx * 4) % SECSZ;
+    if (jlfs_readsector(sec, secbuf) < 0)
+        return (-1);
+    le32put(secbuf + pos, val);
+    return (jlfs_writesector(sec, secbuf));
+}
+
+/* Read a whole f_bsize metadata block into buf (buf must hold 4096 bytes). */
+static int
+block_read(unsigned blk, unsigned char *buf)
+{
+    unsigned s, nsec = f_bsize / SECSZ;
+
+    if (blk == 0 || nsec == 0 || nsec * SECSZ > 4096)
+        return (-1);
+    for (s = 0; s < nsec; s++)
+        if (jlfs_readsector(frag_to_sec(blk) + s, buf + s * SECSZ) < 0)
+            return (-1);
+    return (0);
+}
+
+/* Write f_bsize zero bytes to a freshly allocated metadata block. */
+static int
+block_zero(unsigned blk)
+{
+    static unsigned char zero[4096];
+
+    if (f_bsize == 0 || f_bsize > sizeof(zero))
+        return (-1);
+    bzero(zero, f_bsize);
+    return (ata_write(frag_to_sec(blk), f_bsize / SECSZ, zero) == 0 ? 0 : -1);
+}
+
 /* ---------- root vnode helpers ---------- */
 struct vnode *
 jlfs_root(void) { return (&jlfs_rootv); }
@@ -221,20 +284,23 @@ jlfs_putinode(unsigned ino, const unsigned char din[INOSIZE])
 static unsigned
 jlfs_lbn_to_frag(const unsigned char din[INOSIZE], unsigned lbn)
 {
+    unsigned idx;
+
     if (lbn < NDADDR)
         return (le32(din + 40 + lbn * 4));
+    idx = lbn - NDADDR;
+    if (idx < f_nindir)
+        return (indir_get(le32(din + 88), idx));
+    idx -= f_nindir;
+    /* di_ib[1]: double indirect, f_nindir single-indirect blocks. */
+    if (f_nindir == 0 || idx / f_nindir >= f_nindir)
+        return (0);
     {
-        unsigned indir = le32(din + 88);
-        unsigned idx = lbn - NDADDR;
-        static unsigned char blk[SECSZ];
-        unsigned sec, pos;
-        if (indir == 0 || idx >= f_nindir)
+        unsigned sub = indir_get(le32(din + 92), idx / f_nindir);
+
+        if (sub == 0)
             return (0);
-        sec = frag_to_sec(indir) + (idx * 4) / SECSZ;
-        pos = (idx * 4) % SECSZ;
-        if (jlfs_readsector(sec, blk) < 0)
-            return (0);
-        return (le32(blk + pos));
+        return (indir_get(sub, idx % f_nindir));
     }
 }
 
@@ -308,13 +374,34 @@ cg_rebuild(void)
         {
             unsigned indir = le32(din + 88);
             if (indir >= f_dblkno && indir < f_size) {
-                static unsigned char ib[SECSZ];
+                static unsigned char ib[4096];
                 f_cg[CG_FRAGMAP + indir / 8] |= (1u << (indir % 8));
-                if (jlfs_readsector(frag_to_sec(indir), ib) == 0)
+                if (block_read(indir, ib) == 0)
                     for (i = 0; i < f_nindir; i++) {
                         unsigned frag = le32(ib + i * 4);
                         if (frag >= f_dblkno && frag < f_size)
                             f_cg[CG_FRAGMAP + frag / 8] |= (1u << (frag % 8));
+                    }
+            }
+        }
+        {
+            unsigned dindir = le32(din + 92);
+            if (dindir >= f_dblkno && dindir < f_size) {
+                static unsigned char db[4096], ib[4096];
+                f_cg[CG_FRAGMAP + dindir / 8] |= (1u << (dindir % 8));
+                if (block_read(dindir, db) == 0)
+                    for (i = 0; i < f_nindir; i++) {
+                        unsigned sub = le32(db + i * 4);
+                        unsigned j;
+                        if (sub < f_dblkno || sub >= f_size)
+                            continue;
+                        f_cg[CG_FRAGMAP + sub / 8] |= (1u << (sub % 8));
+                        if (block_read(sub, ib) == 0)
+                            for (j = 0; j < f_nindir; j++) {
+                                unsigned frag = le32(ib + j * 4);
+                                if (frag >= f_dblkno && frag < f_size)
+                                    f_cg[CG_FRAGMAP + frag / 8] |= (1u << (frag % 8));
+                            }
                     }
             }
         }
@@ -377,11 +464,12 @@ cg_free_block(unsigned frag)
 }
 
 /* ------------------------------------------------------------------ */
-/* file write: grow di_db[] then single-indirect di_ib[0]                */
+/* file write: grow di_db[] then single- and double-indirect blocks      */
 /* ------------------------------------------------------------------ */
 
-/* set the fragment for logical block lbn in din, allocating an indirect
- * block if we cross NDADDR.  Returns frag on success, 0 on failure. */
+/* set the fragment for logical block lbn in din, allocating direct,
+ * single-indirect or double-indirect blocks as needed.  Returns the
+ * fragment address on success, 0 on failure. */
 static unsigned
 jlfs_map_frag(unsigned char din[INOSIZE], unsigned lbn)
 {
@@ -397,31 +485,74 @@ jlfs_map_frag(unsigned char din[INOSIZE], unsigned lbn)
         return (frag);
     }
     {
-        unsigned indir = le32(din + 88);
         unsigned idx = lbn - NDADDR;
-        unsigned char ib[SECSZ];
-        unsigned sec, pos, f;
-        if (idx >= f_nindir) return (0);
-        sec = (indir ? frag_to_sec(indir) : 0);
-        pos = (idx * 4) / SECSZ;
-        if (indir == 0) {
-            indir = cg_alloc_block();
-            if (indir == 0) return (0);
-            bzero(ib, SECSZ);
-            le32put(din + 88, indir);
-            sec = frag_to_sec(indir);
-            f = le32(ib + (idx * 4) % SECSZ);   /* 0 from bzero */
-        } else {
-            if (jlfs_readsector(sec + pos, ib) < 0) return (0);
-            f = le32(ib + (idx * 4) % SECSZ);
+        unsigned indir, f;
+
+        if (idx < f_nindir) {
+            indir = le32(din + 88);
+            if (indir == 0) {
+                indir = cg_alloc_block();
+                if (indir == 0) return (0);
+                if (block_zero(indir) < 0) {
+                    cg_free_block(indir);
+                    return (0);
+                }
+                le32put(din + 88, indir);
+            }
+            f = indir_get(indir, idx);
+            if (f == 0) {
+                f = cg_alloc_block();
+                if (f == 0) return (0);
+                if (indir_set(indir, idx, f) < 0) {
+                    cg_free_block(f);
+                    return (0);
+                }
+            }
+            return (f);
         }
-        if (f == 0) {
-            f = cg_alloc_block();
-            if (f == 0) return (0);
-            le32put(ib + (idx * 4) % SECSZ, f);
-            if (jlfs_writesector(sec + pos, ib) < 0) return (0);
+        idx -= f_nindir;
+        /* di_ib[1]: double indirect. */
+        if (f_nindir == 0 || idx / f_nindir >= f_nindir)
+            return (0);
+        {
+            unsigned dindir = le32(din + 92);
+            unsigned si = idx / f_nindir;
+            unsigned ei = idx % f_nindir;
+            unsigned sub;
+
+            if (dindir == 0) {
+                dindir = cg_alloc_block();
+                if (dindir == 0) return (0);
+                if (block_zero(dindir) < 0) {
+                    cg_free_block(dindir);
+                    return (0);
+                }
+                le32put(din + 92, dindir);
+            }
+            sub = indir_get(dindir, si);
+            if (sub == 0) {
+                sub = cg_alloc_block();
+                if (sub == 0) return (0);
+                if (block_zero(sub) < 0) {
+                    cg_free_block(sub);
+                    return (0);
+                }
+                if (indir_set(dindir, si, sub) < 0) {
+                    cg_free_block(sub);
+                    return (0);
+                }
+            }
+            f = indir_get(sub, ei);
+            if (f == 0) {
+                f = cg_alloc_block();
+                if (f == 0) return (0);
+                if (indir_set(sub, ei, f) < 0) {
+                    cg_free_block(f);
+                    return (0);
+                }
+            }
+            return (f);
         }
-        return (f);
     }
 }
 
@@ -465,6 +596,9 @@ jlfs_writefile(unsigned char din[INOSIZE], unsigned off, const void *buf,
 static void
 jlfs_freefile(unsigned char din[INOSIZE])
 {
+    /* 4 KiB metadata blocks; static so the kernel stack frame stays small
+     * (a 8 KiB frame makes the mingw link pull in __chkstk_ms). */
+    static unsigned char ib[4096], db[4096];
     unsigned i;
     for (i = 0; i < NDADDR; i++) {
         cg_free_block(le32(din + 40 + i * 4));
@@ -473,12 +607,29 @@ jlfs_freefile(unsigned char din[INOSIZE])
     {
         unsigned indir = le32(din + 88);
         if (indir) {
-            unsigned char ib[SECSZ];
-            if (jlfs_readsector(frag_to_sec(indir), ib) == 0)
+            if (block_read(indir, ib) == 0)
                 for (i = 0; i < f_nindir; i++)
                     cg_free_block(le32(ib + i * 4));
             cg_free_block(indir);
             le32put(din + 88, 0);
+        }
+    }
+    {
+        unsigned dindir = le32(din + 92);
+        if (dindir) {
+            if (block_read(dindir, db) == 0)
+                for (i = 0; i < f_nindir; i++) {
+                    unsigned sub = le32(db + i * 4);
+                    unsigned j;
+                    if (sub == 0)
+                        continue;
+                    if (block_read(sub, ib) == 0)
+                        for (j = 0; j < f_nindir; j++)
+                            cg_free_block(le32(ib + j * 4));
+                    cg_free_block(sub);
+                }
+            cg_free_block(dindir);
+            le32put(din + 92, 0);
         }
     }
     le32put(din + 8, 0);        /* di_size = 0 */
