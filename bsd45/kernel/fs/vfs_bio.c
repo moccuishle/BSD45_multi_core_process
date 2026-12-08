@@ -7,7 +7,7 @@
  * in the port's own terms:
  *
  *	- 2048-byte blocks (one ISO9660 sector), 64 buffers, each backed by a
- *	  physical page mapped into a kernel window with pmap_map();
+ *	  physical page mapped into a kernel window with pmap_as_kern_map();
  *	- a hash table (dev,blkno) -> buffer and a single LRU list;
  *	- bread()/breada()/brelse()/bwrite()/bdwrite();
  *	- hit/miss/read/readahead accounting for /dev/vmstat.
@@ -25,6 +25,7 @@
 #include <sys/systm.h>
 #include <sys/errno.h>
 #include <sys/smp.h>
+#include "sys/pmap_as.h"		/* S519: port-neutral kernel window mapping */
 #include <machine/kva.h>		/* S488: kernel VA windows */
 
 #include "atapi.h"
@@ -39,7 +40,6 @@
 #define	VM_PROT_WRITE	0x2
 #endif
 
-extern void pmap_map(vm_offset_t, vm_offset_t, vm_offset_t, int);
 extern void bcopy(const void *, void *, unsigned);
 extern void bzero(void *, unsigned);
 extern int strcmp(const char *, const char *);
@@ -120,9 +120,7 @@ bio_init(void)
 		bzero(bp, sizeof(*bp));
 		bp->b_pa = vfs_page_alloc();
 		bp->b_data = (unsigned char *)(BUF_VA + i * BUF_PAGE);
-		pmap_map((vm_offset_t)bp->b_data, (vm_offset_t)bp->b_pa,
-		    (vm_offset_t)bp->b_pa + BUF_PAGE,
-		    VM_PROT_READ | VM_PROT_WRITE);
+		pmap_as_kern_map((unsigned)bp->b_data, BUF_PAGE, bp->b_pa);
 		bp->b_hnext = -1;
 		bp->b_lprev = i - 1;
 		bp->b_lnext = (i + 1 < NBUF) ? i + 1 : -1;

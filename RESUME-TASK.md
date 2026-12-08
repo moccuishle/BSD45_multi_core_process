@@ -1,16 +1,17 @@
 # BSD45 任务恢复文本（全项目唯一恢复入口）
 
-> ## ★ 唯一恢复入口（2026-12-07，S507）
+> ## ★ 唯一恢复入口（2026-12-09，S519）
 >
 > 新机器只读这一节即可恢复；从 §0 起都是历史记录，与本节冲突时以本节为准。
 > 本节是**全文件唯一的恢复入口**，其余标“历史参考”的小节只用于查细节。
 
 ### 一、当前状态
 
-- 最新提交：S511（提交号见 `git log -1`，本文件与代码同一次提交）。`origin`
+- 最新提交：S519（提交号见 `git log -1`，本文件与代码同一次提交）。`origin`
   配了两个 pushurl，`git push origin main` 一次同时更新主仓与镜像仓。
-- 基线：i386 内核可全量构建并链接；ARM、MIPS 可交叉编译（默认 `--no-link`）；
-  x86 耦合门禁 9 项 PASS。
+- 基线：i386 内核可全量构建、链接并在 QEMU 运行；ARM/amd64 可对象级交叉
+  编译（默认 `--no-link`）；MIPS 通用层源码同步维护，但按要求暂不编译、
+  不运行；x86 耦合门禁 9 项 PASS。
 - **S506（P1，`2712d34`）**：构建不再脚本生成头/源。`<machine/*.h>`、
   `assym.s`、`vector.s`、`embed.c` 都是各端口签入的真实文件，构建只做存在性检查。
 - **S507（P2 第一步）**：
@@ -66,37 +67,60 @@
     26 套回归 **24 PASS + 2 已知失效**（`test_subsys`/`test_ipl`，与基线
     逐套一致）；重建最终 ISO 后复跑 `test_cow`/`test_proc`/`test_mmap`/
     `test_pthread` 全 PASS；8 核 80 轮混合负载 soak 见 §7.31.6。
+- **S512–S515（P3 第三至五步）**：ARM/MIPS 的 `machine/*.h` 换成真实定义；
+  通用层 `machine/cpu.h` 使用者清零；残余 x86 词汇与语义清理；
+  最终验收时非 arch 目录已无代码级 x86 构造（只剩注释与端口契约头）。
+- **S516（端口机器层）**：补齐 amd64/riscv/sparc/tahoe/vax 的机器层源码
+  （仅代码，未编译）。
+- **S517（端口收口）**：完成 amd64/riscv 内核端口，非 arch 源码彻底去掉
+  指令集词汇（`net/`、`sys/`、`vm/` 等 32 个文件）。
+- **S518（用户态四件事）**：arm/mips/amd64/riscv 的 `pmap_as.c` 全部换成
+  真实页表实现（ARMv7 短描述符 / MIPS32 软件页表+TLB / x86_64 四级页表 /
+  Sv32），缺页与信号接入 `user_page_fault()`，按进程激活地址空间。
+- **S519（通用层解耦收尾）**：`fs/tmpfs.c`、`fs/vfs_bio.c`、
+  `vm/pagecache.c`、`vm/zcomp.c`、`thread/kthread.c` 不再 `extern pmap_map()`
+  并直接调用 i386 符号，统一改走 `<sys/pmap_as.h>` 的
+  `pmap_as_kern_map(va, size, pa)`。五个文件是构建源里最后的非 arch 硬耦合；
+  i386 全量构建通过（text 0x2881c），ARM 对象级交叉编译 49 个 `.o` 通过，
+  门禁 9 项 PASS。
 - **8 核压测（S509 后）**：4000 轮混合负载（pthread/aiotest/ls/ps/date +
   每 10 轮 rdstress + 每 20 轮 vmstat + 每 25 轮 pthpre/pthmain），按
   0.5/1/1.5/…/8.5 分钟共 17 次轮询：每次 `loops/ai/rd/pthpre` 单调增长，
   `TRAP=0 user fault=0 no-prompt=0 gaps=0`；8.5 分钟时 1094 轮，vmstat 的
   `pages inuse` 1432→1460、`vnode used` 12→14，无泄漏。
 
-### 二、下一步（P3，按顺序执行）
+### 二、下一步（S520：统一构建入口）
 
-1. ~~把 `sys/mon.c` 的 `cmd_pte`、`vm/pagecache.c` 的 PTE 探测、
-   `sys/glue.c` 的 `IdlePTD/pm_pdir` 调试读移到 arch 接口（`hal_pmap_*`）。~~
-   **已完成（S509）**；`mon.c` 的 `cmd_map` 已在 S511 一并下沉。
-2. ~~把 `sys/usermode.c` 的 x86 页表管理下沉到 `arch/i386` 或抽象 pmap 接口。~~
-   **已完成（S511）**：接口 `<sys/pmap_as.h>`，i386 实现
-   `arch/i386/pmap_as.c`，ARM/MIPS 为如实失败的存根。
-3. 写真实 `frame.h`、`pmap.h`、`pte.h`、`cpu.h`、`pcb.h`、`kva.h`
-   （ARMv7-A 短描述符 / MIPS32 TLB），以及 `specialreg.h`、`types.h` 等剩余头。
-   在此之前先处理 S511 留下的最后一处通用层直读内核 PTE：
-   `fs/tmpfs.c` 的 `pmap_pte(&kernel_pmap_store, ...)`（应改为
-   `hal_pmap_pte_frame()` 或一个“内核窗口页帧”钩子）。其余 `vm/` 旧文件
-   （`vm_page.c` 等）不在构建源列表里，属于 4.5BSD 遗留，不阻塞端口。
+1. 在 `bsd45/Makefile` 提供统一入口：
+   `make arch=x86`、`make arch=arm`、`make arch=amd64`、`make arch=mips`；
+   Windows 走 PowerShell 脚本，Ubuntu 走 bash 脚本，二者复用现有构建逻辑。
+2. `x86` 必须编译、链接成功并能启动 QEMU 跑回归；`arm`、`amd64` 做到
+   对象级交叉编译通过；`mips` 只保持通用层源码一致，按要求暂不编译、不运行。
+3. `amd64` 主机没有 `x86_64-linux-gnu-gcc`，用 MSYS2 ucrt64 `clang`
+   （`--target=x86_64-linux-gnu`）做驱动包装，挂在 `tools/build_cross` 里。
 4. 每阶段收尾：更新本文件 → 提交（带下方签名）→ `git push origin main`。
 
 ### 三、构建与验证（判据）
+
+统一入口（Windows / Ubuntu 都可用，脚本内部自动选择 PowerShell 或 bash）：
+
+```bash
+cd bsd45
+make arch=x86        # i386：全量编译 + 链接
+make arch=arm        # ARM：对象级交叉编译
+make arch=amd64      # amd64：对象级交叉编译
+make arch=mips       # MIPS：入口保留；按要求暂不编译、不运行
+```
+
+底层命令（与上面等价，便于单独排查）：
 
 ```powershell
 # Windows：i386 全量构建 + 链接
 cd C:\Users\Administrator\Desktop\work\bsd45
 powershell -NoProfile -ExecutionPolicy Bypass -File .\build_kernel.ps1
-# Windows：ARM / MIPS，仅目标文件（默认 --no-link；S508 起 MIPS 也能在本机编）
+# Windows：ARM / amd64，仅目标文件（默认 --no-link）
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\build_cross.ps1 -Arch arm
-powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\build_cross.ps1 -Arch mips
+powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\build_cross.ps1 -Arch amd64
 ```
 
 ```bash
@@ -104,17 +128,19 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\build_cross.ps1 -Arc
 cd ~/bsd45/bsd45 && export BSD45_JOBS=$(nproc)
 bash build_kernel.sh                     # i386 native
 bash tools/build_cross.sh arm            # ARM
-bash tools/build_cross.sh mips           # MIPS
+bash tools/build_cross.sh amd64          # amd64
 # 耦合门禁（必须 9 项 PASS）
 bash tools/check-x86-coupling.sh
 ```
 
 - i386 判据：输出 `built .../bsd45.elf`，exit 0（S507 为 271784 B）。
-- ARM/MIPS 判据：输出 `objects built`，exit 0。
+- ARM/amd64 判据：输出 `objects built`，exit 0。
 - 门禁判据：`coupling gate: OK`。
 - MIPS 工具链：Ubuntu 用 `clang` + `binutils-mipsel-linux-gnu`；Windows 用
   MSYS2 ucrt64 `clang`（`--no-link` 不需要 MIPS binutils）。两者都经
   `tools/mipsel-clang` 包装（过滤 clang 不认的 GCC 专用 flag）。
+- amd64 工具链：主机没有 `x86_64-linux-gnu-gcc`，用 `tools/amd64-clang`
+  包装 MSYS2 ucrt64 `clang --target=x86_64-linux-gnu`。
 
 ### 四、仓库与提交签名
 
@@ -8868,3 +8894,35 @@ amd64/riscv 只写代码、不编译不测试。
 **遗留**：四端口的 `locore.s` 仍是桩（无 MMU/TLB 启用、无异常向量、
 无 syscall 入口），所以"用户态真正跑起来"仍缺启动层 bring-up；arm/mips
 目前达到的是对象级编译通过。amd64/riscv 的实现待后续编译与运行验证。
+
+### 7.31.12 S517–S519：端口收口与通用层最后硬耦合清除
+
+**S517（端口完成）**：amd64/riscv 内核端口补齐；`net/`、`sys/`、`vm/`
+等 32 个非 arch 文件去掉指令集词汇（`CR3`/`eflags`/`eip` 等），改为端口中性
+命名与 `hal_*` 接口。
+
+**S518（用户态四件事）**：四个非 i386 端口 `pmap_as.c` 落地真实页表：
+ARMv7-A 短描述符、MIPS32 软件页表 + TLB、amd64 四级页表、riscv Sv32；
+`trap.c` 把缺页错误码翻译成通用 `user_page_fault()` 约定；`ctx.c` 按进程
+激活地址空间。ARM 46 个对象、MIPS 46 个对象均编译通过（对象仅验证）。
+
+**S519（通用层解耦）**：构建源里最后 5 个直接调用 i386 `pmap_map()` 的文件
+改为端口无关接口：
+
+- `kernel/fs/tmpfs.c`、`kernel/fs/vfs_bio.c`、`kernel/vm/pagecache.c`、
+  `kernel/vm/zcomp.c`、`kernel/thread/kthread.c`；
+- 删除各自的 `extern void pmap_map(...)`，统一 include `<sys/pmap_as.h>`，
+  调用 `pmap_as_kern_map(va, size, pa)`；内核窗口映射由各端口
+  `arch/*/pmap_as.c` 实现（i386 为真实映射，其他端口如实处理）。
+
+**验证（2026-12-09）**：
+
+- Windows i386 `build_kernel.ps1` → `built build\bsd45.elf`，text 0x2881c
+  （改动前 0x28854）。
+- `build_cross.ps1 -Arch arm` → `objects built`，49 个 `.o`。
+- `tools/check-x86-coupling.sh` → 9 项全 PASS，`coupling gate: OK`。
+- `test_cow` 在 QEMU 回归 PASS：`shared=60 faults=12 copies=8`。
+
+**已知限制（后续处理）**：`pmap_as.h` 的 `pmap_as_t` 与 va/pa 参数仍是
+32 位 `unsigned`；i386/arm/mips/riscv 足够，amd64 的内核地址会截断。
+等 amd64 进入运行验证时再统一改为 `unsigned long`（或 `vm_offset_t`）。

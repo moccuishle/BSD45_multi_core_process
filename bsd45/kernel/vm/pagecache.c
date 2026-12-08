@@ -6,7 +6,7 @@
  * have, so the same job is done here in the port's terms:
  *
  *	- NPCACHE 4K pages, one physical page each, mapped into a kernel
- *	  window with pmap_map();
+ *	  window with pmap_as_kern_map();
  *	- a hash table (cache key, page index) and a clock eviction hand;
  *	- a miss fills the page with vp->ops->readraw(), i.e. the backend's
  *	  uncached read (ISO9660: buffer cache; tmpfs: node data page);
@@ -29,6 +29,7 @@
 #include <sys/systm.h>
 #include <sys/errno.h>
 #include <sys/smp.h>
+#include "sys/pmap_as.h"		/* S519: port-neutral kernel window mapping */
 #include <machine/kva.h>		/* S488: kernel VA windows */
 
 /*
@@ -55,7 +56,6 @@ unsigned hal_pmap_pte_frame(unsigned va);
 #define	VM_PROT_WRITE	0x2
 #endif
 
-extern void pmap_map(vm_offset_t, vm_offset_t, vm_offset_t, int);
 extern void bcopy(const void *, void *, unsigned);
 extern void bzero(void *, unsigned);
 
@@ -382,9 +382,7 @@ pagecache_init(void)
 		bzero(e, sizeof(*e));
 		e->pa = vfs_page_alloc();
 		e->va = (unsigned char *)(PCACHE_VA + i * PAGE_SIZE);
-		pmap_map((vm_offset_t)e->va, (vm_offset_t)e->pa,
-		    (vm_offset_t)e->pa + PAGE_SIZE,
-		    VM_PROT_READ | VM_PROT_WRITE);
+		pmap_as_kern_map((unsigned)e->va, PAGE_SIZE, e->pa);
 		e->hnext = -1;
 	}
 	pc_hits = pc_misses = pc_fills = pc_evicts = 0;

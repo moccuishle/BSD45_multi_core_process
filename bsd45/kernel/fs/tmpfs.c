@@ -3,7 +3,7 @@
  *
  * This backend talks to the rest of the kernel only through the primitives
  * listed in docs/kernel-boundary.md:
- *	KP-2  pmap_map()            - map a data page into the kernel window
+ *	KP-2  pmap_as_kern_map()    - map a data page into the kernel window
  *	KP-3  vfs_page_alloc/free/unmap - data page ownership
  * plus bcopy/bzero and the VFS vnode helpers vn_alloc()/vn_put().
  * It never touches the process table, the scheduler or the page allocator.
@@ -13,6 +13,7 @@
 #include <sys/errno.h>
 #include <sys/smp.h>
 #include <sys/platform.h>		/* S512: hal_pmap_pte_frame() */
+#include "sys/pmap_as.h"		/* S519: port-neutral kernel window mapping */
 #include <machine/kva.h>		/* S488: kernel VA windows */
 
 #ifndef PAGE_SIZE
@@ -28,7 +29,6 @@
 extern unsigned vfs_page_alloc(void);
 extern void vfs_page_free(unsigned pa);
 extern void vfs_page_unmap(unsigned va);
-extern void pmap_map(vm_offset_t, vm_offset_t, vm_offset_t, int);
 extern void bcopy(const void *, void *, unsigned);
 extern void bzero(void *, unsigned);
 extern int strcmp(const char *, const char *);
@@ -183,8 +183,7 @@ tmpfs_getdata_locked(struct tmpfs_node *n, int create)
 		return (0);
 	n->pa = vfs_page_alloc();
 	n->data = (unsigned char *)(TMPFS_VA + i * PAGE_SIZE);
-	pmap_map((vm_offset_t)n->data, (vm_offset_t)n->pa,
-	    (vm_offset_t)n->pa + PAGE_SIZE, VM_PROT_READ | VM_PROT_WRITE);
+	pmap_as_kern_map((unsigned)n->data, PAGE_SIZE, n->pa);
 	bzero(n->data, TMPFS_DATASZ);
 	return (n->data);
 }

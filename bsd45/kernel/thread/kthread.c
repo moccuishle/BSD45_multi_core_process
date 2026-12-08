@@ -14,6 +14,7 @@
 #include <sys/kprocess.h>		/* struct process: owning kernel process object */
 #include "thread/kthread.h"
 #include "sys/platform.h"
+#include "sys/pmap_as.h"		/* S519: port-neutral kernel window mapping */
 #include "sys/smp.h"		/* S413: spinlock, cpu_id() */
 
 #ifndef PAGE_SIZE
@@ -24,7 +25,6 @@
 #define	VM_PROT_WRITE	0x2
 #endif
 
-extern void pmap_map(vm_offset_t, vm_offset_t, vm_offset_t, int);
 extern unsigned vfs_page_alloc(void);
 extern void bzero(void *, unsigned);
 
@@ -431,9 +431,7 @@ kstack_alloc(int i)
 	}
 	for (j = 0; j < KSTACK_SIZE; j += PAGE_SIZE) {
 		pa = vfs_page_alloc();
-		pmap_map((vm_offset_t)(va + j), (vm_offset_t)pa,
-		    (vm_offset_t)pa + PAGE_SIZE,
-		    VM_PROT_READ | VM_PROT_WRITE);
+		pmap_as_kern_map((unsigned)(va + j), PAGE_SIZE, pa);
 	}
 	*(unsigned *)va = KSTACK_CANARY;	/* S413: overflow guard at the base */
 	kstack_mapped[i] = 1;

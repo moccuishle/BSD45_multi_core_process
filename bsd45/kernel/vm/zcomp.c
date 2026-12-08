@@ -15,6 +15,7 @@
 #include <sys/param.h>
 #include <sys/systm.h>
 #include <sys/smp.h>
+#include "sys/pmap_as.h"		/* S519: port-neutral kernel window mapping */
 #include <machine/kva.h>		/* S488: kernel VA windows */
 
 #include <vm/vm.h>
@@ -52,7 +53,6 @@ static int		zcomp_ready;
 static unsigned		z_compressed, z_decompressed, z_saved;
 static unsigned		z_rejected, z_full;
 
-extern vm_offset_t pmap_map(vm_offset_t, vm_offset_t, vm_offset_t, int);
 extern unsigned	vfs_page_alloc(void);
 extern void	bzero(void *, unsigned);
 extern void	bcopy(const void *, void *, unsigned);
@@ -125,9 +125,8 @@ zcomp_init(void)
 	zpool_va = (unsigned char *)ZCOMP_VA;
 	for (i = 0; i < ZCOMP_POOL_PAGES; i++) {
 		pa = vfs_page_alloc();
-		pmap_map((vm_offset_t)(zpool_va + i * PAGE_SIZE),
-		    (vm_offset_t)pa, (vm_offset_t)pa + PAGE_SIZE,
-		    VM_PROT_READ | VM_PROT_WRITE);
+		pmap_as_kern_map((unsigned)(zpool_va + i * PAGE_SIZE), PAGE_SIZE,
+		    pa);
 		p = zpool_va + i * PAGE_SIZE;
 		zslots[i * 2].z_data = p;
 		zslots[i * 2 + 1].z_data = p + ZCOMP_SLOT_SIZE;
