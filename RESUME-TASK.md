@@ -7,9 +7,9 @@
 
 ### 一、当前状态
 
-- 最新提交：S530（JLFS 支持二级间接块，单文件上限从 ~4.05 MiB 提升到受
-  32 位 `di_size` 限制的 4 GiB；S529 的 amd64 首次启动仍停在 monitor 暂停，
-  见下方 S529 小节）。`origin` 配了两个 pushurl，
+- 最新提交：S531（JLFS 安装镜像扩到 64 MiB、CG 位图与 ipg 动态化、内核
+  LBA 后移到镜像之后、mkfs 递归打包项目树；顺带修掉 inode 表寻址漏乘
+  frag 的老 bug。S529 的 amd64 首次启动仍停在 monitor 暂停，见 S529 小节）。`origin` 配了两个 pushurl，
   `git push origin main` 一次同时更新主仓与镜像仓。
 - 统一构建入口：`make arch=x86|arm|amd64|mips`（Windows 走 PowerShell，
   Ubuntu 走 bash），每个端口使用独立对象目录 `build/obj-<arch>`。
@@ -19,9 +19,9 @@
   `BSD/386 monitor`（`help` 可用；isofs 大块 PIO 读仍有问题，见 S529）；
   MIPS 已能编译、链接并在 QEMU Malta 启动到 `BSD/386 monitor` 提示符；
   x86 耦合门禁 9 项 PASS。
-- i386 的 JLFS 已支持二级间接块，单文件上限从 ~4.05 MiB 提升到 4 GiB
-  （S530）；安装镜像仍是 3 MiB、内核固定在 LBA 8192，放 32 MiB 项目需先
-  改镜像大小与内核 LBA（见“下一步”）。
+- i386 的 JLFS 安装镜像默认 64 MiB / ipg 4096（S531），单文件上限 4 GiB
+  （S530）；内核在 ISO 的 CD 扇区 65536、在磁盘的 512 B 扇区 262144。
+  32 MiB 级多层项目树已能打包、安装、启动并在 guest 内逐层读取验证。
 - **S506（P1，`2712d34`）**：构建不再脚本生成头/源。`<machine/*.h>`、
   `assym.s`、`vector.s`、`embed.c` 都是各端口签入的真实文件，构建只做存在性检查。
 - **S507（P2 第一步）**：
@@ -235,17 +235,39 @@
     - `make arch=x86` 全量构建通过；`tools/test_hdd_install.ps1` 磁盘安装 +
       从 JLFS 启动回归通过（`DISK BOOT OK`）。
 
-### 二、下一步（S531：把 32 MiB 项目放进 JLFS）
+- **S531（JLFS 大镜像 + 内核 LBA 后移 + 项目树打包）**：
+  - CG 格式从固定 4 KiB 扩展为动态大小：`fragmap = align8(64 + ceil(ipg/8))`、
+    `cgsize = align512(fragmap + ceil(fs_size/8))`，超级块 offset 156/160 写
+    `fs_cssize/fs_cgsize`；内核按 `fs_cssize` 读取 CG 块，不再假定 4 KiB。
+    旧 4 KiB CG 的碎片位图只能覆盖约 15.5 MiB、inode 图最多 512 个。
+  - `hdd/mkjlfs.{ps1,sh,py}` 同步新布局：`iblkno=64`、
+    `dblkno = 64 + (ipg/32)*8`、CG 按 `cgsize` 动态分配；三份实现仍只支持
+    单文件 ≤ 4 MiB（超出显式报错退出）。
+  - 安装镜像默认 64 MiB / ipg 4096（`BSD45_JLFS_SIZE`、`BSD45_JLFS_IPG`），
+    新增 `BSD45_PROJECT_DIR`/`BSD45_PROJECT_DEST`：递归把任意项目树按普通
+    文件打进镜像（跳过 `.git/`，自动创建父目录）。
+  - 内核 LBA 拆分：ISO 用 2048 B CD 扇区（`build_iso.*` 默认 65536 =
+    128 MiB），磁盘安装用 512 B 扇区（`install.c` 的 `D_KERNEL_LBA` 262144）；
+    `mkdiskjlfs.*` 与 `tools/test_hdd_install.ps1` 同步（默认磁盘 192 MiB，
+    安装超时 300 s）。
+  - 修掉 `jlfs.c` inode 表寻址的老 bug：`frag = iblkno + (ino-1)/inopb`
+    漏乘 `f_frag`，只有 inode 1..32 正确；ipg=128 的旧镜像因用量小于 32 个
+    inode 一直未暴露，ipg=4096 的项目树一上来就读错 dinode。
+    `jlfs_inode()/jlfs_putinode()` 均改为
+    `iblkno + ((ino-1)/inopb)*f_frag`。
+  - 验证：`make arch=x86` 通过；32 MiB 样例树（8×8×4 个 128 KiB 文件，
+    共 256 文件）打包后 ISO 134,492,160 字节，`tools/test_hdd_install.ps1`
+    安装 + 从磁盘启动 `DISK BOOT OK`；guest 内 `ls /project`、
+    `ls /project/module01`、`ls /project/module03` 各层目录正确，`wc` 读回
+    131072 字节，`grep` 命中文件内容标识。
 
-1. `hdd/make_install_jlfs.*` 的 `-size 3145728` 改为 32/64 MiB，并按文件数
-   调大 `-ipg`（默认 128，文件多时用 1024 量级），否则 inode 先耗尽。
-2. 把内核固定 LBA 8192（4 MiB）后移：`build_iso.*` 的 `kernel_lba`、
-   `boot/*/stage1` 清单补丁、`install.c` 的 `D_KERNEL_LBA` 要一起改到镜像
-   之后（如 64 MiB），否则 32 MiB 镜像会与内核区域重叠。
-3. 打包：`mkjlfs` 的 spec 支持多层目录并自动建父目录，写一个递归生成
-   `dest=src` 的脚本即可把任意项目树打进去；注意只支持普通文件和目录
-   （符号链接需解引用或跳过）。
-4. 之后回到 amd64：ATAPI 大块 PIO 与 IDT（原 S530 内容，顺延为 S532）。
+### 二、下一步（S532：回归四端口 + 回到 amd64）
+
+1. 四端口回归：i386 全量 + ARM/MIPS/amd64 对象/链接，确认镜像与 LBA
+   改动未影响其他端口。
+2. 回到 amd64：ATAPI 大块 PIO 与 isofs 根（原 S529/S530 顺延内容）。
+3. 遗留：`mkjlfs` 三实现仍限单文件 4 MiB，项目含大文件时需给 mkfs 补二级
+   间接；`mkdisk.*`（FFS 3 MiB 路径）仍用 LBA 8192，未随 JLFS 安装路径改动。
 
 ### 三、构建与验证（判据）
 

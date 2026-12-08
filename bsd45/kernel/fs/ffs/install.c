@@ -13,12 +13,13 @@
  *   LBA 0        MBR = stage1_hdd (patched with kernel LBA/size)
  *   LBA 1..8     stage2, the 32-bit ELF loader (8 sectors reserved)
  *   LBA 16..     FFS superblock (image byte 8192) and the whole FFS image
- *   LBA 8192..   raw ELF kernel loaded by stage1 to 0x10000
+ *   LBA 262144.. raw ELF kernel loaded by stage1 to 0x10000 (128 MiB)
  *
  * mkffs.py leaves the first 8192 image bytes unused, so writing the whole
  * image from disk LBA 0 makes image byte N land at disk LBA N/512; the FFS
  * superblock at byte 8192 then sits at LBA 16 exactly where ffs.c reads it.
  * The MBR/stage2 overwrite image bytes 0..4607 (the unused FFS boot area).
+ * A 64 MiB JLFS image ends at LBA 131072, well before the kernel.
  *
  * To stay independent of the pmap/VM layer, files are streamed one 2048-byte
  * ISO sector at a time through a small static buffer (no scratch VA window).
@@ -50,7 +51,7 @@ extern const unsigned int  stage2_bin_len;
 #define D_MBR_LBA	0
 #define D_STAGE2_LBA	1
 #define D_STAGE2_SECS	8
-#define D_KERNEL_LBA	8192	/* raw ELF kernel (4 MiB) */
+#define D_KERNEL_LBA	262144	/* raw ELF kernel (128 MiB, after the 64 MiB JLFS image) */
 
 static unsigned char iso_sec[ISO_SECSZ];
 static unsigned char mbr[SECSZ];

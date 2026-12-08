@@ -86,7 +86,7 @@ function Write-U8 {
 # ---------------- build_superblock：i386 显式偏移 ----------------
 function Build-Superblock {
     param([long]$totalFrags, [int]$ipg, [int]$ncg, [int]$iblkno,
-          [int]$dblkno, [int]$csaddr, [int]$csaddrFrags, [long]$fpg,
+          [int]$dblkno, [int]$csaddr, [int]$cgSize, [long]$fpg,
           [int]$ndir, [int]$nifree)
 
     $sb = New-Object byte[] 8192
@@ -132,8 +132,8 @@ function Build-Superblock {
     Write-I32 $sb 144  0
     Write-I32 $sb 148  0
     Write-I32 $sb 152  $csaddr          # fs_csaddr
-    Write-I32 $sb 156  ($csaddrFrags * $DEV_BSIZE)  # fs_cssize
-    Write-I32 $sb 160  $BSIZE           # fs_cgsize
+    Write-I32 $sb 156  $cgSize          # fs_cssize
+    Write-I32 $sb 160  $cgSize          # fs_cgsize
     Write-I32 $sb 164  0
     Write-I32 $sb 168  0
     Write-I32 $sb 172  0
@@ -291,11 +291,19 @@ $ncg = 1
 $fpg = $totalFrags
 
 # 固定布局（以 frag 为单位）
-$iblkno      = 32
+$iblkno      = 64
 $inode_frags = [int]($ipg / $INOPB) * $FRAG
 $dblkno      = $iblkno + $inode_frags
 $csaddr      = 24
-$csaddrFrags = 1
+# CG 块：64B 头 + inode 位图((ipg+7)/8) + 碎片位图((totalFrags+7)/8)，按 512B 对齐
+$fragmap = 64 + [int][math]::Ceiling($ipg / 8)
+$fragmap = [int]([math]::Ceiling($fragmap / 8) * 8)
+if ($fragmap -lt 128) { $fragmap = 128 }
+$cgSize = [int]([math]::Ceiling(($fragmap + [math]::Ceiling($totalFrags / 8)) / 512) * 512)
+if (($csaddr * $DEV_BSIZE + $cgSize) -gt ($iblkno * $DEV_BSIZE)) {
+    [Console]::Error.WriteLine("mkjlfs.ps1: CG block ($cgSize B) does not fit before iblkno $iblkno")
+    exit 2
+}
 
 # 解析为 (dest, data) 列表
 $entries = @()
@@ -358,6 +366,10 @@ foreach ($ent in $entries) {
 
     $nblocks = [int][math]::Floor(($data.Length + $BSIZE - 1) / $BSIZE)
     if ($nblocks -eq 0) { $nblocks = 1 }
+    if ($nblocks -gt (12 + $NINDIR)) {
+        [Console]::Error.WriteLine(("mkjlfs.ps1: {0} is {1} bytes; mkfs supports at most 4 MiB per file" -f $dest, $data.Length))
+        exit 2
+    }
 
     $direct = @()
     for ($k = 0; $k -lt [math]::Min($nblocks, 12); $k++) { $direct += (alloc_frag) }
@@ -475,7 +487,7 @@ foreach ($path in @($nodes.Keys)) {
 $ndir = 0
 foreach ($node in $nodes.Values) { if ($node.type -eq $IFDIR) { $ndir++ } }
 $nifree = $ipg - $nodes.Count
-$sb = [byte[]](Build-Superblock $totalFrags $ipg $ncg $iblkno $dblkno $csaddr $csaddrFrags $fpg $ndir $nifree)
+$sb = [byte[]](Build-Superblock $totalFrags $ipg $ncg $iblkno $dblkno $csaddr $cgSize $fpg $ndir $nifree)
 [System.Buffer]::BlockCopy($sb, 0, $image, 8192, 8192)
 
 # ---------------- cylinder-group summary（原生 JLFS 位图）----------------
@@ -483,10 +495,10 @@ $sb = [byte[]](Build-Superblock $totalFrags $ipg $ncg $iblkno $dblkno $csaddr $c
 # 使 jlfs_mount() 跳过扫盘重建，挂载即用 rw。
 $CG_MAGIC  = 0x4a4c4653
 $CG_INOMAP  = 64
-$CG_FRAGMAP = 128
+$CG_FRAGMAP = $fragmap
 $IFMT_MSK  = 61440                 # 0170000
 $NDADDR    = 12
-$cg = New-Object byte[] $BSIZE
+$cg = New-Object byte[] $cgSize
 Write-I32 $cg 0 $CG_MAGIC
 for ($frag = 0; $frag -lt $dblkno; $frag++) {
     $p = $CG_FRAGMAP + [int][math]::Floor($frag / 8)
@@ -526,7 +538,7 @@ for ($ino = 2; $ino -le $ipg; $ino++) {
         }
     }
 }
-[System.Buffer]::BlockCopy($cg, 0, $image, ($csaddr * $DEV_BSIZE), $BSIZE)
+[System.Buffer]::BlockCopy($cg, 0, $image, ($csaddr * $DEV_BSIZE), $cgSize)
 
 # ---------------- 检查 ----------------
 if ($image.Length -ne $sizeVal) {

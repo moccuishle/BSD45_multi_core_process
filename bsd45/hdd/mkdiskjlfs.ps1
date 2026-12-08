@@ -7,23 +7,23 @@
     磁盘布局与客户机 install 命令一致：
         LBA 0      : 512 字节 MBR 引导扇区 (build/stage1_hdd.embed.bin)
         LBA 1..8   : stage2 ELF 加载器 (build/stage2.bin)
-        LBA 0..6144: JLFS 镜像（其前 8KiB 为 boot block）
-        LBA 8192   : 内核 ELF (build/bsd45.elf)
+        LBA 0..      : JLFS 镜像（其前 8KiB 为 boot block，默认 64 MiB）
+        LBA 262144   : 内核 ELF (build/bsd45.elf)，128 MiB，位于 JLFS 之后
     并 patch MBR 内 "BDMF" 后的 4 个 u32（kernel_lba, kernel_len, stage2_len, 0，小端）。
     使用 .NET System.IO / Buffer.BlockCopy，不调用 python/python3。
 
 .EXAMPLE
     powershell -NoProfile -ExecutionPolicy Bypass -File mkdiskjlfs.ps1 -o build/testdisk.raw
-    powershell -NoProfile -ExecutionPolicy Bypass -File mkdiskjlfs.ps1 -o disk.raw --size 67108864 --jlfs hdd/BSD45.JLFS --kernel build/bsd45.elf --stage2 build/stage2.bin --mbr build/stage1_hdd.embed.bin
+    powershell -NoProfile -ExecutionPolicy Bypass -File mkdiskjlfs.ps1 -o disk.raw --size 201326592 --jlfs hdd/BSD45.JLFS --kernel build/bsd45.elf --stage2 build/stage2.bin --mbr build/stage1_hdd.embed.bin
 #>
 
 $HERE = Split-Path -Parent $MyInvocation.MyCommand.Definition
 $WS   = Split-Path -Parent $HERE
 
 $SECSZ      = 512
-$KERNEL_LBA = 8192
+$KERNEL_LBA = 262144
 $STAGE2_SECS= 8
-$DISK_SIZE  = 64 * 1024 * 1024
+$DISK_SIZE  = 192 * 1024 * 1024
 
 # ---------------- 小端 u32 写入 ----------------
 function Write-I32 {

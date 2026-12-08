@@ -1,10 +1,16 @@
 ﻿<#
 .SYNOPSIS
-    make_install_jlfs.ps1 - 生成"原生 JLFS"安装镜像（3 MiB），供客户机 install 写入 VMware 虚拟盘。
+    make_install_jlfs.ps1 - 生成"原生 JLFS"安装镜像（默认 64 MiB），供客户机 install 写入 VMware 虚拟盘。
 
 .DESCRIPTION
     原 make_install_ffs.ps1 的 JLFS 对应版：同样从 out/userland 挑选 init/sh/hello 及核心工具，
-    写 spec 后调用 mkjlfs.ps1（而非 mkffs.ps1），以固定 3 MiB 产出 BSD45.JLFS。
+    写 spec 后调用 mkjlfs.ps1（而非 mkffs.ps1），默认以 64 MiB / 4096 inode 产出 BSD45.JLFS。
+
+    可通过环境变量覆盖：
+      BSD45_JLFS_SIZE       镜像字节数（默认 67108864）
+      BSD45_JLFS_IPG        每个柱面组 inode 数（默认 4096）
+      BSD45_PROJECT_DIR     要打进镜像的项目目录（递归加入）
+      BSD45_PROJECT_DEST    项目在镜像内的挂载点（默认 /project）
 
     mkjlfs.ps1 生成的镜像与 mkffs.ps1 唯一区别在 CG 块：写入 CG magic 0x4a4c4653 与
     inode/frag 位图（规则与 kernel/fs/jlfs/jlfs.c:cg_rebuild() 一致），因此 jlfs_mount()
@@ -50,6 +56,22 @@ foreach ($t in $TOOLS) {
     }
 }
 
+# Optional project tree: BSD45_PROJECT_DIR=/path/to/tree packs every regular
+# file under BSD45_PROJECT_DEST (default /project), keeping subdirectories.
+if ($env:BSD45_PROJECT_DIR -and (Test-Path $env:BSD45_PROJECT_DIR)) {
+    $tree = (Resolve-Path $env:BSD45_PROJECT_DIR).Path.TrimEnd('\', '/')
+    $prefix = if ($env:BSD45_PROJECT_DEST) { $env:BSD45_PROJECT_DEST.TrimEnd('/') } else { '/project' }
+    Get-ChildItem -LiteralPath $tree -Recurse -File -Force | ForEach-Object {
+        $rel = $_.FullName.Substring($tree.Length).TrimStart('\', '/') -replace '\\', '/'
+        if ($rel -and ($rel -notmatch '(^|/)\.git/')) {
+            [void]$specs.Add(@(($prefix + '/' + $rel), $_.FullName))
+        }
+    }
+}
+
+$jlfsSize = if ($env:BSD45_JLFS_SIZE) { [int]$env:BSD45_JLFS_SIZE } else { 64MB }
+$jlfsIpg  = if ($env:BSD45_JLFS_IPG)  { [int]$env:BSD45_JLFS_IPG }  else { 4096 }
+
 $hasSh   = $false
 $hasInit = $false
 foreach ($s in $specs) {
@@ -69,7 +91,7 @@ try {
     [System.IO.File]::WriteAllText($specPath, $text, (New-Object System.Text.UTF8Encoding($false)))
 
     $mkjlfs = Join-Path $HERE 'mkjlfs.ps1'
-    & powershell -NoProfile -ExecutionPolicy Bypass -File $mkjlfs -o $out -size 3145728 --spec-file $specPath
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $mkjlfs -o $out -size $jlfsSize -ipg $jlfsIpg --spec-file $specPath
     $rc = $LASTEXITCODE
 } finally {
     if ([System.IO.File]::Exists($specPath)) {

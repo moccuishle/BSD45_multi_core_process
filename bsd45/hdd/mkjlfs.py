@@ -58,7 +58,7 @@ def csum_bytes(ndir, nbfree, nifree, nffree):
 
 
 def build_superblock(total_frags, ipg, ncg, iblkno, dblkno, csaddr,
-                     csaddr_frags, fpg, ndir, nifree):
+                     cg_size, fpg, ndir, nifree):
     """Serialize struct fs using EXPLICIT i386 byte offsets (no field-order
     guessing).  Offsets were derived from 4.4BSD-Lite2 sys/ufs/ffs/fs.h."""
     b = bytearray(8192)                      # SBSIZE
@@ -108,8 +108,8 @@ def build_superblock(total_frags, ipg, ncg, iblkno, dblkno, csaddr,
     i32(144, 0)           # fs_headswitch
     i32(148, 0)           # fs_trkseek
     i32(152, csaddr)      # fs_csaddr
-    i32(156, csaddr_frags * DEV_BSIZE)  # fs_cssize
-    i32(160, BSIZE)       # fs_cgsize
+    i32(156, cg_size)     # fs_cssize
+    i32(160, cg_size)     # fs_cgsize
     i32(164, 0)           # fs_ntrak
     i32(168, 0)           # fs_nsect
     i32(172, 0)           # fs_spc
@@ -242,11 +242,17 @@ def main():
     fpg = total_frags
 
     # fixed layout (in fragments)
-    iblkno = 32                              # inode table starts at frag 32
-    inode_frags = (ipg // INOPB) * FRAG       # 128/32=4 blocks *8 = 32 frags
-    dblkno = iblkno + inode_frags             # data starts at frag 64
+    iblkno = 64                              # inode table starts at frag 64
+    inode_frags = (ipg // INOPB) * FRAG       # 4096/32=128 blocks *8 = 1024 frags
+    dblkno = iblkno + inode_frags             # data starts after the inode table
     csaddr = 24                              # cg summary at frag 24
-    csaddr_frags = 1
+    fragmap = (64 + (ipg + 7) // 8 + 7) // 8 * 8
+    fragmap = max(fragmap, 128)
+    cg_size = (fragmap + (total_frags + 7) // 8 + 511) // 512 * 512
+    if csaddr * DEV_BSIZE + cg_size > iblkno * DEV_BSIZE:
+        print(f'CG block {cg_size} bytes does not fit before iblkno {iblkno}',
+              file=sys.stderr)
+        return 2
 
     # parse file list into (dest_path, source_bytes)
     entries = []
@@ -318,6 +324,10 @@ def main():
         nblocks = (len(data) + BSIZE - 1) // BSIZE
         if nblocks == 0:
             nblocks = 1                      # keep at least one data block
+        if nblocks > 12 + NINDIR:
+            print(f'{dest} is {len(data)} bytes; mkfs supports at most 4 MiB '
+                  f'per file', file=sys.stderr)
+            return 2
         direct = [alloc_frag() for _ in range(min(nblocks, 12))]
         indirect = []
         indir_frag = 0
@@ -404,16 +414,16 @@ def main():
     ndir = sum(1 for n in nodes.values() if n['type'] == IFDIR)
     nifree = ipg - len(nodes)
     sb = build_superblock(total_frags, ipg, ncg, iblkno, dblkno, csaddr,
-                          csaddr_frags, fpg, ndir, nifree)
+                          cg_size, fpg, ndir, nifree)
     image[8192:8192 + len(sb)] = sb
 
     # cylinder-group summary: native JLFS allocation bitmap.
     # mkjlfs.py writes only a placeholder here; this version writes the exact
     # bitmap jlfs.c:cg_rebuild() would produce, so jlfs_mount() skips the
     # in-guest "rebuilding allocation bitmap" step.
-    CG_MAGIC, CG_INOMAP, CG_FRAGMAP = 0x4a4c4653, 64, 128
+    CG_MAGIC, CG_INOMAP, CG_FRAGMAP = 0x4a4c4653, 64, fragmap
     IFMT = 0o170000
-    cg = bytearray(BSIZE)
+    cg = bytearray(cg_size)
     struct.pack_into('<I', cg, 0, CG_MAGIC)
     for frag in range(dblkno):
         cg[CG_FRAGMAP + frag // 8] |= 1 << (frag % 8)
@@ -437,7 +447,7 @@ def main():
                     '<I', image, indir * DEV_BSIZE + 4 * i)[0]
                 if dblkno <= frag < total_frags:
                     cg[CG_FRAGMAP + frag // 8] |= 1 << (frag % 8)
-    image[csaddr * DEV_BSIZE:csaddr * DEV_BSIZE + BSIZE] = cg
+    image[csaddr * DEV_BSIZE:csaddr * DEV_BSIZE + cg_size] = cg
 
     if len(image) != args.size:
         print(f'image overflow: used {len(image)} > size {args.size}; '

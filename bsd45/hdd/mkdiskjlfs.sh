@@ -13,13 +13,13 @@
 #   --kernel build/bsd45.elf
 #   --stage2 build/stage2.bin
 #   --mbr    build/stage1_hdd.embed.bin
-#   --size   67108864
+#   --size   201326592 (192 MiB)
 #
 # Disk layout:
 #   LBA 0    MBR boot sector (stage1_hdd.embed.bin)
 #   LBA 1    stage2.bin
-#   LBA 8192 raw kernel ELF
 #   LBA 0..  JLFS image (its first 8 KiB is the boot block)
+#   LBA 262144 raw kernel ELF (128 MiB, after the 64 MiB JLFS image)
 #   The MBR's "BDMF" manifest is patched with kernel_lba/len, stage2_len, 0.
 
 set -u
@@ -28,9 +28,9 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 WS=$(dirname "$HERE")
 
 SECSZ=512
-KERNEL_LBA=8192
+KERNEL_LBA=262144
 STAGE2_SECS=8
-DISK_SIZE=$((64 * 1024 * 1024))
+DISK_SIZE=$((192 * 1024 * 1024))
 
 OUT="$WS/build/testdisk.raw"
 SIZE=$DISK_SIZE

@@ -6,8 +6,10 @@
 #	ARCH=amd64 bash build_iso.sh          # 64-bit stage2, elf_x86_64 link
 #
 # The x86 ISO is an ISO9660 volume with a 4 KiB no-emulation boot image
-# (stage1 || stage2), and the kernel ELF appended verbatim at LBA 8192 - stage 2
-# reads it from there, so the kernel is not part of the filesystem tree.
+# (stage1 || stage2), and the kernel ELF appended verbatim at CD sector 65536
+# (128 MiB) - stage 2 reads it from there, so the kernel is not part of the
+# filesystem tree.  Note: ISO LBAs are 2048-byte CD sectors here, while the
+# disk install uses 512-byte LBAs (see install.c D_KERNEL_LBA).
 # arm/mips/riscv/sparc/tahoe/vax have no BIOS and no El Torito: their image is
 # one flat blob (stage1 || stage2 || kernel) assembled by tools/build_blob.sh.
 set -uo pipefail
@@ -17,8 +19,8 @@ ws="$(cd "$(dirname "$0")" && pwd)"
 ARCH="${ARCH:-i386}"
 kernel="${1:-$ws/build/bsd45.elf}"
 out_iso="${2:-$ws/out/BSD45-ELF-x86.iso}"
-# Keep in sync with build_iso.ps1 default (8192).
-kernel_lba="${3:-8192}"
+# Keep in sync with build_iso.ps1 default (65536 CD sectors = 128 MiB).
+kernel_lba="${3:-65536}"
 
 case "$ARCH" in
 	arm|mips|riscv|sparc|tahoe|vax)

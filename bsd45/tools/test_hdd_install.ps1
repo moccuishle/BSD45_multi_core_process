@@ -1,17 +1,17 @@
 # test_hdd_install.ps1 - end-to-end QEMU test of the ISO -> virtual disk install.
 #
-# 1. create a blank 64 MiB raw disk (QEMU presents it as an ATA disk)
+# 1. create a blank 192 MiB raw disk (QEMU presents it as an ATA disk)
 # 2. boot the live ISO with the disk attached, run `install` in the monitor
 # 3. reboot with NO cdrom, boot from the disk, check FFS root + shell prompt
 
 param(
     [string]$Iso = "",
     [string]$Disk = "",
-    [int]$DiskMB = 64,
+    [int]$DiskMB = 192,
     [int]$SerialPort = 5561,
     [int]$MonitorPort = 4461,
     [int]$BootTimeoutSec = 40,
-    [int]$InstallTimeoutSec = 90
+    [int]$InstallTimeoutSec = 300
 )
 
 $ErrorActionPreference = "Stop"

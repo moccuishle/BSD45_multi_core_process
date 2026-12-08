@@ -2,7 +2,7 @@
 param(
     [string]$Kernel = "",
     [string]$OutIso = "",
-    [int]$KernelLba = 8192,
+    [int]$KernelLba = 65536,
     # S483: only i386 is bootable from Windows (mingw ld emits PE; amd64's
     # stage2 is 64-bit and needs elf_x86_64, the blob ports have no El Torito).
     [string]$Arch = "i386"

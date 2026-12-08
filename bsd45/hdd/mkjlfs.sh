@@ -248,11 +248,20 @@ total_frags=$((SIZE / FSIZE))
 ipg=$IPG
 ncg=1
 fpg=$total_frags
-iblkno=32
+iblkno=64
 inode_frags=$(( (ipg / INOPB) * FRAG ))
 dblkno=$((iblkno + inode_frags))
 csaddr=24
-csaddr_frags=1
+# CG block: 64-byte header + inode bitmap((ipg+7)/8) + fragment bitmap.
+fragmap=$((64 + (ipg + 7) / 8))
+fragmap=$(( (fragmap + 7) / 8 * 8 ))
+((fragmap < 128)) && fragmap=128
+cg_size=$(( (fragmap + (total_frags + 7) / 8 + 511) / 512 * 512 ))
+if ((csaddr * DEV_BSIZE + cg_size > iblkno * DEV_BSIZE)); then
+    printf 'mkjlfs.sh: CG block %d bytes does not fit before iblkno %d\n' \
+        "$cg_size" "$iblkno" >&2
+    exit 2
+fi
 
 # --------------------------------------------------------- collect specs
 declare -a SPECS=()
@@ -323,6 +332,11 @@ for spec in "${SPECS[@]}"; do
     size=$(stat -c %s "$src")
     nblocks=$(( (size + BSIZE - 1) / BSIZE ))
     ((nblocks == 0)) && nblocks=1
+    if ((nblocks > 12 + NINDIR)); then
+        printf 'mkjlfs.sh: %s is %d bytes; mkfs supports at most 4 MiB per file\n' \
+            "$src" "$size" >&2
+        exit 2
+    fi
 
     declare -a direct=()
     nd=$((nblocks < 12 ? nblocks : 12))
@@ -598,8 +612,8 @@ hex_set_le SB 140 0 4
 hex_set_le SB 144 0 4
 hex_set_le SB 148 0 4
 hex_set_le SB 152 "$csaddr" 4
-hex_set_le SB 156 "$((csaddr_frags * DEV_BSIZE))" 4
-hex_set_le SB 160 "$BSIZE" 4
+hex_set_le SB 156 "$cg_size" 4
+hex_set_le SB 160 "$cg_size" 4
 hex_set_le SB 164 0 4
 hex_set_le SB 168 0 4
 hex_set_le SB 172 0 4
@@ -626,9 +640,9 @@ write_hex_buf "$SB" 8192 "$OUT"
 # jlfs.c:cg_rebuild() would produce (scanning the dinodes already in OUT).
 CG_MAGIC=$((0x4a4c4653))
 CG_INOMAP=64
-CG_FRAGMAP=128
+CG_FRAGMAP=$fragmap
 IFMT=$((0170000))
-printf -v CG '%0.s0' {1..8192}          # 4096 bytes as hex
+printf -v CG '%0*d' $((cg_size * 2)) 0   # cg_size bytes as hex
 hex_set_le CG 0 "$CG_MAGIC" 4
 for ((f = 0; f < dblkno; f++)); do
     hex_set_bit CG "$((CG_FRAGMAP + f / 8))" "$((f % 8))"
