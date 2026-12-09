@@ -313,15 +313,46 @@ _lidt:
 	ret
 
 /*
+ * void amd64_gdt_load(void *gdtr, unsigned long tsssel)
+ *
+ * S533: install the long-mode GDT, reload every segment register from it and
+ * load the TSS.  A far return is the only way to reload CS in 64-bit mode;
+ * the data segments must be reloaded after CS because the old cached
+ * descriptors belong to the stage-2 GDT.
+ * 中文：装载长模式 GDT，从新表重载全部段寄存器并加载 TSS。64 位模式下只有
+ * far return 能重载 CS；数据段必须在 CS 之后重载，因为此前缓存的描述符来自
+ * stage2 的 GDT。
+ */
+	.globl	_amd64_gdt_load
+	.align	16
+_amd64_gdt_load:
+	lgdt	(%rdi)
+	pushq	$0x08			/* kernel code selector */
+	leaq	1f(%rip), %rax
+	pushq	%rax
+	lretq
+1:
+	movw	$0x10, %ax		/* kernel data selector */
+	movw	%ax, %ds
+	movw	%ax, %es
+	movw	%ax, %ss
+	movw	%ax, %fs
+	movw	%ax, %gs
+	movl	%esi, %eax
+	ltr	%ax
+	ret
+	.size	_amd64_gdt_load,.-_amd64_gdt_load
+
+/*
  * void smp_gdt_set_tss(int id, struct i386tss *t)
  *
  * The i386 port installs the AP's TSS descriptor into its GDT (machdep.c).
- * The amd64 port has no GDT yet - locore.s builds none - so there is nowhere
- * to install a descriptor.  Answer honestly instead of pretending: SMP AP
- * bring-up stays off on this port until the long-mode GDT lands.
- * 中文：i386 在 machdep.c 把 AP 的 TSS 描述符装进 GDT；amd64 的 locore.s 还
- * 没有建 GDT，没有可安装的位置。这里如实返回，不假装成功——该端口的 SMP AP
- * 启动要等长模式 GDT 落地后才能做。
+ * S533 built a long-mode GDT, but it only carries CPU0's TSS: the static table
+ * has no room for AP slots and AP bring-up is still off on this port, so the
+ * call is refused honestly instead of writing past the table.
+ * 中文：i386 在 machdep.c 把 AP 的 TSS 描述符装进 GDT；S533 已建立长模式
+ * GDT，但静态表只含 CPU0 的 TSS，没有 AP 槽位，且本端口尚未启动 AP，故如实
+ * 拒绝，避免写出表外。
  */
 	.globl	_smp_gdt_set_tss
 	.align	4
@@ -361,20 +392,21 @@ _pmap_map:
 	ret
 
 /*
- * Data the generic SMP path names.  i386 gets these from locore.s; the amd64
- * port has no GDT/IDT builder yet, so they are zero-filled placeholders that
- * keep the symbols honest (a zero pseudo-descriptor means "not loaded").
- * 中文：通用 SMP 路径引用的数据。i386 来自 locore.s；amd64 还没有 GDT/IDT
- * 构建器，这里放零填充占位，符号不撒谎（全零伪描述符表示"未加载"）。
+ * Data the generic SMP path names.  i386 gets these from locore.s.
+ *
+ * S533: r_gdt is now built in C (arch/amd64/ctx.c) together with the real
+ * descriptors, so it is not defined here.  r_idt is still the not-yet-built
+ * IDT pseudo-descriptor: all zero means "no IDT loaded", which is the truth
+ * until the long-mode IDT lands.
+ * 中文：i386 从 locore.s 取这些数据。S533 起 r_gdt 与真实描述符一起由 C
+ * （arch/amd64/ctx.c）构建，不再在这里定义。r_idt 仍是尚未建立的 IDT 伪描述符：
+ * 全零表示"未加载 IDT"，在长模式 IDT 落地前这就是事实。
  */
 	.data
 	.align	8
 	.globl	_IdlePTD
 _IdlePTD:
 	.quad	0
-	.globl	_r_gdt
-_r_gdt:
-	.quad	0, 0, 0
 	.globl	_r_idt
 _r_idt:
 	.quad	0, 0, 0

@@ -16,6 +16,7 @@
 #include <machine/segments.h>
 #include <machine/frame.h>
 #include <machine/sigframe.h>
+#include <machine/tss.h>
 
 #include "arch/amd64/io.h"
 #include "sys/platform.h"
@@ -109,6 +110,63 @@ void	hal_syscall_gate_init(void);
 extern struct user *proc0paddr;
 extern void syscall_entry(void);
 
+/*
+ * S533: long-mode GDT and the CPU0 TSS.
+ *
+ * Slot layout is fixed by the selectors the kernel already uses:
+ *   0x08 kernel code, 0x10 kernel data, 0x23 user code (DPL3),
+ *   0x2b user data (DPL3), 0x30 TSS (16-byte long-mode descriptor).
+ * Slots 4/5 are user segments - unlike i386, which keeps its user segments in
+ * an LDT and puts a task gate in slot 4; enter_user() in usermode_asm.s pushes
+ * 0x23/0x2b, so that is where they must live.
+ * 中文：槽位由内核已在用的选择子固定：0x08 内核代码、0x10 内核数据、
+ * 0x23 用户代码（DPL3）、0x2b 用户数据（DPL3）、0x30 TSS（16 字节长模式
+ * 描述符）。4/5 槽是用户段——i386 把用户段放在 LDT、在 4 槽放任务门；但
+ * usermode_asm.s 的 enter_user 压的是 0x23/0x2b，因此必须放在这里。
+ */
+static unsigned long	amd64_gdt[8];		/* slots 6+7 hold the TSS */
+struct amd64_gdtr	r_gdt;			/* exported as _r_gdt */
+struct amd64tss		amd64_cpu0_tss __attribute__((aligned(16)));
+
+extern void amd64_gdt_load(void *gdtr, unsigned long tsssel);
+
+/*
+ * EN: Lay out the descriptors, point the TSS descriptor at CPU0's hardware
+ * TSS and load the table.  Called from locore.s before main(), so it must not
+ * use the console or the allocator.
+ * 中文：排布描述符、让 TSS 描述符指向 CPU0 的硬件 TSS 并装载该表。由
+ * locore.s 在 main() 之前调用，因此不能使用控制台或分配器。
+ */
+void
+amd64_gdt_init(void)
+{
+	unsigned long base = (unsigned long)&amd64_cpu0_tss;
+	unsigned long limit = sizeof(amd64_cpu0_tss) - 1;
+
+	amd64_gdt[0] = 0;			/* null */
+	amd64_gdt[1] = 0x00AF9A000000FFFFUL;	/* 0x08 code DPL0, L=1 */
+	amd64_gdt[2] = 0x00CF92000000FFFFUL;	/* 0x10 data DPL0 */
+	amd64_gdt[3] = 0;			/* unused */
+	amd64_gdt[4] = 0x00AFFA000000FFFFUL;	/* 0x23 code DPL3, L=1 */
+	amd64_gdt[5] = 0x00CFF2000000FFFFUL;	/* 0x2b data DPL3 */
+	amd64_gdt[6] = (limit & 0xffffUL) |
+	    ((base & 0xffffffUL) << 16) |
+	    (0x9UL << 40) |			/* 64-bit TSS, available */
+	    (1UL << 47) |			/* present */
+	    (((limit >> 16) & 0xfUL) << 48) |
+	    (((base >> 24) & 0xffUL) << 56);
+	amd64_gdt[7] = base >> 32;
+
+	/* 104 > limit(103): no I/O permission bitmap, as every CPU runs ring0. */
+	amd64_cpu0_tss.tss_iomap_base =
+	    (unsigned short)sizeof(amd64_cpu0_tss);
+
+	r_gdt.limit = sizeof(amd64_gdt) - 1;
+	r_gdt.base = (unsigned long)amd64_gdt;
+
+	amd64_gdt_load(&r_gdt, 0x30);
+}
+
 /* 中文：设置本 CPU 的 ring0 栈顶。S413 起每个 CPU 有自己的 TSS，写错 TSS 会让
  * 另一个核的开中断/系统调用落到本核正在用的栈上。
  * EN: Set this CPU's ring-0 stack top.  Since S413 every CPU owns a TSS; the
@@ -116,7 +174,7 @@ extern void syscall_entry(void);
 void
 hal_kernel_stack_set(unsigned long top)
 {
-	struct i386tss *t = cpu_tss(cpu_id());
+	struct i386tss *t;
 
 	/*
 	 * S414 diagnostic: the ring-0 stack must come from the stack pool
@@ -128,6 +186,21 @@ hal_kernel_stack_set(unsigned long top)
 	if (top >= KTHREAD_TABLE_VA && top < KTHREAD_TABLE_VA + 0x100000ul)
 		printf("smp: cpu%d esp0 %lx is inside the TCB pool\n",
 		    cpu_id(), top);
+	/*
+	 * S533: CPU0's TSS is the hardware-shaped amd64tss the 0x30 descriptor
+	 * points at; the CPU reads RSP0 from byte 4.  The legacy i386tss in the
+	 * pcb is not that layout, so write the hardware field directly.  APs
+	 * are not brought up on this port yet and have no GDT slot; the old
+	 * path stays for them and simply finds a NULL TSS today.
+	 * 中文：CPU0 的 TSS 是 0x30 描述符指向的硬件布局 amd64tss，CPU 从偏移 4
+	 * 读 RSP0；pcb 里的旧 i386tss 不是这个布局，所以直接写硬件字段。本端口
+	 * 尚未启动 AP、GDT 也没有 AP 槽位，旧路径留给它们，目前只会拿到 NULL。
+	 */
+	if (cpu_id() == 0) {
+		amd64_cpu0_tss.tss_rsp0 = top;
+		return;
+	}
+	t = cpu_tss(cpu_id());
 	if (t != 0)
 		t->tss_esp0 = top;
 }

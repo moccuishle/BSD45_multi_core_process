@@ -41,9 +41,11 @@
 
 ### 一、当前状态
 
-- 最新提交：S532（四端口 Windows 回归 + amd64 的 ATAPI/isofs 修复：内核窗口
-  与栈指针 64 位化；`build_iso.ps1 -Arch amd64`。S529 的 2048 B PIO 读回
-  全 0 已定位为 `pmap_as_kern_map` 截断 64 位 VA，见 S532 小节）。
+- 最新提交：S533 A1（amd64 长模式 GDT/TSS；全部改动在 `kernel/arch/amd64/`，
+  通用层零改动，见下方 S533 A1 小节）。上一提交 S532（四端口 Windows 回归 +
+  amd64 的 ATAPI/isofs 修复：内核窗口与栈指针 64 位化；`build_iso.ps1
+  -Arch amd64`；S529 的 2048 B PIO 读回全 0 已定位为 `pmap_as_kern_map`
+  截断 64 位 VA，见 S532 小节）。
   推送用 `origin main` + `alloc main`（镜像仓是独立远端），见“四、仓库与提交签名”。
 - 统一构建入口：`make arch=x86|arm|amd64|mips`（Windows 走 PowerShell，
   Ubuntu 走 bash），每个端口使用独立对象目录 `build/obj-<arch>`。
@@ -346,14 +348,44 @@
   - 备注：`test_proc` 第一次失败只是 `out/userland/test.elf` 未生成，
     `build_sh.ps1 -Target test` 后通过，不是回归。
 
-### 二、下一步（S533）
+- **S533 A1（amd64 长模式 GDT/TSS，2026-12-10）**：
+  - 目标：amd64 此前没有 GDT/TSS，`enter_user` 的 0x23/0x2b 必 #GP，且无异常
+    入口，所以用户态入口只会静默跑飞。本步先把描述符表与 TSS 落地。
+  - 实现（全部在 `kernel/arch/amd64/`，通用层零改动）：
+    - `ctx.c`：静态 GDT 8 槽（0x08 内核代码 L=1、0x10 内核数据、0x23 用户
+      代码 DPL3、0x2b 用户数据 DPL3、0x30 的 16 字节长模式 TSS 描述符）；
+      `amd64_gdt_init()` 填表并调用装载助手；`r_gdt` 移到这里（10 字节
+      limit:16 + base:64）。
+    - `include/machine/tss.h`：新增硬件布局 `struct amd64tss`（RSP0 在偏移
+      4、I/O 位图指针在 102，共 104 字节）与 `struct amd64_gdtr`；旧
+      `i386tss` 保留给 genassym.c/pcb 的字段名。
+    - `x86.asm`：新增 `amd64_gdt_load()`——lgdt、far return 重载 CS、重载
+      ds/es/ss/fs/gs、ltr；删除 `r_gdt` 的全零占位。
+    - `locore.s`：在 `_main` 之前调用 `_amd64_gdt_init`。
+    - `ctx.c:hal_kernel_stack_set`：CPU0 直接写 `amd64_cpu0_tss.tss_rsp0`
+      （CPU 从偏移 4 读 RSP0，旧 i386tss 布局不是硬件所见）。
+    - `smp.c`：GDTR 伪描述符改为 64 位 base（原 6 字节会丢高半）。
+  - 验证：amd64 `CROSS_LINK=1 build_cross.ps1 -Arch amd64` 链接
+    `bsd45-amd64.elf`（242688 B），`build_iso.ps1 -Arch amd64` 后 QEMU 串口
+    启动到 `BSD/386 monitor` 且 `help` 正常（ltr 失败会三重故障，故这是
+    GDT/TSS 生效的直接证据）；i386 全量构建+链接 exit 0；ARM/MIPS 对象
+    构建 exit 0；耦合门禁 9 项 PASS。
 
-1. amd64 用户态：当前 amd64 只能到 monitor，ISO 根虽是 isofs，但 i386 的
-   ELF32 用户态不能在长模式跑；下一步做 amd64 ELF64 用户态入口（sysregs/
-   syscall 门、用户页表激活）或明确标注为构建端口。
-2. amd64 的 `pmap` 自省仍是占位（`walker not implemented`），可补四级
+### 二、下一步（S533，amd64 完整用户态端口）
+
+**A1 已完成**（见上方 S533 A1）。后续按 A2→A4 推进：
+
+1. A2：64 位 IDT（256 门、异常/IRQ/int80 入口桩）+ int 0x80 入口按
+   `struct sysregs` 布局组帧、调用 `syscall_dispatch`、iretq；`trap.c` 接上
+   异常入口（用户态缺页 → `user_page_fault`/`user_fault`）。
+2. A3：ELF64 加载器 + 8 字节 argv/栈布局 + `enter_user`，先用最小 ELF64
+   汇编测试（int80 write/exit）验证；ELF 类别/字长选择走端口钩子，通用
+   `sys/usermode.c` 不出现指令集判断。
+3. A4：64 位 libc/工具/回归（`build_sh.ps1` 增加 amd64 ELF64 目标），
+   跑 usermode/test/proctest 等。
+4. amd64 的 `pmap` 自省仍是占位（`walker not implemented`），可补四级
    页表 walker 供 `pte`/故障转储使用。
-3. 遗留：`mkjlfs` 三实现仍限单文件 4 MiB，项目含大文件时需给 mkfs 补二级
+5. 遗留：`mkjlfs` 三实现仍限单文件 4 MiB，项目含大文件时需给 mkfs 补二级
    间接；`mkdisk.*`（FFS 3 MiB 路径）仍用 LBA 8192，未随 JLFS 安装路径改动。
 
 ### 三、构建与验证（判据）

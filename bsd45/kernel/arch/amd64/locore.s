@@ -38,6 +38,16 @@ start:
 	lea	tmpstk+16384(%rip), %rsp
 	cld
 	/*
+	 * S533: install the long-mode GDT and CPU0's TSS before any C code that
+	 * might need a ring-0 stack or user selectors.  Stage 2 leaves a valid
+	 * flat GDT behind, but only the kernel's own table has the DPL3
+	 * descriptors at 0x23/0x2b and the TSS at 0x30.
+	 * 中文：在任何可能需要 ring0 栈或用户选择子的 C 代码之前装好长模式 GDT
+	 * 与 CPU0 TSS。stage2 留下的平坦 GDT 虽可用，但只有内核自己的表才有
+	 * 0x23/0x2b 的 DPL3 描述符与 0x30 的 TSS。
+	 */
+	call	_amd64_gdt_init
+	/*
 	 * S529: the shared console path needs cn_tab and PAGE_SIZE before any
 	 * printf, exactly as the ARM/MIPS stubs do; without these the mem_plan
 	 * banner in main() prints nothing and a boot failure is silent.

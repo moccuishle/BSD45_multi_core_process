@@ -226,12 +226,14 @@ cpu_tss_install(int id, unsigned stack_top)
 
 extern unsigned vfs_page_alloc(void);
 
-/* Kernel GDT/IDT pseudo-descriptors, loaded by every AP after paging. */
-struct gdtr_pack {
-	unsigned short	limit;
-	unsigned	base;
-} __attribute__((packed));
-extern struct gdtr_pack r_gdt, r_idt;
+/*
+ * Kernel GDT/IDT pseudo-descriptors, loaded by every AP after paging.
+ * S533: 64-bit lgdt/lidt read a 10-byte operand (limit:16 + base:64), so the
+ * 6-byte i386-style pack would drop the high half of the base.
+ * 中文：64 位 lgdt/lidt 读 10 字节操作数（limit:16 + base:64），6 字节的
+ * i386 风格结构会丢掉 base 的高半部分。
+ */
+extern struct amd64_gdtr r_gdt, r_idt;
 extern void lgdt(void *), lidt(void *);
 
 /*
