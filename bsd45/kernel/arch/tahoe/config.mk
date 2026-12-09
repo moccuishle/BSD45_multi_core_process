@@ -18,7 +18,7 @@ arch_tahoe_CSRCS := smp.c atomic.c ctx.c timer.c trap.c pmap_as.c
 arch_tahoe_COBJS := $(patsubst %.c,$(arch_tahoe_OBJ_DIR)/%.o,$(arch_tahoe_CSRCS))
 
 # All kernel assembly lives under arch/ (asmble.md)
-arch_tahoe_ASMSRC := locore.s usermode_asm.s kswitch.s x86.asm smp_ipi.s
+arch_tahoe_ASMSRC := locore.s usermode_asm.s kswitch.s system.asm smp_ipi.s
 arch_tahoe_ASMOBJS := $(patsubst %.s,$(arch_tahoe_OBJ_DIR)/%.o,$(arch_tahoe_ASMSRC))
 
 arch_tahoe_OBJS := $(arch_tahoe_COBJS) $(arch_tahoe_ASMOBJS)

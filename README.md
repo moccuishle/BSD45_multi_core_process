@@ -108,7 +108,7 @@ C 代码同时服务 **i386（可链接可启动）** 与 **ARM / MIPS（可编�
 ### 中断 / 时钟 / HAL
 
 - 8259 PIC + IDT，`clock.c` 对齐的 PIT 100 Hz 时钟（`arch/i386/timer.c`）。
-- `arch/i386/io.h` + `x86.asm`：端口 I/O 与 CPU 控制（原 `hal.h` 内容）。
+- `arch/i386/io.h` + `system.asm`：端口 I/O 与 CPU 控制（原 `hal.h` 内容）。
 - `arch/i386/ctx.c`：上下文切换钩子（TSS esp0、`kswitch`、地址空间、系统调用门）。
 - `arch/io.h`、`arch/atomic.h`、`arch/cons.h`：按 `-DARCH_<name>` 选头的分发 shim，
   通用代码不再写死 `arch/i386/...`。

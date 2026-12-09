@@ -4,7 +4,7 @@
  * io.h - i386 port I/O and CPU control declarations.
  *
  * These were formerly in arch/mips/hal/hal.h.  The implementations live in
- * arch/mips/x86.asm.  This header is architecture-private but used by drivers
+ * arch/mips/system.asm.  This header is architecture-private but used by drivers
  * (ata/atapi/pccon/npx) across the kernel, so it sits at arch/mips/ level.
  */
 #ifndef _ARCH_I386_IO_H_
@@ -16,7 +16,7 @@ void		hal_outw(int port, unsigned value);
 void		hal_insw(int port, void *addr, unsigned count);
 void		hal_outsw(int port, const void *addr, unsigned count);
 
-/* CPU control; implemented in x86.asm. */
+/* CPU control; implemented in system.asm. */
 void		cpu_load_cr3(unsigned pd);
 unsigned	cpu_read_cr3(void);
 void		cpu_halt(void);
@@ -41,7 +41,7 @@ unsigned	hal_rdtsc(void);
 void		cpu_breakpoint(void);
 void		kgdb_return_to_user(void);
 
-/* i386 NPX helpers used by npx.c (assembly in x86.asm). */
+/* i386 NPX helpers used by npx.c (assembly in system.asm). */
 void		npx_init(void);
 void		npx_init_finite(void);
 void		npx_clear(void);

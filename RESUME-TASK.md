@@ -41,7 +41,9 @@
 
 ### 一、当前状态
 
-- 最新提交：S537（7 个 4.5BSD VFS 参考实现合并为
+- 最新提交：S538（`kernel/arch/*/x86.asm` 全部改名为 `system.asm`，
+  构建脚本/配置/文档引用同步更新，见下方 S538 小节）。
+  上一提交 S537（7 个 4.5BSD VFS 参考实现合并为
   `kernel/fs/vfs_bsd45_reference.c`，内容原样保留、不参与编译，见下方
   S537 小节）。
   上一提交 S536（`kernel/sys/vfs_*` 7 个 4.5BSD 参考实现移入 `kernel/fs/`；
@@ -616,9 +618,22 @@
   - 验证：`build_kernel.ps1` 全量构建链接通过（源清单未变）；
     `tools/check-x86-coupling.sh` 9 项 PASS。
 
-### 二、下一步（S537 已完成）
+- **S538（arch 汇编统一改名 system.asm，2026-12-10）**：
+  - `git mv` 8 个端口的 `kernel/arch/<arch>/x86.asm` → `system.asm`：
+    amd64、arm、i386、mips、riscv、sparc、tahoe、vax。
+  - 引用同步（共 49 个文本文件）：`build_kernel.ps1`、`build_kernel.sh`、
+    `tools/check_ports.sh`、`kernel/Makefile.win`（规则与对象过滤
+    `x86.o` → `system.o`）、各端口 `config.mk`/`io.h`/`smp.c`/`README.md`、
+    `kernel/arch/README.md`、amd64 `ctx.c`/`trap.c`/`include/machine/tss.h`、
+    `kernel/thread/thread_sched.c`，以及根目录 `asmble.md`、`README.md`、
+    `os_vm.md`。
+  - 本文件中 S538 之前的历史记录保留 `x86.asm` 原名（描述当时的提交）。
+  - 验证：`build_kernel.ps1` 全量构建链接通过；`tools/test_s3.ps1` PASS；
+    `tools/check-x86-coupling.sh` 9 项 PASS。
 
-S537（4.5BSD VFS 参考实现合并）完成，暂无阻塞项。可选的后续项：
+### 二、下一步（S538 已完成）
+
+S538（arch 汇编统一改名 system.asm）完成，暂无阻塞项。可选的后续项：
 
 1. amd64 的 `hal_pmap_bootstrap_alloc()` 仍返回 0，monitor `map` 命令在
    amd64 不可用（`pte`/`pte_frame` 已可用）；需要时用 `pmap_as_kern_map`

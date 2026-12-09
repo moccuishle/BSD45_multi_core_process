@@ -1980,13 +1980,13 @@ smp_print(void)
 	 */
 	/*
 	 * S443: measured on the 100 Hz tick, not the TSC.  hal_rdtsc() is the
-	 * low 32 bits of the counter (see x86.asm), so a delta longer than one
+	 * low 32 bits of the counter (see system.asm), so a delta longer than one
 	 * wrap reads as nonsense - the first version of this line reported
 	 * "4393ms" for a dump that took ~90ms, which is worse than no number
 	 * at all.  10 ms of resolution is plenty for "did printing itself eat
 	 * the command's time".
 	 * 中文：用 100Hz 的节拍计时，不用 TSC。hal_rdtsc() 只有计数器的低 32 位
-	 * （见 x86.asm），超过一次回绕的差值读出来是乱的——这条线的最初版本把一份
+	 * （见 system.asm），超过一次回绕的差值读出来是乱的——这条线的最初版本把一份
 	 * 约 90ms 的转储报成 "4393ms"，那比没有数字更糟。10ms 的分辨率足够回答
 	 * "是不是打印本身吃掉了这条命令的时间"。
 	 */

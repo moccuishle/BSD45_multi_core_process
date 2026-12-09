@@ -191,7 +191,7 @@ $c_sources = [ordered]@{
     "kipc.o"     = @("c",   "$ws\kernel\thread\kipc.c")
     "softirq.o"  = @("c",   "$ws\kernel\thread\softirq.c")
     "kswitch.o"  = @("asm", "$ws\kernel\arch\$Arch\kswitch.s")
-    "hal_arch.o" = @("asm", "$ws\kernel\arch\$Arch\x86.asm")
+    "hal_arch.o" = @("asm", "$ws\kernel\arch\$Arch\system.asm")
     "smp_ipi.o"  = @("asm", "$ws\kernel\arch\$Arch\smp_ipi.s")
     # ap_tramp.s is linked as a raw 0x7000 blob and embedded below (S412).
     # kernel/hal removed: context + timer folded into arch/i386, no IPL layer

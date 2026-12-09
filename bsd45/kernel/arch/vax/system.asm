@@ -1,7 +1,7 @@
 /*
  * Copyright (c) 2026 jialiang.  All rights reserved.
  *
- * x86.asm - vax CPU control and the "port I/O" compatibility surface.
+ * system.asm - vax CPU control and the "port I/O" compatibility surface.
  *
  * The filename is kept for ABI parity with the i386 tree: the generic kernel
  * calls hal_inb()/hal_outb()/cpu_load_cr3()/cpu_read_cr3() by those names on

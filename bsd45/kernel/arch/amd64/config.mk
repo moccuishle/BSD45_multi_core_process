@@ -16,7 +16,7 @@ arch_amd64_CSRCS := smp.c atomic.c ctx.c timer.c trap.c pmap_as.c
 arch_amd64_COBJS := $(patsubst %.c,$(arch_amd64_OBJ_DIR)/%.o,$(arch_amd64_CSRCS))
 
 # All kernel assembly lives under arch/ (asmble.md)
-arch_amd64_ASMSRC := locore.s usermode_asm.s kswitch.s x86.asm smp_ipi.s
+arch_amd64_ASMSRC := locore.s usermode_asm.s kswitch.s system.asm smp_ipi.s
 arch_amd64_ASMOBJS := $(patsubst %.s,$(arch_amd64_OBJ_DIR)/%.o,$(arch_amd64_ASMSRC))
 
 arch_amd64_OBJS := $(arch_amd64_COBJS) $(arch_amd64_ASMOBJS)

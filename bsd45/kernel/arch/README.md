@@ -18,7 +18,7 @@ Only `i386/` still carries the original 4.5BSD `config.mk` metadata; the seven p
 
 `arch/io.h`, `arch/atomic.h` and `arch/cons.h` are tiny shims: they pick the real header from `arch/<name>/` according to the `-DARCH_<name>` the build passes. Generic code says `#include "arch/io.h"` instead of `#include "arch/i386/io.h"`, so adding a port no longer means editing every caller. Files inside a port keep using their own concrete path, so each port stays self-contained.
 
-`cpu_relax()`, `cpu_wbinvd()`, `cpu_save_flags_cli()` and `cpu_restore_flags()` exist so generic code never has to open-code `pause`/`wbinvd`/`pushfl` — that assembly lives in each port's `x86.asm`, which is what `asmble.md` requires.
+`cpu_relax()`, `cpu_wbinvd()`, `cpu_save_flags_cli()` and `cpu_restore_flags()` exist so generic code never has to open-code `pause`/`wbinvd`/`pushfl` — that assembly lives in each port's `system.asm`, which is what `asmble.md` requires.
 
 ### Machine headers
 
@@ -60,7 +60,7 @@ once and committed under the port, and the build only reads them.
 
 `cpu_relax()`、`cpu_wbinvd()`、`cpu_save_flags_cli()`、`cpu_restore_flags()` 存在的
 原因是：通用代码不该自己写 `pause`/`wbinvd`/`pushfl`。这些指令收在各端口的
-`x86.asm` 里，符合 `asmble.md` 的要求。
+`system.asm` 里，符合 `asmble.md` 的要求。
 
 ### 机器头文件
 

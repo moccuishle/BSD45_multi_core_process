@@ -36,7 +36,7 @@ pti = (va >> 12) & 0x3ff  // 页表索引
 off = va & 0xfff
 ```
 
-- **CR3 = 页目录物理地址**。换 CR3 就是换地址空间；`hal_address_space_activate()` 里只有一句 `mov %eax,%cr3`（`arch/i386/x86.asm:69`）。
+- **CR3 = 页目录物理地址**。换 CR3 就是换地址空间；`hal_address_space_activate()` 里只有一句 `mov %eax,%cr3`（`arch/i386/system.asm:69`）。
 - **TLB 刷新**：`tlbflush()`（`arch/i386/isa/locore.s:906`）就是重载 CR3；`pmap_enter()` 每次改完 PTE 都调一次，**没有延迟/批量刷新**。
 
 ---

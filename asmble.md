@@ -33,7 +33,7 @@
    移植时既不会被构建脚本筛掉，也不会被 `find` 命中——它会被静默地编译
    成错误的指令序列。这是 2026-11-28 收紧规则的原因（见下）。
 5. **与当前内核模型一致**：本内核已把端口 I/O、CPU 控制、上下文切换钩子
-   分别收敛到 `arch/i386/io.h`（声明）+ `arch/i386/x86.asm`（实现）、
+   分别收敛到 `arch/i386/io.h`（声明）+ `arch/i386/system.asm`（实现）、
    `arch/i386/ctx.c`、`arch/i386/timer.c`，本规则是同一原则的延续。
 
 ## 当前状态审计（2026-11-28：两类都合规）
@@ -56,7 +56,7 @@
 | `kernel/arch/i386/i386/locore.s` | 引导早期、页表、上下文切换汇编 |
 | `kernel/arch/i386/isa/locore.s` | 机器相关低层例程 |
 | `kernel/arch/i386/isa/icu.s` | 8259 中断控制器 stub |
-| `kernel/arch/i386/x86.asm` | 端口 I/O、CPU 控制（`hal_inb`、`cpu_idle` 等） |
+| `kernel/arch/i386/system.asm` | 端口 I/O、CPU 控制（`hal_inb`、`cpu_idle` 等） |
 | `kernel/arch/i386/smp_ipi.s` | IPI 入口 stub |
 | `kernel/arch/i386/atomic.c` | `lock` 前缀原子指令 + `mfence/lfence/sfence` |
 | `kernel/arch/i386/smp.c` | `cpu_id()` 的 `str`（S432 迁入） |
@@ -86,7 +86,7 @@
 | `sys/smp.h` `cpu_id()` | `str %0` 读任务寄存器 | `arch/i386/smp.c`，头文件只留 `int cpu_id(void);` |
 | `sys/smp.h` `atomic_cmpxchg/xchg/add` | `lock cmpxchgl` / `xchgl` / `lock xaddl` | `arch/i386/atomic.c`（`atomic_cmpxchg/atomic_xchg/atomic_fetch_add`） |
 | `sys/usermode.c` `page_ref_add()` | `lock xaddw`（16 位引用计数） | `arch/i386/atomic.c` 的 `atomic_xadd16()` |
-| `sys/usermode.c` 空闲循环 | `sti; hlt` | `arch/i386/x86.asm` 的 `cpu_idle()`，经 `hal_cpu_idle()` 调用 |
+| `sys/usermode.c` 空闲循环 | `sti; hlt` | `arch/i386/system.asm` 的 `cpu_idle()`，经 `hal_cpu_idle()` 调用 |
 
 同时把 ARCH 选择（`#if defined(ARCH_i386) #include "arch/i386/atomic.h"`）
 从 `sys/sync.h` 移到 `sys/smp.h`——`kthread.c` 也要用原子，而它已经包含

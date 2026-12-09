@@ -113,10 +113,10 @@ struct amd64tss {
  * <machine/segments.h>'s region_descriptor is 6 bytes because it was written
  * for 32-bit lgdt/lidt.  In 64-bit mode both instructions read ten bytes, so
  * a 32-bit base silently drops the high half.  This struct names the real
- * operand where it is loaded (x86.asm lgdt/lidt).
+ * operand where it is loaded (system.asm lgdt/lidt).
  * 中文：segments.h 的 region_descriptor 是 6 字节（32 位 base），因为它是为
  * 32 位 lgdt/lidt 写的。64 位模式下两者都读 10 字节，32 位 base 会丢掉高半
- * 部分。这里用真实结构命名它们的操作数（x86.asm 的 lgdt/lidt）。
+ * 部分。这里用真实结构命名它们的操作数（system.asm 的 lgdt/lidt）。
  */
 /* 作用：AMD64 全局描述符表寄存器值（基址与界限） */
 struct amd64_gdtr {

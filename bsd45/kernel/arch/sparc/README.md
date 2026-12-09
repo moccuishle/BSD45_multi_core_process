@@ -14,7 +14,7 @@ symbol names and the `struct sysregs` ABI are identical across all ports.
 | `locore.s` | kernel entry (`start`), BSS clear, boot stack, call `_main` |
 | `usermode_asm.s` | user entry, `ta` syscall stub, `rett` return, IRQ0 trap |
 | `kswitch.s` | cooperative kernel stack switch |
-| `x86.asm` | CPU control; the port-I/O names are deliberate no-ops (SPARC has no port space) |
+| `system.asm` | CPU control; the port-I/O names are deliberate no-ops (SPARC has no port space) |
 | `smp_ipi.s` | cross-trap IPI stubs |
 | `ap_tramp.s` | AP start markers (sun4m starts APs through the PROM, not a trampoline) |
 | `atomic.c/.h` | atomics on `ldstub`/`swap` + `stbar` |
@@ -30,7 +30,7 @@ name because the linker script's `ENTRY(start)` needs it.
 BSD45 内核机器相关层的 SPARC (V8) 端口，文件集与 `arch/i386/` 对齐，导出的符号名
 和 `struct sysregs` ABI 在全部端口间一致，通用内核 C 代码无需修改即可链接。
 
-`x86.asm` 的文件名是为了 ABI 对齐保留的：SPARC 没有端口地址空间，`hal_inb` 这类
+`system.asm` 的文件名是为了 ABI 对齐保留的：SPARC 没有端口地址空间，`hal_inb` 这类
 入口写成有注释的空操作，而不是看起来对的指令。
 
 ## Port status

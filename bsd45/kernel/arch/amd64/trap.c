@@ -8,12 +8,12 @@
  * zero, mmap, compressed refill) and is otherwise delivered as a signal;
  * only a kernel-mode fault halts the machine.
  *
- * S533/A2: tf_trapno is the *hardware vector* (the entry stubs in x86.asm
+ * S533/A2: tf_trapno is the *hardware vector* (the entry stubs in system.asm
  * push it), not the i386 T_* trap-type numbering - this port has no reason
  * to translate one into the other.  The VEC_* names below are those vectors.
  * 中文：amd64 陷阱/异常入口。帧由本端口定义（machine/frame.h）。用户态故障先
  * 走通用缺页处理（COW、按需零页、mmap、压缩重填），否则交付为信号；只有内核态
- * 故障才停机。S533/A2：tf_trapno 是硬件向量号（x86.asm 的入口桩压入），不是
+ * 故障才停机。S533/A2：tf_trapno 是硬件向量号（system.asm 的入口桩压入），不是
  * i386 的 T_* 陷阱类型编号——本端口没有理由在两套编号间翻译。下面的 VEC_* 就是
  * 这些向量。
  */

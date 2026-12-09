@@ -1,7 +1,7 @@
 /*
  * Copyright (c) 2026 jialiang.  All rights reserved.
  *
- * x86.asm - ARM (AArch32) port I/O and CPU control for the HAL.
+ * system.asm - ARM (AArch32) port I/O and CPU control for the HAL.
  *
  * This file keeps the exact symbol names of the x86 twin so the generic C
  * code links unchanged (asmble.md: all assembly lives under arch/).  ARM has

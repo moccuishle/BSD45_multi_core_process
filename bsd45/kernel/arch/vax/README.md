@@ -16,7 +16,7 @@ other port.
 | `locore.s` | kernel entry (`start`), BSS clear, boot stack, call `_main` |
 | `usermode_asm.s` | user entry, CHMK syscall stub, `REI` return, IRQ0 trap |
 | `kswitch.s` | cooperative kernel stack switch (three instructions: RSB does the work) |
-| `x86.asm` | CPU control; port-I/O names are deliberate no-ops |
+| `system.asm` | CPU control; port-I/O names are deliberate no-ops |
 | `smp_ipi.s` | IPI stubs |
 | `ap_tramp.s` | AP start markers only (no trampoline exists here) |
 | `atomic.c/.h` | atomics on BBSSI/BBCCI interlocked bit instructions |

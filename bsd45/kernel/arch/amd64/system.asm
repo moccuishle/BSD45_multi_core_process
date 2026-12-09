@@ -1,7 +1,7 @@
 /*
  * Copyright (c) 2026 jialiang.  All rights reserved.
  *
- * x86.asm - AMD64 port I/O and CPU control for the HAL.
+ * system.asm - AMD64 port I/O and CPU control for the HAL.
  *
  * The C side declares these functions; no inline assembly is allowed in
  * kernel C sources (asmble.md).  Symbols carry a leading underscore because

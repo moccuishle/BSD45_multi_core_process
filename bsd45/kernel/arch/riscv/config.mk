@@ -16,7 +16,7 @@ arch_riscv_CSRCS := smp.c atomic.c ctx.c timer.c trap.c pmap_as.c
 arch_riscv_COBJS := $(patsubst %.c,$(arch_riscv_OBJ_DIR)/%.o,$(arch_riscv_CSRCS))
 
 # All kernel assembly lives under arch/ (asmble.md)
-arch_riscv_ASMSRC := locore.s usermode_asm.s kswitch.s x86.asm smp_ipi.s
+arch_riscv_ASMSRC := locore.s usermode_asm.s kswitch.s system.asm smp_ipi.s
 arch_riscv_ASMOBJS := $(patsubst %.s,$(arch_riscv_OBJ_DIR)/%.o,$(arch_riscv_ASMSRC))
 
 arch_riscv_OBJS := $(arch_riscv_COBJS) $(arch_riscv_ASMOBJS)

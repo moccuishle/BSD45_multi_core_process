@@ -194,11 +194,11 @@ amd64_gdt_init(void)
  * 与类型/属性字节。segments.h 里的 gate_descriptor 是 8 字节 32 位形式，描述不了
  * 64 位处理程序，因此本端口在这里定义自己的布局。
  *
- * Vectors 0..31 get the exception stubs from x86.asm (all as interrupt gates,
+ * Vectors 0..31 get the exception stubs from system.asm (all as interrupt gates,
  * so IF is cleared on entry); 0x80 is the user-visible int 0x80 system call
  * gate.  Everything else stays not-present: an unexpected vector is a triple
  * fault, which is the honest signal that nothing installed that gate.
- * 中文：0..31 号装 x86.asm 的异常桩（一律中断门，进入即清 IF）；0x80 是用户态
+ * 中文：0..31 号装 system.asm 的异常桩（一律中断门，进入即清 IF）；0x80 是用户态
  * int 0x80 系统调用门。其余保持不存在：未预期的向量直接三重故障，如实说明没有
  * 任何东西装过那个门。
  */

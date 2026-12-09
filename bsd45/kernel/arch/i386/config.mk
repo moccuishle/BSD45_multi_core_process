@@ -15,10 +15,10 @@ CPPFLAGS := $(CPPFLAGS) -I$(MAKEFILE_DIR_arch_i386_mk)
 arch_i386_CSRCS := smp.c atomic.c ctx.c timer.c trap.c pmap_as.c
 arch_i386_COBJS := $(patsubst %.c,$(arch_i386_OBJ_DIR)/%.o,$(arch_i386_CSRCS))
 # All kernel assembly lives under arch/ (asmble.md):
-#   x86.asm         port I/O + CPU control
+#   system.asm         port I/O + CPU control
 #   usermode_asm.s  resume_user / irq0_entry (moved from sys/)
 #   kswitch.s       kernel stack switch (moved from thread/)
-arch_i386_ASMSRC := x86.asm usermode_asm.s kswitch.s
+arch_i386_ASMSRC := system.asm usermode_asm.s kswitch.s
 arch_i386_ASMOBJS := $(patsubst %.s,$(arch_i386_OBJ_DIR)/%.o,$(patsubst %.asm,$(arch_i386_OBJ_DIR)/%.o,$(arch_i386_ASMSRC)))
 
 arch_i386_OBJS := $(arch_i386_COBJS) $(arch_i386_ASMOBJS)

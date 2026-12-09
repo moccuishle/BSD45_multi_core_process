@@ -14,7 +14,7 @@ the `struct sysregs` ABI are identical across all architectures.
 | `locore.s` | kernel entry (`start`), BSS clear, stack setup |
 | `usermode_asm.s` | user-mode entry, syscall stub, context resume, IRQ0 stub |
 | `kswitch.s` | cooperative kernel stack switch |
-| `x86.asm` | port I/O + CPU control (name kept for ABI parity; semantics are riscv native) |
+| `system.asm` | port I/O + CPU control (name kept for ABI parity; semantics are riscv native) |
 | `smp_ipi.s` | IPI entry stubs |
 | `ap_tramp.s` | secondary-CPU startup trampoline (raw blob at 0x7000) |
 | `atomic.c/.h` | atomic primitives and memory barriers |
@@ -38,7 +38,7 @@ CLINT/PLIC) and `ctx.c` implements the full S513/S514 hook set.  The port has
 导出的符号名和 `struct sysregs` ABI 在全部架构间一致，因此通用内核 C 代码
 无需修改即可链接。
 
-注意：`x86.asm` 的文件名是为 ABI 对齐保留的，实际内容是 riscv 原生指令集。
+注意：`system.asm` 的文件名是为 ABI 对齐保留的，实际内容是 riscv 原生指令集。
 所有汇编都在本目录内，符合 `asmble.md`（`kernel/` 中 `arch/` 之外不得有汇编）。
 
 ## Port status

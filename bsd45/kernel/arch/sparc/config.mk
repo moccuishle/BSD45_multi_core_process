@@ -18,7 +18,7 @@ arch_sparc_CSRCS := smp.c atomic.c ctx.c timer.c trap.c pmap_as.c
 arch_sparc_COBJS := $(patsubst %.c,$(arch_sparc_OBJ_DIR)/%.o,$(arch_sparc_CSRCS))
 
 # All kernel assembly lives under arch/ (asmble.md)
-arch_sparc_ASMSRC := locore.s usermode_asm.s kswitch.s x86.asm smp_ipi.s
+arch_sparc_ASMSRC := locore.s usermode_asm.s kswitch.s system.asm smp_ipi.s
 arch_sparc_ASMOBJS := $(patsubst %.s,$(arch_sparc_OBJ_DIR)/%.o,$(arch_sparc_ASMSRC))
 
 arch_sparc_OBJS := $(arch_sparc_COBJS) $(arch_sparc_ASMOBJS)

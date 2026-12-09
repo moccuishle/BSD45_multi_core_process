@@ -1,7 +1,7 @@
 /*
  * Copyright (c) 2026 jialiang.  All rights reserved.
  *
- * x86.asm - MIPS32 port I/O and CPU control for the HAL.
+ * system.asm - MIPS32 port I/O and CPU control for the HAL.
  *
  * Keeps the exact symbol names of the x86 twin so generic C links unchanged
  * (asmble.md).  MIPS has no x86 port I/O space, so the inb/outb family is

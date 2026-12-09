@@ -43,7 +43,7 @@ endian_of() {
 # The shared port file set (i386 is the historical tree and is not compared).
 want="README.md acpi.c ap_tramp.s atomic.c atomic.h config.mk cons.c cons.h
       ctx.c genassym.c io.h ioapic.c kswitch.s locore.s smp.c smp_ipi.s
-      timer.c usermode_asm.s x86.asm"
+      timer.c usermode_asm.s system.asm"
 
 # has_case_arm <file> <port> - true when the file contains a shell case arm
 # naming that port, either alone ("arm)") or in a group ("tahoe|vax)").

@@ -1540,13 +1540,13 @@ proc_sched(void)
 			}
 			/*
 			 * S432: `sti; hlt` used to be inlined here; it is now
-			 * hal_cpu_idle() -> cpu_idle() in the port's x86.asm,
+			 * hal_cpu_idle() -> cpu_idle() in the port's system.asm,
 			 * because asmble.md allows assembly only under arch/.
 			 * The pair must not be split: an interrupt taken
 			 * between sti and hlt would be serviced and the CPU
 			 * would then sleep through the following tick.
 			 * S432：原内联的 `sti; hlt` 改为 hal_cpu_idle()（汇编在
-			 * the port's x86.asm）。二者不可拆开，否则中断落在中间时
+			 * the port's system.asm）。二者不可拆开，否则中断落在中间时
 			 * 处理完会一直睡到再下一个时钟。
 			 */
 			SCHED_WHERE(6);	/* S438: parked in hlt */

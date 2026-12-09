@@ -16,7 +16,7 @@ arch_mips_CSRCS := smp.c atomic.c ctx.c timer.c trap.c pmap_as.c
 arch_mips_COBJS := $(patsubst %.c,$(arch_mips_OBJ_DIR)/%.o,$(arch_mips_CSRCS))
 
 # All kernel assembly lives under arch/ (asmble.md)
-arch_mips_ASMSRC := locore.s usermode_asm.s kswitch.s x86.asm smp_ipi.s
+arch_mips_ASMSRC := locore.s usermode_asm.s kswitch.s system.asm smp_ipi.s
 arch_mips_ASMOBJS := $(patsubst %.s,$(arch_mips_OBJ_DIR)/%.o,$(arch_mips_ASMSRC))
 
 arch_mips_OBJS := $(arch_mips_COBJS) $(arch_mips_ASMOBJS)
