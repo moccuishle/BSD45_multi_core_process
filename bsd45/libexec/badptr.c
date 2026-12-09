@@ -14,8 +14,13 @@ sys_write(int fd, const char *b, unsigned n)
 {
 	int r;
 
+#if defined(__amd64__)
+	__asm__ volatile("int $0x80" : "=a"(r)
+	    : "a"(4), "D"(fd), "S"(b), "d"(n) : "memory");
+#else
 	__asm__ volatile("int $0x80" : "=a"(r)
 	    : "a"(4), "b"(fd), "c"(b), "d"(n) : "memory");
+#endif
 	return (r);
 }
 
@@ -24,8 +29,13 @@ sys_read(int fd, char *b, unsigned n)
 {
 	int r;
 
+#if defined(__amd64__)
+	__asm__ volatile("int $0x80" : "=a"(r)
+	    : "a"(3), "D"(fd), "S"(b), "d"(n) : "memory");
+#else
 	__asm__ volatile("int $0x80" : "=a"(r)
 	    : "a"(3), "b"(fd), "c"(b), "d"(n) : "memory");
+#endif
 	return (r);
 }
 

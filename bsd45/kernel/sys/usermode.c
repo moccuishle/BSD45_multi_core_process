@@ -7366,6 +7366,7 @@ proc_exit(int code)
 		cur->uk_pd_pinned = 1;
 	}
 
+
 	{
 		int fd;
 
@@ -7406,6 +7407,7 @@ proc_exit(int code)
 			free_address_space(save, "proc_exit");
 		cur->uk_pd = 0;
 	}
+
 	/*
 	 * S425: release every TCB of this process, not just the main one.
 	 * thread_exit_current() can reach here from any thread (the last one
@@ -7767,12 +7769,28 @@ sig_setup(struct process *p, struct sysregs *r, int sig)
 {
 	static const unsigned char tramp[SIGTRAMP_LEN] = SIGTRAMP_BYTES;
 	struct sigframe *fp;
-	unsigned sp = tf_sp(r) & ~3u;
+	/*
+	 * S533/A4: the frame layout depends on the port's stack slot width.
+	 * 32-bit ports pass the handler argument on the stack and only need
+	 * 4-byte alignment; 64-bit ports pass it in the first argument
+	 * register (%rdi) and the SysV entry convention requires the handler
+	 * to see rsp % 16 == 8.  The frame itself is 8-byte aligned.
+	 * 中文：信号帧布局取决于端口的栈槽宽度。32 位端口把处理函数实参压在栈上、
+	 * 只需 4 字节对齐；64 位端口走第一个实参寄存器（%rdi），且 SysV 入口约定
+	 * 要求处理函数看到 rsp % 16 == 8。帧本身按 8 字节对齐。
+	 */
+	unsigned slot = hal_exec_ptr_size();
+	unsigned align = (slot >= 8) ? 16u : 4u;
+	unsigned sp = tf_sp(r) & ~(align - 1);
 	unsigned stub;
 	int i;
 
-	sp -= SIGFRAME_SIZE;
-	if (sp < 0x08000000 || !user_ok(sp, SIGFRAME_SIZE))
+	if (slot >= 8)
+		sp = (sp - SIGFRAME_SIZE) & ~(align - 1);
+	else
+		sp -= SIGFRAME_SIZE;
+	if (sp < 0x08000000 ||
+	    !user_ok(sp, SIGFRAME_SIZE + SIGTRAMP + slot))
 		return (-1);
 	fp = (struct sigframe *)sp;
 	fp->magic = SIGFRAME_MAGIC;
@@ -7792,10 +7810,17 @@ sig_setup(struct process *p, struct sysregs *r, int sig)
 		for (i = 0; i < SIGTRAMP; i++)
 			d[i] = tramp[i];
 	}
-	sp -= 4;
-	*(unsigned *)sp = (unsigned)sig;	/* handler argument */
-	sp -= 4;
-	*(unsigned *)sp = stub;			/* return address -> trampoline */
+	if (slot >= 8) {
+		/* return address only; the argument already goes in %rdi */
+		sp -= slot;
+		*(unsigned long *)sp = stub;
+		tf_arg1(r) = (unsigned)sig;
+	} else {
+		sp -= slot;
+		*(unsigned *)sp = (unsigned)sig;	/* handler argument */
+		sp -= slot;
+		*(unsigned *)sp = stub;			/* return address -> trampoline */
+	}
 
 	tf_sp(r) = sp;
 	tf_pc(r) = p->uk_p_sighand[sig];
@@ -9793,14 +9818,15 @@ bsd45_syscall(struct sysregs *r)
 	}
 	case 103: {			/* sigreturn: restore the saved context */
 		struct sigframe *fp = 0;
-		unsigned a, i;
+		unsigned a, i, slot = hal_exec_ptr_size();
 
-		a = (tf_sp(r) + 4 + SIGTRAMP) & ~3u;
+		a = (tf_sp(r) + SIGFRAME_SP_OFFSET) & ~(slot - 1);
 		if (user_ok(a, SIGFRAME_SIZE) &&
 		    ((struct sigframe *)a)->magic == SIGFRAME_MAGIC)
 			fp = (struct sigframe *)a;
 		else
-			for (i = tf_sp(r) & ~3u; i < tf_sp(r) + 320; i += 4)
+			for (i = tf_sp(r) & ~(slot - 1);
+			    i < tf_sp(r) + 320; i += slot)
 				if (user_ok(i, SIGFRAME_SIZE) &&
 				    ((struct sigframe *)i)->magic ==
 				    SIGFRAME_MAGIC) {

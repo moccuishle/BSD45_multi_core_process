@@ -10,8 +10,13 @@ sys_write(int fd, const char *b, unsigned n)
 {
 	int r;
 
+#if defined(__amd64__)
+	__asm__ volatile("int $0x80" : "=a"(r)
+	    : "a"(4), "D"(fd), "S"(b), "d"(n) : "memory");
+#else
 	__asm__ volatile("int $0x80" : "=a"(r)
 	    : "a"(4), "b"(fd), "c"(b), "d"(n) : "memory");
+#endif
 	return (r);
 }
 
@@ -20,8 +25,13 @@ sys_execve(const char *path, char **argv, char **envp)
 {
 	int r;
 
+#if defined(__amd64__)
+	__asm__ volatile("int $0x80" : "=a"(r)
+	    : "a"(59), "D"(path), "S"(argv), "d"(envp) : "memory");
+#else
 	__asm__ volatile("int $0x80" : "=a"(r)
 	    : "a"(59), "b"(path), "c"(argv), "d"(envp) : "memory");
+#endif
 	return (r);
 }
 
@@ -29,7 +39,11 @@ static void
 sys_exit(int code)
 {
 
+#if defined(__amd64__)
+	__asm__ volatile("int $0x80" :: "a"(1), "D"(code));
+#else
 	__asm__ volatile("int $0x80" :: "a"(1), "b"(code));
+#endif
 	for (;;)
 		;
 }
@@ -61,6 +75,22 @@ start_c(int argc, char **argv, char **envp)
 	sys_exit(1);
 }
 
+#if defined(__amd64__)
+__asm__(
+"	.text\n"
+"	.globl _start\n"
+"_start:\n"
+"	movq	(%rsp),%rdi\n"		/* argc */
+"	leaq	8(%rsp),%rsi\n"		/* argv */
+"	leaq	16(%rsp,%rdi,8),%rdx\n"	/* envp = argv + argc + 1 */
+"	subq	$8,%rsp\n"		/* keep RSP % 16 == 0 at the call */
+"	pushq	%rdx\n"
+"	pushq	%rsi\n"
+"	pushq	%rdi\n"
+"	call	start_c\n"
+"1:	jmp	1b\n"
+);
+#else
 __asm__(
 "	.text\n"
 "	.globl _start\n"
@@ -74,3 +104,4 @@ __asm__(
 "	call	_start_c\n"
 "1:	jmp	1b\n"
 );
+#endif

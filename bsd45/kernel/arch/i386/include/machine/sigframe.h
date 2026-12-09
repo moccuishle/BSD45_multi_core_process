@@ -42,6 +42,15 @@ struct sigframe {
 			  0xf4 }			/* hlt            */
 
 /*
+ * Distance from the stack pointer seen by sigreturn to the frame.  On this
+ * port the handler returns through the 4-byte argument slot and then the
+ * trampoline, so tf_sp sits at tramp-4.
+ * 中文：sigreturn 入口的栈指针到信号帧的距离：本端口要先越过 4 字节实参槽
+ * 和跳板，tf_sp 位于 tramp-4。
+ */
+#define	SIGFRAME_SP_OFFSET	(4 + SIGTRAMP_LEN)
+
+/*
  * S492: the same vocabulary as sysregs.h, for the frame as the *user handler*
  * sees it.  Generic code saves the running context into a sigframe and reads
  * it back on sigreturn; it should not have to know that the saved "argument 3"

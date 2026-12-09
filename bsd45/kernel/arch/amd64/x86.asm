@@ -354,6 +354,31 @@ _amd64_gdt_load:
 	.size	_amd64_gdt_load,.-_amd64_gdt_load
 
 /*
+ * void amd64_sse_init(void)
+ *
+ * S533/A4: amd64 user code is compiled with the SSE2 baseline, so the CPU
+ * must have OSFXSR/OSXMMEXCPT set or the first movapd/fxsave raises #UD.
+ * The i386 build avoided SSE entirely, which is why this never mattered;
+ * EM and TS are cleared and MP set so the state is usable in ring 3 too.
+ * 中文：amd64 用户代码按 SSE2 基线编译，CR4 必须置 OSFXSR/OSXMMEXCPT，否则
+ * 第一条 movapd/fxsave 就 #UD；i386 构建完全避开 SSE，所以以前不需要这一步。
+ * CR0 还要清 EM/TS、置 MP，使 ring3 也能使用 FPU/SSE 状态。
+ */
+	.globl	_amd64_sse_init
+	.type	_amd64_sse_init,@function
+	.align	16
+_amd64_sse_init:
+	movq	%cr0, %rax
+	andq	$-13, %rax		/* clear EM(2) and TS(3) */
+	orq	$0x2, %rax		/* MP */
+	movq	%rax, %cr0
+	movq	%cr4, %rax
+	orq	$0x600, %rax		/* OSFXSR | OSXMMEXCPT */
+	movq	%rax, %cr4
+	ret
+	.size	_amd64_sse_init,.-_amd64_sse_init
+
+/*
  * void smp_gdt_set_tss(int id, struct i386tss *t)
  *
  * The i386 port installs the AP's TSS descriptor into its GDT (machdep.c).

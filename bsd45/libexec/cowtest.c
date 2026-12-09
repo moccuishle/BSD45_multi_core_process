@@ -13,7 +13,11 @@ static void
 getcow(unsigned *v)
 {
 
+#if defined(__amd64__)
+	__asm__ volatile("int $0x80" :: "a"(431), "D"(v) : "memory");
+#else
 	__asm__ volatile("int $0x80" :: "a"(431), "b"(v) : "memory");
+#endif
 }
 
 int

@@ -1,3 +1,12 @@
+%{
+/* S533/A4: actions call yyerror() before its definition, and modern
+ * compilers reject the implicit int declaration against the later void
+ * definition.  The declaration has to sit in the grammar prologue because
+ * the generated actions precede the epilogue below.
+ * 中文：动作里在定义之前调用 yyerror()；现代编译器不接受隐式 int 声明与
+ * 后面的 void 定义冲突。声明必须放在文法前导区，生成的动作用到它时已可见。 */
+void yyerror(char *);
+%}
 %token ARITH_NUM ARITH_LPAREN ARITH_RPAREN 
 
 %left ARITH_OR

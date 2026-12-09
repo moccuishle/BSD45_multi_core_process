@@ -29,7 +29,8 @@
  * 不比内核更小就行。
  */
 #define	NTHREADS	16
-#define	sc(n, a, b, c)	__syscall3((n), (a), (b), (c))
+/* S533/A4: pointers must travel full width on LP64. */
+#define	sc(n, a, b, c)	__syscall3((n), (long)(a), (long)(b), (long)(c))
 
 static int	used[NTHREADS];
 static pthread_t tids[NTHREADS];
@@ -103,7 +104,7 @@ pthread_create(pthread_t *tid, const pthread_attr_t *attr,
 	ps->gate = 0;			/* S438: worker must wait for tids[i] */
 	ps->fn = start;
 	ps->arg = arg;
-	r = sc(440, (int)pthread_tramp, (int)ps, 0);
+	r = sc(440, pthread_tramp, ps, 0);
 	if (r < 0) {
 		used[i] = 0;
 		return (-1);

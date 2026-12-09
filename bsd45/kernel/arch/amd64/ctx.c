@@ -125,11 +125,13 @@ extern void syscall_entry(void);
  * usermode_asm.s 的 enter_user 压的是 0x23/0x2b，因此必须放在这里。
  */
 static unsigned long	amd64_gdt[8];		/* slots 6+7 hold the TSS */
+static unsigned long	amd64_boot_cr3;		/* S533/A4: kernel/idle PML4 */
 struct amd64_gdtr	r_gdt;			/* exported as _r_gdt */
 struct amd64_gdtr	r_idt;			/* S533/A2: IDT pseudo-descriptor */
 struct amd64tss		amd64_cpu0_tss __attribute__((aligned(16)));
 
 extern void amd64_gdt_load(void *gdtr, unsigned long tsssel);
+extern void amd64_sse_init(void);
 
 /*
  * EN: Lay out the descriptors, point the TSS descriptor at CPU0's hardware
@@ -166,6 +168,18 @@ amd64_gdt_init(void)
 	r_gdt.base = (unsigned long)amd64_gdt;
 
 	amd64_gdt_load(&r_gdt, 0x30);
+	/*
+	 * S533/A4: remember the boot PML4.  hal_address_space_idle() used to
+	 * return 0 and hal_address_space_activate(0) loads CR3=0, which faults
+	 * at the next instruction; proc_exit() does exactly that before freeing
+	 * a dead address space, so the first child exit hung the machine.
+	 * 中文：记住启动时的 PML4。hal_address_space_idle() 原先返回 0，而
+	 * hal_address_space_activate(0) 会把 CR3 装成 0，下一条指令就故障；
+	 * proc_exit() 在释放地址空间前正是这么做的，于是第一次子进程退出就死机。
+	 */
+	amd64_boot_cr3 = cpu_read_cr3();
+	/* S533/A4: user code uses SSE2; make the state legal before ring 3. */
+	amd64_sse_init();
 }
 
 /*
@@ -518,14 +532,15 @@ hal_pmap_kernel_pt_report(const char *what, unsigned pa, void *ret, int pid,
 unsigned
 hal_address_space_idle(void)
 {
-	return (0);
+	return ((unsigned)amd64_boot_cr3);
 }
 
 void
 hal_sigframe_save(struct sigframe *fp, const struct sysregs *r)
 {
 	fp->r8 = 0; fp->r9 = 0; fp->r10 = 0; fp->r11 = 0;
-	fp->r12 = 0; fp->r13 = 0; fp->r14 = 0; fp->r15 = 0;
+	fp->r12 = r->r12; fp->r13 = r->r13;
+	fp->r14 = r->r14; fp->r15 = r->r15;
 	fp->rax = r->eax; fp->rbx = r->ebx; fp->rcx = r->ecx; fp->rdx = r->edx;
 	fp->rsi = r->esi; fp->rdi = r->edi; fp->rbp = r->ebp;
 	fp->rip = r->eip; fp->cs = r->cs; fp->rflags = r->eflags;
@@ -537,6 +552,8 @@ hal_sigframe_restore(struct sysregs *r, const struct sigframe *fp)
 {
 	r->eax = fp->rax; r->ebx = fp->rbx; r->ecx = fp->rcx; r->edx = fp->rdx;
 	r->esi = fp->rsi; r->edi = fp->rdi; r->ebp = fp->rbp;
+	r->r12 = fp->r12; r->r13 = fp->r13;
+	r->r14 = fp->r14; r->r15 = fp->r15;
 	r->eip = fp->rip; r->cs = fp->cs; r->eflags = fp->rflags;
 	r->uesp = fp->rsp; r->ss = fp->ss;
 }

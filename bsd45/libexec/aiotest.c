@@ -22,9 +22,16 @@ aio_submit(int fd, int op, void *buf, unsigned len, unsigned off)
 {
 	int r;
 
+	/* S533/A4: the amd64 syscall ABI reads edi/esi/edx/ecx/ebx. */
+#if defined(__amd64__)
+	__asm__ volatile("int $0x80" : "=a"(r)
+	    : "a"(460), "D"(fd), "S"(op), "d"(buf), "c"(len), "b"(off)
+	    : "memory");
+#else
 	__asm__ volatile("int $0x80" : "=a"(r)
 	    : "a"(460), "b"(fd), "c"(op), "d"(buf), "S"(len), "D"(off)
 	    : "memory");
+#endif
 	return (r);
 }
 
@@ -33,8 +40,13 @@ aio_wait(int token)
 {
 	int r;
 
+#if defined(__amd64__)
+	__asm__ volatile("int $0x80" : "=a"(r)
+	    : "a"(461), "D"(token) : "memory");
+#else
 	__asm__ volatile("int $0x80" : "=a"(r)
 	    : "a"(461), "b"(token) : "memory");
+#endif
 	return (r);
 }
 

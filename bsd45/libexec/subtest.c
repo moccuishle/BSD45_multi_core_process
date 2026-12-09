@@ -15,13 +15,19 @@
 #include <unistd.h>
 
 static int
-sys5(int n, int a, int b, int c, int d)
+sys5(int n, long a, long b, long c, long d)
 {
 	int r;
 
+#if defined(__amd64__)
+	__asm__ volatile("int $0x80"
+	    : "=a"(r) : "a"(n), "D"(a), "S"(b), "d"(c), "c"(d)
+	    : "memory");
+#else
 	__asm__ volatile("int $0x80"
 	    : "=a"(r) : "a"(n), "b"(a), "c"(b), "d"(c), "S"(d)
 	    : "memory");
+#endif
 	return (r);
 }
 
@@ -40,7 +46,7 @@ main(void)
 
 	(void)sys5(424, 2, 0, 0, 0);		/* linux */
 	pid = sys5(20, 0, 0, 0, 0);
-	(void)sys5(4, 1, (int)"linux-write-ok\n", 15, 0);
+	(void)sys5(4, 1, (long)"linux-write-ok\n", 15, 0);
 	printf("subtest: linux pid=%d\n", pid > 0);
 
 	(void)sys5(424, 3, 0, 0, 0);		/* win32 */

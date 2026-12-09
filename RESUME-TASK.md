@@ -41,13 +41,14 @@
 
 ### 一、当前状态
 
-- 最新提交：S533 A3（amd64 ELF64 加载器 + 8 字节初始栈 + ring3 实跑；
-  通用层只经 `hal_exec_ptr_size()` 问宽度，其余改动在 `kernel/arch/`、
-  `build_iso.ps1` 与 `libexec/hello64.s`，见下方 S533 A3 小节）。
-  上一提交 S533 A2（64 位 IDT、异常入口桩、int 0x80 门）；再上 S533 A1
-  （长模式 GDT/TSS）与 S532（四端口 Windows 回归 + amd64 的 ATAPI/isofs
-  修复：内核窗口与栈指针 64 位化；`build_iso.ps1 -Arch amd64`；S529 的
-  2048 B PIO 读回全 0 已定位为 `pmap_as_kern_map` 截断 64 位 VA）。
+- 最新提交：S533 A4（amd64 完整用户态：LP64 libc/工具链、信号与寄存器
+  上下文修正、SSE 初始化；`test` 与交互 `/bin/sh` 在 amd64 实跑通过，
+  i386 回归不变，见下方 S533 A4 小节）。上一提交 S533 A3（amd64 ELF64
+  加载器 + 8 字节初始栈 + ring3 实跑）；再上 S533 A2（64 位 IDT、异常
+  入口桩、int 0x80 门）与 S533 A1（长模式 GDT/TSS）；S532（四端口
+  Windows 回归 + amd64 的 ATAPI/isofs 修复：内核窗口与栈指针 64 位化；
+  `build_iso.ps1 -Arch amd64`；S529 的 2048 B PIO 读回全 0 已定位为
+  `pmap_as_kern_map` 截断 64 位 VA）。
   推送用 `origin main` + `alloc main`（镜像仓是独立远端），见“四、仓库与提交签名”。
 - 统一构建入口：`make arch=x86|arm|amd64|mips`（Windows 走 PowerShell，
   Ubuntu 走 bash），每个端口使用独立对象目录 `build/obj-<arch>`。
@@ -446,16 +447,61 @@
     `[user exit 0]`），证明 ELF32/4 字节栈路径未被重构破坏；i386 构建链接
     exit 0；ARM/MIPS 对象 exit 0；耦合门禁 9 项 PASS。
 
-### 二、下一步（S533，amd64 完整用户态端口）
+- **S533 A4（amd64 64 位 libc/工具 + 完整用户态，2026-12-10）**：
+  - 目标：amd64 不只跑最小 ELF64 程序，而是把整棵 4.4BSD 用户态按 LP64
+    编译出来，跑完整回归并交互使用 `/bin/sh`。
+  - 新 LP64 机器头 `libc/arch/bsd/sys/amd64/include/`：`ansi.h`（LP64
+    类型、`_BSD_VA_LIST_`=__builtin_va_list）、`types.h`（`int64_t=long`）、
+    `limits.h`（64 位 LONG_MAX/ULONG_MAX）、`param.h`（`MACHINE "amd64"`、
+    `ALIGNBYTES 7`、`ALIGN` 用 unsigned long）；endian/signal/trap/stdarg/
+    varargs 与 hp300 float.h 从 i386 复制。`setjmp.h` 加 `_JBLEN 16`。
+  - `libc/arch/amd64/` 汇编：`crt0.s`（8 字节 argc/argv/envp 槽，入口
+    `_start` 对齐后 call main）、`syscall.asm`（`__syscall0..5` 把 SysV
+    rdi/rsi/rdx/rcx/r8 重排到内核 eax/edi/esi/edx/ecx/ebx，32 位实参
+    零扩展）、`jmp.s`（jmp_buf 为 int[16]，保存 rbx/rbp/r12-r15/rsp/rip）、
+    `pthread.asm`（trampoline 从 %rax 取 &pstart）。
+  - libc 通用源码 LP64 修正：`libc_sys.c`（sys1/3/4/5 参数 int→long、
+    指针 `(long)`、read/writev 显式 ssize_t、sbrk 返回 `char *`）、
+    `pthread.c`（参数 long）、`malloc.c`（对齐余量用 long）、`setmode.c`
+    （`return (0)`）、`sh/arith.y`（`yyerror` 前导声明）、`t_libc.c`
+    （`stat` 传 struct stat 指针）。
+  - 构建：`build_sh.ps1` 新增 `-Arch amd64`（clang `--target=x86_64-linux-gnu`
+    + `ld.lld -m elf_x86_64 -Ttext=0x08048000 -e _start`），独立
+    `build\amd64` / `out\userland-amd64`；`build_userland.ps1` 加 `-Arch`；
+    `build_iso.ps1` 的 `$ud` 随架构切换。libexec 的 hello/init/sh 与
+    syscall 测试程序加 `__amd64__` 寄存器约束分支（arg1→"D"…arg5→"b"）。
+  - 内核侧 A4 修正：
+    - `machine/sysregs.h`：r12-r15 插入 eax 与 eip 之间（入口汇编先压
+      r12-r15 再压 GPR，CPU 中断帧在最高地址）。
+    - `usermode_asm.s`：`syscall_entry`/`irq0_entry` 保存恢复 r12-r15，
+      出口按 `0/8/16/24(%rsp)` 弹栈并 `addq $32`；`resume_user` 偏移改
+      96..160。
+    - `x86.asm`：新增 `_amd64_sse_init`（清 CR0.EM/TS、置 MP，CR4 置
+      OSFXSR|OSXMMEXCPT，否则用户态首条 movapd 即 #UD），
+      `amd64_gdt_init` 末尾调用。
+    - `sigframe.h`：`SIGTRAMP_LEN` 16、跳板用 `int $0x80`（SYSCALL/
+      SYSRET 未接 MSR）、新增 `SIGFRAME_SP_OFFSET`（amd64=16，其余 32 位
+      端口=4+SIGTRAMP_LEN，保持旧行为）。
+    - `usermode.c`：信号帧按指针宽分支（64 位只压 8 字节返回槽，handler
+      实参走 %rdi；32 位保持 sig+stub 两槽），sigreturn 定位走
+      `SIGFRAME_SP_OFFSET`；`ctx.c` 记录 `amd64_boot_cr3` 并由
+      `hal_address_space_idle()` 返回（原返回 0 使父进程退出后装载
+      CR3=0 挂死），信号帧保存/恢复 r12-r15。
+  - 验证：amd64 `test` 全过（`sig: term signaled=1 sig=15`、
+    `sig: ignore-child exited=1 code=7`、`s10: iso ... bad=0`、
+    `s10: tmpfs ... bad=0`、`done`、`[user exit 0]`，无 TRAP/kdbg 输出）；
+    交互 `shell` 执行 `echo HELLO-FROM-SH` 正常输出后 exit 0（4.4BSD
+    /bin/sh，201336 B ELF64）；i386 `test` 回归 `done` + `[user exit 0]`；
+    ARM/MIPS 对象构建通过；耦合门禁 9 项 PASS。
 
-**A1、A2、A3 已完成**（见上方 S533 A1/A2/A3）。剩余 A4 与收尾：
+### 二、下一步（S533 收尾）
 
-1. A4：64 位 libc/工具/回归（`build_sh.ps1` 增加 amd64 ELF64 目标），
-   跑 usermode/test/proctest 等；`resume_user` 目前只恢复 eax 与 iret 帧，
-   多进程/抢占分支需要补齐其余 GPR（A2 的 `struct sysregs` 已存全）。
-2. amd64 的 `pmap` 自省仍是占位（`walker not implemented`），可补四级
+**A1、A2、A3、A4 已完成**（见上方 S533 A1/A2/A3/A4）。amd64 已有完整
+LP64 用户态（test + 交互 `/bin/sh`）并通过回归。
+
+1. amd64 的 `pmap` 自省仍是占位（`walker not implemented`），可补四级
    页表 walker 供 `pte`/故障转储使用。
-3. 遗留：`mkjlfs` 三实现仍限单文件 4 MiB，项目含大文件时需给 mkfs 补二级
+2. 遗留：`mkjlfs` 三实现仍限单文件 4 MiB，项目含大文件时需给 mkfs 补二级
    间接；`mkdisk.*`（FFS 3 MiB 路径）仍用 LBA 8192，未随 JLFS 安装路径改动。
 
 ### 三、构建与验证（判据）

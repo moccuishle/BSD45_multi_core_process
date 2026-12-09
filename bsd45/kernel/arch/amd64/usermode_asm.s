@@ -40,9 +40,11 @@ _enter_user:
 	pushq	%r10
 	pushq	%rcx
 	pushq	%r11
-	/* DS/ES = user data so the ring-3 code starts with a consistent state. */
+	/* DS/ES/FS/GS = user data so the ring-3 code starts with a consistent state. */
 	movw	%ax, %ds
 	movw	%ax, %es
+	movw	%ax, %fs
+	movw	%ax, %gs
 	iretq
 	.size	_enter_user,.-_enter_user
 
@@ -64,6 +66,10 @@ _syscall_entry:
 	 * 结构顺序压其余十二个字，帧就是跨架构共享 ABI，syscall_dispatch() 无需
 	 * 任何端口知识。
 	 */
+	pushq	%r15
+	pushq	%r14
+	pushq	%r13
+	pushq	%r12
 	pushq	%rax
 	pushq	%rcx
 	pushq	%rdx
@@ -90,12 +96,26 @@ _syscall_entry:
 	popq	%rdx
 	popq	%rcx
 	popq	%rax			/* syscall return value */
+	/* rsp now points at the r12 slot; step over the four saved words. */
+	movq	0(%rsp), %r12
+	movq	8(%rsp), %r13
+	movq	16(%rsp), %r14
+	movq	24(%rsp), %r15
+	addq	$32, %rsp
 	iretq
 	.size	_syscall_entry,.-_syscall_entry
 
 /*
  * void resume_user(unsigned long pd, struct sysregs *r)
  * rdi = pd, rsi = saved context.  pd == 0 keeps the current CR3.
+ *
+ * S533/A4: restore every general register the A2 sysregs frame saved, not
+ * just eax.  A preempted or freshly spawned thread resumes with the register
+ * file it was switched out with, and the data selectors must be the user
+ * ones (the kernel has been running with 0x10).
+ * 中文：按 A2 的 sysregs 帧恢复全部通用寄存器，而不只是 eax；被抢占/新建的
+ * 线程要以切出时的寄存器现场继续，同时把数据段选择子恢复为用户段（内核里
+ * 一直是 0x10）。
  */
 	.globl	_resume_user
 	.type	_resume_user,@function
@@ -103,15 +123,30 @@ _syscall_entry:
 _resume_user:
 	movl	%edi, %eax		/* pd; upper half zeroed */
 	movq	%rsi, %r10		/* saved context */
-	pushq	128(%r10)		/* ss */
-	pushq	120(%r10)		/* uesp */
-	pushq	112(%r10)		/* eflags */
-	pushq	104(%r10)		/* cs */
-	pushq	96(%r10)		/* eip */
+	movl	$0x2b, %r11d		/* user data selector */
+	movw	%r11w, %ds
+	movw	%r11w, %es
+	movw	%r11w, %fs
+	movw	%r11w, %gs
+	pushq	160(%r10)		/* ss */
+	pushq	152(%r10)		/* uesp */
+	pushq	144(%r10)		/* eflags */
+	pushq	136(%r10)		/* cs */
+	pushq	128(%r10)		/* eip */
 	testl	%eax, %eax
 	jz	1f
 	movq	%rax, %cr3
 1:
+	movq	32(%r10), %rdi
+	movq	40(%r10), %rsi
+	movq	48(%r10), %rbp
+	movq	64(%r10), %rbx
+	movq	72(%r10), %rdx
+	movq	80(%r10), %rcx
+	movq	96(%r10), %r12
+	movq	104(%r10), %r13
+	movq	112(%r10), %r14
+	movq	120(%r10), %r15
 	movq	88(%r10), %rax		/* user eax (tf_ret) */
 	iretq
 	.size	_resume_user,.-_resume_user
@@ -132,6 +167,10 @@ _resume_user:
 	.align	16
 _irq0_entry:
 	cld
+	pushq	%r15
+	pushq	%r14
+	pushq	%r13
+	pushq	%r12
 	pushq	%rax
 	pushq	%rcx
 	pushq	%rdx
@@ -158,6 +197,12 @@ _irq0_entry:
 	popq	%rdx
 	popq	%rcx
 	popq	%rax
+	/* rsp now points at the r12 slot; step over the four saved words. */
+	movq	0(%rsp), %r12
+	movq	8(%rsp), %r13
+	movq	16(%rsp), %r14
+	movq	24(%rsp), %r15
+	addq	$32, %rsp
 	iretq
 	.size	_irq0_entry,.-_irq0_entry
 	.section	.note.GNU-stack,"",@progbits

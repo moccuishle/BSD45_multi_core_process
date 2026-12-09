@@ -100,15 +100,22 @@ syscall_rv(int r)
 	return (r);
 }
 
+/*
+ * S533/A4: system call arguments are pointer-sized on the wire.  They used
+ * to be int, which truncates every user pointer on an LP64 port; long is
+ * 32 bits on i386 and 64 bits on amd64, so both keep the old behaviour.
+ * 中文：系统调用实参按指针宽度传递。原来的 int 在 LP64 端口会截断用户指针；
+ * long 在 i386 仍 32 位、在 amd64 为 64 位，两边行为都正确。
+ */
 static int
-sys3(int n, int a, int b, int c)
+sys3(int n, long a, long b, long c)
 {
 
 	return (__syscall3(n, a, b, c));
 }
 
 static int
-sys4(int n, int a, int b, int c, int d)
+sys4(int n, long a, long b, long c, long d)
 {
 
 	return (__syscall4(n, a, b, c, d));
@@ -116,14 +123,14 @@ sys4(int n, int a, int b, int c, int d)
 
 /* S17: five register arguments (mmap uses addr/len/prot/flags/fd). */
 static int
-sys5(int n, int a, int b, int c, int d, int e)
+sys5(int n, long a, long b, long c, long d, long e)
 {
 
 	return (__syscall5(n, a, b, c, d, e));
 }
 
 static int
-sys1(int n, int a)
+sys1(int n, long a)
 {
 
 	return (sys3(n, a, 0, 0));
@@ -138,15 +145,16 @@ _exit(int status)
 		;
 }
 
+ssize_t
 read(int fd, void *buf, size_t n)
 {
-	return (syscall_rv(sys3(SYS_read, fd, (int)buf, n)));
+	return (syscall_rv(sys3(SYS_read, fd, (long)buf, n)));
 }
 
 ssize_t
 write(int fd, const void *buf, size_t n)
 {
-	return (syscall_rv(sys3(SYS_write, fd, (int)buf, n)));
+	return (syscall_rv(sys3(SYS_write, fd, (long)buf, n)));
 }
 
 int
@@ -156,7 +164,7 @@ open(const char *path, int flags, ...)
 
 	if (flags & O_CREAT)
 		mode = 0666;
-	return (syscall_rv(sys3(SYS_open, (int)path, flags, mode)));
+	return (syscall_rv(sys3(SYS_open, (long)path, flags, mode)));
 }
 
 int
@@ -186,7 +194,7 @@ mmap(caddr_t addr, size_t len, int prot, int flags, int fd, off_t pos)
 		errno = EINVAL;
 		return ((caddr_t)-1);
 	}
-	r = sys5(SYS_mmap, (int)addr, (int)len, prot, flags, fd);
+	r = sys5(SYS_mmap, (long)addr, (long)len, prot, flags, fd);
 	if (r < 0) {
 		errno = -r;
 		return ((caddr_t)-1);
@@ -198,42 +206,42 @@ int
 munmap(caddr_t addr, size_t len)
 {
 
-	return (syscall_rv(sys3(SYS_munmap, (int)addr, (int)len, 0)));
+	return (syscall_rv(sys3(SYS_munmap, (long)addr, (long)len, 0)));
 }
 
 int
 mprotect(caddr_t addr, size_t len, int prot)
 {
 
-	return (syscall_rv(sys3(SYS_mprotect, (int)addr, (int)len, prot)));
+	return (syscall_rv(sys3(SYS_mprotect, (long)addr, (long)len, prot)));
 }
 
 int
 msync(caddr_t addr, size_t len)
 {
 
-	return (syscall_rv(sys3(SYS_msync, (int)addr, (int)len, 0)));
+	return (syscall_rv(sys3(SYS_msync, (long)addr, (long)len, 0)));
 }
 
 int
 getdirentries(int fd, char *buf, int nbytes, long *basep)
 {
 
-	return (syscall_rv(sys4(196, fd, (int)buf, nbytes, (int)basep)));
+	return (syscall_rv(sys4(196, fd, (long)buf, nbytes, (long)basep)));
 }
 
 int
 fstat(int fd, struct stat *sb)
 {
 
-	return (syscall_rv(sys3(SYS_fstat, fd, (int)sb, 0)));
+	return (syscall_rv(sys3(SYS_fstat, fd, (long)sb, 0)));
 }
 
 int
 stat(const char *path, struct stat *sb)
 {
 
-	return (syscall_rv(sys3(SYS_stat, (int)path, (int)sb, 0)));
+	return (syscall_rv(sys3(SYS_stat, (long)path, (long)sb, 0)));
 }
 
 int
@@ -247,42 +255,42 @@ int
 access(const char *path, int mode)
 {
 
-	return (syscall_rv(sys3(SYS_access, (int)path, mode, 0)));
+	return (syscall_rv(sys3(SYS_access, (long)path, mode, 0)));
 }
 
 int
 mkdir(const char *path, mode_t mode)
 {
 
-	return (syscall_rv(sys3(136, (int)path, mode, 0)));
+	return (syscall_rv(sys3(136, (long)path, mode, 0)));
 }
 
 int
 rmdir(const char *path)
 {
 
-	return (syscall_rv(sys1(137, (int)path)));
+	return (syscall_rv(sys1(137, (long)path)));
 }
 
 int
 unlink(const char *path)
 {
 
-	return (syscall_rv(sys1(SYS_unlink, (int)path)));
+	return (syscall_rv(sys1(SYS_unlink, (long)path)));
 }
 
 int
 chdir(const char *path)
 {
 
-	return (syscall_rv(sys1(SYS_chdir, (int)path)));
+	return (syscall_rv(sys1(SYS_chdir, (long)path)));
 }
 
 int
 chmod(const char *path, mode_t mode)
 {
 
-	return (syscall_rv(sys3(SYS_chmod, (int)path, mode, 0)));
+	return (syscall_rv(sys3(SYS_chmod, (long)path, mode, 0)));
 }
 
 int
@@ -303,7 +311,7 @@ int
 pipe(int *fds)
 {
 
-	return (syscall_rv(sys1(SYS_pipe, (int)fds)));
+	return (syscall_rv(sys1(SYS_pipe, (long)fds)));
 }
 
 int
@@ -323,7 +331,7 @@ ioctl(int fd, unsigned long request, ...)
 	va_start(ap, request);
 	arg = va_arg(ap, void *);
 	va_end(ap);
-	return (syscall_rv(sys3(SYS_ioctl, fd, (int)request, (int)arg)));
+	return (syscall_rv(sys3(SYS_ioctl, fd, (long)request, (long)arg)));
 }
 
 mode_t
@@ -421,14 +429,14 @@ pid_t
 wait4(pid_t pid, int *status, int options, struct rusage *ru)
 {
 
-	return (syscall_rv(sys3(SYS_wait4, pid, (int)status, options)));
+	return (syscall_rv(sys3(SYS_wait4, pid, (long)status, options)));
 }
 
 int
 execve(const char *path, char *const *argv, char *const *envp)
 {
 
-	return (syscall_rv(sys3(SYS_execve, (int)path, (int)argv, (int)envp)));
+	return (syscall_rv(sys3(SYS_execve, (long)path, (long)argv, (long)envp)));
 }
 
 int
@@ -445,21 +453,21 @@ int
 rename(const char *from, const char *to)
 {
 
-	return (syscall_rv(sys3(SYS_rename, (int)from, (int)to, 0)));
+	return (syscall_rv(sys3(SYS_rename, (long)from, (long)to, 0)));
 }
 
 int
 sigaction(int signum, const struct sigaction *nsa, struct sigaction *osa)
 {
 
-	return (syscall_rv(sys3(SYS_sigaction, signum, (int)nsa, (int)osa)));
+	return (syscall_rv(sys3(SYS_sigaction, signum, (long)nsa, (long)osa)));
 }
 
 int
 sigprocmask(int how, const sigset_t *set, sigset_t *oset)
 {
 
-	return (syscall_rv(sys3(SYS_sigprocmask, how, (int)set, (int)oset)));
+	return (syscall_rv(sys3(SYS_sigprocmask, how, (long)set, (long)oset)));
 }
 
 sig_t
@@ -487,7 +495,7 @@ int
 sigpending(sigset_t *set)
 {
 
-	return (syscall_rv(sys1(SYS_sigpending, (int)set)));
+	return (syscall_rv(sys1(SYS_sigpending, (long)set)));
 }
 
 int
@@ -545,7 +553,7 @@ brk(const char *addr)
 {
 	int r;
 
-	r = sys1(SYS_break, (int)addr);
+	r = sys1(SYS_break, (long)addr);
 	if (r < 0) {
 		errno = -r;
 		return ((char *)-1);
@@ -558,12 +566,12 @@ sbrk(int incr)
 {
 	static char *cur;
 	unsigned r;
-	int old;
+	char *old;
 
 	if (cur == 0)
 		cur = (char *)0x09000000;
-	old = (int)cur;
-	r = (unsigned)sys1(SYS_break, (int)(cur + incr));
+	old = cur;
+	r = (unsigned)sys1(SYS_break, (long)(cur + incr));
 	if ((int)r < 0) {
 		errno = -r;
 		return ((char *)-1);
@@ -592,7 +600,7 @@ gettimeofday(struct timeval *tp, struct timezone *tzp)
 {
 
 	/* S16: the kernel reads the CMOS RTC (whole seconds only). */
-	return (syscall_rv(sys3(SYS_gettimeofday, (int)tp, (int)tzp, 0)));
+	return (syscall_rv(sys3(SYS_gettimeofday, (long)tp, (long)tzp, 0)));
 }
 
 time_t
@@ -715,7 +723,7 @@ int
 uname(struct utsname *name)
 {
 
-	return (syscall_rv(sys1(SYS_uname, (int)name)));
+	return (syscall_rv(sys1(SYS_uname, (long)name)));
 }
 
 int
@@ -732,10 +740,11 @@ tcsetattr(int fd, int actions, const struct termios *t)
 	return (ioctl(fd, TIOCSETA, t));
 }
 
-int
+ssize_t
 writev(int fd, const struct iovec *iov, int iovcnt)
 {
-	int i, n, total = 0;
+	int i;
+	ssize_t n, total = 0;
 
 	for (i = 0; i < iovcnt; i++) {
 		if (iov[i].iov_len == 0)

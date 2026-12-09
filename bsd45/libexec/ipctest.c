@@ -49,22 +49,30 @@ struct ipc_msg {
 
 /* 中文：通用 int $0x80 系统调用封装（最多 4 个参数） */
 /* EN: Generic int $0x80 syscall wrapper (up to 4 arguments). */
+/* S533/A4: pointer-sized arguments (LP64). */
 static int
-syscall4(int n, int a, int b, int c, int d)
+syscall4(int n, long a, long b, long c, long d)
 {
 	int r;
 
+#if defined(__amd64__)
+	__asm__ volatile("int $0x80"
+	    : "=a"(r)
+	    : "a"(n), "D"(a), "S"(b), "d"(c), "c"(d)
+	    : "memory");
+#else
 	__asm__ volatile("int $0x80"
 	    : "=a"(r)
 	    : "a"(n), "b"(a), "c"(b), "d"(c), "S"(d)
 	    : "memory");
+#endif
 	return (r);
 }
 
-#define port_register(p)	syscall4(SYS_PORT_REGISTER, (p),0,0,0)
-#define port_release(p)		syscall4(SYS_PORT_RELEASE, (p),0,0,0)
-#define ipc_send(p,m)		syscall4(SYS_SEND, (p),(int)(m),0,0)
-#define ipc_recv(p,m)		syscall4(SYS_RECV, (p),(int)(m),0,0)
+#define port_register(p)	syscall4(SYS_PORT_REGISTER, (long)(p),0,0,0)
+#define port_release(p)		syscall4(SYS_PORT_RELEASE, (long)(p),0,0,0)
+#define ipc_send(p,m)		syscall4(SYS_SEND, (p),(long)(m),0,0)
+#define ipc_recv(p,m)		syscall4(SYS_RECV, (p),(long)(m),0,0)
 
 /*
  * 中文：轮询接收，直到拿到消息或超时（内核对用户线程返回 -EAGAIN）。
@@ -83,10 +91,10 @@ recv_retry(int port, struct ipc_msg *m)
 	}
 	return (-EAGAIN);
 }
-#define map_shared(pid,va,pa,pr) syscall4(SYS_MAP_SHARED,(pid),(va),(pa),(pr))
-#define unmap_shared(pid,va)	syscall4(SYS_UNMAP_SHARED,(pid),(va),0,0)
+#define map_shared(pid,va,pa,pr) syscall4(SYS_MAP_SHARED,(long)(pid),(long)(va),(long)(pa),(pr))
+#define unmap_shared(pid,va)	syscall4(SYS_UNMAP_SHARED,(long)(pid),(long)(va),0,0)
 #define page_alloc()		syscall4(SYS_PAGE_ALLOC,0,0,0,0)
-#define page_free(pa)		syscall4(SYS_PAGE_FREE,(int)(pa),0,0,0)
+#define page_free(pa)		syscall4(SYS_PAGE_FREE,(long)(pa),0,0,0)
 
 /* 中文：打印一条失败信息并计数 */
 /* EN: Print one failure line and count it. */

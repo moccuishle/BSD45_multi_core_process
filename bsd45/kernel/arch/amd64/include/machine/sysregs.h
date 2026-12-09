@@ -16,6 +16,19 @@ struct sysregs {
 	unsigned long	ds, es, fs, gs;
 	unsigned long	edi, esi, ebp, esp;
 	unsigned long	ebx, edx, ecx, eax;
+	/*
+	 * S533/A4: SysV callee-saved registers.  A user program may keep a live
+	 * local in r12-r15 across a call, and __syscallN() is a call; the kernel
+	 * must therefore give them back unchanged.  They sit between eax and
+	 * eip because syscall_entry/irq0_entry push them before the GPR block:
+	 * the interrupt frame is the first thing pushed, so it lands at the
+	 * highest addresses.
+	 * 中文：SysV 的 callee-saved 寄存器。用户程序可能在一次调用前后把局部变量
+	 * 放在 r12-r15 里，而 __syscallN() 就是一次调用，内核必须原样归还。它们
+	 * 位于 eax 与 eip 之间：入口汇编先压它们再压 GPR 块，而 CPU 的中断帧
+	 * 是更早压入的，落在更高地址。
+	 */
+	unsigned long	r12, r13, r14, r15;
 	unsigned long	eip, cs, eflags, uesp, ss;
 };
 

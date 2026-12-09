@@ -119,18 +119,23 @@ if ($off -lt 0) { throw "manifest magic not found" }
 Copy-Item $Kernel "$isodir\BSD45.ELF" -Force
 
 # S4: the userland programs live on the ISO9660 volume, not in the kernel.
+# S533/A4: amd64 takes the ELF64 build tree instead of the i386 one.
+# 中文：amd64 从 out\userland-amd64 取 ELF64 用户态。
 New-Item -ItemType Directory -Force -Path "$isodir\bin", "$isodir\sbin" | Out-Null
-$sh = Join-Path $ws "out\userland\sh.elf"
-$init = Join-Path $ws "out\userland\init.elf"
-$hello = Join-Path $ws "out\userland\hello.elf"
-$test = Join-Path $ws "out\userland\test.elf"
+$ud = Join-Path $ws "out\userland"
+if ($Arch -eq "amd64") { $ud = Join-Path $ws "out\userland-amd64" }
+$sh = Join-Path $ud "sh.elf"
+$init = Join-Path $ud "init.elf"
+$hello = Join-Path $ud "hello.elf"
+$test = Join-Path $ud "test.elf"
 if (Test-Path $sh)    { Copy-Item $sh    "$isodir\bin\SH.ELF"   -Force }
 if (Test-Path $init)  { Copy-Item $init  "$isodir\sbin\INIT.ELF" -Force }
 if (Test-Path $hello) { Copy-Item $hello "$isodir\HELLO.ELF"    -Force }
 if (Test-Path $test)  { Copy-Item $test  "$isodir\TEST.ELF"     -Force }
-# S533/A3: on amd64 /test must be an ELF64 image, so override the 32-bit copy
-# above with the minimal ring-3 smoke test built from libexec/hello64.s.
-if ($Arch -eq "amd64") {
+# S533/A4: real ELF64 /test comes from out\userland-amd64.  The A3 hello64
+# smoke image is only a fallback when that tree has not been built yet.
+# 中文：/test 取自 out\userland-amd64；该目录未构建时才退回 A3 的 hello64 冒烟镜像。
+if ($Arch -eq "amd64" -and !(Test-Path $test)) {
     $t64o = "$bld\hello64.o"
     $t64 = "$bld\hello64.elf"
     & $CLANG --target=x86_64-linux-gnu -c -x assembler-with-cpp -o $t64o (Join-Path $ws "libexec\hello64.s")
@@ -139,66 +144,66 @@ if ($Arch -eq "amd64") {
     if ($LASTEXITCODE) { throw "link hello64 failed" }
     Copy-Item $t64 "$isodir\TEST.ELF" -Force
 }
-$ls = Join-Path $ws "out\userland\ls.elf"
+$ls = Join-Path $ud "ls.elf"
 if (Test-Path $ls)    { Copy-Item $ls    "$isodir\bin\LS.ELF"     -Force }
-$mkdir = Join-Path $ws "out\userland\mkdir.elf"
+$mkdir = Join-Path $ud "mkdir.elf"
 if (Test-Path $mkdir) { Copy-Item $mkdir "$isodir\bin\MKDIR.ELF" -Force }
-$rmdirb = Join-Path $ws "out\userland\rmdir.elf"
+$rmdirb = Join-Path $ud "rmdir.elf"
 if (Test-Path $rmdirb) { Copy-Item $rmdirb "$isodir\bin\RMDIR.ELF" -Force }
-$cat = Join-Path $ws "out\userland\cat.elf"
+$cat = Join-Path $ud "cat.elf"
 if (Test-Path $cat)   { Copy-Item $cat   "$isodir\bin\CAT.ELF"    -Force }
-$echo = Join-Path $ws "out\userland\echo.elf"
+$echo = Join-Path $ud "echo.elf"
 if (Test-Path $echo)  { Copy-Item $echo  "$isodir\bin\ECHO.ELF"  -Force }
-$kill = Join-Path $ws "out\userland\kill.elf"
+$kill = Join-Path $ud "kill.elf"
 if (Test-Path $kill)  { Copy-Item $kill  "$isodir\bin\KILL.ELF"  -Force }
-$sleep = Join-Path $ws "out\userland\sleep.elf"
+$sleep = Join-Path $ud "sleep.elf"
 if (Test-Path $sleep) { Copy-Item $sleep "$isodir\bin\SLEEP.ELF" -Force }
-$rmb = Join-Path $ws "out\userland\rm.elf"
+$rmb = Join-Path $ud "rm.elf"
 if (Test-Path $rmb)   { Copy-Item $rmb   "$isodir\bin\RM.ELF"    -Force }
-$cpb = Join-Path $ws "out\userland\cp.elf"
+$cpb = Join-Path $ud "cp.elf"
 if (Test-Path $cpb)   { Copy-Item $cpb   "$isodir\bin\CP.ELF"    -Force }
-$mvb = Join-Path $ws "out\userland\mv.elf"
+$mvb = Join-Path $ud "mv.elf"
 if (Test-Path $mvb)   { Copy-Item $mvb   "$isodir\bin\MV.ELF"    -Force }
-$wcb = Join-Path $ws "out\userland\wc.elf"
+$wcb = Join-Path $ud "wc.elf"
 if (Test-Path $wcb)   { Copy-Item $wcb   "$isodir\bin\WC.ELF"    -Force }
-$grepb = Join-Path $ws "out\userland\grep.elf"
+$grepb = Join-Path $ud "grep.elf"
 if (Test-Path $grepb) { Copy-Item $grepb "$isodir\bin\GREP.ELF"  -Force }
-$headb = Join-Path $ws "out\userland\head.elf"
+$headb = Join-Path $ud "head.elf"
 if (Test-Path $headb) { Copy-Item $headb "$isodir\bin\HEAD.ELF"  -Force }
-$tailb = Join-Path $ws "out\userland\tail.elf"
+$tailb = Join-Path $ud "tail.elf"
 if (Test-Path $tailb) { Copy-Item $tailb "$isodir\bin\TAIL.ELF"  -Force }
-$dfb = Join-Path $ws "out\userland\df.elf"
+$dfb = Join-Path $ud "df.elf"
 if (Test-Path $dfb) { Copy-Item $dfb "$isodir\bin\DF.ELF"  -Force }
-$mntb = Join-Path $ws "out\userland\mount.elf"
+$mntb = Join-Path $ud "mount.elf"
 if (Test-Path $mntb) { Copy-Item $mntb "$isodir\bin\MOUNT.ELF" -Force }
-$psb = Join-Path $ws "out\userland\ps.elf"
+$psb = Join-Path $ud "ps.elf"
 if (Test-Path $psb) { Copy-Item $psb "$isodir\bin\PS.ELF" -Force }
-$unb = Join-Path $ws "out\userland\uname.elf"
+$unb = Join-Path $ud "uname.elf"
 if (Test-Path $unb) { Copy-Item $unb "$isodir\bin\UNAME.ELF" -Force }
-$trb = Join-Path $ws "out\userland\true.elf"
+$trb = Join-Path $ud "true.elf"
 if (Test-Path $trb) { Copy-Item $trb "$isodir\bin\TRUE.ELF" -Force }
-$flb = Join-Path $ws "out\userland\false.elf"
+$flb = Join-Path $ud "false.elf"
 if (Test-Path $flb) { Copy-Item $flb "$isodir\bin\FALSE.ELF" -Force }
-$dtb = Join-Path $ws "out\userland\date.elf"
+$dtb = Join-Path $ud "date.elf"
 if (Test-Path $dtb) { Copy-Item $dtb "$isodir\bin\DATE.ELF" -Force }
-$vsb = Join-Path $ws "out\userland\vmstat.elf"
+$vsb = Join-Path $ud "vmstat.elf"
 if (Test-Path $vsb) { Copy-Item $vsb "$isodir\bin\VMSTAT.ELF" -Force }
-$sub = Join-Path $ws "out\userland\subtest.elf"
+$sub = Join-Path $ud "subtest.elf"
 if (Test-Path $sub) { Copy-Item $sub "$isodir\bin\SUBTEST.ELF" -Force }
-$mmb = Join-Path $ws "out\userland\mmaptest.elf"
+$mmb = Join-Path $ud "mmaptest.elf"
 if (Test-Path $mmb) { Copy-Item $mmb "$isodir\bin\MMAPTEST.ELF" -Force }
-$ppb = Join-Path $ws "out\userland\pthpreempt.elf"
+$ppb = Join-Path $ud "pthpreempt.elf"
 if (Test-Path $ppb) { Copy-Item $ppb "$isodir\bin\PTHPRE.ELF" -Force }
-$stb = Join-Path $ws "out\userland\schedtest.elf"
+$stb = Join-Path $ud "schedtest.elf"
 if (Test-Path $stb) { Copy-Item $stb "$isodir\bin\SCHEDTEST.ELF" -Force }
-$ptb = Join-Path $ws "out\userland\pthread.elf"
+$ptb = Join-Path $ud "pthread.elf"
 if (Test-Path $ptb) { Copy-Item $ptb "$isodir\bin\PTHREAD.ELF" -Force }
 # S425: main-thread-exits-first regression
-$pmb = Join-Path $ws "out\userland\pthmain.elf"
+$pmb = Join-Path $ud "pthmain.elf"
 if (Test-Path $pmb) { Copy-Item $pmb "$isodir\bin\PTHMAIN.ELF" -Force }
-$atb = Join-Path $ws "out\userland\aiotest.elf"
+$atb = Join-Path $ud "aiotest.elf"
 if (Test-Path $atb) { Copy-Item $atb "$isodir\bin\AIOTEST.ELF" -Force }
-$urb = Join-Path $ws "out\userland\uring.elf"
+$urb = Join-Path $ud "uring.elf"
 if (Test-Path $urb) { Copy-Item $urb "$isodir\bin\uring.ELF" -Force }
 foreach ($pair in @(
     @("spin", "SPIN"), @("cowtest", "COWTEST"), @("crash", "CRASH"),

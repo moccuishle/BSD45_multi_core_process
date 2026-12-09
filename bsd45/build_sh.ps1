@@ -7,7 +7,13 @@
 # needs (libc_sys.c supplies the int 0x80 syscall layer).
 param(
     [string]$Target = "sh",     # "sh" or "test"
-    [switch]$KeepObjects
+    [switch]$KeepObjects,
+    # S533/A4: i386 keeps the mingw COFF -> PE -> objcopy path; amd64 emits
+    # ELF64 directly with the ucrt64 clang + ld.lld pair.
+    # 中文：i386 仍走 mingw COFF→PE→objcopy；amd64 用 ucrt64 的 clang+ld.lld
+    # 直接产出 ELF64。
+    [ValidateSet("i386", "amd64")]
+    [string]$Arch = "i386"
 )
 
 $ErrorActionPreference = "Continue"
@@ -18,14 +24,31 @@ $ccb  = Get-CcBinArg $bin
 $GCC  = "$bin\gcc.exe"; $LD = "$bin\ld.exe"; $OC = "$bin\objcopy.exe"
 $gccinc = Get-GccInclude $bin
 
+# S533/A4: target compiler.  The host code generators below always stay on
+# the mingw gcc (they produce Windows executables); only the userland C and
+# assembly compiles switch to clang for amd64.
+# 中文：宿主代码生成器始终用 mingw gcc（产出 Windows 可执行文件）；只有
+# 用户态 C/汇编编译在 amd64 下换成 clang。
+$UCBIN = "C:\msys64\ucrt64\bin"
+$CLANG = Join-Path $UCBIN "clang.exe"
+$LLD   = Join-Path $UCBIN "ld.lld.exe"
+$TCC   = $GCC
+if ($Arch -eq "amd64") {
+    if (!(Test-Path $CLANG)) { throw "clang not found: $CLANG" }
+    if (!(Test-Path $LLD))   { throw "ld.lld not found: $LLD" }
+    $TCC = $CLANG
+}
+
 $usr   = Join-Path $ws "libc\arch\bsd"
 $shsrc = Join-Path $usr "bin\sh"
 $lc    = Join-Path $usr "lib\libc"
 $bld   = Join-Path $ws "build"
+if ($Arch -eq "amd64") { $bld = Join-Path $bld "amd64" }
 $incu  = Join-Path $bld "incu"
-$gen   = Join-Path $bld "shgen"
+$gen   = Join-Path $ws "build\shgen"
 $obj   = Join-Path $bld "shobj"
 $outd  = Join-Path $ws "out\userland"
+if ($Arch -eq "amd64") { $outd = Join-Path $ws "out\userland-amd64" }
 New-Item -ItemType Directory -Force -Path $bld, $incu, $gen, $obj, $outd | Out-Null
 
 function Write-Step([string]$s) { Write-Host "== $s" }
@@ -48,11 +71,19 @@ function Prepare-Headers {
         if (!(Test-Path $dst)) { Copy-Item $_.FullName $dst -Force }
     }
     Get-ChildItem (Join-Path $usr "sys\sys") -File -Filter *.h | Copy-Item -Destination "$incu\sys" -Force
-    Get-ChildItem (Join-Path $usr "sys\i386\include") -File -Filter *.h | Copy-Item -Destination "$incu\machine" -Force
+    # S533/A4: the machine view follows the target.  amd64 has its own LP64
+    # headers; the 32-bit ports keep the i386 view with the hp300 overrides.
+    # 中文：机器相关头文件随目标变化。amd64 用自己的 LP64 头；32 位端口保持
+    # i386 视图与 hp300 覆盖。
+    $mach = "sys\i386\include"
+    if ($Arch -eq "amd64") { $mach = "sys\amd64\include" }
+    Get-ChildItem (Join-Path $usr $mach) -File -Filter *.h | Copy-Item -Destination "$incu\machine" -Force
     Get-ChildItem (Join-Path $usr "sys\net") -File -Filter *.h | Copy-Item -Destination "$incu\net" -Force
-    Copy-Item (Join-Path $usr "sys\hp300\include\ansi.h") "$incu\machine\ansi.h" -Force
-    Copy-Item (Join-Path $usr "sys\hp300\include\limits.h") "$incu\machine\limits.h" -Force
-    Copy-Item (Join-Path $usr "sys\hp300\include\float.h") "$incu\machine\float.h" -Force
+    if ($Arch -ne "amd64") {
+        Copy-Item (Join-Path $usr "sys\hp300\include\ansi.h") "$incu\machine\ansi.h" -Force
+        Copy-Item (Join-Path $usr "sys\hp300\include\limits.h") "$incu\machine\limits.h" -Force
+        Copy-Item (Join-Path $usr "sys\hp300\include\float.h") "$incu\machine\float.h" -Force
+    }
     Copy-Item (Join-Path $usr "sys\sys\termios.h") "$incu\termios.h" -Force
     Copy-Item (Join-Path $ws "libc\include\stdarg.h") "$incu\stdarg.h" -Force
     Copy-Item (Join-Path $ws "libc\include\ctype.h") "$incu\ctype.h" -Force
@@ -64,22 +95,39 @@ function Prepare-Headers {
 Prepare-Headers
 
 # ---------------------------------------------------------------- flags
-$common = @(
-    "-m32", "-std=gnu89", "-O2", "-ffreestanding", "-fno-builtin",
-    "-fno-pie", "-fno-pic", "-fno-stack-protector",
-    "-fno-asynchronous-unwind-tables", "-fno-unwind-tables",
-    "-fno-strict-aliasing", "-fcommon",
-    "-march=i386", "-mno-sse", "-mno-sse2", "-mno-mmx", "-mno-avx",
-    "-mpreferred-stack-boundary=2",
-    "-nostdinc", "-I", $incu, "-I", $gen, "-I", $shsrc,
-    "-isystem", $gccinc, "-DSHELL",
-    "-B", $ccb
-)
+if ($Arch -eq "amd64") {
+    # S533/A4: 64-bit userland.  No -m32/-march=i386; clang targets ELF64
+    # directly.  SSE2 is part of the amd64 baseline, so the -mno-sse family
+    # does not apply; the kernel never executes user SSE state itself.
+    # 中文：64 位用户态。去掉 -m32/-march=i386，clang 直接产出 ELF64；
+    # SSE2 是 amd64 基线，不能像 i386 那样禁用。
+    $common = @(
+        "--target=x86_64-linux-gnu", "-m64", "-std=gnu89", "-O2",
+        "-ffreestanding", "-fno-builtin",
+        "-fno-pie", "-fno-pic", "-fno-stack-protector",
+        "-fno-asynchronous-unwind-tables", "-fno-unwind-tables",
+        "-fno-strict-aliasing", "-fcommon",
+        "-nostdinc", "-I", $incu, "-I", $gen, "-I", $shsrc,
+        "-DSHELL"
+    )
+} else {
+    $common = @(
+        "-m32", "-std=gnu89", "-O2", "-ffreestanding", "-fno-builtin",
+        "-fno-pie", "-fno-pic", "-fno-stack-protector",
+        "-fno-asynchronous-unwind-tables", "-fno-unwind-tables",
+        "-fno-strict-aliasing", "-fcommon",
+        "-march=i386", "-mno-sse", "-mno-sse2", "-mno-mmx", "-mno-avx",
+        "-mpreferred-stack-boundary=2",
+        "-nostdinc", "-I", $incu, "-I", $gen, "-I", $shsrc,
+        "-isystem", $gccinc, "-DSHELL",
+        "-B", $ccb
+    )
+}
 
 $fail = 0
 function Compile-C([string]$file, [string]$out, [string[]]$extra = @()) {
     if (!(Test-Path $file)) { Write-Host "  missing $file" ; $script:fail++; return $false }
-    $log = & $GCC @common @extra -c -o $out $file 2>&1
+    $log = & $TCC @common @extra -c -o $out $file 2>&1
     if ($LASTEXITCODE -ne 0) {
         Write-Host "FAIL $(Split-Path $file -Leaf)" -ForegroundColor Red
         $log | Select-Object -First 12 | ForEach-Object { Write-Host "   $_" }
@@ -89,8 +137,13 @@ function Compile-C([string]$file, [string]$out, [string[]]$extra = @()) {
     return $true
 }
 function Compile-Asm([string]$file, [string]$out) {
-    $log = & $GCC -m32 -x assembler-with-cpp -nostdinc -I $incu `
-        -B $ccb -c -o $out $file 2>&1
+    if ($Arch -eq "amd64") {
+        $log = & $TCC --target=x86_64-linux-gnu -x assembler-with-cpp `
+            -nostdinc -I $incu -c -o $out $file 2>&1
+    } else {
+        $log = & $TCC -m32 -x assembler-with-cpp -nostdinc -I $incu `
+            -B $ccb -c -o $out $file 2>&1
+    }
     if ($LASTEXITCODE -ne 0) {
         Write-Host "FAIL $(Split-Path $file -Leaf)" -ForegroundColor Red
         $log | Select-Object -First 12 | ForEach-Object { Write-Host "   $_" }
@@ -121,7 +174,7 @@ function Compile-CMany([object[]]$Items) {
         }
     }
     if (!$specs.Count) { return @() }
-    $bad = Invoke-CompileBatch -Exe $GCC -Specs $specs
+    $bad = Invoke-CompileBatch -Exe $TCC -Specs $specs
     $script:fail += @($bad).Count
     return @($specs | Where-Object { -not $_.Bad } | ForEach-Object { $_.Out })
 }
@@ -131,6 +184,7 @@ $objs = @()
 # ---------------------------------------------------------------- startup
 Write-Step "startup objects"
 $libcArch = "x86"
+if ($Arch -eq "amd64") { $libcArch = "amd64" }
 $archCfg = Join-Path $ws "libc\arch\$libcArch\config.mk"
 $asmSrcs = @()
 if (Test-Path $archCfg) {
@@ -221,8 +275,13 @@ $objs += Compile-CMany $libcItems
 # gcc -m32 helpers: there is no 32-bit libgcc in an x86_64 MSYS2 install,
 # so __divdi3 and friends (plus __chkstk_ms) come from our own sources.
 # They are linked through $libgcc below for both sh and the small tools.
-Compile-C (Join-Path $ws "libc\src\quad32.c") "$obj\lc_quad32.o" | Out-Null
-Compile-Asm (Join-Path $ws "libc\arch\x86\chkstk_ms.s") "$obj\chkstk_ms.o" | Out-Null
+# amd64 needs neither: 64-bit division is native and there is no COFF stack
+# probe.
+# 中文：amd64 不需要这两个 helper：64 位除法是原生指令，也没有 COFF 栈探测。
+if ($Arch -ne "amd64") {
+    Compile-C (Join-Path $ws "libc\src\quad32.c") "$obj\lc_quad32.o" | Out-Null
+    Compile-Asm (Join-Path $ws "libc\arch\x86\chkstk_ms.s") "$obj\chkstk_ms.o" | Out-Null
+}
 
 if ($fail) { Write-Host "$fail file(s) failed" -ForegroundColor Red; exit 1 }
 
@@ -335,18 +394,28 @@ Write-Step "linking"
 $pe  = "$bld\sh.pe"
 $elf = "$outd\sh.elf"
 if ($Target -eq "test") { $elf = "$outd\test.elf"; $pe = "$bld\test.pe" }
-$libgcc = @()
-$quad = "$obj\lc_quad32.o"
-$chk  = "$obj\chkstk_ms.o"
-if (Test-Path $quad) { $libgcc += $quad }
-if (Test-Path $chk)  { $libgcc += $chk }
-$hostlibgcc = (& $GCC -print-libgcc-file-name).Trim()
-if (!$libgcc.Count -and $hostlibgcc -and (Test-Path $hostlibgcc)) { $libgcc = @($hostlibgcc) }
-$ldflags = @("-m", "i386pe", "-Ttext", "0x08048000", "-e", "_start", "--subsystem", "console")
-$rc = Invoke-LdRsp -Ld $LD -LdFlags $ldflags -Out $pe -Objects $objs -Tail $libgcc -RspPath "$bld\link_sh.rsp"
-if ($rc -ne 0) { Write-Host "link failed" -ForegroundColor Red; exit 1 }
-& $OC -O elf32-i386 -R .idata -R .reloc $pe $elf
-if ($LASTEXITCODE -ne 0) { Write-Host "objcopy failed" -ForegroundColor Red; exit 1 }
+if ($Arch -eq "amd64") {
+    # S533/A4: ld.lld links the ELF64 objects directly at the user base; no
+    # PE intermediate and no objcopy.  The kernel loader wants a static
+    # ET_EXEC whose entry is 0x08048000 + the offset of _start.
+    # 中文：ld.lld 直接在用户基址链接 ELF64，无需 PE 中间物与 objcopy。
+    $ldflags = @("-m", "elf_x86_64", "-Ttext=0x08048000", "-e", "_start")
+    $rc = Invoke-LdRsp -Ld $LLD -LdFlags $ldflags -Out $elf -Objects $objs -RspPath "$bld\link_sh.rsp"
+    if ($rc -ne 0) { Write-Host "link failed" -ForegroundColor Red; exit 1 }
+} else {
+    $libgcc = @()
+    $quad = "$obj\lc_quad32.o"
+    $chk  = "$obj\chkstk_ms.o"
+    if (Test-Path $quad) { $libgcc += $quad }
+    if (Test-Path $chk)  { $libgcc += $chk }
+    $hostlibgcc = (& $GCC -print-libgcc-file-name).Trim()
+    if (!$libgcc.Count -and $hostlibgcc -and (Test-Path $hostlibgcc)) { $libgcc = @($hostlibgcc) }
+    $ldflags = @("-m", "i386pe", "-Ttext", "0x08048000", "-e", "_start", "--subsystem", "console")
+    $rc = Invoke-LdRsp -Ld $LD -LdFlags $ldflags -Out $pe -Objects $objs -Tail $libgcc -RspPath "$bld\link_sh.rsp"
+    if ($rc -ne 0) { Write-Host "link failed" -ForegroundColor Red; exit 1 }
+    & $OC -O elf32-i386 -R .idata -R .reloc $pe $elf
+    if ($LASTEXITCODE -ne 0) { Write-Host "objcopy failed" -ForegroundColor Red; exit 1 }
+}
 Write-Host ("built {0} ({1:N0} bytes)" -f $elf, (Get-Item $elf).Length)
 
 if ($Target -eq "sh") {
@@ -364,11 +433,18 @@ if ($Target -eq "sh") {
         $tobj = "$obj\$tool.o"
         if (!(Test-Path $tobj)) { continue }
         $tobjs = @($libobjs) + @($tobj)
-        $rc = Invoke-LdRsp -Ld $LD -LdFlags $ldflags -Out "$bld\$tool.pe" -Objects $tobjs -Tail $libgcc -RspPath "$bld\link_$tool.rsp"
-        if ($rc -eq 0) {
-            & $OC -O elf32-i386 -R .idata -R .reloc "$bld\$tool.pe" "$outd\$tool.elf"
-            if ($LASTEXITCODE -eq 0) {
+        if ($Arch -eq "amd64") {
+            $rc = Invoke-LdRsp -Ld $LLD -LdFlags $ldflags -Out "$outd\$tool.elf" -Objects $tobjs -RspPath "$bld\link_$tool.rsp"
+            if ($rc -eq 0) {
                 Write-Host ("built {0} ({1:N0} bytes)" -f "$outd\$tool.elf", (Get-Item "$outd\$tool.elf").Length)
+            }
+        } else {
+            $rc = Invoke-LdRsp -Ld $LD -LdFlags $ldflags -Out "$bld\$tool.pe" -Objects $tobjs -Tail $libgcc -RspPath "$bld\link_$tool.rsp"
+            if ($rc -eq 0) {
+                & $OC -O elf32-i386 -R .idata -R .reloc "$bld\$tool.pe" "$outd\$tool.elf"
+                if ($LASTEXITCODE -eq 0) {
+                    Write-Host ("built {0} ({1:N0} bytes)" -f "$outd\$tool.elf", (Get-Item "$outd\$tool.elf").Length)
+                }
             }
         }
     }

@@ -52,6 +52,7 @@ main(int argc, char **argv)
 	{
 		int fd, n2;
 		char tb[64];
+		struct stat st;
 
 		fd = open("/tmp/t", O_WRONLY | O_CREAT | O_TRUNC, 0666);
 		printf("tmpfs: open=%d\n", fd);
@@ -60,7 +61,7 @@ main(int argc, char **argv)
 			printf("tmpfs: wrote=%d\n", n2);
 			close(fd);
 		}
-		if (stat("/tmp/t", &tb[0]) == 0)
+		if (stat("/tmp/t", &st) == 0)
 			printf("tmpfs: stat ok\n");
 		fd = open("/tmp/t", O_RDONLY);
 		if (fd >= 0) {

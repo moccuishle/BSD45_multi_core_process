@@ -26,6 +26,9 @@ struct sigframe {
 #define	SIGTRAMP_LEN	8
 #define	SIGTRAMP_BYTES	{ 0x91, 0xd0, 0x20, 0x10, 0x01, 0x00, 0x00, 0x00 }
 
+/* S533/A4: sigreturn finds the frame past the 4-byte argument slot. */
+#define	SIGFRAME_SP_OFFSET	(4 + SIGTRAMP_LEN)
+
 #define	sf_ret(f)	((f)->o0)
 #define	sf_arg1(f)	((f)->o0)
 #define	sf_arg2(f)	((f)->o1)

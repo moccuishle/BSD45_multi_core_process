@@ -49,6 +49,15 @@
 #define _JBLEN	10
 #endif
 
+/*
+ * S533/A4: the amd64 jmp_buf holds eight 64-bit words (rbx rbp r12 r13 r14
+ * r15 rsp rip), i.e. 64 bytes = 16 int slots of the existing array type.
+ * 中文：amd64 的 jmp_buf 保存八个 64 位字，占 64 字节，即现有 int 数组的 16 槽。
+ */
+#if defined(__amd64__)
+#define _JBLEN	16
+#endif
+
 #if defined(mips) || defined(__mips__)
 #define _JBLEN	83
 #endif

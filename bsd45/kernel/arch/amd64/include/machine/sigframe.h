@@ -23,10 +23,24 @@ struct sigframe {
 #define	SIGFRAME_MAGIC	0x53494746
 #define	SIGFRAME_SIZE	(sizeof(struct sigframe))
 
-/* syscall 103, then hlt if sigreturn ever returns. */
-#define	SIGTRAMP_LEN	12
-#define	SIGTRAMP_BYTES	{ 0x48, 0xc7, 0xc0, 0x67, 0x00, 0x00, 0x00, \
-			  0x0f, 0x05, 0xf4, 0x90, 0x90 }
+/*
+ * The trampoline runs `int $0x80` (this port has no SYSCALL/SYSRET wiring),
+ * and the handler gets its argument in %rdi, so no argument slot is pushed.
+ * tf_sp at sigreturn is the trampoline start and the frame begins SIGTRAMP
+ * bytes above it.  SIGTRAMP_LEN is kept 16 so the return address slot below
+ * the trampoline lands 8 mod 16, as the SysV entry convention requires.
+ * 中文：跳板用 `int $0x80`（本端口没有接通 SYSCALL/SYSRET），处理函数的实参
+ * 走 %rdi，因此不压实参槽；sigreturn 入口的 tf_sp 就是跳板起点，信号帧在
+ * 其上方 SIGTRAMP 字节处。SIGTRAMP_LEN 取 16，使跳板下方的返回地址槽落在
+ * 8 mod 16，符合 SysV 入口约定。
+ */
+#define	SIGTRAMP_LEN	16
+#define	SIGTRAMP_BYTES	{ 0xb8, 0x67, 0x00, 0x00, 0x00,	/* movl $103,%eax */ \
+			  0xcd, 0x80,			/* int $0x80      */ \
+			  0xf4,				/* hlt            */ \
+			  0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90 }
+
+#define	SIGFRAME_SP_OFFSET	SIGTRAMP_LEN
 
 #define	sf_ret(f)	((f)->rax)
 #define	sf_arg1(f)	((f)->rdi)

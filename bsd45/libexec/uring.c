@@ -18,8 +18,13 @@ sys_uring_setup(unsigned entries)
 {
 	int r;
 
+#if defined(__amd64__)
+	__asm__ volatile("int $0x80" : "=a"(r)
+	    : "a"(SYS_URING_SETUP), "D"(entries) : "memory");
+#else
 	__asm__ volatile("int $0x80" : "=a"(r)
 	    : "a"(SYS_URING_SETUP), "b"(entries) : "memory");
+#endif
 	return (r);
 }
 
@@ -28,8 +33,13 @@ sys_uring_enter(unsigned n, int wait)
 {
 	int r;
 
+#if defined(__amd64__)
+	__asm__ volatile("int $0x80" : "=a"(r)
+	    : "a"(SYS_URING_ENTER), "D"(n), "S"(wait) : "memory");
+#else
 	__asm__ volatile("int $0x80" : "=a"(r)
 	    : "a"(SYS_URING_ENTER), "b"(n), "c"(wait) : "memory");
+#endif
 	return (r);
 }
 

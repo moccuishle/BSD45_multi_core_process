@@ -414,7 +414,7 @@ compress_mode(set)
 		while ((op = nset->cmd) != '+' && op != '-' && op != 'X') {
 			*set++ = *nset++;
 			if (!op)
-				return;
+				return (0);
 		}
 
 		for (setbits = clrbits = Xbits = 0;; nset++) {
