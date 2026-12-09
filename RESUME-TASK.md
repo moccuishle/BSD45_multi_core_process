@@ -41,7 +41,9 @@
 
 ### 一、当前状态
 
-- 最新提交：S534（`kernel/sys/usermode.c` 11005 行按 4.5BSD 模块全量拆分：
+- 最新提交：S535（头文件版权统一：`bsd45/` 内 667 个 `.h` 的 BSD/Mach 长版权
+  块替换为 `Copyright (c) 2026 jialiang.`，见下方 S535 小节）。
+  上一提交 S534（`kernel/sys/usermode.c` 11005 行按 4.5BSD 模块全量拆分：
   vm 系列 → `kernel/vm/vm_?.c|h`，kern 系列 → `kernel/sys/kern_?.c|h`，
   thread 系列 → `kernel/thread/thread_?.c|h`，vfs 系列 → `kernel/fs/vfs_?.c|h`，
   共享宏/私有类型/跨模块状态集中在 `kernel/include/sys/um_private.h`；
@@ -564,9 +566,26 @@
     `tools/check-x86-coupling.sh` 9 项 PASS。ARM/amd64/MIPS 的输出需在
     Ubuntu 用 `build_kernel.sh`/`make arch=...`（Windows 脚本只支持 i386）。
 
-### 二、下一步（S534 已完成）
+- **S535（头文件版权统一，2026-12-10）**：
+  - 范围：`bsd45/` 下全部 `.h`（886 个）。顶层注释含 The Regents of the
+    University of California / Carnegie-Mellon / @(#) 的 664 个，加上带
+    第二个版权块的 3 个特例（`kernel/arch/i386/isa/wtreg.h`、
+    `kernel/net/net/slcompress.h`、`libc/arch/bsd/sys/net/slcompress.h`），
+    统一替换为：
+    ```
+    /*
+     * Copyright (c) 2026 jialiang.  All rights reserved.
+     */
+    ```
+  - 结果：全树已无 "Regents of the University of California" /
+    "Carnegie Mellon" 残留；其余 139 个本来就是该短版权，83 个为自有说明
+    注释（无旧版权）未改动。
+  - 验证：`build_kernel.ps1` 全量构建链接通过（仅注释变更，产物尺寸与结构
+    不变）；`tools/check-x86-coupling.sh` 9 项 PASS。
 
-S534（usermode.c 模块化拆分）完成，暂无阻塞项。可选的后续项：
+### 二、下一步（S535 已完成）
+
+S535（头文件版权统一）完成，暂无阻塞项。可选的后续项：
 
 1. amd64 的 `hal_pmap_bootstrap_alloc()` 仍返回 0，monitor `map` 命令在
    amd64 不可用（`pte`/`pte_frame` 已可用）；需要时用 `pmap_as_kern_map`
