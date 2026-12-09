@@ -7,18 +7,32 @@
  * user mode goes through the generic page-fault handler first (COW, demand
  * zero, mmap, compressed refill) and is otherwise delivered as a signal;
  * only a kernel-mode fault halts the machine.
+ *
+ * S533/A2: tf_trapno is the *hardware vector* (the entry stubs in x86.asm
+ * push it), not the i386 T_* trap-type numbering - this port has no reason
+ * to translate one into the other.  The VEC_* names below are those vectors.
  * 中文：amd64 陷阱/异常入口。帧由本端口定义（machine/frame.h）。用户态故障先
  * 走通用缺页处理（COW、按需零页、mmap、压缩重填），否则交付为信号；只有内核态
- * 故障才停机。
+ * 故障才停机。S533/A2：tf_trapno 是硬件向量号（x86.asm 的入口桩压入），不是
+ * i386 的 T_* 陷阱类型编号——本端口没有理由在两套编号间翻译。下面的 VEC_* 就是
+ * 这些向量。
  */
 #include <sys/param.h>
 #include <sys/systm.h>
 #include <sys/signal.h>
 
 #include <machine/frame.h>
-#include <machine/trap.h>
 
 #include "sys/smp.h"		/* kern_enter/kern_leave, cpu_id() */
+
+#define	VEC_DE	0		/* divide error */
+#define	VEC_DB	1		/* debug */
+#define	VEC_BP	3		/* breakpoint */
+#define	VEC_OF	4		/* overflow */
+#define	VEC_UD	6		/* invalid opcode */
+#define	VEC_NM	7		/* device not available */
+#define	VEC_MF	16		/* x87 floating-point error */
+#define	VEC_PF	14		/* page fault */
 
 extern unsigned long	cpu_read_cr2(void);
 extern void		console_emergency(void);
@@ -42,25 +56,23 @@ trap(struct trapframe *frame)
 		int sig = SIGSEGV;
 
 		kern_enter();
-		if (frame->tf_trapno == T_PAGEFLT &&
+		if (frame->tf_trapno == VEC_PF &&
 		    user_page_fault(va, err)) {
 			kern_leave();
 			return;
 		}
 		switch (frame->tf_trapno) {
-		case T_DIVIDE:
-		case T_OFLOW:
-		case T_ARITHTRAP:
-		case T_FPOPFLT:
+		case VEC_DE:
+		case VEC_OF:
+		case VEC_MF:
 			sig = SIGFPE;
 			break;
-		case T_TRCTRAP:
-		case T_BPTFLT:
+		case VEC_DB:
+		case VEC_BP:
 			sig = SIGTRAP;
 			break;
-		case T_RESOPFLT:
-		case T_PRIVINFLT:
-		case T_DNA:
+		case VEC_UD:
+		case VEC_NM:
 			sig = SIGILL;
 			break;
 		default:

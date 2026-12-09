@@ -126,6 +126,7 @@ extern void syscall_entry(void);
  */
 static unsigned long	amd64_gdt[8];		/* slots 6+7 hold the TSS */
 struct amd64_gdtr	r_gdt;			/* exported as _r_gdt */
+struct amd64_gdtr	r_idt;			/* S533/A2: IDT pseudo-descriptor */
 struct amd64tss		amd64_cpu0_tss __attribute__((aligned(16)));
 
 extern void amd64_gdt_load(void *gdtr, unsigned long tsssel);
@@ -165,6 +166,111 @@ amd64_gdt_init(void)
 	r_gdt.base = (unsigned long)amd64_gdt;
 
 	amd64_gdt_load(&r_gdt, 0x30);
+}
+
+/*
+ * S533/A2: the 64-bit interrupt descriptor table.
+ *
+ * A long-mode gate is 16 bytes: offset split into 16/16/32 bits, the code
+ * selector, an IST index and the type/attribute byte.  The i386 gate_descriptor
+ * in <machine/segments.h> is the 8-byte 32-bit form and cannot describe a
+ * 64-bit handler, so the port names its own layout here.
+ * 中文：长模式门描述符 16 字节：偏移拆成 16/16/32 位，另有代码选择子、IST 索引
+ * 与类型/属性字节。segments.h 里的 gate_descriptor 是 8 字节 32 位形式，描述不了
+ * 64 位处理程序，因此本端口在这里定义自己的布局。
+ *
+ * Vectors 0..31 get the exception stubs from x86.asm (all as interrupt gates,
+ * so IF is cleared on entry); 0x80 is the user-visible int 0x80 system call
+ * gate.  Everything else stays not-present: an unexpected vector is a triple
+ * fault, which is the honest signal that nothing installed that gate.
+ * 中文：0..31 号装 x86.asm 的异常桩（一律中断门，进入即清 IF）；0x80 是用户态
+ * int 0x80 系统调用门。其余保持不存在：未预期的向量直接三重故障，如实说明没有
+ * 任何东西装过那个门。
+ */
+struct amd64_idt_gate {
+	unsigned short	ig_off_lo;	/* offset 15:0 */
+	unsigned short	ig_sel;		/* code selector */
+	unsigned char	ig_ist;		/* IST index (0 = none) */
+	unsigned char	ig_attr;	/* P | DPL | gate type */
+	unsigned short	ig_off_mid;	/* offset 31:16 */
+	unsigned int	ig_off_hi;	/* offset 63:32 */
+	unsigned int	ig_zero;
+} __attribute__((packed));
+
+#define	AMD64_IDT_NENT	256
+
+static struct amd64_idt_gate	amd64_idt[AMD64_IDT_NENT];
+
+extern unsigned long	amd64_trap_table[32];
+extern void		amd64_sidt(void *desc);
+extern void		lidt(void *desc);
+
+static void
+amd64_idt_set(int vec, void *func, int typ, int dpl)
+{
+	struct amd64_idt_gate *g;
+	unsigned long off = (unsigned long)func;
+
+	if (vec < 0 || vec >= AMD64_IDT_NENT)
+		return;
+	g = &amd64_idt[vec];
+	g->ig_off_lo = off & 0xffff;
+	g->ig_sel = 0x08;			/* kernel code selector */
+	g->ig_ist = 0;
+	g->ig_attr = 0x80 | ((dpl & 3) << 5) | (typ & 0xf);
+	g->ig_off_mid = (off >> 16) & 0xffff;
+	g->ig_off_hi = (unsigned int)(off >> 32);
+	g->ig_zero = 0;
+}
+
+/* EN: The port's setidt(): timer.c/smp.c install their gates through this. */
+/* 中文：本端口的 setidt()：timer.c/smp.c 用它安装各自的门。 */
+void
+setidt(int idx, void *func, int typ, int dpl)
+{
+
+	amd64_idt_set(idx, func, typ, dpl);
+}
+
+/*
+ * EN: Build and load the IDT.  Called from locore.s before main(), so the
+ * first fault after the kernel becomes C code is diagnosable instead of a
+ * triple fault.  The BSS is already cleared, so vectors 32..255 stay
+ * not-present without any explicit zeroing.
+ * 中文：构建并装载 IDT。由 locore.s 在 main() 之前调用，使内核进入 C 代码后的
+ * 第一个故障可诊断，而不是三重故障。BSS 已清零，32..255 号门保持"不存在"，
+ * 无需再显式清一遍。
+ */
+void
+amd64_idt_init(void)
+{
+	int i;
+
+	for (i = 0; i < 32; i++)
+		amd64_idt_set(i, (void *)amd64_trap_table[i],
+		    SDT_SYS386IGT, SEL_KPL);
+	/* int 0x80: user-visible trap gate, the same convention as i386. */
+	amd64_idt_set(0x80, (void *)&syscall_entry, SDT_SYS386TGT, SEL_UPL);
+
+	r_idt.limit = sizeof(amd64_idt) - 1;
+	r_idt.base = (unsigned long)amd64_idt;
+	lidt(&r_idt);
+}
+
+/*
+ * EN: Boot evidence: print the IDTR the CPU is actually running with, so the
+ * serial log proves the table was loaded and where it lives.
+ * 中文：启动证据：打印 CPU 真正在用的 IDTR，串口日志因此能证明表已装载及其位置。
+ */
+void
+amd64_idt_report(void)
+{
+	struct amd64_gdtr cur;
+
+	bzero(&cur, sizeof(cur));
+	amd64_sidt(&cur);
+	printf("idt: %d gates base %lx limit %x\n", AMD64_IDT_NENT,
+	    cur.base, cur.limit);
 }
 
 /* 中文：设置本 CPU 的 ring0 栈顶。S413 起每个 CPU 有自己的 TSS，写错 TSS 会让

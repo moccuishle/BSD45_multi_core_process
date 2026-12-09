@@ -360,20 +360,182 @@ _smp_gdt_set_tss:
 	ret
 
 /*
- * void setidt(int idx, void *func, int typ, int dpl)
+ * ---- S533/A2: exception entry stubs ------------------------------------
  *
- * i386 installs a gate into its IDT array (machdep.c).  The amd64 port has no
- * IDT array yet - r_idt below is an unloaded pseudo-descriptor - so there is
- * no gate table to write.  Honest no-op; interrupts stay off on this port
- * until the long-mode IDT lands.
- * 中文：i386 把门描述符写进 IDT 数组（machdep.c）；amd64 还没有 IDT 数组
- * （下面的 r_idt 只是未加载的伪描述符），没有可写的门表。如实空实现；
- * 在长模式 IDT 落地前该端口不开中断。
+ * One stub per hardware vector 0..31.  The CPU pushes RIP/CS/RFLAGS (plus
+ * RSP/SS on a ring change) and, for the ten exceptions that raise one, an
+ * error code.  Each stub normalises that into struct trapframe
+ * (include/machine/frame.h): a dummy error code where the CPU pushes none,
+ * then the vector number, then the general registers in the struct's order.
+ * 中文：0..31 每个硬件向量一个入口桩。CPU 已压入 RIP/CS/RFLAGS（跨环时还有
+ * RSP/SS），其中十个异常还带错误码。桩把它整理成 struct trapframe：
+ * 无错误码的补一个 0，再压向量号，然后按结构顺序压通用寄存器。
+ *
+ * tf_trapno carries the *hardware vector* on this port (trap.c documents the
+ * choice); the i386 T_* constants are not used here.
+ * 中文：本端口的 tf_trapno 存硬件向量号（trap.c 有说明），不使用 i386 的 T_*。
  */
-	.globl	_setidt
+#define	AMD64_TRAP(n)		\
+	.globl	_amd64_trap##n ;\
+	.align	16 ;		\
+_amd64_trap##n: ;		\
+	pushq	$0 ;		\
+	pushq	$n ;		\
+	jmp	_amd64_trap_common
+
+#define	AMD64_TRAP_ERR(n)	\
+	.globl	_amd64_trap##n ;\
+	.align	16 ;		\
+_amd64_trap##n: ;		\
+	pushq	$n ;		\
+	jmp	_amd64_trap_common
+
+	AMD64_TRAP(0)		/* #DE divide error */
+	AMD64_TRAP(1)		/* #DB debug */
+	AMD64_TRAP(2)		/* NMI */
+	AMD64_TRAP(3)		/* #BP breakpoint */
+	AMD64_TRAP(4)		/* #OF overflow */
+	AMD64_TRAP(5)		/* #BR bound range */
+	AMD64_TRAP(6)		/* #UD invalid opcode */
+	AMD64_TRAP(7)		/* #NM device not available */
+	AMD64_TRAP_ERR(8)	/* #DF double fault */
+	AMD64_TRAP(9)		/* coprocessor segment overrun */
+	AMD64_TRAP_ERR(10)	/* #TS invalid TSS */
+	AMD64_TRAP_ERR(11)	/* #NP segment not present */
+	AMD64_TRAP_ERR(12)	/* #SS stack fault */
+	AMD64_TRAP_ERR(13)	/* #GP general protection */
+	AMD64_TRAP_ERR(14)	/* #PF page fault */
+	AMD64_TRAP(15)		/* reserved */
+	AMD64_TRAP(16)		/* #MF x87 FP error */
+	AMD64_TRAP_ERR(17)	/* #AC alignment check */
+	AMD64_TRAP(18)		/* #MC machine check */
+	AMD64_TRAP(19)		/* #XM SIMD FP error */
+	AMD64_TRAP(20)		/* #VE virtualization */
+	AMD64_TRAP_ERR(21)	/* #CP control protection */
+	AMD64_TRAP(22)
+	AMD64_TRAP(23)
+	AMD64_TRAP(24)
+	AMD64_TRAP(25)
+	AMD64_TRAP(26)
+	AMD64_TRAP(27)
+	AMD64_TRAP(28)
+	AMD64_TRAP_ERR(29)	/* #VC VMM communication */
+	AMD64_TRAP_ERR(30)	/* #SX security */
+	AMD64_TRAP(31)
+
+/*
+ * Common tail: rsp points at [trapno][err][rip]..., i.e. at the trapframe
+ * minus the general registers.  Save them, hand the frame to trap(), restore
+ * and iretq.  rbx is the frame pointer across the call because the C ABI
+ * preserves it - and the interrupted rbx is already safe in the frame.
+ * 中文：公共尾部。保存通用寄存器后把帧交给 trap()，返回后恢复并 iretq。
+ * 跨调用用 rbx 保存帧指针（C ABI 保证被调用者保存它），被打断的 rbx 已在帧里。
+ */
+	.globl	_amd64_trap_common
+	.align	16
+_amd64_trap_common:
+	cld
+	pushq	%rax
+	pushq	%rcx
+	pushq	%rdx
+	pushq	%rbx
+	pushq	%rbp
+	pushq	%rsi
+	pushq	%rdi
+	pushq	%r8
+	pushq	%r9
+	pushq	%r10
+	pushq	%r11
+	pushq	%r12
+	pushq	%r13
+	pushq	%r14
+	pushq	%r15
+	movq	%rsp, %rbx		/* trapframe */
+	andq	$-16, %rsp		/* C ABI: 16-byte aligned at call */
+	movq	%rbx, %rdi
+	call	_trap
+	movq	%rbx, %rsp
+	popq	%r15
+	popq	%r14
+	popq	%r13
+	popq	%r12
+	popq	%r11
+	popq	%r10
+	popq	%r9
+	popq	%r8
+	popq	%rdi
+	popq	%rsi
+	popq	%rbp
+	popq	%rbx
+	popq	%rdx
+	popq	%rcx
+	popq	%rax
+	addq	$16, %rsp		/* trapno + error code */
+	iretq
+
+/*
+ * Gate table: amd64_idt_init() (ctx.c) walks this to fill vectors 0..31.
+ * 中文：门表，供 ctx.c 的 amd64_idt_init() 填 0..31 号门。
+ */
+	.section	.rodata
+	.align	8
+	.globl	_amd64_trap_table
+_amd64_trap_table:
+	.quad	_amd64_trap0
+	.quad	_amd64_trap1
+	.quad	_amd64_trap2
+	.quad	_amd64_trap3
+	.quad	_amd64_trap4
+	.quad	_amd64_trap5
+	.quad	_amd64_trap6
+	.quad	_amd64_trap7
+	.quad	_amd64_trap8
+	.quad	_amd64_trap9
+	.quad	_amd64_trap10
+	.quad	_amd64_trap11
+	.quad	_amd64_trap12
+	.quad	_amd64_trap13
+	.quad	_amd64_trap14
+	.quad	_amd64_trap15
+	.quad	_amd64_trap16
+	.quad	_amd64_trap17
+	.quad	_amd64_trap18
+	.quad	_amd64_trap19
+	.quad	_amd64_trap20
+	.quad	_amd64_trap21
+	.quad	_amd64_trap22
+	.quad	_amd64_trap23
+	.quad	_amd64_trap24
+	.quad	_amd64_trap25
+	.quad	_amd64_trap26
+	.quad	_amd64_trap27
+	.quad	_amd64_trap28
+	.quad	_amd64_trap29
+	.quad	_amd64_trap30
+	.quad	_amd64_trap31
+	.text
+
+/*
+ * void amd64_sidt(void *desc)
+ *
+ * Store the live IDTR (limit:16, base:64).  Used by the boot report so the
+ * amd64 port can print what the CPU actually loaded instead of what it meant
+ * to load.
+ * 中文：读回当前 IDTR（limit:16, base:64）。启动自检用它打印 CPU 真正装载的
+ * 表，而不是"打算装载"的表。
+ */
+	.globl	_amd64_sidt
 	.align	4
-_setidt:
+_amd64_sidt:
+	sidt	(%rdi)
 	ret
+
+/*
+ * setidt() is implemented in ctx.c (C) now that the port owns a real 256-gate
+ * IDT; there is no assembly stub to keep.
+ * 中文：本端口已有真实的 256 门 IDT，setidt() 改为 ctx.c 的 C 实现，这里不再
+ * 保留汇编空桩。
+ */
 
 /*
  * vm_offset_t pmap_map(va, pa, end, prot)
@@ -394,22 +556,16 @@ _pmap_map:
 /*
  * Data the generic SMP path names.  i386 gets these from locore.s.
  *
- * S533: r_gdt is now built in C (arch/amd64/ctx.c) together with the real
- * descriptors, so it is not defined here.  r_idt is still the not-yet-built
- * IDT pseudo-descriptor: all zero means "no IDT loaded", which is the truth
- * until the long-mode IDT lands.
- * 中文：i386 从 locore.s 取这些数据。S533 起 r_gdt 与真实描述符一起由 C
- * （arch/amd64/ctx.c）构建，不再在这里定义。r_idt 仍是尚未建立的 IDT 伪描述符：
- * 全零表示"未加载 IDT"，在长模式 IDT 落地前这就是事实。
+ * S533: r_gdt and r_idt are now built in C (arch/amd64/ctx.c) together with
+ * the real descriptor tables, so neither is defined here.
+ * 中文：i386 从 locore.s 取这些数据。S533 起 r_gdt 与 r_idt 都和真实描述符表
+ * 一起由 C（arch/amd64/ctx.c）构建，不再在这里定义。
  */
 	.data
 	.align	8
 	.globl	_IdlePTD
 _IdlePTD:
 	.quad	0
-	.globl	_r_idt
-_r_idt:
-	.quad	0, 0, 0
 	.globl	_PTmap
 _PTmap:
 	.quad	0, 0, 0, 0

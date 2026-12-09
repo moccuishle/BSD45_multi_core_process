@@ -48,6 +48,15 @@ start:
 	 */
 	call	_amd64_gdt_init
 	/*
+	 * S533/A2: load the long-mode IDT before any C code runs.  Vectors 0..31
+	 * are installed as interrupt gates and 0x80 as the user system-call
+	 * gate, so a fault from here on is reported by trap() instead of
+	 * escalating to a triple fault.
+	 * 中文：在任何 C 代码之前装载长模式 IDT。0..31 号装成中断门、0x80 装成
+	 * 用户系统调用门，因此从此刻起的故障由 trap() 报告，不再升级为三重故障。
+	 */
+	call	_amd64_idt_init
+	/*
 	 * S529: the shared console path needs cn_tab and PAGE_SIZE before any
 	 * printf, exactly as the ARM/MIPS stubs do; without these the mem_plan
 	 * banner in main() prints nothing and a boot failure is silent.

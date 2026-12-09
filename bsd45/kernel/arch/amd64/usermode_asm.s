@@ -9,8 +9,12 @@
  *
  * Symbols carry a leading underscore because the C side is compiled with
  * -fleading-underscore (tools-find.sh), as in the i386 ELF build.
- * Real long-mode user transition uses swapgs/sysret; these entry points
- * expose the same symbol names the kernel expects.
+ * S533/A2: syscall and timer entry are IDT gates (int 0x80 and vector 0x20),
+ * so they build the shared struct sysregs frame and iretq; the SYSCALL/SYSRET
+ * fast path is not wired up on this port (no STAR/LSTAR setup).
+ * 中文：系统调用与时钟入口是 IDT 门（int 0x80 与 0x20 号向量），因此构建共享的
+ * struct sysregs 帧并 iretq；本端口尚未接通 SYSCALL/SYSRET 快路径（未设置
+ * STAR/LSTAR）。
  */
 	.text
 
@@ -36,47 +40,51 @@ _enter_user:
 	iretq
 	.size	_enter_user,.-_enter_user
 
-/* void syscall_entry(void) - syscall through the syscall gate */
+/* void syscall_entry(void) - int 0x80 system call gate */
 	.globl	_syscall_entry
 	.type	_syscall_entry,@function
 	.align	16
 _syscall_entry:
-	swapgs
-	pushq	%rsp
-	pushq	%r11			/* saved RFLAGS */
-	pushq	%rcx			/* saved RIP */
-	pushq	%r15
-	pushq	%r14
-	pushq	%r13
-	pushq	%r12
-	pushq	%rbp
-	pushq	%rbx
-	pushq	%r10
-	pushq	%r9
-	pushq	%r8
-	pushq	%rdi
-	pushq	%rsi
-	pushq	%rdx
 	cld
-	movq	%rsp, %rdi
+	/*
+	 * S533/A2: this is an IDT gate, not the SYSCALL instruction.  The CPU
+	 * has already switched to the ring-0 stack from TSS.RSP0 and pushed
+	 * SS, RSP, RFLAGS, CS, RIP - exactly the last five words of struct
+	 * sysregs.  Push the other twelve in the struct's order and the frame
+	 * is the shared cross-architecture ABI, so syscall_dispatch() needs no
+	 * port-specific knowledge.
+	 * 中文：这是 IDT 门，不是 SYSCALL 指令。CPU 已按 TSS.RSP0 切到内核栈并
+	 * 压入 SS、RSP、RFLAGS、CS、RIP——正是 struct sysregs 的最后五个字。再按
+	 * 结构顺序压其余十二个字，帧就是跨架构共享 ABI，syscall_dispatch() 无需
+	 * 任何端口知识。
+	 */
+	pushq	%rax
+	pushq	%rcx
+	pushq	%rdx
+	pushq	%rbx
+	pushq	%rsp			/* sysregs.esp: informational label */
+	pushq	%rbp
+	pushq	%rsi
+	pushq	%rdi
+	pushq	$0x2b			/* gs */
+	pushq	$0x2b			/* fs */
+	pushq	$0x2b			/* es */
+	pushq	$0x2b			/* ds */
+	movq	%rsp, %rbx		/* frame; rbx is saved in it */
+	andq	$-16, %rsp		/* C ABI: 16-byte aligned at call */
+	movq	%rbx, %rdi
 	call	_syscall_dispatch
-	popq	%rdx
-	popq	%rsi
+	movq	%rbx, %rsp
+	addq	$32, %rsp		/* ds es fs gs */
 	popq	%rdi
-	popq	%r8
-	popq	%r9
-	popq	%r10
-	popq	%rbx
+	popq	%rsi
 	popq	%rbp
-	popq	%r12
-	popq	%r13
-	popq	%r14
-	popq	%r15
+	addq	$8, %rsp		/* esp slot */
+	popq	%rbx
+	popq	%rdx
 	popq	%rcx
-	popq	%r11
-	addq	$8, %rsp
-	swapgs
-	sysretq
+	popq	%rax			/* syscall return value */
+	iretq
 	.size	_syscall_entry,.-_syscall_entry
 
 /*
@@ -102,46 +110,48 @@ _resume_user:
 	iretq
 	.size	_resume_user,.-_resume_user
 
-/* void irq0_entry(void) - timer interrupt */
+/*
+ * void irq0_entry(void) - timer interrupt
+ *
+ * S533/A2: build a struct sysregs frame, not an ad-hoc push list.  From ring
+ * 3 the hardware tail already is [eip cs eflags uesp ss]; from ring 0 it is
+ * three words and the uesp/ss slots fall above the frame, which is fine:
+ * clock_irq() only looks at them after checking cs&3 == 3.
+ * 中文：构建 struct sysregs 帧，而不是随手压一串寄存器。来自 ring3 时硬件尾部
+ * 已是 [eip cs eflags uesp ss]；来自 ring0 时只有三个字，uesp/ss 槽落在帧外，
+ * 这没关系：clock_irq() 只在 cs&3==3 之后才看它们。
+ */
 	.globl	_irq0_entry
 	.type	_irq0_entry,@function
 	.align	16
 _irq0_entry:
-	pushq	%rsp
-	pushq	%r11
-	pushq	%rcx
-	pushq	%r15
-	pushq	%r14
-	pushq	%r13
-	pushq	%r12
-	pushq	%rbp
-	pushq	%rbx
-	pushq	%r10
-	pushq	%r9
-	pushq	%r8
-	pushq	%rdi
-	pushq	%rsi
-	pushq	%rdx
-	pushq	%rax
 	cld
-	movq	%rsp, %rdi
+	pushq	%rax
+	pushq	%rcx
+	pushq	%rdx
+	pushq	%rbx
+	pushq	%rsp			/* sysregs.esp: informational label */
+	pushq	%rbp
+	pushq	%rsi
+	pushq	%rdi
+	pushq	$0x2b			/* gs */
+	pushq	$0x2b			/* fs */
+	pushq	$0x2b			/* es */
+	pushq	$0x2b			/* ds */
+	movq	%rsp, %rbx		/* frame; rbx is saved in it */
+	andq	$-16, %rsp		/* C ABI: 16-byte aligned at call */
+	movq	%rbx, %rdi
 	call	_clock_irq
-	popq	%rax
-	popq	%rdx
-	popq	%rsi
+	movq	%rbx, %rsp
+	addq	$32, %rsp		/* ds es fs gs */
 	popq	%rdi
-	popq	%r8
-	popq	%r9
-	popq	%r10
-	popq	%rbx
+	popq	%rsi
 	popq	%rbp
-	popq	%r12
-	popq	%r13
-	popq	%r14
-	popq	%r15
+	addq	$8, %rsp		/* esp slot */
+	popq	%rbx
+	popq	%rdx
 	popq	%rcx
-	popq	%r11
-	addq	$8, %rsp
+	popq	%rax
 	iretq
 	.size	_irq0_entry,.-_irq0_entry
 	.section	.note.GNU-stack,"",@progbits

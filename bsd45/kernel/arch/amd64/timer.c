@@ -26,6 +26,8 @@ extern unsigned sched_switches;
 extern void irq0_entry(void);
 extern void setidt(int idx, char *func, int typ, int dpl);
 extern void lapic_eoi(void);
+/* S533/A2: boot evidence that the IDT is loaded (ctx.c). */
+extern void amd64_idt_report(void);
 
 #define	CLOCK_HZ	100
 #define	PIT_CH0		0x40
@@ -275,7 +277,17 @@ clock_init(void)
 	unsigned div;
 
 	pic_init();
-	setidt(IRQ_VEC_BASE + 0, (char *)&irq0_entry, SDT_SYS386TGT, SEL_KPL);
+	/*
+	 * S533/A2: an interrupt gate (IF cleared on entry), which is what
+	 * clock_irq() relies on when it says the handler is non-preemptable by
+	 * construction.  The generic clock_init() runs after the console is up,
+	 * so this is also the first point where the loaded IDT can be printed.
+	 * 中文：中断门（进入即清 IF），这正是 clock_irq() 说"处理程序天然不可抢占"
+	 * 的依据。clock_init() 在控制台就绪之后运行，因此这里也是第一次能打印已装载
+	 * 的 IDT。
+	 */
+	amd64_idt_report();
+	setidt(IRQ_VEC_BASE + 0, (char *)&irq0_entry, SDT_SYS386IGT, SEL_KPL);
 	/* enable IRQ0 on the master PIC (currently all lines masked with 0xff) */
 	hal_outb(0x21, 0xfe);
 	div = PIT_FREQ / CLOCK_HZ;

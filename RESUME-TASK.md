@@ -41,8 +41,9 @@
 
 ### 一、当前状态
 
-- 最新提交：S533 A1（amd64 长模式 GDT/TSS；全部改动在 `kernel/arch/amd64/`，
-  通用层零改动，见下方 S533 A1 小节）。上一提交 S532（四端口 Windows 回归 +
+- 最新提交：S533 A2（amd64 64 位 IDT：256 门、异常入口桩、int 0x80 门；
+  全部改动在 `kernel/arch/amd64/`，通用层零改动，见下方 S533 A2 小节）。
+  上一提交 S533 A1（长模式 GDT/TSS）。再上 S532（四端口 Windows 回归 +
   amd64 的 ATAPI/isofs 修复：内核窗口与栈指针 64 位化；`build_iso.ps1
   -Arch amd64`；S529 的 2048 B PIO 读回全 0 已定位为 `pmap_as_kern_map`
   截断 64 位 VA，见 S532 小节）。
@@ -371,21 +372,56 @@
     GDT/TSS 生效的直接证据）；i386 全量构建+链接 exit 0；ARM/MIPS 对象
     构建 exit 0；耦合门禁 9 项 PASS。
 
+- **S533 A2（amd64 64 位 IDT + 异常/IRQ/int80 入口，2026-12-10）**：
+  - 目标：A1 之后仍无 IDT（`setidt` 是空桩、`r_idt` 全零），任何异常/中断都
+    只会三重故障，用户态入口也无系统调用门。本步把 256 门 IDT、0..31 异常
+    入口桩和 int 0x80 门落地。
+  - 实现（全部在 `kernel/arch/amd64/`，通用层零改动）：
+    - `ctx.c`：16 字节长模式门 `struct amd64_idt_gate` + 静态
+      `amd64_idt[256]`；`amd64_idt_init()` 把 0..31 装成中断门
+      （SDT_SYS386IGT，进入即清 IF）、0x80 装成 DPL3 陷阱门指向
+      `syscall_entry`，填 `r_idt`（10 字节 limit:16+base:64）并 `lidt`；
+      `setidt()` 改为真实写表（timer.c/smp.c 的门从此生效）；
+      `amd64_idt_report()` 用 `sidt` 读回真实 IDTR 供启动日志证明已装载。
+    - `x86.asm`：`AMD64_TRAP(n)`/`AMD64_TRAP_ERR(n)` 生成 0..31 入口桩
+      （无错误码的补 0；带错误码的 8/10/11/12/13/14/17/21/29/30 直接压向量
+      号），公共尾部按 `machine/frame.h` 的 `struct trapframe` 顺序保存
+      GPR、以 rbx 保存帧指针并 16 字节对齐后调 `trap()`、恢复后 `iretq`；
+      `_amd64_trap_table[32]` 供 C 侧填门；新增 `amd64_sidt()`；删除
+      `setidt` 空桩与 `r_idt` 全零占位。
+    - `locore.s`：`_amd64_gdt_init` 之后调用 `_amd64_idt_init`，使 C 代码
+      阶段的第一个故障可诊断而不是三重故障。
+    - `usermode_asm.s`：`syscall_entry` 由不可用的 SYSCALL/SYSRET 语义改为
+      int 0x80 IDT 门入口——硬件已压 SS/RSP/RFLAGS/CS/RIP，再按
+      `struct sysregs` 顺序压其余 12 字，调 `syscall_dispatch`，回程 pop 后
+      `iretq`；`irq0_entry` 同法构建真正的 `struct sysregs`（旧实现压的是
+      r15..r8 等，C 侧按 sysregs 解读会读错 cs）。ring0 进入时硬件尾部只有
+      3 字，uesp/ss 落在帧外，只在 `cs&3==3` 后才会被读，故无需伪造。
+    - `timer.c`：IRQ0 门改为中断门（clock_irq 依赖"进入即清 IF"），并在
+      `clock_init()` 打印 `idt:` 一行作为装载证据。
+    - `trap.c`：`tf_trapno` 明确定义为硬件向量号（不再借用 i386 的 T_* 编号）；
+      缺页比较用 14，信号映射改为 #DE/#OF/#MF→SIGFPE、#DB/#BP→SIGTRAP、
+      #UD/#NM→SIGILL、其余 SIGSEGV。
+  - 验证：amd64 干净重建 `bsd45-amd64.elf`（249888 B）+ ISO，QEMU 串口出现
+    `idt: 256 gates base ffffffff80138040 limit fff`、`clock: 100 Hz...`，
+    进 monitor 且 `help` 正常；临时自检（验证后已删除）实测 `int3` →
+    `*** kernel TRAP 3 (breakpoint) err=0`、`int $0x30`（无门）→
+    `*** kernel TRAP 13 (general protection) err=182`，证明无错误码与带错误码
+    两条组帧路径都对；i386 全量构建+链接 exit 0；ARM/MIPS 对象构建 exit 0；
+    耦合门禁 9 项 PASS（`git status` 仅 6 个 `kernel/arch/amd64/` 文件）。
+
 ### 二、下一步（S533，amd64 完整用户态端口）
 
-**A1 已完成**（见上方 S533 A1）。后续按 A2→A4 推进：
+**A1、A2 已完成**（见上方 S533 A1/A2）。后续按 A3→A4 推进：
 
-1. A2：64 位 IDT（256 门、异常/IRQ/int80 入口桩）+ int 0x80 入口按
-   `struct sysregs` 布局组帧、调用 `syscall_dispatch`、iretq；`trap.c` 接上
-   异常入口（用户态缺页 → `user_page_fault`/`user_fault`）。
-2. A3：ELF64 加载器 + 8 字节 argv/栈布局 + `enter_user`，先用最小 ELF64
+1. A3：ELF64 加载器 + 8 字节 argv/栈布局 + `enter_user`，先用最小 ELF64
    汇编测试（int80 write/exit）验证；ELF 类别/字长选择走端口钩子，通用
    `sys/usermode.c` 不出现指令集判断。
-3. A4：64 位 libc/工具/回归（`build_sh.ps1` 增加 amd64 ELF64 目标），
+2. A4：64 位 libc/工具/回归（`build_sh.ps1` 增加 amd64 ELF64 目标），
    跑 usermode/test/proctest 等。
-4. amd64 的 `pmap` 自省仍是占位（`walker not implemented`），可补四级
+3. amd64 的 `pmap` 自省仍是占位（`walker not implemented`），可补四级
    页表 walker 供 `pte`/故障转储使用。
-5. 遗留：`mkjlfs` 三实现仍限单文件 4 MiB，项目含大文件时需给 mkfs 补二级
+4. 遗留：`mkjlfs` 三实现仍限单文件 4 MiB，项目含大文件时需给 mkfs 补二级
    间接；`mkdisk.*`（FFS 3 MiB 路径）仍用 LBA 8192，未随 JLFS 安装路径改动。
 
 ### 三、构建与验证（判据）
