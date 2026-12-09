@@ -27,7 +27,9 @@ void	user_fault(int sig, unsigned eip, unsigned va, unsigned usp, unsigned err);
  * VM fault machinery we report and stop rather than corrupt state.
  */
 /* 中文：陷阱/异常入口：用户态错误映射为信号交付，内核态错误打印寄存器与调用栈信息后停机 */
-/* EN: Trap/exception entry: map user-mode faults to signal delivery; for kernel faults print registers and halt the system */
+/* EN: Trap/exception entry: map user-mode faults to signal delivery; for kernel faults print
+ * registers and halt the system
+ */
 void
 trap(struct trapframe *frame)
 {

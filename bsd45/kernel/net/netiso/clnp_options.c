@@ -38,13 +38,13 @@
 
                       All Rights Reserved
 
-Permission to use, copy, modify, and distribute this software and its 
-documentation for any purpose and without fee is hereby granted, 
+Permission to use, copy, modify, and distribute this software and its
+documentation for any purpose and without fee is hereby granted,
 provided that the above copyright notice appear in all copies and that
-both that copyright notice and this permission notice appear in 
+both that copyright notice and this permission notice appear in
 supporting documentation, and that the name of IBM not be
 used in advertising or publicity pertaining to distribution of the
-software without specific, written prior permission.  
+software without specific, written prior permission.
 
 IBM DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE, INCLUDING
 ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS, IN NO EVENT SHALL
@@ -89,12 +89,14 @@ SOFTWARE.
  *
  * RETURNS:			none
  *
- * SIDE EFFECTS:	
+ * SIDE EFFECTS:
  *
  * NOTES:			If source routing has been terminated, do nothing.
  */
 /* 中文：处理 CLNP 数据报的源路由选项：若当前地址是本机则把源路由指针前移到下一个地址，源路由已终止则不做处理 */
-/* EN: Process the source-routing option of a CLNP datagram: advance the source-route pointer when our address is current, doing nothing if routing has terminated */
+/* EN: Process the source-routing option of a CLNP datagram: advance the source-route pointer
+ * when our address is current, doing nothing if routing has terminated
+ */
 clnp_update_srcrt(options, oidx)
 struct mbuf			*options;	/* ptr to options mbuf */
 struct clnp_optidx	*oidx;		/* ptr to option index */
@@ -112,9 +114,9 @@ struct clnp_optidx	*oidx;		/* ptr to option index */
 	len = CLNPSRCRT_CLEN(oidx, options);
 	bcopy(CLNPSRCRT_CADDR(oidx, options), (caddr_t)&isoa, len);
 	isoa.isoa_len = len;
-		
+
 	IFDEBUG(D_OPTIONS)
-		printf("clnp_update_srcrt: current src rt: %s\n", 
+		printf("clnp_update_srcrt: current src rt: %s\n",
 			clnp_iso_addrp(&isoa));
 	ENDDEBUG
 
@@ -138,12 +140,14 @@ struct clnp_optidx	*oidx;		/* ptr to option index */
  *
  * RETURNS:			none
  *
- * SIDE EFFECTS:	
+ * SIDE EFFECTS:
  *
- * NOTES:			
+ * NOTES:
  */
 /* 中文：处理 CLNP 数据报选项：若指定记录路由则把本机出接口地址写入选项的记录路由字段，空间不足时终止记录 */
-/* EN: Process CLNP datagram options: if record-route is requested, record this interface's address in the option, terminating recording when out of space */
+/* EN: Process CLNP datagram options: if record-route is requested, record this interface's
+ * address in the option, terminating recording when out of space
+ */
 clnp_dooptions(options, oidx, ifp, isoa)
 struct mbuf			*options;	/* ptr to options mbuf */
 struct clnp_optidx	*oidx;		/* ptr to option index */
@@ -176,7 +180,7 @@ struct iso_addr		*isoa;		/* ptr to our address for this ifp */
 		/* proceed only if recording has not been terminated */
 		if (off != 0xff) {
 			int new_addrlen = isoa->isoa_len + 1;
-			/* 
+			/*
 			 *	if there is insufficient room to store the next address,
 			 *	then terminate recording. Plus 1 on isoa_len is for the
 			 *	length byte itself
@@ -214,12 +218,14 @@ struct iso_addr		*isoa;		/* ptr to our address for this ifp */
  *
  * RETURNS:			unix error code
  *
- * SIDE EFFECTS:	
+ * SIDE EFFECTS:
  *
- * NOTES:			
+ * NOTES:
  */
 /* 中文：设置 CLNP 选项：先释放旧选项，再对 data 做合法性检查，通过则接管为选项（安全/优先/ER 选项不支持），否则返回 EINVAL */
-/* EN: Set CLNP options: free old options, sanity-check data and adopt it as options if valid (security/priority/ER options unsupported), else return EINVAL */
+/* EN: Set CLNP options: free old options, sanity-check data and adopt it as options if valid
+ * (security/priority/ER options unsupported), else return EINVAL
+ */
 clnp_set_opts(options, data)
 struct mbuf	**options;	/* target for option information */
 struct mbuf	**data;		/* source of option information */
@@ -244,7 +250,7 @@ struct mbuf	**data;		/* source of option information */
 		 *
 		 *	The QOS parameter is checked for the DECBIT.
 		 */
-		if ((clnp_opt_sanity(*data, mtod(*data, caddr_t), (*data)->m_len, 
+		if ((clnp_opt_sanity(*data, mtod(*data, caddr_t), (*data)->m_len,
 			&dummy) != 0) ||
 				(dummy.cni_securep) ||
 				(dummy.cni_priorp) ||
@@ -262,20 +268,23 @@ struct mbuf	**data;		/* source of option information */
  * FUNCTION:		clnp_opt_sanity
  *
  * PURPOSE:			Check the options (beginning at opts for len bytes) for
- *					sanity. In addition, fill in the option index structure 
+ *					sanity. In addition, fill in the option index structure
  *					in with information about each option discovered.
  *
  * RETURNS:			success (options check out) - 0
  *					failure - an ER pdu error code describing failure
  *
- * SIDE EFFECTS:	
+ * SIDE EFFECTS:
  *
  * NOTES:			Each pointer field of the option index is filled in with
  *					the offset from the beginning of the mbuf data, not the
  *					actual address.
  */
 /* 中文：检查 CLNP 选项缓冲的合法性并填写选项索引：逐项解析填充/安全/源路由/记录路由/QOS/优先/ER 原因，重复或格式错返回 ER 错误码 */
-/* EN: Sanity-check a CLNP options buffer and fill the option index: parse pad/security/source-route/record-route/QOS/priority/ER-reason, returning ER error codes on duplicates or bad syntax */
+/* EN: Sanity-check a CLNP options buffer and fill the option index: parse
+ * pad/security/source-route/record-route/QOS/priority/ER-reason, returning ER error codes on
+ * duplicates or bad syntax
+ */
 clnp_opt_sanity(m, opts, len, oidx)
 struct mbuf 		*m;		/* mbuf options reside in */
 caddr_t				opts;	/* ptr to buffer containing options */
@@ -287,7 +296,7 @@ struct clnp_optidx	*oidx;	/* RETURN: filled in with option idx info */
 	caddr_t	opts_end;		/* ptr to end of options */
 	u_char	pad = 0, secure = 0, srcrt = 0, recrt = 0, qos = 0, prior = 0;
 							/* flags for catching duplicate options */
-	
+
 	IFDEBUG(D_OPTIONS)
 		printf("clnp_opt_sanity: checking %d bytes of data:\n", len);
 		dump_buf(opts, len);
@@ -309,7 +318,7 @@ struct clnp_optidx	*oidx;	/* RETURN: filled in with option idx info */
 		/* must have at least 2 bytes per option (opcode and len) */
 		if (opts + 2 > opts_end)
 			return(GEN_INCOMPLETE);
-		
+
 		opcode = *opts++;
 		oplen = *opts++;
 		IFDEBUG(D_OPTIONS)
@@ -388,17 +397,17 @@ struct clnp_optidx	*oidx;	/* RETURN: filled in with option idx info */
 
 				if (srcrt++)					/* duplicate ? */
 					return(GEN_DUPOPT);
-				/* 
+				/*
 				 *	source route: There must be 2 bytes following the length
 				 *	field: type and offset. The type must be either
 				 *	partial route or complete route. The offset field must
 				 *	be within the option. A single exception is made, however.
-				 *	The offset may be 1 greater than the length. This case 
-				 *	occurs when the last source route record is consumed. 
+				 *	The offset may be 1 greater than the length. This case
+				 *	occurs when the last source route record is consumed.
 				 *	In this case, we ignore the source route option.
 				 *	RAH? You should be able to set offset to 'ff' like in record
 				 *	route!
-				 *	Following this is a series of address fields. 
+				 *	Following this is a series of address fields.
 				 *	Each address field is composed of a (length, address) pair.
 				 *	Insure that the offset and each address length is reasonable
 				 */
@@ -414,13 +423,13 @@ struct clnp_optidx	*oidx;	/* RETURN: filled in with option idx info */
 				/* type must be partial or complete */
 				if (!((type == CLNPOVAL_PARTRT) || (type == CLNPOVAL_COMPRT)))
 					return(SRCRT_SYNTAX);
-				
+
 				oidx->cni_srcrt_s = CLNP_OPTTOOFF(m, opts);
 				oidx->cni_srcrt_len = oplen;
 
 				opts += offset-1;	/*set opts to first addr in rt */
 
-				/* 
+				/*
 				 *	Offset must be reasonable:
 				 *	less than end of options, or equal to end of options
 				 */
@@ -430,7 +439,7 @@ struct clnp_optidx	*oidx;	/* RETURN: filled in with option idx info */
 							printf("clnp_opt_sanity: end of src route info\n");
 						ENDDEBUG
 						break;
-					} else 
+					} else
 						return(SRCRT_SYNTAX);
 				}
 
@@ -468,7 +477,7 @@ struct clnp_optidx	*oidx;	/* RETURN: filled in with option idx info */
 				/* type must be partial or complete */
 				if (!((type == CLNPOVAL_PARTRT) || (type == CLNPOVAL_COMPRT)))
 					return(GEN_HDRSYNTAX);
-				
+
 				/* offset must be reasonable */
 				if ((offset < 0xff) && (opts + offset > record_end))
 					return(GEN_HDRSYNTAX);
@@ -488,10 +497,10 @@ struct clnp_optidx	*oidx;	/* RETURN: filled in with option idx info */
 				 *	remaining octets indicate actual qos.
 				 */
 				if (((format & 0xc0) == 0) ||	/* high 2 bits zero ? */
-					(((format & 0xc0) != CLNPOVAL_GLOBAL) && 
+					(((format & 0xc0) != CLNPOVAL_GLOBAL) &&
 						((format & 0x3f) > 0))) /* not global,low bits used ? */
 					return(GEN_HDRSYNTAX);
-				
+
 				oidx->cni_qos_formatp = CLNP_OPTTOOFF(m, opts);
 				oidx->cni_qos_len = oplen;
 
@@ -506,7 +515,7 @@ struct clnp_optidx	*oidx;	/* RETURN: filled in with option idx info */
 				 */
 				if (oplen != 1)
 					return(GEN_HDRSYNTAX);
-				
+
 				oidx->cni_priorp = CLNP_OPTTOOFF(m, opts);
 
 				opts += oplen;

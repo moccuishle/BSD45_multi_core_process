@@ -12,7 +12,7 @@
 
 /* 作用：物理地址映射结构，管理页表与虚拟地址到物理地址的转换 */
 struct pmap {
-	/* pt_entry_t/pm_pt：pt：链表条目：t；物理地址映射：pt */
+	/* pm_pt：pt：链表条目：t；物理地址映射：pt */
 	pt_entry_t	*pm_pt;		/* KVA of the page table */
 	/* pm_ptbr：物理地址映射：ptbr */
 	unsigned	pm_ptbr;	/* physical base for the MMU */

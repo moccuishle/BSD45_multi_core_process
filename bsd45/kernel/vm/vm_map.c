@@ -59,7 +59,9 @@ switch_pd_for(struct process *p)
  * are never touched.
  */
 /* 中文：释放整个用户地址空间：逐个释放用户页、压缩页槽、页表与页目录，内核映射区不碰；调用前须已切换 CR3 */
-/* EN: Release a whole user address space: free every user page, compressed-page slot, page table and the directory; kernel mappings untouched; caller must have switched CR3 away first */
+/* EN: Release a whole user address space: free every user page, compressed-page slot, page
+ * table and the directory; kernel mappings untouched; caller must have switched CR3 away first
+ */
 /*
  * Release a whole user address space: every user page, every compression
  * slot, then the page tables and the directory itself.  The caller must have
@@ -104,7 +106,9 @@ free_address_space(unsigned pdpa, const char *tag)
 
 
 /* 中文：创建用户页目录（分配清零一页并共享内核高端 PDE），返回其物理地址 */
-/* EN: Create a user page directory (zeroed page sharing the kernel high-half PDEs), return its physical address */
+/* EN: Create a user page directory (zeroed page sharing the kernel high-half PDEs), return its
+ * physical address
+ */
 unsigned
 user_pd_create(void)
 {
@@ -273,7 +277,9 @@ user_copy_noswitch(unsigned pdpa, unsigned va, void *kbuf, unsigned n,
 
 
 /* 中文：在指定页目录中把 va 映射到 pa 并按 prot 设置写权限，供 mmap 使用（区别于始终可写的 user_map） */
-/* EN: Map va to pa in a specific page directory with write permission per prot, used by mmap (unlike the always-writable user_map) */
+/* EN: Map va to pa in a specific page directory with write permission per prot, used by mmap
+ * (unlike the always-writable user_map)
+ */
 void
 user_map_prot(unsigned pdpa, unsigned va, unsigned pa, int prot)
 {
@@ -476,7 +482,9 @@ copy_address_space_cow(unsigned srcpd)
 
 
 /* 中文：分配一个空闲进程槽并初始化：设置 cwd、mmap 基址及 0/1/2 三个控制台 fd，返回进程指针或 0 */
-/* EN: Allocate and init a free process slot: set cwd, mmap base and console fds 0/1/2, returning its pointer or 0 */
+/* EN: Allocate and init a free process slot: set cwd, mmap base and console fds 0/1/2,
+ * returning its pointer or 0
+ */
 /*
  * S411: derive the user heap and mmap windows from the boot memory plan.
  *
@@ -534,4 +542,3 @@ pd_shared_with_other(unsigned pdpa, struct process *self)
 	}
 	return (0);
 }
-

@@ -10,13 +10,14 @@
 int	console_fg_pgrp = 1;
 
 
-
 /*
  * Canonical console input for fd 0: echo, erase (BS/DEL), kill (^U),
  * word-erase (^W) and EOF (^D on an empty line).
  */
 /* 中文：控制台 fd 0 的规范输入：回显并处理退格、^U 清行、^W 清词、^D EOF，以及 ^C/^Z/^\ 向前台进程组发信号 */
-/* EN: Canonical console input for fd 0: echo with backspace, ^U kill-line, ^W kill-word, ^D EOF and ^C/^Z/^\ signals to the foreground pgrp */
+/* EN: Canonical console input for fd 0: echo with backspace, ^U kill-line, ^W kill-word, ^D
+ * EOF and ^C/^Z/^\ signals to the foreground pgrp
+ */
 int
 console_read(char *buf, unsigned len)
 {
@@ -139,7 +140,9 @@ console_read(char *buf, unsigned len)
  * isatty(3)/sh want to see.
  */
 /* 中文：控制台 termios 处理：get 时填充规范模式+回显的 termios 结构，set 时接受但忽略（标志固定） */
-/* EN: Console termios handling: on get fill a canonical+echo termios struct; on set accept but ignore since flags are fixed */
+/* EN: Console termios handling: on get fill a canonical+echo termios struct; on set accept but
+ * ignore since flags are fixed
+ */
 int
 console_termios(unsigned arg, int get)
 {
@@ -166,4 +169,3 @@ console_termios(unsigned arg, int get)
 	/* TIOCSETA*: accept and ignore, the console flags are fixed */
 	return (0);
 }
-

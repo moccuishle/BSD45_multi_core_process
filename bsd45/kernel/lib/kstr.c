@@ -22,7 +22,9 @@ extern unsigned strlen(const char *);
 /* ------------------------------------------------------------- UTF-16LE */
 
 /* 中文：（UTF-16 构建）初始化 kstr：绑定缓冲区、清零长度并写入结尾 NUL */
-/* EN: (UTF-16 build) Initialize a kstr by binding a buffer, zeroing its length and writing the terminating NUL */
+/* EN: (UTF-16 build) Initialize a kstr by binding a buffer, zeroing its length and writing the
+ * terminating NUL
+ */
 void
 kstr_init(struct kstr *s, void *buf, unsigned maxbytes)
 {
@@ -46,7 +48,9 @@ kstr_clear(struct kstr *s)
 }
 
 /* 中文：（UTF-16 构建）在 kstr 末尾追加一个 UTF-16 单元，检查剩余空间并维持结尾 NUL */
-/* EN: (UTF-16 build) Append one UTF-16 unit to a kstr, checking remaining space and keeping the terminating NUL */
+/* EN: (UTF-16 build) Append one UTF-16 unit to a kstr, checking remaining space and keeping
+ * the terminating NUL
+ */
 static int
 kstr_put(struct kstr *s, unsigned short c)
 {
@@ -60,7 +64,9 @@ kstr_put(struct kstr *s, unsigned short c)
 }
 
 /* 中文：（UTF-16 构建）把 UTF-8 字符串解码成 UTF-16 存入 kstr（含代理对），非法序列或空间不足返回 -1 */
-/* EN: (UTF-16 build) Decode a UTF-8 string into UTF-16 in the kstr (including surrogate pairs), rejecting invalid sequences or insufficient space */
+/* EN: (UTF-16 build) Decode a UTF-8 string into UTF-16 in the kstr (including surrogate
+ * pairs), rejecting invalid sequences or insufficient space
+ */
 int
 kstr_set_a(struct kstr *s, const char *utf8)
 {
@@ -137,7 +143,9 @@ kstr_utf8_put(char *out, unsigned outlen, unsigned n, unsigned cp)
 }
 
 /* 中文：（UTF-16 构建）把 kstr 中的 UTF-16 内容（含代理对）转码成 UTF-8 字符串 */
-/* EN: (UTF-16 build) Transcode the UTF-16 content of a kstr (including surrogate pairs) into a UTF-8 string */
+/* EN: (UTF-16 build) Transcode the UTF-16 content of a kstr (including surrogate pairs) into a
+ * UTF-8 string
+ */
 int
 kstr_to_a(const struct kstr *s, char *out, unsigned outlen)
 {
@@ -188,7 +196,9 @@ kstr_set_w(struct kstr *s, const unsigned short *units, unsigned nbytes)
 }
 
 /* 中文：（UTF-16 构建）把 kstr 的 UTF-16 内容复制到输出数组并补上结尾 NUL */
-/* EN: (UTF-16 build) Copy the UTF-16 content of a kstr into an output array with a terminating NUL */
+/* EN: (UTF-16 build) Copy the UTF-16 content of a kstr into an output array with a terminating
+ * NUL
+ */
 int
 kstr_to_w(const struct kstr *s, unsigned short *out, unsigned maxbytes)
 {
@@ -273,7 +283,9 @@ kstr_eq_ascii(const struct kstr *s, const char *ascii)
 }
 
 /* 中文：（UTF-16 构建）把一个 kstr 复制到另一个，先检查目标容量是否够 */
-/* EN: (UTF-16 build) Copy one kstr into another after checking that the destination has enough capacity */
+/* EN: (UTF-16 build) Copy one kstr into another after checking that the destination has enough
+ * capacity
+ */
 int
 kstr_copy(struct kstr *dst, const struct kstr *src)
 {
@@ -365,7 +377,9 @@ kstr_push_unit(struct kstr *s, unsigned c)
 /* ---------------------------------------------------------------- ASCII */
 
 /* 中文：（ASCII 构建）初始化 kstr：绑定字节缓冲区、清零长度并写入结尾 NUL */
-/* EN: (ASCII build) Initialize a kstr by binding a byte buffer, zeroing its length and writing the terminating NUL */
+/* EN: (ASCII build) Initialize a kstr by binding a byte buffer, zeroing its length and writing
+ * the terminating NUL
+ */
 void
 kstr_init(struct kstr *s, void *buf, unsigned maxbytes)
 {
@@ -412,7 +426,9 @@ kstr_set_a(struct kstr *s, const char *utf8)
 }
 
 /* 中文：（ASCII 构建）把 kstr 的 ASCII 内容复制到输出缓冲区并补上结尾 NUL */
-/* EN: (ASCII build) Copy the ASCII content of a kstr into an output buffer with a terminating NUL */
+/* EN: (ASCII build) Copy the ASCII content of a kstr into an output buffer with a terminating
+ * NUL
+ */
 int
 kstr_to_a(const struct kstr *s, char *out, unsigned outlen)
 {
@@ -588,4 +604,3 @@ kstr_push_unit(struct kstr *s, unsigned c)
 }
 
 #endif /* KERNEL_UNICODE */
-

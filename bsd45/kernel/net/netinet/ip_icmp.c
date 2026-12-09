@@ -70,7 +70,9 @@ extern	struct protosw inetsw[];
  * in response to bad packet ip.
  */
 /* 中文：针对坏包 n 生成并发送指定类型/代码的 ICMP 差错报文(含原 IP 头)，随后释放 n */
-/* EN: generate and send an ICMP error of the given type/code for a bad packet n, quoting the original IP header, then free n */
+/* EN: generate and send an ICMP error of the given type/code for a bad packet n, quoting the
+ * original IP header, then free n
+ */
 void
 icmp_error(n, type, code, dest, destifp)
 	struct mbuf *n;
@@ -124,7 +126,7 @@ icmp_error(n, type, code, dest, destifp)
 		icp->icmp_gwaddr.s_addr = dest;
 	else {
 		icp->icmp_void = 0;
-		/* 
+		/*
 		 * The following assignments assume an overlay with the
 		 * zeroed icmp_void field.
 		 */
@@ -173,7 +175,9 @@ struct sockaddr_in icmpmask = { 8, 0 };
  * Process a received ICMP message.
  */
 /* 中文：处理收到的 ICMP 报文：校验长度与校验和，按类型分派错误到上层、回应 echo/时间戳/掩码请求或交给 raw socket */
-/* EN: process a received ICMP message: validate length/checksum, dispatch errors upward, answer echo/timestamp/mask requests or pass to raw sockets */
+/* EN: process a received ICMP message: validate length/checksum, dispatch errors upward,
+ * answer echo/timestamp/mask requests or pass to raw sockets
+ */
 void
 icmp_input(m, hlen)
 	register struct mbuf *m;
@@ -245,7 +249,7 @@ icmp_input(m, hlen)
 			case ICMP_UNREACH_NEEDFRAG:
 				code = PRC_MSGSIZE;
 				break;
-				
+
 			case ICMP_UNREACH_NET_UNKNOWN:
 			case ICMP_UNREACH_NET_PROHIB:
 			case ICMP_UNREACH_TOSNET:
@@ -317,7 +321,7 @@ icmp_input(m, hlen)
 		icp->icmp_rtime = iptime();
 		icp->icmp_ttime = icp->icmp_rtime;	/* bogus, do later! */
 		goto reflect;
-		
+
 	case ICMP_MASKREQ:
 #define	satosin(sa)	((struct sockaddr_in *)(sa))
 		if (icmpmaskrepl == 0)
@@ -413,7 +417,9 @@ freeit:
  * Reflect the ip packet back to the source
  */
 /* 中文：把 ICMP 报文回送给发送方：交换源/目的地址、选择源地址、处理源路由选项后调用 icmp_send */
-/* EN: reflect an ICMP packet back to its sender: swap src/dst, choose a source address, handle source-route options and call icmp_send */
+/* EN: reflect an ICMP packet back to its sender: swap src/dst, choose a source address, handle
+ * source-route options and call icmp_send
+ */
 void
 icmp_reflect(m)
 	struct mbuf *m;
@@ -494,7 +500,7 @@ icmp_reflect(m)
 			    /*
 			     * Should check for overflow, but it "can't happen"
 			     */
-			    if (opt == IPOPT_RR || opt == IPOPT_TS || 
+			    if (opt == IPOPT_RR || opt == IPOPT_TS ||
 				opt == IPOPT_SECURITY) {
 				    bcopy((caddr_t)cp,
 					mtod(opts, caddr_t) + opts->m_len, len);
@@ -565,7 +571,9 @@ icmp_send(m, opts)
 }
 
 /* 中文：返回以网络字节序表示的当前时间(自午夜起的毫秒数)，用于 ICMP 时间戳 */
-/* EN: return the current time as milliseconds since midnight in network byte order for ICMP timestamps */
+/* EN: return the current time as milliseconds since midnight in network byte order for ICMP
+ * timestamps
+ */
 n_time
 iptime()
 {

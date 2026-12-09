@@ -16,11 +16,11 @@ struct in_ifaddr {
 #define ia_flags	ia_ifa.ifa_flags
 					/* ia_{,sub}net{,mask} in host order */
 	u_long	ia_net;			/* network number of interface */
-	/* u_long/ia_netmask：u：超长名称计数；网络协议栈字段 ia_netmask（类型 u_long） */
+	/* ia_netmask：u：超长名称计数；网络协议栈字段 ia_netmask（类型 u_long） */
 	u_long	ia_netmask;		/* mask of net part */
-	/* u_long/ia_subnet：u：超长名称计数；网络协议栈字段 ia_subnet（类型 u_long） */
+	/* ia_subnet：u：超长名称计数；网络协议栈字段 ia_subnet（类型 u_long） */
 	u_long	ia_subnet;		/* subnet number, including net */
-	/* u_long/ia_subnetmask：u：超长名称计数；网络协议栈字段 ia_subnetmask（类型 u_long） */
+	/* ia_subnetmask：u：超长名称计数；网络协议栈字段 ia_subnetmask（类型 u_long） */
 	u_long	ia_subnetmask;		/* mask of subnet part */
 	/* in_addr/ia_netbroadcast：in：地址；网络协议栈字段 ia_netbroadcast（类型 struct） */
 	struct	in_addr ia_netbroadcast; /* to recognize net broadcasts */
@@ -55,7 +55,7 @@ struct	in_aliasreq {
 
 #define IN_LNAOF(in, ifa) \
 	((ntohl((in).s_addr) & ~((struct in_ifaddr *)(ifa)->ia_subnetmask))
-			
+
 
 #ifdef	KERNEL
 extern	struct	in_ifaddr *in_ifaddr;
@@ -109,9 +109,9 @@ struct in_multi {
 	struct	ifnet *inm_ifp;		/* back pointer to ifnet */
 	/* in_ifaddr/inm_ia：网络协议栈字段 in_ifaddr（类型 struct）；网络协议栈字段 inm_ia（类型 struct） */
 	struct	in_ifaddr *inm_ia;	/* back pointer to in_ifaddr */
-	/* u_int/inm_refcount：网络协议栈字段 u_int（类型 u_int）；网络协议栈字段 inm_refcount（类型 u_int） */
+	/* inm_refcount：网络协议栈字段 u_int（类型 u_int）；网络协议栈字段 inm_refcount（类型 u_int） */
 	u_int	inm_refcount;		/* no. membership claims by sockets */
-	/* u_int/inm_timer：网络协议栈字段 u_int（类型 u_int）；网络协议栈字段 inm_timer（类型 u_int） */
+	/* inm_timer：网络协议栈字段 u_int（类型 u_int）；网络协议栈字段 inm_timer（类型 u_int） */
 	u_int	inm_timer;		/* IGMP membership report timer */
 	/* in_multi/inm_next：网络协议栈字段 in_multi（类型 struct）；inm：指向下一个节点 */
 	struct	in_multi *inm_next;	/* ptr to next multicast address */

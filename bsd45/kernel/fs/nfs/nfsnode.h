@@ -38,11 +38,15 @@ struct sillyrename {
 
 /* 作用：NFS 相关的 nfsdmap 结构 */
 struct nfsdmap {
-	/* LIST_ENTRY/nfsdmap/ndm_list：文件系统字段 LIST_ENTRY（类型 LIST_ENTRY(nfsdmap)）；文件系统字段 nfsdmap（类型 LIST_ENTRY(nfsdmap)）；ndm：链表 */
+	/* LIST_ENTRY/nfsdmap/ndm_list：文件系统字段 LIST_ENTRY（类型
+	 * LIST_ENTRY(nfsdmap)）；文件系统字段 nfsdmap（类型 LIST_ENTRY(nfsdmap)）；ndm：链表
+	 */
 	LIST_ENTRY(nfsdmap)	ndm_list;
 	/* ndm_eocookie：文件系统字段 ndm_eocookie（类型 int） */
 	int			ndm_eocookie;
-	/* nfsuint64/ndm_cookies/NFSNUMCOOKIES：文件系统字段 nfsuint64（类型 nfsuint64）；文件系统字段 ndm_cookies（类型 nfsuint64）；文件系统字段 NFSNUMCOOKIES（类型 nfsuint64） */
+	/* nfsuint64/ndm_cookies/NFSNUMCOOKIES：文件系统字段 nfsuint64（类型 nfsuint64）；文件系统字段
+	 * ndm_cookies（类型 nfsuint64）；文件系统字段 NFSNUMCOOKIES（类型 nfsuint64）
+	 */
 	nfsuint64		ndm_cookies[NFSNUMCOOKIES];
 };
 
@@ -61,9 +65,14 @@ struct nfsdmap {
  */
 /* 作用：NFS vnode 的私有状态 */
 struct nfsnode {
-	/* LIST_ENTRY/nfsnode/n_hash：文件系统字段 LIST_ENTRY（类型 LIST_ENTRY(nfsnode)）；文件系统字段 nfsnode（类型 LIST_ENTRY(nfsnode)）；文件系统字段 n_hash（类型 LIST_ENTRY(nfsnode)） */
+	/* LIST_ENTRY/nfsnode/n_hash：文件系统字段 LIST_ENTRY（类型 LIST_ENTRY(nfsnode)）；文件系统字段
+	 * nfsnode（类型 LIST_ENTRY(nfsnode)）；文件系统字段 n_hash（类型 LIST_ENTRY(nfsnode)）
+	 */
 	LIST_ENTRY(nfsnode)	n_hash;		/* Hash chain */
-	/* CIRCLEQ_ENTRY/nfsnode/n_timer：文件系统字段 CIRCLEQ_ENTRY（类型 CIRCLEQ_ENTRY(nfsnode)）；文件系统字段 nfsnode（类型 CIRCLEQ_ENTRY(nfsnode)）；文件系统字段 n_timer（类型 CIRCLEQ_ENTRY(nfsnode)） */
+	/* CIRCLEQ_ENTRY/nfsnode/n_timer：文件系统字段 CIRCLEQ_ENTRY（类型
+	 * CIRCLEQ_ENTRY(nfsnode)）；文件系统字段 nfsnode（类型 CIRCLEQ_ENTRY(nfsnode)）；文件系统字段
+	 * n_timer（类型 CIRCLEQ_ENTRY(nfsnode)）
+	 */
 	CIRCLEQ_ENTRY(nfsnode)	n_timer;	/* Nqnfs timer chain */
 	/* u_quad_t/n_size：文件系统字段 u_quad_t（类型 u_quad_t）；n：对象/缓冲区大小 */
 	u_quad_t		n_size;		/* Current size of file */
@@ -73,13 +82,13 @@ struct nfsnode {
 	u_quad_t		n_lrev;		/* Modify rev for lease */
 	/* vattr/n_vattr：文件系统字段 vattr（类型 struct）；文件系统字段 n_vattr（类型 struct） */
 	struct vattr		n_vattr;	/* Vnode attribute cache */
-	/* time_t/n_attrstamp：时间戳：t；文件系统字段 n_attrstamp（类型 time_t） */
+	/* n_attrstamp：时间戳：t；文件系统字段 n_attrstamp（类型 time_t） */
 	time_t			n_attrstamp;	/* Attr. cache timestamp */
-	/* time_t/n_mtime：时间戳：t；n：修改时间 */
+	/* n_mtime：时间戳：t；n：修改时间 */
 	time_t			n_mtime;	/* Prev modify time. */
-	/* time_t/n_ctime：时间戳：t；n：状态改变时间 */
+	/* n_ctime：时间戳：t；n：状态改变时间 */
 	time_t			n_ctime;	/* Prev create time. */
-	/* time_t/n_expiry：时间戳：t；文件系统字段 n_expiry（类型 time_t） */
+	/* n_expiry：时间戳：t；文件系统字段 n_expiry（类型 time_t） */
 	time_t			n_expiry;	/* Lease expiry time */
 	/* nfsfh_t/n_fhp：文件系统字段 nfsfh_t（类型 nfsfh_t）；文件系统字段 n_fhp（类型 nfsfh_t） */
 	nfsfh_t			*n_fhp;		/* NFS File Handle */

@@ -62,4 +62,3 @@ vfs_page_stats(unsigned *nalloc, unsigned *nfreed, unsigned *ninuse)
 	*nfreed = page_nfree;
 	*ninuse = page_ninuse;
 }
-

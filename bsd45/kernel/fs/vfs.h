@@ -171,7 +171,10 @@ void	vn_ref(struct vnode *vp);
  * the pool lock, so the fixed order is vfs_lock -> nc_lock: the cache takes
  * the pool lock first and then calls the _locked form.
  */
-/* 中文：名字缓存需在自己的锁内递增引用，因为要用 vp->v_id 与表项比对，中间不能让槽被回收；vn_free() 在池锁内清理名字缓存，故锁序固定为 vfs_lock -> nc_lock。 */
+/* 中文：名字缓存需在自己的锁内递增引用，因为要用 vp->v_id
+ * 与表项比对，中间不能让槽被回收；vn_free() 在池锁内清理名字缓存，故锁序固定为 vfs_lock ->
+ * nc_lock。
+ */
 void	vfs_pool_lock(void);
 void	vfs_pool_unlock(void);
 void	vn_ref_locked(struct vnode *vp);
@@ -205,7 +208,9 @@ int	vfs_namei(const char *path, struct vnode **vpp);
  * the BKL released (ISO9660, tmpfs).  open(2) uses it as the gate; JLFS/FFS
  * have no node lock yet and stay inside the BKL.
  */
-/* 中文：§7.2.1 第 7 条：本次启动的根后端能否在不持 BKL 的情况下遍历（ISO9660、tmpfs）。open(2) 用它作门控；JLFS/FFS 还没有节点锁，仍留在 BKL 内。 */
+/* 中文：§7.2.1 第 7 条：本次启动的根后端能否在不持 BKL 的情况下遍历（ISO9660、tmpfs）。open(2)
+ * 用它作门控；JLFS/FFS 还没有节点锁，仍留在 BKL 内。
+ */
 int	vfs_namei_bklfree(void);
 /*
  * S29: kstr path entry points.  The A callers above stay for the historical
@@ -259,7 +264,10 @@ struct vnode *namecache_lookup(struct vnode *dv, const char *name);
  * or 0 with *negp 0 when nothing is known.  Answering both zero cases under
  * the same lock is what keeps namei() from racing a concurrent create.
  */
-/* 中文：同一临界区内的三态查询：返回已加引用的 vnode；返回 0 且 *negp=1 表示负表项已确认该名字不存在；返回 0 且 *negp=0 表示无任何信息。两种"零结果"在同一把锁内区分，namei() 才不会与并发 create 竞态。 */
+/* 中文：同一临界区内的三态查询：返回已加引用的 vnode；返回 0 且 *negp=1
+ * 表示负表项已确认该名字不存在；返回 0 且 *negp=0
+ * 表示无任何信息。两种"零结果"在同一把锁内区分，namei() 才不会与并发 create 竞态。
+ */
 struct vnode *namecache_lookup_ex(struct vnode *dv, const char *name,
 	    int *negp);
 void	namecache_enter_negative(struct vnode *dv, const char *name);
@@ -269,7 +277,10 @@ void	namecache_enter_negative(struct vnode *dv, const char *name);
  * the caller must vn_put(vp).  This is what lets namei() run without the
  * BKL: publishing the lookup result and taking the reference are one step.
  */
-/* 中文：同一临界区内"查到就复用、查不到就插入"，使一个 (目录, 名字) 只可能对应一个 vnode。返回已加引用的 vnode；不等于 vp 时调用者须 vn_put(vp)。namei 能摘掉 BKL 靠的就是"发布结果 + 取引用"是同一个动作。 */
+/* 中文：同一临界区内"查到就复用、查不到就插入"，使一个 (目录, 名字) 只可能对应一个
+ * vnode。返回已加引用的 vnode；不等于 vp 时调用者须 vn_put(vp)。namei 能摘掉 BKL
+ * 靠的就是"发布结果 + 取引用"是同一个动作。
+ */
 struct vnode *namecache_enter_unique(struct vnode *dv, const char *name,
 	    struct vnode *vp);
 void	namecache_purge(struct vnode *dv, const char *name);
@@ -300,4 +311,3 @@ void	vfs_page_unmap(unsigned va);
 void	vfs_page_stats(unsigned *nalloc, unsigned *nfreed, unsigned *ninuse);
 
 #endif
-

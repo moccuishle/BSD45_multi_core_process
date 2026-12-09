@@ -42,7 +42,7 @@ LIST_HEAD(buflists, buf);
  */
 /* 作用：虚拟文件系统节点，代表一个打开的文件或目录对象 */
 struct vnode {
-	/* u_long/v_flag：u：超长名称计数；vnode：标志位 */
+	/* v_flag：u：超长名称计数；vnode：标志位 */
 	u_long	v_flag;				/* vnode flags (see below) */
 	/* v_usecount：vnode：使用计数 */
 	short	v_usecount;			/* reference count of users */
@@ -52,15 +52,19 @@ struct vnode {
 	long	v_holdcnt;			/* page & buffer references */
 	/* daddr_t/v_lastr：系统接口定义字段 daddr_t（类型 daddr_t）；vnode：lastr */
 	daddr_t	v_lastr;			/* last read (read-ahead) */
-	/* u_long/v_id：u：超长名称计数；vnode：标识符 */
+	/* v_id：u：超长名称计数；vnode：标识符 */
 	u_long	v_id;				/* capability identifier */
 	/* mount/v_mount：系统接口定义字段 mount（类型 struct）；vnode：mount */
 	struct	mount *v_mount;			/* ptr to vfs we are in */
 	/* v_op：vnode：操作码 */
 	int 	(**v_op)();			/* vnode operations vector */
-	/* TAILQ_ENTRY/vnode/v_freelist：系统接口定义字段 TAILQ_ENTRY（类型 TAILQ_ENTRY(vnode)）；系统接口定义字段 vnode（类型 TAILQ_ENTRY(vnode)）；vnode：freelist */
+	/* TAILQ_ENTRY/vnode/v_freelist：系统接口定义字段 TAILQ_ENTRY（类型
+	 * TAILQ_ENTRY(vnode)）；系统接口定义字段 vnode（类型 TAILQ_ENTRY(vnode)）；vnode：freelist
+	 */
 	TAILQ_ENTRY(vnode) v_freelist;		/* vnode freelist */
-	/* LIST_ENTRY/vnode/v_mntvnodes：系统接口定义字段 LIST_ENTRY（类型 LIST_ENTRY(vnode)）；系统接口定义字段 vnode（类型 LIST_ENTRY(vnode)）；vnode：mntvnodes */
+	/* LIST_ENTRY/vnode/v_mntvnodes：系统接口定义字段 LIST_ENTRY（类型
+	 * LIST_ENTRY(vnode)）；系统接口定义字段 vnode（类型 LIST_ENTRY(vnode)）；vnode：mntvnodes
+	 */
 	LIST_ENTRY(vnode) v_mntvnodes;		/* vnodes for mount point */
 	/* buflists/v_cleanblkhd：系统接口定义字段 buflists（类型 struct）；vnode：cleanblkhd */
 	struct	buflists v_cleanblkhd;		/* clean blocklist head */
@@ -129,13 +133,13 @@ struct vnode {
 struct vattr {
 	/* vtype/va_type：系统接口定义字段 vtype（类型 enum）；va：类型 */
 	enum vtype	va_type;	/* vnode type (for create) */
-	/* u_short/va_mode：系统接口定义字段 u_short（类型 u_short）；va：模式/访问权限 */
+	/* va_mode：系统接口定义字段 u_short（类型 u_short）；va：模式/访问权限 */
 	u_short		va_mode;	/* files access mode and type */
 	/* va_nlink：va：硬链接数 */
 	short		va_nlink;	/* number of references to file */
-	/* uid_t/va_uid：用户 ID：t；va：用户 ID */
+	/* va_uid：用户 ID：t；va：用户 ID */
 	uid_t		va_uid;		/* owner user id */
-	/* gid_t/va_gid：组 ID：t；va：组 ID */
+	/* va_gid：组 ID：t；va：组 ID */
 	gid_t		va_gid;		/* owner group id */
 	/* va_fsid：系统接口定义字段 va_fsid（类型 long） */
 	long		va_fsid;	/* file system id (dev for now) */
@@ -151,17 +155,17 @@ struct vattr {
 	struct timespec	va_mtime;	/* time of last modification */
 	/* timespec/va_ctime：系统接口定义字段 timespec（类型 struct）；va：状态改变时间 */
 	struct timespec	va_ctime;	/* time file changed */
-	/* u_long/va_gen：u：超长名称计数；va：文件代际号 */
+	/* va_gen：u：超长名称计数；va：文件代际号 */
 	u_long		va_gen;		/* generation number of file */
-	/* u_long/va_flags：u：超长名称计数；va：标志位集合 */
+	/* va_flags：u：超长名称计数；va：标志位集合 */
 	u_long		va_flags;	/* flags defined for file */
-	/* dev_t/va_rdev：设备号：t；va：设备号（rdev） */
+	/* va_rdev：设备号：t；va：设备号（rdev） */
 	dev_t		va_rdev;	/* device the special file represents */
 	/* u_quad_t/va_bytes：系统接口定义字段 u_quad_t（类型 u_quad_t）；系统接口定义字段 va_bytes（类型 u_quad_t） */
 	u_quad_t	va_bytes;	/* bytes of disk space held by file */
 	/* u_quad_t/va_filerev：系统接口定义字段 u_quad_t（类型 u_quad_t）；系统接口定义字段 va_filerev（类型 u_quad_t） */
 	u_quad_t	va_filerev;	/* file modification number */
-	/* u_int/va_vaflags：系统接口定义字段 u_int（类型 u_int）；系统接口定义字段 va_vaflags（类型 u_int） */
+	/* va_vaflags：系统接口定义字段 u_int（类型 u_int）；系统接口定义字段 va_vaflags（类型 u_int） */
 	u_int		va_vaflags;	/* operations flags, see below */
 	/* va_spare：系统接口定义字段 va_spare（类型 long） */
 	long		va_spare;	/* remain quad aligned */
@@ -330,7 +334,9 @@ struct vnodeop_desc {
 	 * for each transport layer.  (Support to manage this list is not
 	 * yet part of BSD.)
 	 */
-	/* caddr_t/vdesc_transports：系统接口定义字段 caddr_t（类型 caddr_t）；系统接口定义字段 vdesc_transports（类型 caddr_t） */
+	/* vdesc_transports：系统接口定义字段 caddr_t（类型 caddr_t）；系统接口定义字段
+	 * vdesc_transports（类型 caddr_t）
+	 */
 	caddr_t	*vdesc_transports;
 };
 

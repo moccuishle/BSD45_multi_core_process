@@ -7,13 +7,13 @@
 
                       All Rights Reserved
 
-Permission to use, copy, modify, and distribute this software and its 
-documentation for any purpose and without fee is hereby granted, 
+Permission to use, copy, modify, and distribute this software and its
+documentation for any purpose and without fee is hereby granted,
 provided that the above copyright notice appear in all copies and that
-both that copyright notice and this permission notice appear in 
+both that copyright notice and this permission notice appear in
 supporting documentation, and that the name of IBM not be
 used in advertising or publicity pertaining to distribution of the
-software without specific, written prior permission.  
+software without specific, written prior permission.
 
 IBM DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE, INCLUDING
 ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS, IN NO EVENT SHALL
@@ -28,13 +28,13 @@ SOFTWARE.
 /*
  * ARGO Project, Computer Sciences Dept., University of Wisconsin - Madison
  */
-/* 
+/*
  * ARGO TP
  *
  * $Header: tp_trace.h,v 5.1 88/10/12 12:21:51 root Exp $
  * $Source: /usr/argo/sys/netiso/RCS/tp_trace.h,v $
  *
- * 
+ *
  * Definitions needed for the protocol trace mechanism.
  */
 
@@ -74,21 +74,21 @@ SOFTWARE.
 struct tp_timeval {
 	/* SeqNum/tptv_seq：序号：数量；tptv：序号 */
 	SeqNum	tptv_seq;
-	/* u_int/tptv_kind：网络协议栈字段 u_int（类型 u_int）；网络协议栈字段 tptv_kind（类型 u_int） */
+	/* tptv_kind：网络协议栈字段 u_int（类型 u_int）；网络协议栈字段 tptv_kind（类型 u_int） */
 	u_int tptv_kind;
-	/* u_int/tptv_window：网络协议栈字段 u_int（类型 u_int）；网络协议栈字段 tptv_window（类型 u_int） */
+	/* tptv_window：网络协议栈字段 u_int（类型 u_int）；网络协议栈字段 tptv_window（类型 u_int） */
 	u_int tptv_window;
-	/* u_int/tptv_size：网络协议栈字段 u_int（类型 u_int）；tptv：对象/缓冲区大小 */
+	/* tptv_size：网络协议栈字段 u_int（类型 u_int）；tptv：对象/缓冲区大小 */
 	u_int tptv_size;
 };
 
 /* 作用：网络协议栈中使用的 tp_Trace 结构，字段含义见各成员注释 */
 struct	tp_Trace {
-	/* u_int/tpt_event：网络协议栈字段 u_int（类型 u_int）；网络协议栈字段 tpt_event（类型 u_int） */
+	/* tpt_event：网络协议栈字段 u_int（类型 u_int）；网络协议栈字段 tpt_event（类型 u_int） */
 	u_int	tpt_event;
-	/* u_int/tpt_arg：网络协议栈字段 u_int（类型 u_int）；tpt：参数 */
+	/* tpt_arg：网络协议栈字段 u_int（类型 u_int）；tpt：参数 */
 	u_int	tpt_arg;
-	/* u_int/tpt_arg2：网络协议栈字段 u_int（类型 u_int）；tpt：第 3 个参数 */
+	/* tpt_arg2：网络协议栈字段 u_int（类型 u_int）；tpt：第 3 个参数 */
 	u_int 	tpt_arg2;
 	/* tpt_tseq：网络协议栈字段 tpt_tseq（类型 int） */
 	int	tpt_tseq;
@@ -102,17 +102,17 @@ struct	tp_Trace {
 		struct tp_timeval tpt_Time;
 		/* 作用：匿名结构体，用于把相关字段组合成一个局部数据单位 */
 		struct {
-			/* u_int/tptm_2：网络协议栈字段 u_int（类型 u_int）；网络协议栈字段 tptm_2（类型 u_int） */
+			/* tptm_2：网络协议栈字段 u_int（类型 u_int）；网络协议栈字段 tptm_2（类型 u_int） */
 			u_int tptm_2;
-			/* u_int/tptm_3：网络协议栈字段 u_int（类型 u_int）；网络协议栈字段 tptm_3（类型 u_int） */
+			/* tptm_3：网络协议栈字段 u_int（类型 u_int）；网络协议栈字段 tptm_3（类型 u_int） */
 			u_int tptm_3;
-			/* u_int/tptm_4：网络协议栈字段 u_int（类型 u_int）；网络协议栈字段 tptm_4（类型 u_int） */
+			/* tptm_4：网络协议栈字段 u_int（类型 u_int）；网络协议栈字段 tptm_4（类型 u_int） */
 			u_int tptm_4;
-			/* u_int/tptm_5：网络协议栈字段 u_int（类型 u_int）；网络协议栈字段 tptm_5（类型 u_int） */
+			/* tptm_5：网络协议栈字段 u_int（类型 u_int）；网络协议栈字段 tptm_5（类型 u_int） */
 			u_int tptm_5;
 			/* tpt_Str/TPTRACE_STRLEN：网络协议栈字段 tpt_Str（类型 char）；网络协议栈字段 TPTRACE_STRLEN（类型 char） */
 			char tpt_Str[TPTRACE_STRLEN];
-			/* u_int/tptm_1：网络协议栈字段 u_int（类型 u_int）；网络协议栈字段 tptm_1（类型 u_int） */
+			/* tptm_1：网络协议栈字段 u_int（类型 u_int）；网络协议栈字段 tptm_1（类型 u_int） */
 			u_int tptm_1;
 		} tptmisc;
 		u_char 			tpt_Ertpdu; /* use rest of structure */
@@ -158,7 +158,7 @@ int tp_Tracen = 0;
 
 #define IFTRACE(ascii)\
 	if(tp_traceflags[ascii]) {
-/* 
+/*
  * for some reason lint complains about tp_param being undefined no
  * matter where or how many times I define it.
  */
@@ -179,7 +179,6 @@ int tp_Tracen = 0;
 #define ENDTRACE	 }
 
 #endif /* TPPT */
-
 
 
 #endif /* __TP_TRACE__ */

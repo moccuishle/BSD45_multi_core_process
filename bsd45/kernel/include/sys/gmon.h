@@ -12,9 +12,9 @@
  */
 /* 作用：gprof 性能分析数据头 */
 struct gmonhdr {
-	/* u_long/lpc：u：超长名称计数；系统接口定义字段 lpc（类型 u_long） */
+	/* lpc：u：超长名称计数；系统接口定义字段 lpc（类型 u_long） */
 	u_long	lpc;		/* base pc address of sample buffer */
-	/* u_long/hpc：u：超长名称计数；系统接口定义字段 hpc（类型 u_long） */
+	/* hpc：u：超长名称计数；系统接口定义字段 hpc（类型 u_long） */
 	u_long	hpc;		/* max pc address of sampled buffer */
 	/* ncnt：系统接口定义字段 ncnt（类型 int） */
 	int	ncnt;		/* size of sample buffer (plus this header) */
@@ -51,7 +51,7 @@ struct gmonhdr {
  *	calls	$0,(r0)
  *	calls	$0,(r0)
  *
- * which is separated by only three bytes, thus HASHFRACTION is 
+ * which is separated by only three bytes, thus HASHFRACTION is
  * calculated as:
  *
  *	HASHFRACTION = 3 / (2 * 2 - 1) = 1
@@ -59,9 +59,9 @@ struct gmonhdr {
  * Note that the division above rounds down, thus if MIN_SUBR_FRACTION
  * is less than three, this algorithm will not work!
  *
- * In practice, however, call instructions are rarely at a minimal 
+ * In practice, however, call instructions are rarely at a minimal
  * distance.  Hence, we will define HASHFRACTION to be 2 across all
- * architectures.  This saves a reasonable amount of space for 
+ * architectures.  This saves a reasonable amount of space for
  * profiling data structures without (in practice) sacrificing
  * any granularity.
  */
@@ -76,25 +76,25 @@ struct gmonhdr {
 
 /* 作用：系统接口定义中使用的 tostruct 结构，字段含义见各成员注释 */
 struct tostruct {
-	/* u_long/selfpc：u：超长名称计数；系统接口定义字段 selfpc（类型 u_long） */
+	/* selfpc：u：超长名称计数；系统接口定义字段 selfpc（类型 u_long） */
 	u_long	selfpc;
 	/* count：计数 */
 	long	count;
-	/* u_short/link：系统接口定义字段 u_short（类型 u_short）；任务链接字段 */
+	/* link：系统接口定义字段 u_short（类型 u_short）；任务链接字段 */
 	u_short	link;
-	/* u_short/pad：系统接口定义字段 u_short（类型 u_short）；系统接口定义字段 pad（类型 u_short） */
+	/* pad：系统接口定义字段 u_short（类型 u_short）；系统接口定义字段 pad（类型 u_short） */
 	u_short pad;
 };
 
 /*
- * a raw arc, with pointers to the calling site and 
+ * a raw arc, with pointers to the calling site and
  * the called site and a count.
  */
 /* 作用：raw  arc 设备的归档头 */
 struct rawarc {
-	/* u_long/raw_frompc：u：超长名称计数；系统接口定义字段 raw_frompc（类型 u_long） */
+	/* raw_frompc：u：超长名称计数；系统接口定义字段 raw_frompc（类型 u_long） */
 	u_long	raw_frompc;
-	/* u_long/raw_selfpc：u：超长名称计数；系统接口定义字段 raw_selfpc（类型 u_long） */
+	/* raw_selfpc：u：超长名称计数；系统接口定义字段 raw_selfpc（类型 u_long） */
 	u_long	raw_selfpc;
 	/* raw_count：raw：计数 */
 	long	raw_count;
@@ -113,27 +113,27 @@ struct rawarc {
 struct gmonparam {
 	/* state：状态 */
 	int		state;
-	/* u_short/kcount：系统接口定义字段 u_short（类型 u_short）；系统接口定义字段 kcount（类型 u_short） */
+	/* kcount：系统接口定义字段 u_short（类型 u_short）；系统接口定义字段 kcount（类型 u_short） */
 	u_short		*kcount;
-	/* u_long/kcountsize：u：超长名称计数；系统接口定义字段 kcountsize（类型 u_long） */
+	/* kcountsize：u：超长名称计数；系统接口定义字段 kcountsize（类型 u_long） */
 	u_long		kcountsize;
-	/* u_short/froms：系统接口定义字段 u_short（类型 u_short）；系统接口定义字段 froms（类型 u_short） */
+	/* froms：系统接口定义字段 u_short（类型 u_short）；系统接口定义字段 froms（类型 u_short） */
 	u_short		*froms;
-	/* u_long/fromssize：u：超长名称计数；系统接口定义字段 fromssize（类型 u_long） */
+	/* fromssize：u：超长名称计数；系统接口定义字段 fromssize（类型 u_long） */
 	u_long		fromssize;
 	/* tostruct/tos：系统接口定义字段 tostruct（类型 struct）；系统接口定义字段 tos（类型 struct） */
 	struct tostruct	*tos;
-	/* u_long/tossize：u：超长名称计数；系统接口定义字段 tossize（类型 u_long） */
+	/* tossize：u：超长名称计数；系统接口定义字段 tossize（类型 u_long） */
 	u_long		tossize;
 	/* tolimit：系统接口定义字段 tolimit（类型 long） */
 	long		tolimit;
-	/* u_long/lowpc：u：超长名称计数；系统接口定义字段 lowpc（类型 u_long） */
+	/* lowpc：u：超长名称计数；系统接口定义字段 lowpc（类型 u_long） */
 	u_long		lowpc;
-	/* u_long/highpc：u：超长名称计数；系统接口定义字段 highpc（类型 u_long） */
+	/* highpc：u：超长名称计数；系统接口定义字段 highpc（类型 u_long） */
 	u_long		highpc;
-	/* u_long/textsize：u：超长名称计数；系统接口定义字段 textsize（类型 u_long） */
+	/* textsize：u：超长名称计数；系统接口定义字段 textsize（类型 u_long） */
 	u_long		textsize;
-	/* u_long/hashfraction：u：超长名称计数；系统接口定义字段 hashfraction（类型 u_long） */
+	/* hashfraction：u：超长名称计数；系统接口定义字段 hashfraction（类型 u_long） */
 	u_long		hashfraction;
 };
 extern struct gmonparam _gmonparam;

@@ -23,8 +23,14 @@ char	ps_snap_buf[32768];
 int	ps_snap_len;
 
 
-/* 中文：P2 /dev 伪文件读缓冲锁：ps_snap_buf / mbuf / vbuf 都是文件作用域静态量，两个进程同时读 /dev/ps、/dev/mounts 或 /dev/vmstat 会互相踩。只保护这些缓冲和渲染/拷贝，不跨后端、不等 BKL。 */
-/* EN: P2 /dev pseudo-file buffer lock: ps_snap_buf / mbuf / vbuf are file-scope statics, so two processes reading /dev/ps, /dev/mounts or /dev/vmstat at once would stomp each other. Guards only these buffers + render/copy, never a backend, never the BKL. */
+/* 中文：P2 /dev 伪文件读缓冲锁：ps_snap_buf / mbuf / vbuf 都是文件作用域静态量，两个进程同时读
+ * /dev/ps、/dev/mounts 或 /dev/vmstat 会互相踩。只保护这些缓冲和渲染/拷贝，不跨后端、不等
+ * BKL。
+ */
+/* EN: P2 /dev pseudo-file buffer lock: ps_snap_buf / mbuf / vbuf are file-scope statics, so
+ * two processes reading /dev/ps, /dev/mounts or /dev/vmstat at once would stomp each other.
+ * Guards only these buffers + render/copy, never a backend, never the BKL.
+ */
 struct qspinlock devbuf_lock;
 
 
@@ -68,8 +74,6 @@ static struct qspinlock	proc_table_lock;
 int		next_pid = 2;
 
 
-
-
 /* ---------------------------------------------------------------- pipes */
 
 struct process *proc_find(int pid);
@@ -79,7 +83,9 @@ struct process *proc_find(int pid);
  * the counters it prints, so the two cannot drift apart). */
 
 /* 中文：为进程 p 生成用户态内核执行载体线程（主线程），初始化线程与线程链表指针 */
-/* EN: Spawn the main user-mode kernel thread for process p and initialize its thread list pointers */
+/* EN: Spawn the main user-mode kernel thread for process p and initialize its thread list
+ * pointers
+ */
 struct kthread *
 proc_add_thread(struct process *p, int tid)
 {
@@ -96,7 +102,9 @@ proc_add_thread(struct process *p, int tid)
 
 
 /* 中文：进程表初始化：清零静态进程表（保留此入口以便引导顺序不变） */
-/* EN: Process table init: zero the static table (kept as an entry point so the boot order is unchanged). */
+/* EN: Process table init: zero the static table (kept as an entry point so the boot order is
+ * unchanged).
+ */
 void
 proc_table_init(void)
 {
@@ -184,7 +192,9 @@ proc_alloc(void)
  * not keep argv around, so the executable's basename is the best we have.
  */
 /* 中文：记录进程的可执行文件基名到 p_comm（用于 /dev/ps），内核不保留 argv */
-/* EN: Record the executable basename of a path into p_comm for /dev/ps; the kernel does not keep argv */
+/* EN: Record the executable basename of a path into p_comm for /dev/ps; the kernel does not
+ * keep argv
+ */
 void
 proc_setcomm(struct process *p, const char *path)
 {
@@ -253,11 +263,12 @@ proc_children(int pid)
 }
 
 
-
 /* ---- S13: render the process table for the /dev/ps pseudo file ---- */
 
 /* 中文：把字符串 s 追加到缓冲区 buf 的偏移 o 处（留一字节余量），返回新偏移 */
-/* EN: Append string s to buffer buf at offset o (leaving one byte of slack), returning the new offset */
+/* EN: Append string s to buffer buf at offset o (leaving one byte of slack), returning the new
+ * offset
+ */
 static unsigned
 ps_str(char *buf, unsigned o, unsigned len, const char *s)
 {
@@ -289,7 +300,9 @@ ps_num(char *buf, unsigned o, unsigned len, unsigned v)
 
 
 /* 中文：为 /dev/ps 生成进程表文本：逐进程列出 pid、ppid、pgrp、状态与 comm，NUL 结尾并返回长度 */
-/* EN: Render the process table text for /dev/ps: list pid, ppid, pgrp, state and comm per process, NUL-terminate and return the length */
+/* EN: Render the process table text for /dev/ps: list pid, ppid, pgrp, state and comm per
+ * process, NUL-terminate and return the length
+ */
 int
 proc_list_text(char *buf, unsigned len)
 {
@@ -323,4 +336,3 @@ proc_list_text(char *buf, unsigned len)
 		buf[o] = 0;
 	return ((int)o);
 }
-

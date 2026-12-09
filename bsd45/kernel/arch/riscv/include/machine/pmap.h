@@ -20,7 +20,7 @@
 
 /* 作用：物理地址映射结构，管理页表与虚拟地址到物理地址的转换 */
 struct pmap {
-	/* pd_entry_t/pm_root：pd：链表条目：t；物理地址映射：root */
+	/* pm_root：pd：链表条目：t；物理地址映射：root */
 	pd_entry_t	*pm_root;	/* KVA of the root table */
 	/* pm_satp：物理地址映射：satp */
 	unsigned	pm_satp;	/* satp value for this address space */

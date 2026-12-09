@@ -155,7 +155,9 @@ struct qspin_node {
 	int		qn_cpu;		/* owning CPU (diagnostics) */
 	/* qn_pad0：系统接口定义字段 qn_pad0（类型 int） */
 	int		qn_pad0;
-	/* qn_pad/QSPIN_LINE/sizeof：系统接口定义字段 qn_pad（类型 int）；系统接口定义字段 QSPIN_LINE（类型 int）；系统接口定义字段 sizeof（类型 int） */
+	/* qn_pad/QSPIN_LINE/sizeof：系统接口定义字段 qn_pad（类型 int）；系统接口定义字段
+	 * QSPIN_LINE（类型 int）；系统接口定义字段 sizeof（类型 int）
+	 */
 	int		qn_pad[QSPIN_LINE / sizeof(int) - 4];
 } __attribute__((aligned(QSPIN_LINE)));
 
@@ -171,7 +173,9 @@ struct qspinlock {
 	int		ql_depth;	/* reentrancy depth; 0/1 unless recursive */
 	/* ql_flags：ql：标志位集合 */
 	int		ql_flags;	/* QSPIN_RECURSIVE opt-in */
-	/* ql_pad/QSPIN_LINE/sizeof：系统接口定义字段 ql_pad（类型 int）；系统接口定义字段 QSPIN_LINE（类型 int）；系统接口定义字段 sizeof（类型 int） */
+	/* ql_pad/QSPIN_LINE/sizeof：系统接口定义字段 ql_pad（类型 int）；系统接口定义字段
+	 * QSPIN_LINE（类型 int）；系统接口定义字段 sizeof（类型 int）
+	 */
 	int		ql_pad[QSPIN_LINE / sizeof(int) - 5];
 } __attribute__((aligned(QSPIN_LINE)));
 

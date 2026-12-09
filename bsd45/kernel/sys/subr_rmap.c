@@ -59,7 +59,9 @@ rminit(a1, a2, a3, a4, a5)
 }
 
 /* 中文：从资源映射表中分配指定大小的资源（该版本中函数体已删除，始终返回 0） */
-/* EN: Allocate a region of the given size from a resource map (body deleted in this version; always returns 0) */
+/* EN: Allocate a region of the given size from a resource map (body deleted in this version;
+ * always returns 0)
+ */
 long
 rmalloc(a1, a2)
 	struct map *a1;

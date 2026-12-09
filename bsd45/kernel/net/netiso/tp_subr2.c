@@ -38,13 +38,13 @@
 
                       All Rights Reserved
 
-Permission to use, copy, modify, and distribute this software and its 
-documentation for any purpose and without fee is hereby granted, 
+Permission to use, copy, modify, and distribute this software and its
+documentation for any purpose and without fee is hereby granted,
 provided that the above copyright notice appear in all copies and that
-both that copyright notice and this permission notice appear in 
+both that copyright notice and this permission notice appear in
 supporting documentation, and that the name of IBM not be
 used in advertising or publicity pertaining to distribution of the
-software without specific, written prior permission.  
+software without specific, written prior permission.
 
 IBM DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE, INCLUDING
 ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS, IN NO EVENT SHALL
@@ -59,7 +59,7 @@ SOFTWARE.
 /*
  * ARGO Project, Computer Sciences Dept., University of Wisconsin - Madison
  */
-/* 
+/*
  * ARGO TP
  *
  * $Header: tp_subr2.c,v 5.5 88/11/18 17:28:55 nhall Exp $
@@ -132,13 +132,15 @@ void tp_rsyset();
  * SIDE EFFECTS:
  *
  * NOTES:
- *  This doesn't actually get called in a production system - 
+ *  This doesn't actually get called in a production system -
  *  the macro gets expanded instead in place of calls to this proc.
  *  But for debugging, we call this and that allows us to add
  *  debugging messages easily here.
  */
 /* 中文：计算本地信用量并存到 tp_lcredit，供调试时打印与跟踪相关参数 */
-/* EN: Compute the local credit and store it in tp_lcredit, with debug printing and tracing of the related parameters */
+/* EN: Compute the local credit and store it in tp_lcredit, with debug printing and tracing of
+ * the related parameters
+ */
 void
 tp_local_credit(tpcb)
 	struct tp_pcb *tpcb;
@@ -146,10 +148,10 @@ tp_local_credit(tpcb)
 	LOCAL_CREDIT(tpcb);
 	IFDEBUG(D_CREDIT)
 		printf("ref 0x%x lcdt 0x%x l_tpdusize 0x%x decbit 0x%x\n",
-			tpcb->tp_lref, 
-			tpcb->tp_lcredit, 
-			tpcb->tp_l_tpdusize, 
-			tpcb->tp_decbit, 
+			tpcb->tp_lref,
+			tpcb->tp_lcredit,
+			tpcb->tp_l_tpdusize,
+			tpcb->tp_decbit,
 			tpcb->tp_cong_win
 			);
 	ENDDEBUG
@@ -168,7 +170,7 @@ tp_local_credit(tpcb)
  * 	a combo of event, state, predicate
  *
  * FUNCTION and ARGUMENTS:
- *  print error mesg 
+ *  print error mesg
  *
  * RETURN VALUE:
  *  EIO - always
@@ -178,7 +180,9 @@ tp_local_credit(tpcb)
  * NOTES:
  */
 /* 中文：当状态机遇到无法处理的事件/状态/谓词组合时打印协议错误并返回 EIO */
-/* EN: Print a protocol error when the state machine hits an unhandled event/state/predicate combination and return EIO */
+/* EN: Print a protocol error when the state machine hits an unhandled event/state/predicate
+ * combination and return EIO
+ */
 int
 tp_protocol_error(e,tpcb)
 	struct tp_event	*e;
@@ -219,32 +223,34 @@ tp_drain()
  * 	attached to the tpcb.
  *
  * RETURNS:  Rien
- * 
+ *
  * SIDE EFFECTS:
  *
  * NOTES:
  */
 /* 中文：向用户进程发出断开或带外数据等指示：设置 socket 错误、附加断开原因并触发 SIGURG */
-/* EN: Deliver indications such as disconnect or out-of-band data to the user process: set the socket error, attach the disconnect reason and raise SIGURG */
+/* EN: Deliver indications such as disconnect or out-of-band data to the user process: set the
+ * socket error, attach the disconnect reason and raise SIGURG
+ */
 void
 tp_indicate(ind, tpcb, error)
-	int				ind; 
+	int				ind;
 	u_short			error;
 	register struct tp_pcb	*tpcb;
 {
 	register struct socket *so = tpcb->tp_sock;
 	IFTRACE(D_INDICATION)
-		tptraceTPCB(TPPTindicate, ind, *(u_short *)(tpcb->tp_lsuffix), 
+		tptraceTPCB(TPPTindicate, ind, *(u_short *)(tpcb->tp_lsuffix),
 			*(u_short *)(tpcb->tp_fsuffix), error,so->so_pgid);
 	ENDTRACE
 	IFDEBUG(D_INDICATION)
 		char *ls, *fs;
-		ls = tpcb->tp_lsuffix, 
-		fs = tpcb->tp_fsuffix, 
+		ls = tpcb->tp_lsuffix,
+		fs = tpcb->tp_fsuffix,
 
 		printf(
 "indicate 0x%x lsuf 0x%02x%02x fsuf 0x%02x%02x err 0x%x  noind 0x%x ref 0x%x\n",
-		ind, 
+		ind,
 		*ls, *(ls+1), *fs, *(fs+1),
 		error, /*so->so_pgrp,*/
 		tpcb->tp_no_disc_indications,
@@ -286,26 +292,28 @@ tp_indicate(ind, tpcb, error)
  * NAME : tp_getoptions()
  *
  * CALLED FROM:
- * 	tp.trans whenever we go into OPEN state 
+ * 	tp.trans whenever we go into OPEN state
  *
  * FUNCTION and ARGUMENTS:
  *  sets the proper flags and values in the tpcb, to control
  *  the appropriate actions for the given class, options,
  *  sequence space, etc, etc.
- * 
+ *
  * RETURNS: Nada
- * 
+ *
  * SIDE EFFECTS:
  *
  * NOTES:
  */
 /* 中文：进入 OPEN 状态时根据协商的序号格式与选项设置 tpcb 的序号掩码、时序参数并配置重组队列 */
-/* EN: When entering the OPEN state, set the tpcb's sequence masks and timing parameters from the negotiated format and configure the reassembly queue */
+/* EN: When entering the OPEN state, set the tpcb's sequence masks and timing parameters from
+ * the negotiated format and configure the reassembly queue
+ */
 void
 tp_getoptions(tpcb)
 struct tp_pcb *tpcb;
 {
-	tpcb->tp_seqmask = 
+	tpcb->tp_seqmask =
 		tpcb->tp_xtd_format ?	TP_XTD_FMT_MASK :	TP_NML_FMT_MASK ;
 	tpcb->tp_seqbit =
 		tpcb->tp_xtd_format ?	TP_XTD_FMT_BIT :	TP_NML_FMT_BIT ;
@@ -313,7 +321,7 @@ struct tp_pcb *tpcb;
 	tpcb->tp_dt_ticks =
 		max(tpcb->tp_dt_ticks, (tpcb->tp_peer_acktime + 2));
 	tp_rsyset(tpcb);
-	
+
 }
 
 /*
@@ -323,7 +331,7 @@ struct tp_pcb *tpcb;
  *  Called when a ref is frozen.
  *
  * FUNCTION and ARGUMENTS:
- *  allows the suffix to be reused. 
+ *  allows the suffix to be reused.
  *
  * RETURNS: zilch
  *
@@ -332,7 +340,9 @@ struct tp_pcb *tpcb;
  * NOTES:
  */
 /* 中文：清空本地与对端传输后缀并置零其长度，使传输引用可被复用，并调用网络层回收后缀 */
-/* EN: Clear the local and remote transport suffixes and zero their lengths so the reference can be reused, and ask the network layer to recycle its suffix */
+/* EN: Clear the local and remote transport suffixes and zero their lengths so the reference
+ * can be reused, and ask the network layer to recycle its suffix
+ */
 void
 tp_recycle_tsuffix(tpcb)
 	struct tp_pcb	*tpcb;
@@ -355,24 +365,26 @@ tp_recycle_tsuffix(tpcb)
  *  Congestion window scheme:
  *  Initial value is 1.  ("slow start" as Nagle, et. al. call it)
  *  For each good ack that arrives, the congestion window is increased
- *  by 1 (up to max size of logical infinity, which is to say, 
+ *  by 1 (up to max size of logical infinity, which is to say,
  *	it doesn't wrap around).
  *  Source quench causes it to drop back to 1.
- *  tp_send() uses the smaller of (regular window, congestion window). 
- *  One retransmission strategy option is to have any retransmission 
+ *  tp_send() uses the smaller of (regular window, congestion window).
+ *  One retransmission strategy option is to have any retransmission
  *	cause reset the congestion window back  to 1.
  *
  *	(cmd) is either PRC_QUENCH: source quench, or
  *		PRC_QUENCH2: dest. quench (dec bit)
  *
  * RETURNS:
- * 
+ *
  * SIDE EFFECTS:
- * 
+ *
  * NOTES:
  */
 /* 中文：处理 ICMP 源抑制或目的抑制（decbit）：把拥塞窗口降回一个 TPDU 并复位 decbit 计数 */
-/* EN: Handle ICMP source quench or destination quench (decbit) by cutting the congestion window back to one TPDU and resetting the decbit counter */
+/* EN: Handle ICMP source quench or destination quench (decbit) by cutting the congestion
+ * window back to one TPDU and resetting the decbit counter
+ */
 void
 tp_quench( tpcb, cmd )
 	struct tp_pcb *tpcb;
@@ -401,18 +413,20 @@ tp_quench( tpcb, cmd )
 /*
  * NAME:	tp_netcmd()
  *
- * CALLED FROM:			
+ * CALLED FROM:
  *
- * FUNCTION and ARGUMENTS:			
+ * FUNCTION and ARGUMENTS:
  *
- * RETURNS:			
+ * RETURNS:
  *
- * SIDE EFFECTS:	
+ * SIDE EFFECTS:
  *
- * NOTES:			
+ * NOTES:
  */
 /* 中文：处理底层网络控制命令（连接关闭/拒绝），对 CONS/X.25 提前释放逻辑通道 */
-/* EN: Handle low-level network control commands (connection close/refuse), releasing the X.25 logical channel early for CONS */
+/* EN: Handle low-level network control commands (connection close/refuse), releasing the X.25
+ * logical channel early for CONS
+ */
 tp_netcmd( tpcb, cmd )
 	struct tp_pcb *tpcb;
 	int cmd;
@@ -484,8 +498,10 @@ tp_mask_to_num(x)
 }
 
 /* 中文：把连接参数结构从 src 复制到 dst，包括末尾的 tpdusize、ack_strat 和 rx_strat 字段 */
-/* EN: Copy the connection parameter structure from src to dst, including the trailing tpdusize, ack_strat and rx_strat fields */
-static 
+/* EN: Copy the connection parameter structure from src to dst, including the trailing
+ * tpdusize, ack_strat and rx_strat fields
+ */
+static
 copyQOSparms(src, dst)
 	struct tp_conn_param *src, *dst;
 {
@@ -507,7 +523,9 @@ copyQOSparms(src, dst)
  * parameters from pre-set or cached values in the routing entry.
  */
 /* 中文：根据路由 MTU 和对端请求确定合理的最大 TPDU 大小，并初始化拥塞窗口、慢启动阈值与重组队列 */
-/* EN: Determine a reasonable maximum TPDU size from the route MTU and the peer's request, and initialize the congestion window, slow-start threshold and reassembly queue */
+/* EN: Determine a reasonable maximum TPDU size from the route MTU and the peer's request, and
+ * initialize the congestion window, slow-start threshold and reassembly queue
+ */
 void
 tp_mss(tpcb, nhdr_size)
 	register struct tp_pcb *tpcb;
@@ -618,15 +636,15 @@ punt_route:
 /*
  * CALLED FROM:
  *  tp_usrreq on PRU_CONNECT and tp_input on receipt of CR
- *	
+ *
  * FUNCTION and ARGUMENTS:
  * 	-- An mbuf containing the peer's network address.
  *  -- Our control block, which will be modified
  *  -- In the case of cons, a control block for that layer.
  *
- *	
+ *
  * RETURNS:
- *	errno value	 : 
+ *	errno value	 :
  *	EAFNOSUPPORT if can't find an nl_protosw for x.25 (really could panic)
  *	ECONNREFUSED if trying to run TP0 with non-type 37 address
  *  possibly other E* returned from cons_netcmd()
@@ -636,7 +654,9 @@ punt_route:
  *	 based on information cached on the route.
  */
 /* 中文：根据对端网络地址为连接选定网络服务、配置网络层 PCB 与路由，并计算 MSS 等路径参数 */
-/* EN: Select the network service for a connection from the peer address, configure the network-layer PCB and route, and compute path parameters such as MSS */
+/* EN: Select the network service for a connection from the peer address, configure the
+ * network-layer PCB and route, and compute path parameters such as MSS
+ */
 int
 tp_route_to( m, tpcb, channel)
 	struct mbuf					*m;
@@ -651,13 +671,13 @@ tp_route_to( m, tpcb, channel)
 
 	siso = mtod(m, struct sockaddr_iso *);
 	IFTRACE(D_CONN)
-		tptraceTPCB(TPPTmisc, 
+		tptraceTPCB(TPPTmisc,
 		"route_to: so  afi netservice class",
 		tpcb->tp_sock, siso->siso_addr.isoa_genaddr[0], tpcb->tp_netservice,
 			tpcb->tp_class);
 	ENDTRACE
 	IFDEBUG(D_CONN)
-		printf("tp_route_to( m x%x, channel 0x%x, tpcb 0x%x netserv 0x%x)\n", 
+		printf("tp_route_to( m x%x, channel 0x%x, tpcb 0x%x netserv 0x%x)\n",
 			m, channel, tpcb, tpcb->tp_netservice);
 		printf("m->mlen x%x, m->m_data:\n", m->m_len);
 		dump_buf(mtod(m, caddr_t), m->m_len);
@@ -707,7 +727,7 @@ tp_route_to( m, tpcb, channel)
 		}
 		if (tpcb->tp_nlproto->nlp_afamily != siso->siso_family) {
 			IFDEBUG(D_CONN)
-				printf("tp_route_to( CHANGING nlproto old 0x%x new 0x%x)\n", 
+				printf("tp_route_to( CHANGING nlproto old 0x%x new 0x%x)\n",
 						save_netservice, tpcb->tp_netservice);
 			ENDDEBUG
 			if (error = tp_set_npcb(tpcb))
@@ -729,7 +749,7 @@ done:
 		printf("tp_route_to  returns 0x%x\n", error);
 	ENDDEBUG
 	IFTRACE(D_CONN)
-		tptraceTPCB(TPPTmisc, "route_to: returns: error netserv class", error, 
+		tptraceTPCB(TPPTmisc, "route_to: returns: error netserv class", error,
 			tpcb->tp_netservice, tpcb->tp_class, 0);
 	ENDTRACE
 	return error;
@@ -738,7 +758,9 @@ done:
 
 /* class zero version */
 /* 中文：TP0 类专用接收：把 DT TPDU 数据直接追加到接收缓冲，并在 CONS 上施加 X.25 流控 */
-/* EN: TP0-specific receive: append DT TPDU data directly to the receive buffer and apply X.25 flow control over CONS */
+/* EN: TP0-specific receive: append DT TPDU data directly to the receive buffer and apply X.25
+ * flow control over CONS
+ */
 void
 tp0_stash( tpcb, e )
 	register struct tp_pcb		*tpcb;
@@ -760,12 +782,12 @@ tp0_stash( tpcb, e )
 	ENDPERF
 
 	IFDEBUG(D_STASH)
-		printf("stash EQ: seq 0x%x datalen 0x%x eot 0x%x", 
+		printf("stash EQ: seq 0x%x datalen 0x%x eot 0x%x",
 		E.e_seq, E.e_datalen, E.e_eot);
 	ENDDEBUG
 
 	IFTRACE(D_STASH)
-		tptraceTPCB(TPPTmisc, "stash EQ: seq len eot", 
+		tptraceTPCB(TPPTmisc, "stash EQ: seq len eot",
 		E.e_seq, E.e_datalen, E.e_eot, 0);
 	ENDTRACE
 
@@ -784,10 +806,12 @@ tp0_stash( tpcb, e )
 		register struct pklcd *lcp = (struct pklcd *)isop->isop_chan;
 		pk_flowcontrol(lcp, sbspace(sb) <= 0, 1);
 	}
-} 
+}
 
 /* 中文：TP0 类：在 X.25 连接上解除 RNR（接收未就绪）状态，恢复数据流 */
-/* EN: TP0-specific: clear the X.25 RNR (receiver-not-ready) condition on the connection to resume data flow */
+/* EN: TP0-specific: clear the X.25 RNR (receiver-not-ready) condition on the connection to
+ * resume data flow
+ */
 void
 tp0_openflow(tpcb)
 register struct tp_pcb *tpcb;
@@ -812,7 +836,7 @@ pk_flowcontrol() {}
 /*
  * CALLED FROM:
  *  tp_ctloutput() when the user sets TPOPT_PERF_MEAS on
- *  and tp_newsocket() when a new connection is made from 
+ *  and tp_newsocket() when a new connection is made from
  *  a listening socket with tp_perf_on == true.
  * FUNCTION and ARGUMENTS:
  *  (tpcb) is the usual; this procedure gets a clear cluster mbuf for
@@ -822,8 +846,10 @@ pk_flowcontrol() {}
  */
 
 /* 中文：为 tpcb 分配并清零一个 tp_pmeas 结构以保存性能测量数据，启用性能统计 */
-/* EN: Allocate and zero a tp_pmeas structure for the tpcb to hold performance data, enabling performance measurement */
-int 
+/* EN: Allocate and zero a tp_pmeas structure for the tpcb to hold performance data, enabling
+ * performance measurement
+ */
+int
 tp_setup_perf(tpcb)
 	register struct tp_pcb *tpcb;
 {
@@ -844,8 +870,8 @@ tp_setup_perf(tpcb)
 		bzero( (caddr_t)tpcb->tp_p_meas, sizeof (struct tp_pmeas) );
 		IFDEBUG(D_PERF_MEAS)
 			printf(
-			"tpcb 0x%x so 0x%x ref 0x%x tp_p_meas 0x%x tp_perf_on 0x%x\n", 
-				tpcb, tpcb->tp_sock, tpcb->tp_lref, 
+			"tpcb 0x%x so 0x%x ref 0x%x tp_p_meas 0x%x tp_perf_on 0x%x\n",
+				tpcb, tpcb->tp_sock, tpcb->tp_lref,
 				tpcb->tp_p_meas, tpcb->tp_perf_on);
 		ENDDEBUG
 		tpcb->tp_perf_on = 1;

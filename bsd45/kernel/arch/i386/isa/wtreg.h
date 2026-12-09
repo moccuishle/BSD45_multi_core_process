@@ -3,18 +3,17 @@
  */
 
 
-
-/* 
+/*
  * HISTORY
  * $Log:	wtreg.h,v $
  * Revision 2.2.1.1  90/01/08  13:29:25  rvb
  * 	Add Intel copyright.
  * 	[90/01/08            rvb]
- * 
+ *
  * Revision 2.2  89/09/25  12:33:09  rvb
  * 	Driver was provided by Intel 9/18/89.
  * 	[89/09/23            rvb]
- * 
+ *
  */
 
 /*

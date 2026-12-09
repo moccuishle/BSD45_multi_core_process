@@ -6,7 +6,9 @@
 
 
 /* 中文：fork 实现：分配子进程、COW 克隆地址空间、继承 fd/管道/工作目录、复制上下文，子进程返回 0，父进程返回子 pid */
-/* EN: fork implementation: allocate a child, COW-clone its address space, inherit fds/pipes/cwd, copy context; child returns 0, parent returns child pid */
+/* EN: fork implementation: allocate a child, COW-clone its address space, inherit
+ * fds/pipes/cwd, copy context; child returns 0, parent returns child pid
+ */
 int
 do_fork(struct sysregs *r)
 {
@@ -91,7 +93,9 @@ do_fork(struct sysregs *r)
 
 
 /* 中文：vfork 实现：用 COW 私有拷贝共享地址空间，父进程阻塞直到子进程 exec/exit，子进程返回 0 */
-/* EN: vfork implementation: use a COW private copy of the shared address space, block the parent until the child execs/exits, child returns 0 */
+/* EN: vfork implementation: use a COW private copy of the shared address space, block the
+ * parent until the child execs/exits, child returns 0
+ */
 int
 do_vfork(struct sysregs *r)
 {
@@ -141,4 +145,3 @@ do_vfork(struct sysregs *r)
 	proc_sched();
 	return (0);
 }
-

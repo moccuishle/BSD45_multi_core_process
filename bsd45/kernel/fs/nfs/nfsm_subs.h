@@ -249,7 +249,7 @@ extern struct mbuf *nfsm_reqh();
 		mb = mreq = nfsm_reqh((v),(a),(s),&bpos)
 
 #define nfsm_reqdone	m_freem(mrep); \
-		nfsmout: 
+		nfsmout:
 
 #define nfsm_rndup(a)	(((a)+3)&(~0x3))
 

@@ -12,68 +12,72 @@
 
 /* 作用：网络协议栈中使用的 llc 结构，字段含义见各成员注释 */
 struct llc {
-	/* u_char/llc_dsap：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 llc_dsap（类型 u_char） */
+	/* llc_dsap：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 llc_dsap（类型 u_char） */
 	u_char	llc_dsap;
-	/* u_char/llc_ssap：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 llc_ssap（类型 u_char） */
+	/* llc_ssap：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 llc_ssap（类型 u_char） */
 	u_char	llc_ssap;
 	union {
 	    /* 作用：匿名结构体，用于把相关字段组合成一个局部数据单位 */
 	    struct {
-		/* u_char/control：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 control（类型 u_char） */
+		/* control：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 control（类型 u_char） */
 		u_char control;
-		/* u_char/format_id：网络协议栈字段 u_char（类型 u_char）；format：标识符 */
+		/* format_id：网络协议栈字段 u_char（类型 u_char）；format：标识符 */
 		u_char format_id;
-		/* u_char/class：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 class（类型 u_char） */
+		/* class：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 class（类型 u_char） */
 		u_char class;
-		/* u_char/window_x2：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 window_x2（类型 u_char） */
+		/* window_x2：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 window_x2（类型 u_char） */
 		u_char window_x2;
 	    } type_u;
 	    /* 作用：匿名结构体，用于把相关字段组合成一个局部数据单位 */
 	    struct {
-		/* u_char/num_snd_x2：网络协议栈字段 u_char（类型 u_char）；数量：snd：x2 */
+		/* num_snd_x2：网络协议栈字段 u_char（类型 u_char）；数量：snd：x2 */
 		u_char num_snd_x2;
-		/* u_char/num_rcv_x2：网络协议栈字段 u_char（类型 u_char）；数量：rcv：x2 */
+		/* num_rcv_x2：网络协议栈字段 u_char（类型 u_char）；数量：rcv：x2 */
 		u_char num_rcv_x2;
 	    } type_i;
 	    /* 作用：匿名结构体，用于把相关字段组合成一个局部数据单位 */
 	    struct {
-		/* u_char/control：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 control（类型 u_char） */
+		/* control：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 control（类型 u_char） */
 		u_char control;
-		/* u_char/num_rcv_x2：网络协议栈字段 u_char（类型 u_char）；数量：rcv：x2 */
+		/* num_rcv_x2：网络协议栈字段 u_char（类型 u_char）；数量：rcv：x2 */
 		u_char num_rcv_x2;
 	    } type_s;
 	    /* 作用：匿名结构体，用于把相关字段组合成一个局部数据单位 */
 	    struct {
-	        /* u_char/control：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 control（类型 u_char） */
+	        /* control：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 control（类型 u_char） */
 	        u_char control;
 		/* 作用：网络协议栈中使用的 frmrinfo 结构，字段含义见各成员注释 */
 		struct frmrinfo {
-			/* u_char/rej_pdu_0：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 rej_pdu_0（类型 u_char） */
+			/* rej_pdu_0：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 rej_pdu_0（类型 u_char） */
 			u_char rej_pdu_0;
-			/* u_char/rej_pdu_1：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 rej_pdu_1（类型 u_char） */
+			/* rej_pdu_1：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 rej_pdu_1（类型 u_char） */
 			u_char rej_pdu_1;
-			/* u_char/frmr_control：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 frmr_control（类型 u_char） */
+			/* frmr_control：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 frmr_control（类型
+			 * u_char）
+			 */
 			u_char frmr_control;
-			/* u_char/frmr_control_ext：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 frmr_control_ext（类型 u_char） */
+			/* frmr_control_ext：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段
+			 * frmr_control_ext（类型 u_char）
+			 */
 			u_char frmr_control_ext;
-			/* u_char/frmr_cause：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 frmr_cause（类型 u_char） */
+			/* frmr_cause：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 frmr_cause（类型 u_char） */
 			u_char frmr_cause;
 		} frmrinfo;
 	    } type_frmr;
 	    /* 作用：匿名结构体，用于把相关字段组合成一个局部数据单位 */
 	    struct {
-		/* u_char/control：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 control（类型 u_char） */
+		/* control：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 control（类型 u_char） */
 		u_char control;
-		/* u_char/org_code：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 org_code（类型 u_char） */
+		/* org_code：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 org_code（类型 u_char） */
 		u_char org_code[3];
-		/* u_short/ether_type：网络协议栈字段 u_short（类型 u_short）；ether：类型 */
+		/* ether_type：网络协议栈字段 u_short（类型 u_short）；ether：类型 */
 		u_short ether_type;
 	    } type_snap;
 	    /* 作用：匿名结构体，用于把相关字段组合成一个局部数据单位 */
 	    struct {
-		/* u_char/control：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 control（类型 u_char） */
+		/* control：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 control（类型 u_char） */
 		u_char control;
-		/* u_char/control_ext：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 control_ext（类型 u_char） */
+		/* control_ext：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 control_ext（类型 u_char） */
 		u_char control_ext;
 	    } type_raw;
 	} llc_un;
@@ -135,9 +139,3 @@ struct llc {
 #define LLC_X25_LSAP	0x7e
 #define LLC_SNAP_LSAP	0xaa
 #define LLC_ISO_LSAP	0xfe
-
-
-
-
-
-

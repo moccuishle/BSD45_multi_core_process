@@ -32,9 +32,13 @@ struct sysregs {
 	 * 位于 eax 与 eip 之间：入口汇编先压它们再压 GPR 块，而 CPU 的中断帧
 	 * 是更早压入的，落在更高地址。
 	 */
-	/* r12/r13/r14/r15：系统寄存器字段 r12（类型 unsigned）；系统寄存器字段 r13（类型 unsigned）；系统寄存器字段 r14（类型 unsigned）；系统寄存器字段 r15（类型 unsigned） */
+	/* r12/r13/r14/r15：系统寄存器字段 r12（类型 unsigned）；系统寄存器字段 r13（类型
+	 * unsigned）；系统寄存器字段 r14（类型 unsigned）；系统寄存器字段 r15（类型 unsigned）
+	 */
 	unsigned long	r12, r13, r14, r15;
-	/* eip/cs/eflags/uesp/ss：x86 指令指针 EIP；代码段寄存器；系统寄存器字段 eflags（类型 unsigned）；系统寄存器字段 uesp（类型 unsigned）；栈段寄存器 */
+	/* eip/cs/eflags/uesp/ss：x86 指令指针 EIP；代码段寄存器；系统寄存器字段 eflags（类型
+	 * unsigned）；系统寄存器字段 uesp（类型 unsigned）；栈段寄存器
+	 */
 	unsigned long	eip, cs, eflags, uesp, ss;
 };
 

@@ -14,7 +14,9 @@
 /* 作用：页表项中使用的 pte 结构，字段含义见各成员注释 */
 struct pte {
 	unsigned int
-		/* pg_v/pg_r/pg_w/pg_x/pg_u/pg_g/pg_a/pg_d/pg_rsvd/pg_ppn：pg：vnode；页表项字段 pg_r（类型 unsigned）；页表项字段 pg_w（类型 unsigned）；pg：X 坐标；页表项字段 pg_u（类型 unsigned）；页表项字段 pg_g（类型 unsigned）；pg：a.out 头；页表项字段 pg_d（类型 unsigned）；页表项字段 pg_rsvd（类型 unsigned）；页表项字段 pg_ppn（类型 unsigned） */
+		/* pg_v / pg_r / pg_w / pg_x / pg_u / pg_g / pg_a /
+		 * pg_d：该结构体成员，具体含义见各字段行尾注释
+		 */
 		pg_v:1,		/* valid */
 		pg_r:1,		/* readable */
 		pg_w:1,		/* writable */

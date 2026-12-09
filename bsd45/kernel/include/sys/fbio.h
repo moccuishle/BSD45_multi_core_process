@@ -69,7 +69,9 @@ struct fbinfo {
 	int	fb_hwheight;	/* fb board height */
 	/* fb_addrdelta：系统接口定义字段 fb_addrdelta（类型 int） */
 	int	fb_addrdelta;	/* phys addr diff between boards */
-	/* u_char/fb_ropaddr：系统接口定义字段 u_char（类型 u_char）；系统接口定义字段 fb_ropaddr（类型 u_char） */
+	/* fb_ropaddr：系统接口定义字段 u_char（类型 u_char）；系统接口定义字段 fb_ropaddr（类型
+	 * u_char）
+	 */
 	u_char	*fb_ropaddr;	/* fb virtual addr */
 	/* fb_unit：fb：设备单元号 */
 	int	fb_unit;	/* minor devnum of fb */
@@ -86,11 +88,11 @@ struct fbcmap {
 	int	index;		/* first element (0 origin) */
 	/* count：计数 */
 	int	count;		/* number of elements */
-	/* u_char/red：系统接口定义字段 u_char（类型 u_char）；系统接口定义字段 red（类型 u_char） */
+	/* red：系统接口定义字段 u_char（类型 u_char）；系统接口定义字段 red（类型 u_char） */
 	u_char	*red;		/* red color map elements */
-	/* u_char/green：系统接口定义字段 u_char（类型 u_char）；系统接口定义字段 green（类型 u_char） */
+	/* green：系统接口定义字段 u_char（类型 u_char）；系统接口定义字段 green（类型 u_char） */
 	u_char	*green;		/* green color map elements */
-	/* u_char/blue：系统接口定义字段 u_char（类型 u_char）；系统接口定义字段 blue（类型 u_char） */
+	/* blue：系统接口定义字段 u_char（类型 u_char）；系统接口定义字段 blue（类型 u_char） */
 	u_char	*blue;		/* blue color map elements */
 };
 #define	FBIOPUTCMAP	_IOW('F', 3, struct fbcmap)
@@ -166,9 +168,9 @@ struct fbcursor {
 	struct	fbcmap cmap;	/* cursor color map */
 	/* fbcurpos/size：系统接口定义字段 fbcurpos（类型 struct）；对象/缓冲区大小 */
 	struct	fbcurpos size;	/* number of valid bits in image & mask */
-	/* caddr_t/image：系统接口定义字段 caddr_t（类型 caddr_t）；系统接口定义字段 image（类型 caddr_t） */
+	/* image：系统接口定义字段 caddr_t（类型 caddr_t）；系统接口定义字段 image（类型 caddr_t） */
 	caddr_t	image;		/* cursor image bits */
-	/* caddr_t/mask：系统接口定义字段 caddr_t（类型 caddr_t）；位掩码 */
+	/* mask：系统接口定义字段 caddr_t（类型 caddr_t）；位掩码 */
 	caddr_t	mask;		/* cursor mask bits */
 };
 #define	FB_CUR_SETCUR	0x01	/* set on/off (i.e., obey fbcursor.enable) */

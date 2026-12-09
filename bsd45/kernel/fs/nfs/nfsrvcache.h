@@ -14,11 +14,17 @@
 
 /* 作用：NFS 相关的 nfsrvcache 结构 */
 struct nfsrvcache {
-	/* TAILQ_ENTRY/nfsrvcache/rc_lru：文件系统字段 TAILQ_ENTRY（类型 TAILQ_ENTRY(nfsrvcache)）；文件系统字段 nfsrvcache（类型 TAILQ_ENTRY(nfsrvcache)）；文件系统字段 rc_lru（类型 TAILQ_ENTRY(nfsrvcache)） */
+	/* TAILQ_ENTRY/nfsrvcache/rc_lru：文件系统字段 TAILQ_ENTRY（类型
+	 * TAILQ_ENTRY(nfsrvcache)）；文件系统字段 nfsrvcache（类型
+	 * TAILQ_ENTRY(nfsrvcache)）；文件系统字段 rc_lru（类型 TAILQ_ENTRY(nfsrvcache)）
+	 */
 	TAILQ_ENTRY(nfsrvcache) rc_lru;		/* LRU chain */
-	/* LIST_ENTRY/nfsrvcache/rc_hash：文件系统字段 LIST_ENTRY（类型 LIST_ENTRY(nfsrvcache)）；文件系统字段 nfsrvcache（类型 LIST_ENTRY(nfsrvcache)）；文件系统字段 rc_hash（类型 LIST_ENTRY(nfsrvcache)） */
+	/* LIST_ENTRY/nfsrvcache/rc_hash：文件系统字段 LIST_ENTRY（类型
+	 * LIST_ENTRY(nfsrvcache)）；文件系统字段 nfsrvcache（类型
+	 * LIST_ENTRY(nfsrvcache)）；文件系统字段 rc_hash（类型 LIST_ENTRY(nfsrvcache)）
+	 */
 	LIST_ENTRY(nfsrvcache) rc_hash;		/* Hash chain */
-	/* u_long/rc_xid：u：超长名称计数；文件系统字段 rc_xid（类型 u_long） */
+	/* rc_xid：u：超长名称计数；文件系统字段 rc_xid（类型 u_long） */
 	u_long	rc_xid;				/* rpc id number */
 	union {
 		struct mbuf *ru_repmb;		/* Reply mbuf list OR */
@@ -28,9 +34,9 @@ struct nfsrvcache {
 	union nethostaddr rc_haddr;		/* Host address */
 	/* rc_proc：rc：进程指针 */
 	short	rc_proc;			/* rpc proc number */
-	/* u_char/rc_state：文件系统字段 u_char（类型 u_char）；rc：状态 */
+	/* rc_state：文件系统字段 u_char（类型 u_char）；rc：状态 */
 	u_char	rc_state;		/* Current state of request */
-	/* u_char/rc_flag：文件系统字段 u_char（类型 u_char）；rc：标志位 */
+	/* rc_flag：文件系统字段 u_char（类型 u_char）；rc：标志位 */
 	u_char	rc_flag;		/* Flag bits */
 };
 

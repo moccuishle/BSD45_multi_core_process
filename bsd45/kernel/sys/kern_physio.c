@@ -47,7 +47,7 @@
 /* 中文：物理 I/O 的桩函数，函数体已删除，始终返回 EIO */
 /* EN: Physical I/O stub whose body has been removed; always returns EIO */
 physio(a1, a2, a3, a4, a5, a6)
-	int (*a1)(); 
+	int (*a1)();
 	struct buf *a2;
 	dev_t a3;
 	int a4;

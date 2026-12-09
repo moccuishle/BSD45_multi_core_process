@@ -50,7 +50,7 @@ extern int		page_shift;
 	{ "loadavg", CTLTYPE_STRUCT }, \
 }
 
-/* 
+/*
  *	Return values from the VM routines.
  */
 #define	KERN_SUCCESS		0

@@ -75,7 +75,9 @@ igmp_init()
 }
 
 /* 中文：处理收到的 IGMP 报文：校验长度与校验和，处理成员查询/报告并更新定时器，最后交给 raw socket */
-/* EN: process received IGMP packets: validate length and checksum, handle membership queries/reports and timers, then pass to raw sockets */
+/* EN: process received IGMP packets: validate length and checksum, handle membership
+ * queries/reports and timers, then pass to raw sockets
+ */
 void
 igmp_input(m, iphlen)
 	register struct mbuf *m;
@@ -206,7 +208,9 @@ igmp_input(m, iphlen)
 }
 
 /* 中文：加入组播组：发送成员报告并为该组成员启动随机定时器(all-hosts/回环除外) */
-/* EN: join a multicast group: send a membership report and start a random timer (except all-hosts/loopback) */
+/* EN: join a multicast group: send a membership report and start a random timer (except
+ * all-hosts/loopback)
+ */
 void
 igmp_joingroup(inm)
 	struct in_multi *inm;
@@ -236,7 +240,9 @@ igmp_leavegroup(inm)
 }
 
 /* 中文：IGMP 快速定时器：递减各组成员定时器，到期时发送成员报告并维护定时器运行状态 */
-/* EN: IGMP fast timer: decrement each membership timer, send reports on expiry and maintain the timers-running flag */
+/* EN: IGMP fast timer: decrement each membership timer, send reports on expiry and maintain
+ * the timers-running flag
+ */
 void
 igmp_fasttimo()
 {

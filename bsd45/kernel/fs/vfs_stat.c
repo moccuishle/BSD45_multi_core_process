@@ -6,7 +6,9 @@
 
 
 /* 中文：填充 4.4BSD i386 struct stat（96 字节）：清零后置 dev/ino/mode/nlink/size/blksize 等字段 */
-/* EN: Fill a 4.4BSD i386 struct stat (96 bytes): zero it then set dev/ino/mode/nlink/size/blksize fields */
+/* EN: Fill a 4.4BSD i386 struct stat (96 bytes): zero it then set
+ * dev/ino/mode/nlink/size/blksize fields
+ */
 void
 fill_stat(unsigned mode, unsigned size, unsigned *sb)
 {
@@ -23,4 +25,3 @@ fill_stat(unsigned mode, unsigned size, unsigned *sb)
 	*(unsigned *)(p + 52) = 0;
 	*(unsigned *)(p + 64) = 4096;		/* st_blksize */
 }
-

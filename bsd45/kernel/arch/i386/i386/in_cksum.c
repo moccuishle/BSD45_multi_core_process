@@ -45,7 +45,7 @@
  *
  * This routine is very heavily used in the network
  * code and should be modified for each CPU to be as fast as possible.
- * 
+ *
  * This implementation is 386 version.
  */
 
@@ -56,7 +56,9 @@
 				sum++;			\
 			}				\
 		}
-/* EN: Computes the Internet checksum over an mbuf chain, summing 16-bit words with ADDCARRY while handling unaligned and cross-mbuf words, and returns ~sum & 0xffff. */
+/* EN: Computes the Internet checksum over an mbuf chain, summing 16-bit words with ADDCARRY
+ * while handling unaligned and cross-mbuf words, and returns ~sum & 0xffff.
+ */
 /* 中文：对 mbuf 链计算 Internet 校验和：按 16 位字用 ADDCARRY 累加，并处理非对齐及跨 mbuf 的字，返回 ~sum & 0xffff。 */
 in_cksum(m, len)
 	register struct mbuf *m;
@@ -81,7 +83,7 @@ in_cksum(m, len)
 			 * last mbuf.
 			 */
 
-			/* u.c[0] is already saved when scanning previous 
+			/* u.c[0] is already saved when scanning previous
 			 * mbuf.
 			 */
 			u.c[1] = *(u_char *)w;
@@ -113,7 +115,7 @@ in_cksum(m, len)
 		}
 		if (mlen == -1)
 			/*
-			 * This mbuf has odd number of bytes. 
+			 * This mbuf has odd number of bytes.
 			 * There could be a word split betwen
 			 * this mbuf and the next mbuf.
 			 * Save the last byte (to prepend to next mbuf).

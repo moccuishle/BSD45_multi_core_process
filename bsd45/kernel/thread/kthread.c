@@ -506,7 +506,9 @@ tcb_reserve(int *idxp)
 }
 
 /* 中文：创建一个内核线程，分配槽位、设置入口和栈并初始化切换上下文 */
-/* EN: Spawn a kernel thread: grab a free slot, set its entry/stack and initialize the switch context */
+/* EN: Spawn a kernel thread: grab a free slot, set its entry/stack and initialize the switch
+ * context
+ */
 struct kthread *
 kthread_spawn(const char *name, void (*entry)(void *), void *arg)
 {
@@ -547,7 +549,9 @@ kthread_spawn(const char *name, void (*entry)(void *), void *arg)
 }
 
 /* 中文：为一个用户进程创建用户线程槽位，分配独立内核栈并绑定进程与 tid */
-/* EN: Create a user-thread slot for a process, allocating a private kernel stack and binding proc/tid */
+/* EN: Create a user-thread slot for a process, allocating a private kernel stack and binding
+ * proc/tid
+ */
 struct kthread *
 kthread_user_spawn(struct process *p, int tid)
 {
@@ -734,7 +738,9 @@ kthread_user_free(struct kthread *t)
 }
 
 /* 中文：阻塞当前内核线程，置为 KT_BLOCK 并切换回调度栈 */
-/* EN: Block the current kernel thread, marking it KT_BLOCK and switching back to the scheduler stack */
+/* EN: Block the current kernel thread, marking it KT_BLOCK and switching back to the scheduler
+ * stack
+ */
 void
 kthread_block(void)
 {
@@ -898,7 +904,9 @@ kthread_wake(struct kthread *t)
 }
 
 /* 中文：终止当前内核线程，释放槽位并切换回调度栈（不再返回） */
-/* EN: Terminate the current kernel thread, freeing its slot and switching to the scheduler stack (never returns) */
+/* EN: Terminate the current kernel thread, freeing its slot and switching to the scheduler
+ * stack (never returns)
+ */
 void
 kthread_exit(void)
 {
@@ -1341,7 +1349,9 @@ unsigned	ipl_boosts;
 unsigned	ipl_donations;
 
 /* 中文：设置线程的基准 IPL（限制在 0..15）与可抢占标志，未被提升时同步更新有效 IPL */
-/* EN: Set a thread's base IPL (clamped 0..15) and preemptable flag, updating effective IPL when not boosted */
+/* EN: Set a thread's base IPL (clamped 0..15) and preemptable flag, updating effective IPL
+ * when not boosted
+ */
 void
 thread_ipl_set(struct kthread *t, int base_ipl, int preemptable)
 {
@@ -1374,7 +1384,9 @@ thread_ipl_effective(struct kthread *t)
  * be suspended instead; this port records that policy in t_preemptable).
  */
 /* 中文：优先级继承：把线程有效 IPL 提升到 ipl（仅升不降），并标记已提升、计数 */
-/* EN: Priority inheritance: raise a thread's effective IPL to ipl (never lower), mark boosted and count it */
+/* EN: Priority inheritance: raise a thread's effective IPL to ipl (never lower), mark boosted
+ * and count it
+ */
 int
 thread_ipl_boost(struct kthread *t, int ipl)
 {
@@ -1413,7 +1425,9 @@ kthread_find(int tid)
 }
 
 /* 中文：自检线程的 IPL 设置与优先级继承：验证设置、提升、不可降级和取消提升 */
-/* EN: Self-test thread IPL setting and priority inheritance: verify set, boost, no-downgrade and unboost */
+/* EN: Self-test thread IPL setting and priority inheritance: verify set, boost, no-downgrade
+ * and unboost
+ */
 int
 kthread_ipl_selftest(void)
 {
@@ -1513,7 +1527,9 @@ ktest_entry(void *arg)
 }
 
 /* 中文：自检线程池：派生测试线程、反复唤醒并调度直至其结束，返回计数值 */
-/* EN: Self-test of the thread pool: spawn a test thread, repeatedly wake and schedule it, returning its count */
+/* EN: Self-test of the thread pool: spawn a test thread, repeatedly wake and schedule it,
+ * returning its count
+ */
 unsigned
 kthread_selftest(void)
 {

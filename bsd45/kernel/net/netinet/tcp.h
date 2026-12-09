@@ -9,19 +9,19 @@ typedef	u_long	tcp_seq;
  */
 /* 作用：TCP 报文段首部 */
 struct tcphdr {
-	/* u_short/th_sport：网络协议栈字段 u_short（类型 u_short）；网络协议栈字段 th_sport（类型 u_short） */
+	/* th_sport：网络协议栈字段 u_short（类型 u_short）；网络协议栈字段 th_sport（类型 u_short） */
 	u_short	th_sport;		/* source port */
-	/* u_short/th_dport：网络协议栈字段 u_short（类型 u_short）；网络协议栈字段 th_dport（类型 u_short） */
+	/* th_dport：网络协议栈字段 u_short（类型 u_short）；网络协议栈字段 th_dport（类型 u_short） */
 	u_short	th_dport;		/* destination port */
 	/* tcp_seq/th_seq：TCP 协议：序号；th：序号 */
 	tcp_seq	th_seq;			/* sequence number */
 	/* tcp_seq/th_ack：TCP 协议：序号；网络协议栈字段 th_ack（类型 tcp_seq） */
 	tcp_seq	th_ack;			/* acknowledgement number */
-#if BYTE_ORDER == LITTLE_ENDIAN 
+#if BYTE_ORDER == LITTLE_ENDIAN
 	u_char	th_x2:4,		/* (unused) */
 		th_off:4;		/* data offset */
 #endif
-#if BYTE_ORDER == BIG_ENDIAN 
+#if BYTE_ORDER == BIG_ENDIAN
 	u_char	th_off:4,		/* data offset */
 		th_x2:4;		/* (unused) */
 #endif
@@ -33,9 +33,9 @@ struct tcphdr {
 #define	TH_ACK	0x10
 #define	TH_URG	0x20
 	u_short	th_win;			/* window */
-	/* u_short/th_sum：网络协议栈字段 u_short（类型 u_short）；网络协议栈字段 th_sum（类型 u_short） */
+	/* th_sum：网络协议栈字段 u_short（类型 u_short）；网络协议栈字段 th_sum（类型 u_short） */
 	u_short	th_sum;			/* checksum */
-	/* u_short/th_urp：网络协议栈字段 u_short（类型 u_short）；网络协议栈字段 th_urp（类型 u_short） */
+	/* th_urp：网络协议栈字段 u_short（类型 u_short）；网络协议栈字段 th_urp（类型 u_short） */
 	u_short	th_urp;			/* urgent pointer */
 };
 

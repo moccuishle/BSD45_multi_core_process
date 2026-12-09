@@ -49,7 +49,7 @@ struct file {
 	} *f_ops;
 	/* off_t/f_offset：偏移量：t；f：对象内偏移 */
 	off_t	f_offset;
-	/* caddr_t/f_data：系统接口定义字段 caddr_t（类型 caddr_t）；f：数据区 */
+	/* f_data：系统接口定义字段 caddr_t（类型 caddr_t）；f：数据区 */
 	caddr_t	f_data;		/* vnode or socket */
 };
 

@@ -108,7 +108,9 @@ addrspace_quiesce(struct process *p)
 
 
 /* 中文：进程退出：唤醒 vfork/wait4 等待者并写状态，关闭所有 fd、释放线程与 mmap 及地址空间，置为僵尸或空闲 */
-/* EN: Process exit: wake vfork/wait4 waiters with status, close all fds, free thread/mmap/address space, then mark zombie or free */
+/* EN: Process exit: wake vfork/wait4 waiters with status, close all fds, free
+ * thread/mmap/address space, then mark zombie or free
+ */
 void
 proc_exit(int code)
 {
@@ -142,7 +144,13 @@ proc_exit(int code)
 		 * be privatised for the parent, which only user_page_fault()
 		 * does, and only for cur.
 		 */
-		/* 中文：S7.8.2.1：4 字节退出状态改经 SCRATCH 窗口写入。7.8.2 做不到是因为 map_page() 走 pmap_enter_internal()，后者用 splimp()/splx() 写全局 8259 PIC 掩码并以 sti 结束，打乱了 proc_exit() 的临界区（约 120 轮 soak 必崩，pid 1 收 sig 11）。现在 map_page() 直接改窗口 PTE（pmap_kmap_fast），既不碰 PIC 也不动 CR3；user_copy_noswitch() 在 map+拷贝全程持有每核抢占计数，别的线程无法中途抢走窗口。COW 页仍回退老路径：它必须替父进程私有化，而只有 user_page_fault() 会做、且只对 cur 做。 */
+		/* 中文：S7.8.2.1：4 字节退出状态改经 SCRATCH 窗口写入。7.8.2 做不到是因为 map_page() 走
+		 * pmap_enter_internal()，后者用 splimp()/splx() 写全局 8259 PIC 掩码并以 sti 结束，打乱了
+		 * proc_exit() 的临界区（约 120 轮 soak 必崩，pid 1 收 sig 11）。现在 map_page() 直接改窗口
+		 * PTE（pmap_kmap_fast），既不碰 PIC 也不动 CR3；user_copy_noswitch() 在
+		 * map+拷贝全程持有每核抢占计数，别的线程无法中途抢走窗口。COW
+		 * 页仍回退老路径：它必须替父进程私有化，而只有 user_page_fault() 会做、且只对 cur 做。
+		 */
 		if (p->uk_wait_status != 0 && user_ok(p->uk_wait_status, 4)) {
 			int st = cur->uk_p_termsig ?
 			    (cur->uk_p_termsig & 0x7f) : ((code & 0xff) << 8);
@@ -301,7 +309,9 @@ proc_exit(int code)
 }
 
 /* 中文：wait4 实现：回收指定（或任意）僵尸/停止子进程并写状态，无子进程返回 ECHILD，WNOHANG 立即返回，否则阻塞调度 */
-/* EN: wait4 implementation: reap a specific (or any) zombie/stopped child and write status; ECHILD if none, WNOHANG returns immediately, else block and schedule */
+/* EN: wait4 implementation: reap a specific (or any) zombie/stopped child and write status;
+ * ECHILD if none, WNOHANG returns immediately, else block and schedule
+ */
 /*
  * S434: one reap attempt for do_wait4(); returns 1 when it produced a result
  * in r->eax.  Split out of do_wait4() so the wait path can run the *same*
@@ -414,4 +424,3 @@ do_wait4(int want, unsigned statusp, int options, struct sysregs *r)
 		 */
 	}
 }
-

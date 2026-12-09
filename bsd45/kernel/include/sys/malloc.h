@@ -158,9 +158,13 @@ struct kmemstats {
 	long	ks_calls;	/* total packets of this type ever allocated */
 	/* ks_memuse：系统接口定义字段 ks_memuse（类型 long） */
 	long 	ks_memuse;	/* total memory held in bytes */
-	/* u_short/ks_limblocks：系统接口定义字段 u_short（类型 u_short）；系统接口定义字段 ks_limblocks（类型 u_short） */
+	/* ks_limblocks：系统接口定义字段 u_short（类型 u_short）；系统接口定义字段 ks_limblocks（类型
+	 * u_short）
+	 */
 	u_short	ks_limblocks;	/* number of times blocked for hitting limit */
-	/* u_short/ks_mapblocks：系统接口定义字段 u_short（类型 u_short）；系统接口定义字段 ks_mapblocks（类型 u_short） */
+	/* ks_mapblocks：系统接口定义字段 u_short（类型 u_short）；系统接口定义字段 ks_mapblocks（类型
+	 * u_short）
+	 */
 	u_short	ks_mapblocks;	/* number of times blocked for kernel map */
 	/* ks_maxused：系统接口定义字段 ks_maxused（类型 long） */
 	long	ks_maxused;	/* maximum number ever used */
@@ -192,9 +196,9 @@ struct kmemusage {
  */
 /* 作用：malloc 尺寸桶的空闲链与分配统计 */
 struct kmembuckets {
-	/* caddr_t/kb_next：系统接口定义字段 caddr_t（类型 caddr_t）；kb：指向下一个节点 */
+	/* kb_next：系统接口定义字段 caddr_t（类型 caddr_t）；kb：指向下一个节点 */
 	caddr_t kb_next;	/* list of free blocks */
-	/* caddr_t/kb_last：系统接口定义字段 caddr_t（类型 caddr_t）；kb：末项 */
+	/* kb_last：系统接口定义字段 caddr_t（类型 caddr_t）；kb：末项 */
 	caddr_t kb_last;	/* last free block */
 	/* kb_calls：系统接口定义字段 kb_calls（类型 long） */
 	long	kb_calls;	/* total calls to allocate this size */

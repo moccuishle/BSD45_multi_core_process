@@ -75,18 +75,18 @@ static char *rn_zeros, *rn_ones;
  * We define the index of a route to associated with the mask to be
  * the first bit number in the mask where 0 occurs (with bit number 0
  * representing the highest order bit).
- * 
+ *
  * We say a mask is normal if every bit is 0, past the index of the mask.
  * If a node n has a descendant (k, m) with index(m) == index(n) == rn_b,
  * and m is a normal mask, then the route applies to every descendant of n.
  * If the index(m) < rn_b, this implies the trailing last few bits of k
  * before bit b are all 0, (and hence consequently true of every descendant
  * of n), so the route applies to all descendants of the node as well.
- * 
+ *
  * Similar logic shows that a non-normal mask m such that
  * index(m) <= index(n) could potentially apply to many children of n.
  * Thus, for each non-host route, we attach its mask to a list at an internal
- * node as high in the tree as we can go. 
+ * node as high in the tree as we can go.
  *
  * The present version of the code makes use of normal routes in short-
  * circuiting an explict mask and compare operation when testing whether
@@ -95,7 +95,9 @@ static char *rn_zeros, *rn_ones;
  */
 
 /* 中文：在 radix 树中按键查找（忽略掩码），沿 rn_b 位测试下行直到叶子并返回它 */
-/* EN: Search the radix tree for a key ignoring masks, walking bit tests down to a leaf and returning it */
+/* EN: Search the radix tree for a key ignoring masks, walking bit tests down to a leaf and
+ * returning it
+ */
 struct radix_node *
 rn_search(v_arg, head)
 	void *v_arg;
@@ -114,7 +116,9 @@ rn_search(v_arg, head)
 };
 
 /* 中文：在 radix 树中同时用 key 与 mask 的位做测试查找匹配的叶子节点 */
-/* EN: Search the radix tree using bits of both the key and the mask to reach the matching leaf node */
+/* EN: Search the radix tree using bits of both the key and the mask to reach the matching leaf
+ * node
+ */
 struct radix_node *
 rn_search_m(v_arg, head, m_arg)
 	struct radix_node *head;
@@ -134,7 +138,9 @@ rn_search_m(v_arg, head, m_arg)
 };
 
 /* 中文：判断掩码 m 是否比掩码 n 更精确（细化），用于路由的优先级排序 */
-/* EN: Determine whether mask m refines (is more specific than) mask n, used for ordering routes by specificity */
+/* EN: Determine whether mask m refines (is more specific than) mask n, used for ordering
+ * routes by specificity
+ */
 int
 rn_refines(m_arg, n_arg)
 	void *m_arg, *n_arg;
@@ -186,7 +192,9 @@ rn_lookup(v_arg, m_arg, head)
 }
 
 /* 中文：从 skip 字节起按掩码逐位比较，判断 trial key 是否满足某个叶子代表的路由 */
-/* EN: Compare a trial key against a leaf's route from byte skip onward under the mask, returning whether it is satisfied */
+/* EN: Compare a trial key against a leaf's route from byte skip onward under the mask,
+ * returning whether it is satisfied
+ */
 static int
 rn_satsifies_leaf(trial, leaf, skip)
 	char *trial;
@@ -209,7 +217,9 @@ rn_satsifies_leaf(trial, leaf, skip)
 }
 
 /* 中文：在 radix 树中为给定地址查找最佳（最长前缀）匹配路由，必要时沿树向上回溯候选掩码 */
-/* EN: Find the best (longest-prefix) matching route for an address in the radix tree, walking upward to consider attached masks */
+/* EN: Find the best (longest-prefix) matching route for an address in the radix tree, walking
+ * upward to consider attached masks
+ */
 struct radix_node *
 rn_match(v_arg, head)
 	void *v_arg;
@@ -311,7 +321,7 @@ on1:
 	} while (t != top);
 	return 0;
 };
-		
+
 #ifdef RN_DEBUG
 int	rn_nodenum;
 struct	radix_node *rn_clist;
@@ -320,7 +330,9 @@ int	rn_debug =  1;
 #endif
 
 /* 中文：用给定 key 和位号 b 初始化一对 radix 节点（内节点与叶子），返回内节点 */
-/* EN: Initialize a pair of radix nodes (internal node and leaf) for a key at bit position b, returning the internal node */
+/* EN: Initialize a pair of radix nodes (internal node and leaf) for a key at bit position b,
+ * returning the internal node
+ */
 struct radix_node *
 rn_newpair(v, b, nodes)
 	void *v;
@@ -340,7 +352,9 @@ rn_newpair(v, b, nodes)
 }
 
 /* 中文：把一个 key 插入 radix 树，必要时新建内节点拆分路径，返回叶子并通过 dupentry 报告 key 是否重复 */
-/* EN: Insert a key into the radix tree, creating an internal node to split the path when needed, returning the leaf and reporting duplicate keys via dupentry */
+/* EN: Insert a key into the radix tree, creating an internal node to split the path when
+ * needed, returning the leaf and reporting duplicate keys via dupentry
+ */
 struct radix_node *
 rn_insert(v_arg, head, dupentry, nodes)
 	void *v_arg;
@@ -379,7 +393,7 @@ on1:
 	cp = v;
 	do {
 		p = x;
-		if (cp[x->rn_off] & x->rn_bmask) 
+		if (cp[x->rn_off] & x->rn_bmask)
 			x = x->rn_r;
 		else x = x->rn_l;
 	} while (b > (unsigned) x->rn_b); /* x->rn_b < b && x->rn_b >= 0 */
@@ -407,7 +421,9 @@ on1:
 }
 
 /* 中文：把网络掩码加入掩码 radix 树：去掉尾部 0、判断是否为 normal 掩码；search 为真时只查找不插入 */
-/* EN: Add a network mask to the mask radix tree, trimming trailing zeros and detecting normal masks; when search is set only look it up */
+/* EN: Add a network mask to the mask radix tree, trimming trailing zeros and detecting normal
+ * masks; when search is set only look it up
+ */
 struct radix_node *
 rn_addmask(n_arg, search, skip)
 	int search, skip;
@@ -469,7 +485,7 @@ rn_addmask(n_arg, search, skip)
 	for (cp = netmask + skip; (cp < cplim) && *(u_char *)cp == 0xff;)
 		cp++;
 	if (cp != cplim) {
-		for (j = 0x80; (j & *cp) != 0; j >>= 1)  
+		for (j = 0x80; (j & *cp) != 0; j >>= 1)
 			b++;
 		if (*cp != normal_chars[b] || cp != (cplim - 1))
 			isnormal = 0;
@@ -482,7 +498,9 @@ rn_addmask(n_arg, search, skip)
 }
 
 /* 中文：按字节序比较两个掩码，判断 m 是否在字典序上优于 n（用于非连续掩码的排序） */
-/* EN: Compare two masks byte-wise, returning whether m is lexicographically better than n (for ordering non-contiguous masks) */
+/* EN: Compare two masks byte-wise, returning whether m is lexicographically better than n (for
+ * ordering non-contiguous masks)
+ */
 static int	/* XXX: arbitrary ordering for non-contiguous masks */
 rn_lexobetter(m_arg, n_arg)
 	void *m_arg, *n_arg;
@@ -491,7 +509,7 @@ rn_lexobetter(m_arg, n_arg)
 
 	if (*mp > *np)
 		return 1;  /* not really, but need to check longer one first */
-	if (*mp == *np) 
+	if (*mp == *np)
 		for (lim = mp + *mp; mp < lim;)
 			if (*mp++ > *np++)
 				return 1;
@@ -499,7 +517,9 @@ rn_lexobetter(m_arg, n_arg)
 }
 
 /* 中文：为叶子 tt 分配一个 radix_mask 节点，记录位号与标志并挂到 tt 的掩码链表头 */
-/* EN: Allocate a radix_mask node for leaf tt, recording its bit position and flags and linking it at the head of tt's mask list */
+/* EN: Allocate a radix_mask node for leaf tt, recording its bit position and flags and linking
+ * it at the head of tt's mask list
+ */
 static struct radix_mask *
 rn_new_radix_mask(tt, next)
 	register struct radix_node *tt;
@@ -525,7 +545,9 @@ rn_new_radix_mask(tt, next)
 }
 
 /* 中文：向 radix 树添加一条 (key, mask) 路由：处理重复 key 与掩码链表，并把掩码挂到尽量高的祖先节点 */
-/* EN: Add a (key, mask) route to the radix tree: handle duplicate keys and mask lists, lifting the mask to the highest possible ancestor */
+/* EN: Add a (key, mask) route to the radix tree: handle duplicate keys and mask lists, lifting
+ * the mask to the highest possible ancestor
+ */
 struct radix_node *
 rn_addroute(v_arg, n_arg, head, treenodes)
 	void *v_arg, *n_arg;
@@ -620,7 +642,7 @@ rn_addroute(v_arg, n_arg, head, treenodes)
 	b_leaf = -1 - t->rn_b;
 	if (t->rn_r == saved_tt) x = t->rn_l; else x = t->rn_r;
 	/* Promote general routes from below */
-	if (x->rn_b < 0) { 
+	if (x->rn_b < 0) {
 	    for (mp = &t->rn_mklist; x; x = x->rn_dupedkey)
 		if (x->rn_mask && (x->rn_b >= b_leaf) && x->rn_mklist == 0) {
 			*mp = m = rn_new_radix_mask(x, 0);
@@ -678,7 +700,9 @@ on2:
 }
 
 /* 中文：从 radix 树删除指定的 (key, mask) 路由：清理掩码链表引用并摘除或替换树中节点 */
-/* EN: Delete a (key, mask) route from the radix tree: clean up mask-list references and unlink or replace nodes in the tree */
+/* EN: Delete a (key, mask) route from the radix tree: clean up mask-list references and unlink
+ * or replace nodes in the tree
+ */
 struct radix_node *
 rn_delete(v_arg, netmask_arg, head)
 	void *v_arg, *netmask_arg;
@@ -719,7 +743,7 @@ rn_delete(v_arg, netmask_arg, head)
 			log(LOG_ERR, "rn_delete: inconsistent annotation\n");
 			return 0;  /* dangling ref could cause disaster */
 		}
-	} else { 
+	} else {
 		if (m->rm_mask != tt->rn_mask) {
 			log(LOG_ERR, "rn_delete: inconsistent annotation\n");
 			goto on1;
@@ -839,7 +863,9 @@ out:
 }
 
 /* 中文：遍历 radix 树的所有叶子并对每个节点调用函数 f，预先算出后继节点以便遍历中安全删除 */
-/* EN: Walk all leaves of the radix tree calling function f on each, precomputing successors so deletion during traversal is safe */
+/* EN: Walk all leaves of the radix tree calling function f on each, precomputing successors so
+ * deletion during traversal is safe
+ */
 int
 rn_walktree(h, f, w)
 	struct radix_node_head *h;
@@ -880,7 +906,9 @@ rn_walktree(h, f, w)
 }
 
 /* 中文：分配并初始化一个 radix_node_head：建立根与哨兵节点并注册 add/del/match/lookup/walk 操作函数 */
-/* EN: Allocate and initialize a radix_node_head: set up root and sentinel nodes and register the add/del/match/lookup/walk operations */
+/* EN: Allocate and initialize a radix_node_head: set up root and sentinel nodes and register
+ * the add/del/match/lookup/walk operations
+ */
 int
 rn_inithead(head, off)
 	void **head;
@@ -914,7 +942,9 @@ rn_inithead(head, off)
 }
 
 /* 中文：初始化 radix 全局状态：确定 max_keylen、分配全 0 与全 1 的键缓冲区并初始化掩码树头 */
-/* EN: Initialize radix globals: determine max_keylen, allocate all-zero and all-one key buffers and initialize the mask tree head */
+/* EN: Initialize radix globals: determine max_keylen, allocate all-zero and all-one key
+ * buffers and initialize the mask tree head
+ */
 void
 rn_init()
 {

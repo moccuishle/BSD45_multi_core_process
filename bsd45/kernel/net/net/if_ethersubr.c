@@ -92,7 +92,9 @@ extern	struct ifnet loif;
  * Assumes that ifp is actually pointer to arpcom structure.
  */
 /* 中文：以太网输出例程：按目的地址族解析目的 MAC，封装以太网头，并把报文排入接口发送队列启动发送 */
-/* EN: Ethernet output routine: resolve the destination MAC by address family, prepend an Ethernet header and enqueue the packet on the interface for transmission */
+/* EN: Ethernet output routine: resolve the destination MAC by address family, prepend an
+ * Ethernet header and enqueue the packet on the interface for transmission
+ */
 int
 ether_output(ifp, m0, dst, rt0)
 	register struct ifnet *ifp;
@@ -117,7 +119,7 @@ ether_output(ifp, m0, dst, rt0)
 		if ((rt->rt_flags & RTF_UP) == 0) {
 			if (rt0 = rt = rtalloc1(dst, 1))
 				rt->rt_refcnt--;
-			else 
+			else
 				senderr(EHOSTUNREACH);
 		}
 		if (rt->rt_flags & RTF_GATEWAY) {
@@ -207,7 +209,7 @@ ether_output(ifp, m0, dst, rt0)
 #ifdef	LLC
 /*	case AF_NSAP: */
 	case AF_CCITT: {
-		register struct sockaddr_dl *sdl = 
+		register struct sockaddr_dl *sdl =
 			(struct sockaddr_dl *) rt -> rt_gateway;
 
 		if (sdl && sdl->sdl_family == AF_LINK
@@ -235,14 +237,14 @@ ether_output(ifp, m0, dst, rt0)
 			printf("ether_output: sending LLC2 pkt to: ");
 			for (i=0; i<6; i++)
 				printf("%x ", edst[i] & 0xff);
-			printf(" len 0x%x dsap 0x%x ssap 0x%x control 0x%x\n", 
+			printf(" len 0x%x dsap 0x%x ssap 0x%x control 0x%x\n",
 			       type & 0xff, l->llc_dsap & 0xff, l->llc_ssap &0xff,
 			       l->llc_control & 0xff);
 
 		}
 #endif /* LLC_DEBUG */
 		} break;
-#endif /* LLC */	
+#endif /* LLC */
 
 	case AF_UNSPEC:
 		eh = (struct ether_header *)dst->sa_data;
@@ -304,7 +306,9 @@ bad:
  * the ether header, which is provided separately.
  */
 /* 中文：处理收到的以太网帧：识别广播/组播，按 ether_type 把 IP/ARP/NS/ISO/LLC 报文排入各协议输入队列 */
-/* EN: Process a received Ethernet frame: detect broadcast/multicast and queue IP/ARP/NS/ISO/LLC packets to their protocol input queues by ether_type */
+/* EN: Process a received Ethernet frame: detect broadcast/multicast and queue
+ * IP/ARP/NS/ISO/LLC packets to their protocol input queues by ether_type
+ */
 void
 ether_input(ifp, eh, m)
 	struct ifnet *ifp;
@@ -356,7 +360,7 @@ ether_input(ifp, eh, m)
 		l = mtod(m, struct llc *);
 		switch (l->llc_dsap) {
 #ifdef	ISO
-		case LLC_ISO_LSAP: 
+		case LLC_ISO_LSAP:
 			switch (l->llc_control) {
 			case LLC_UI:
 				/* LLC_UI_P forbidden in class 1 service */
@@ -380,7 +384,7 @@ ether_input(ifp, eh, m)
 					break;
 				}
 				goto dropanyway;
-				
+
 			case LLC_XID:
 			case LLC_XID_P:
 				if(m->m_len < 6)
@@ -408,7 +412,7 @@ ether_input(ifp, eh, m)
 				eh2 = (struct ether_header *)sa.sa_data;
 				for (i = 0; i < 6; i++) {
 					eh2->ether_shost[i] = c = eh->ether_dhost[i];
-					eh2->ether_dhost[i] = 
+					eh2->ether_dhost[i] =
 						eh->ether_dhost[i] = eh->ether_shost[i];
 					eh->ether_shost[i] = c;
 				}
@@ -430,7 +434,7 @@ ether_input(ifp, eh, m)
 			if (m == 0)
 				return;
 			if ( !sdl_sethdrif(ifp, eh->ether_shost, LLC_X25_LSAP,
-					    eh->ether_dhost, LLC_X25_LSAP, 6, 
+					    eh->ether_dhost, LLC_X25_LSAP, 6,
 					    mtod(m, struct sdl_hdr *)))
 				panic("ETHER cons addr failure");
 			mtod(m, struct sdl_hdr *)->sdlhdr_len = eh->ether_type;
@@ -489,7 +493,9 @@ ether_sprintf(ap)
  * Perform common duties while attaching to interface list
  */
 /* 中文：接口挂接时的公共初始化：设置以太网类型、地址长度、MTU，并把 MAC 填入链路层 sockaddr */
-/* EN: Common setup when attaching an interface: set the Ethernet type, address length and MTU, and fill the MAC into the link-layer sockaddr */
+/* EN: Common setup when attaching an interface: set the Ethernet type, address length and MTU,
+ * and fill the MAC into the link-layer sockaddr
+ */
 void
 ether_ifattach(ifp)
 	register struct ifnet *ifp;
@@ -519,7 +525,9 @@ u_char	ether_ipmulticast_max[6] = { 0x01, 0x00, 0x5e, 0x7f, 0xff, 0xff };
  * given interface.
  */
 /* 中文：为接口增加一个以太网组播地址或地址范围：已存在则增引用计数，否则新建记录并返回 ENETRESET */
-/* EN: Add an Ethernet multicast address or range to an interface: bump the refcount if present, otherwise create a record and return ENETRESET */
+/* EN: Add an Ethernet multicast address or range to an interface: bump the refcount if
+ * present, otherwise create a record and return ENETRESET
+ */
 int
 ether_addmulti(ifr, ac)
 	struct ifreq *ifr;
@@ -609,7 +617,9 @@ ether_addmulti(ifr, ac)
  * Delete a multicast address record.
  */
 /* 中文：从接口删除一个以太网组播地址记录：引用计数归零时解除链接并释放，返回 ENETRESET */
-/* EN: Delete an Ethernet multicast address record from an interface: unlink and free it when the refcount drops to zero, returning ENETRESET */
+/* EN: Delete an Ethernet multicast address record from an interface: unlink and free it when
+ * the refcount drops to zero, returning ENETRESET
+ */
 int
 ether_delmulti(ifr, ac)
 	struct ifreq *ifr;

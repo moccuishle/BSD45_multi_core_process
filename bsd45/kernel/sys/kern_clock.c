@@ -42,7 +42,9 @@ rtc_days(int y, int m, int d)
 
 
 /* 中文：直接从 CMOS RTC 读取当前时间并换算为 Unix 纪元秒数，处理 12/24 小时与 BCD/二进制格式，非法日期返回 0 */
-/* EN: Read the current time directly from the CMOS RTC and convert to Unix epoch seconds, handling 12/24-hour and BCD/binary formats; invalid dates return 0 */
+/* EN: Read the current time directly from the CMOS RTC and convert to Unix epoch seconds,
+ * handling 12/24-hour and BCD/binary formats; invalid dates return 0
+ */
 long
 rtc_epoch(void)
 {
@@ -75,4 +77,3 @@ rtc_epoch(void)
 	return (rtc_days(year + 2000, mon, day) * 86400L +
 	    hour * 3600L + min * 60L + sec);
 }
-

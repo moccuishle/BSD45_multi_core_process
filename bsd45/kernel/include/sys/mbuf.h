@@ -39,7 +39,7 @@ struct m_hdr {
 	struct	mbuf *mh_next;		/* next buffer in chain */
 	/* mbuf/mh_nextpkt：系统接口定义字段 mbuf（类型 struct）；系统接口定义字段 mh_nextpkt（类型 struct） */
 	struct	mbuf *mh_nextpkt;	/* next chain in queue/record */
-	/* caddr_t/mh_data：系统接口定义字段 caddr_t（类型 caddr_t）；mh：数据区 */
+	/* mh_data：系统接口定义字段 caddr_t（类型 caddr_t）；mh：数据区 */
 	caddr_t	mh_data;		/* location of data */
 	/* mh_len：mh：数据长度（字节） */
 	int	mh_len;			/* amount of data in this mbuf */
@@ -61,11 +61,11 @@ struct	pkthdr {
 /* description of external storage mapped into mbuf, valid if M_EXT set */
 /* 作用：mbuf 外部存储描述，记录外部缓冲区与释放函数 */
 struct m_ext {
-	/* caddr_t/ext_buf：系统接口定义字段 caddr_t（类型 caddr_t）；ext：数据缓冲区 */
+	/* ext_buf：系统接口定义字段 caddr_t（类型 caddr_t）；ext：数据缓冲区 */
 	caddr_t	ext_buf;		/* start of buffer */
 	/* ext_free：函数指针：ext：空闲标记（系统接口定义回调） */
 	void	(*ext_free)();		/* free routine if not the usual */
-	/* u_int/ext_size：系统接口定义字段 u_int（类型 u_int）；ext：对象/缓冲区大小 */
+	/* ext_size：系统接口定义字段 u_int（类型 u_int）；ext：对象/缓冲区大小 */
 	u_int	ext_size;		/* size of buffer, for ext_free */
 };
 
@@ -329,21 +329,21 @@ union mcluster {
  */
 /* 作用：mbuf 分配统计 */
 struct mbstat {
-	/* u_long/m_mbufs：u：超长名称计数；mbuf：mbufs */
+	/* m_mbufs：u：超长名称计数；mbuf：mbufs */
 	u_long	m_mbufs;	/* mbufs obtained from page pool */
-	/* u_long/m_clusters：u：超长名称计数；mbuf：clusters */
+	/* m_clusters：u：超长名称计数；mbuf：clusters */
 	u_long	m_clusters;	/* clusters obtained from page pool */
-	/* u_long/m_spare：u：超长名称计数；mbuf：spare */
+	/* m_spare：u：超长名称计数；mbuf：spare */
 	u_long	m_spare;	/* spare field */
-	/* u_long/m_clfree：u：超长名称计数；mbuf：clfree */
+	/* m_clfree：u：超长名称计数；mbuf：clfree */
 	u_long	m_clfree;	/* free clusters */
-	/* u_long/m_drops：u：超长名称计数；mbuf：drops */
+	/* m_drops：u：超长名称计数；mbuf：drops */
 	u_long	m_drops;	/* times failed to find space */
-	/* u_long/m_wait：u：超长名称计数；mbuf：wait */
+	/* m_wait：u：超长名称计数；mbuf：wait */
 	u_long	m_wait;		/* times waited for space */
-	/* u_long/m_drain：u：超长名称计数；mbuf：drain */
+	/* m_drain：u：超长名称计数；mbuf：drain */
 	u_long	m_drain;	/* times drained protocols for space */
-	/* u_short/m_mtypes：系统接口定义字段 u_short（类型 u_short）；mbuf：mtypes */
+	/* m_mtypes：系统接口定义字段 u_short（类型 u_short）；mbuf：mtypes */
 	u_short	m_mtypes[256];	/* type specific mbuf allocations */
 };
 

@@ -10,13 +10,15 @@
  */
 /* 作用：用户凭证，供内核进行权限检查 */
 struct ucred {
-	/* u_short/cr_ref：系统接口定义字段 u_short（类型 u_short）；cr：引用计数 */
+	/* cr_ref：系统接口定义字段 u_short（类型 u_short）；cr：引用计数 */
 	u_short	cr_ref;			/* reference count */
-	/* uid_t/cr_uid：用户 ID：t；cr：用户 ID */
+	/* cr_uid：用户 ID：t；cr：用户 ID */
 	uid_t	cr_uid;			/* effective user id */
 	/* cr_ngroups：系统接口定义字段 cr_ngroups（类型 short） */
 	short	cr_ngroups;		/* number of groups */
-	/* gid_t/cr_groups/NGROUPS：组 ID：t；系统接口定义字段 cr_groups（类型 gid_t）；系统接口定义字段 NGROUPS（类型 gid_t） */
+	/* cr_groups/NGROUPS：组 ID：t；系统接口定义字段 cr_groups（类型 gid_t）；系统接口定义字段
+	 * NGROUPS（类型 gid_t）
+	 */
 	gid_t	cr_groups[NGROUPS];	/* groups */
 };
 #define cr_gid cr_groups[0]

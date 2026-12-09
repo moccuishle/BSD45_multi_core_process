@@ -38,13 +38,13 @@
 
                       All Rights Reserved
 
-Permission to use, copy, modify, and distribute this software and its 
-documentation for any purpose and without fee is hereby granted, 
+Permission to use, copy, modify, and distribute this software and its
+documentation for any purpose and without fee is hereby granted,
 provided that the above copyright notice appear in all copies and that
-both that copyright notice and this permission notice appear in 
+both that copyright notice and this permission notice appear in
 supporting documentation, and that the name of IBM not be
 used in advertising or publicity pertaining to distribution of the
-software without specific, written prior permission.  
+software without specific, written prior permission.
 
 IBM DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE, INCLUDING
 ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS, IN NO EVENT SHALL
@@ -60,10 +60,10 @@ SOFTWARE.
  * ARGO Project, Computer Sciences Dept., University of Wisconsin - Madison
  */
 /*
- * $Header: if_eon.c,v 1.4 88/07/19 15:53:59 hagens Exp $ 
- * $Source: /usr/argo/sys/netiso/RCS/if_eon.c,v $ 
+ * $Header: if_eon.c,v 1.4 88/07/19 15:53:59 hagens Exp $
+ * $Source: /usr/argo/sys/netiso/RCS/if_eon.c,v $
  *
- *	EON rfc 
+ *	EON rfc
  *  Layer between IP and CLNL
  *
  * TODO:
@@ -138,7 +138,9 @@ struct eon_llinfo eon_llinfo;
  */
 
 /* 中文：EON 接口的自动配置挂接例程：初始化 ifnet 结构（名称、MTU、类型及 init/ioctl/output 函数指针） */
-/* EN: Autoconfiguration attach routine for the EON interface: initialize the ifnet structure with name, MTU, type and init/ioctl/output function pointers */
+/* EN: Autoconfiguration attach routine for the EON interface: initialize the ifnet structure
+ * with name, MTU, type and init/ioctl/output function pointers
+ */
 eonattach()
 {
 	register struct ifnet *ifp = eonif;
@@ -148,7 +150,7 @@ eonattach()
 	ENDDEBUG
 	ifp->if_unit = 0;
 	ifp->if_name = "eon";
-	ifp->if_mtu = ETHERMTU; 
+	ifp->if_mtu = ETHERMTU;
 		/* since everything will go out over ether or token ring */
 
 	ifp->if_init = eoninit;
@@ -160,7 +162,7 @@ eonattach()
 	ifp->if_flags = IFF_BROADCAST;
 	if_attach(ifp);
 	eonioctl(ifp, SIOCSIFADDR, (caddr_t)ifp->if_addrlist);
-	eon_llinfo.el_qhdr.link = 
+	eon_llinfo.el_qhdr.link =
 		eon_llinfo.el_qhdr.rlink = &(eon_llinfo.el_qhdr);
 
 	IFDEBUG(D_EON)
@@ -173,7 +175,7 @@ eonattach()
  * FUNCTION:		eonioctl
  *
  * PURPOSE:			io controls - ifconfig
- *				need commands to 
+ *				need commands to
  *					link-UP (core addr) (flags: ES, IS)
  *					link-DOWN (core addr) (flags: ES, IS)
  *				must be callable from kernel or user
@@ -181,7 +183,9 @@ eonattach()
  * RETURNS:			nothing
  */
 /* 中文：处理 EON 接口的 ioctl（ifconfig）命令：响应地址设置、链路上下线等控制操作 */
-/* EN: Handle EON interface ioctl (ifconfig) commands: address setting, link up/down and related control operations */
+/* EN: Handle EON interface ioctl (ifconfig) commands: address setting, link up/down and
+ * related control operations
+ */
 eonioctl(ifp, cmd, data)
 	register struct ifnet *ifp;
 	u_long cmd;
@@ -211,7 +215,9 @@ eonioctl(ifp, cmd, data)
 
 
 /* 中文：构造 EON 的 IP 首部与路由：按目标位置填写 sockaddr_in 并查找或复用缓存路由 */
-/* EN: Build the EON IP header and route: fill in the sockaddr_in for the destination and find or reuse a cached route */
+/* EN: Build the EON IP header and route: fill in the sockaddr_in for the destination and find
+ * or reuse a cached route
+ */
 eoniphdr(hdr, loc, ro, class, zero)
 struct route *ro;
 register struct eon_iphdr *hdr;
@@ -245,7 +251,7 @@ caddr_t loc;
 		ro->ro_rt->rt_use++;
 	hdr->ei_ip.ip_dst = sin->sin_addr;
 	hdr->ei_ip.ip_p = IPPROTO_EON;
-	hdr->ei_ip.ip_ttl = MAXTTL;	
+	hdr->ei_ip.ip_ttl = MAXTTL;
 	hdr->ei_eh.eonh_class = class;
 	hdr->ei_eh.eonh_vers = EON_VERSION;
 	hdr->ei_eh.eonh_csum = 0;
@@ -253,12 +259,12 @@ caddr_t loc;
 	mhead.m_len = sizeof(struct eon_hdr);
 	mhead.m_next = 0;
 	IFDEBUG(D_EON)
-		printf("eonoutput : gen csum (0x%x, offset %d, datalen %d)\n", 
+		printf("eonoutput : gen csum (0x%x, offset %d, datalen %d)\n",
 			&mhead,
-			_offsetof(struct eon_hdr, eonh_csum), sizeof(struct eon_hdr)); 
+			_offsetof(struct eon_hdr, eonh_csum), sizeof(struct eon_hdr));
 	ENDDEBUG
-	iso_gen_csum(&mhead, 
-		_offsetof(struct eon_hdr, eonh_csum), sizeof(struct eon_hdr)); 
+	iso_gen_csum(&mhead,
+		_offsetof(struct eon_hdr, eonh_csum), sizeof(struct eon_hdr));
 }
 /*
  * FUNCTION:		eonrtrequest
@@ -269,7 +275,9 @@ caddr_t loc;
  * RETURNS:			nothing
  */
 /* 中文：维护 EON 直接接收者列表：按路由命令添加或删除条目，其余目标交由 IP 路由处理 */
-/* EN: Maintain the list of direct EON recipients: add or delete entries per routing commands and leave other destinations to IP routing */
+/* EN: Maintain the list of direct EON recipients: add or delete entries per routing commands
+ * and leave other destinations to IP routing
+ */
 void
 eonrtrequest(cmd, rt, gate)
 register struct rtentry *rt;
@@ -355,11 +363,13 @@ eoninit(unit)
  *
  * RETURNS:			unix error code
  *
- * NOTES:			
+ * NOTES:
  *
  */
 /* 中文：EON 接口的输出例程：在 CLNP 报文前添加 EON/IP 首部后交给 IP 层发送 */
-/* EN: EON interface output routine: prepend an EON/IP header to the CLNP packet and hand it to IP for transmission */
+/* EN: EON interface output routine: prepend an EON/IP header to the CLNP packet and hand it to
+ * IP for transmission
+ */
 eonoutput(ifp, m, dst, rt)
 	struct ifnet 	*ifp;
 	register struct mbuf	*m;		/* packet */
@@ -459,7 +469,9 @@ flush:
 }
 
 /* 中文：EON 接口的输入例程：剥去 EON/IP 首部，把内部 CLNP 报文交给 CLNP 层处理 */
-/* EN: EON interface input routine: strip the EON/IP header and pass the inner CLNP packet to the CLNP layer */
+/* EN: EON interface input routine: strip the EON/IP header and pass the inner CLNP packet to
+ * the CLNP layer
+ */
 eoninput(m, iphlen)
 	register struct mbuf	*m;
 	int iphlen;
@@ -510,7 +522,7 @@ drop:
 		goto drop;
 	}
 	m->m_data -= sizeof(struct ip);
-		
+
 	IFDEBUG(D_EON)
 		printf("eoninput csum ok class 0x%x\n", eonhdr->eonh_class );
 		printf("eoninput: eon header:\n");
@@ -562,9 +574,9 @@ drop:
 			return;
 		}
 		IF_ENQUEUE(ifq, m);
-		IFDEBUG(D_EON) 
+		IFDEBUG(D_EON)
 			printf(
-	"0x%x enqueued on clnp Q: m_len 0x%x m_type 0x%x m_data 0x%x\n", 
+	"0x%x enqueued on clnp Q: m_len 0x%x m_type 0x%x m_data 0x%x\n",
 				m, m->m_len, m->m_type, m->m_data);
 			dump_buf(mtod(m, caddr_t), m->m_len);
 		ENDDEBUG
@@ -574,7 +586,9 @@ drop:
 }
 
 /* 中文：EON 的控制输入例程：统计并处理来自底层的控制/错误命令（如 ICMP 类错误） */
-/* EN: EON control input routine: count and process control/error commands from lower layers, such as ICMP-style errors */
+/* EN: EON control input routine: count and process control/error commands from lower layers,
+ * such as ICMP-style errors
+ */
 int
 eonctlinput(cmd, sin)
 	int cmd;

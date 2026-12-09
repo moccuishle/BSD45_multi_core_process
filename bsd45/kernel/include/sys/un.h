@@ -7,9 +7,9 @@
  */
 /* 作用：UNIX 域套接字路径地址 */
 struct	sockaddr_un {
-	/* u_char/sun_len：系统接口定义字段 u_char（类型 u_char）；sun：数据长度（字节） */
+	/* sun_len：系统接口定义字段 u_char（类型 u_char）；sun：数据长度（字节） */
 	u_char	sun_len;		/* sockaddr len including null */
-	/* u_char/sun_family：系统接口定义字段 u_char（类型 u_char）；sun：地址族 */
+	/* sun_family：系统接口定义字段 u_char（类型 u_char）；sun：地址族 */
 	u_char	sun_family;		/* AF_UNIX */
 	/* sun_path：sun：路径名缓冲区 */
 	char	sun_path[104];		/* path name (gag) */

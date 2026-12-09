@@ -7,13 +7,13 @@
 
                       All Rights Reserved
 
-Permission to use, copy, modify, and distribute this software and its 
-documentation for any purpose and without fee is hereby granted, 
+Permission to use, copy, modify, and distribute this software and its
+documentation for any purpose and without fee is hereby granted,
 provided that the above copyright notice appear in all copies and that
-both that copyright notice and this permission notice appear in 
+both that copyright notice and this permission notice appear in
 supporting documentation, and that the name of IBM not be
 used in advertising or publicity pertaining to distribution of the
-software without specific, written prior permission.  
+software without specific, written prior permission.
 
 IBM DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE, INCLUDING
 ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS, IN NO EVENT SHALL
@@ -41,7 +41,7 @@ struct isopcb {
 	/* isopcb/isop_next/isop_prev：网络协议栈字段 isopcb（类型 struct）；isop：指向下一个节点；isop：指向前一个节点 */
 	struct	isopcb			*isop_next,*isop_prev; /* pointers to other pcb's */
 	/* isopcb/isop_head：网络协议栈字段 isopcb（类型 struct）；isop：链表头 */
-	struct	isopcb			*isop_head;	/* pointer back to chain of pcbs for 
+	struct	isopcb			*isop_head;	/* pointer back to chain of pcbs for
 								this protocol */
 	/* socket/isop_socket：网络协议栈字段 socket（类型 struct）；网络协议栈字段 isop_socket（类型 struct） */
 	struct	socket			*isop_socket;	/* back pointer to socket */
@@ -62,13 +62,15 @@ struct isopcb {
 	struct	mbuf			*isop_optindex;		/* CLNP options index */
 	/* mbuf/isop_clnpcache：网络协议栈字段 mbuf（类型 struct）；网络协议栈字段 isop_clnpcache（类型 struct） */
 	struct	mbuf			*isop_clnpcache;	/* CLNP cached hdr */
-	/* caddr_t/isop_chan：网络协议栈字段 caddr_t（类型 caddr_t）；网络协议栈字段 isop_chan（类型 caddr_t） */
+	/* isop_chan：网络协议栈字段 caddr_t（类型 caddr_t）；网络协议栈字段 isop_chan（类型 caddr_t） */
 	caddr_t					isop_chan;		/* actually struct pklcb * */
-	/* u_short/isop_refcnt：网络协议栈字段 u_short（类型 u_short）；isop：引用计数 */
+	/* isop_refcnt：网络协议栈字段 u_short（类型 u_short）；isop：引用计数 */
 	u_short					isop_refcnt;		/* mult TP4 tpcb's -> here */
-	/* u_short/isop_lport：网络协议栈字段 u_short（类型 u_short）；网络协议栈字段 isop_lport（类型 u_short） */
+	/* isop_lport：网络协议栈字段 u_short（类型 u_short）；网络协议栈字段 isop_lport（类型 u_short） */
 	u_short					isop_lport;			/* MISLEADLING work var */
-	/* u_short/isop_tuba_cached：网络协议栈字段 u_short（类型 u_short）；网络协议栈字段 isop_tuba_cached（类型 u_short） */
+	/* isop_tuba_cached：网络协议栈字段 u_short（类型 u_short）；网络协议栈字段
+	 * isop_tuba_cached（类型 u_short）
+	 */
 	u_short					isop_tuba_cached;	/* for tuba address ref cnts */
 	/* isop_x25crud_len：isop：x25crud：数据长度（字节） */
 	int						isop_x25crud_len;	/* x25 call request ud */
@@ -76,7 +78,10 @@ struct isopcb {
 	char					isop_x25crud[MAXX25CRUDLEN];
 	/* ifaddr/isop_ifa：网络协议栈字段 ifaddr（类型 struct）；网络协议栈字段 isop_ifa（类型 struct） */
 	struct ifaddr			*isop_ifa;		/* ESIS interface assoc w/sock */
-	/* sockaddr_iso/isop_sladdr/isop_sfaddr：网络协议栈字段 sockaddr_iso（类型 struct）；网络协议栈字段 isop_sladdr（类型 struct）；网络协议栈字段 isop_sfaddr（类型 struct） */
+	/* sockaddr_iso/isop_sladdr/isop_sfaddr：网络协议栈字段 sockaddr_iso（类型
+	 * struct）；网络协议栈字段 isop_sladdr（类型 struct）；网络协议栈字段 isop_sfaddr（类型
+	 * struct）
+	 */
 	struct	sockaddr_iso	isop_sladdr,		/* preallocated laddr */
 							isop_sfaddr;		/* preallocated faddr */
 };

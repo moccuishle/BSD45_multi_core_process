@@ -50,7 +50,9 @@ static unsigned cd_mapped;		/* bytes mapped at CD_IMAGE_VA */
  * contiguous, but we map them one page at a time.
  */
 /* 中文：惰性映射一块内核窗口，用于容纳从 ISO9660 根读取的单个映像；超限返回 0，否则返回窗口虚拟地址 */
-/* EN: Lazily map a kernel window large enough for one image read from the ISO9660 root; returns 0 if too large, else the window VA */
+/* EN: Lazily map a kernel window large enough for one image read from the ISO9660 root;
+ * returns 0 if too large, else the window VA
+ */
 unsigned char *
 cd_map(unsigned size)
 {
@@ -67,4 +69,3 @@ cd_map(unsigned size)
 	cd_mapped = need;
 	return ((unsigned char *)CD_IMAGE_VA);
 }
-

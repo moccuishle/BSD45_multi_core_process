@@ -57,7 +57,9 @@ void	if_slowtimo __P((void *arg));
  * parameters.
  */
 /* 中文：初始化网络接口，为每个未设置发送队列长度的接口使用默认值，并启动接口慢速定时器 */
-/* EN: Initialize network interfaces, setting the default send-queue length for those without one and starting the interface slow timer */
+/* EN: Initialize network interfaces, setting the default send-queue length for those without
+ * one and starting the interface slow timer
+ */
 void
 ifinit()
 {
@@ -95,7 +97,9 @@ static char *sprint_d __P((u_int, char *, int));
  * list of "active" interfaces.
  */
 /* 中文：把一个网络接口挂接到活动接口链表，分配接口索引并为其创建链路层地址 */
-/* EN: Attach a network interface to the active list, assigning it an index and creating a link-level address for it */
+/* EN: Attach a network interface to the active list, assigning it an index and creating a
+ * link-level address for it
+ */
 void
 if_attach(ifp)
 	struct ifnet *ifp;
@@ -169,7 +173,9 @@ if_attach(ifp)
  */
 /*ARGSUSED*/
 /* 中文：按完整地址查找接口地址，匹配接口地址或其广播地址 */
-/* EN: Locate an interface address by a complete address, matching either the interface address or its broadcast address */
+/* EN: Locate an interface address by a complete address, matching either the interface address
+ * or its broadcast address
+ */
 struct ifaddr *
 ifa_ifwithaddr(addr)
 	register struct sockaddr *addr;
@@ -196,7 +202,9 @@ ifa_ifwithaddr(addr)
  */
 /*ARGSUSED*/
 /* 中文：按目标地址查找点到点接口，返回其目标地址匹配的接口地址项 */
-/* EN: Locate a point-to-point interface by destination address, returning the interface address whose destination matches */
+/* EN: Locate a point-to-point interface by destination address, returning the interface
+ * address whose destination matches
+ */
 struct ifaddr *
 ifa_ifwithdstaddr(addr)
 	register struct sockaddr *addr;
@@ -204,7 +212,7 @@ ifa_ifwithdstaddr(addr)
 	register struct ifnet *ifp;
 	register struct ifaddr *ifa;
 
-	for (ifp = ifnet; ifp; ifp = ifp->if_next) 
+	for (ifp = ifnet; ifp; ifp = ifp->if_next)
 	    if (ifp->if_flags & IFF_POINTOPOINT)
 		for (ifa = ifp->if_addrlist; ifa; ifa = ifa->ifa_next) {
 			if (ifa->ifa_addr->sa_family != addr->sa_family ||
@@ -221,7 +229,9 @@ ifa_ifwithdstaddr(addr)
  * is most specific found.
  */
 /* 中文：在特定网络上查找接口，按网络掩码匹配并选择最具体的接口地址 */
-/* EN: Find an interface on a specific network, matching by netmask and selecting the most specific interface address */
+/* EN: Find an interface on a specific network, matching by netmask and selecting the most
+ * specific interface address
+ */
 struct ifaddr *
 ifa_ifwithnet(addr)
 	struct sockaddr *addr;
@@ -327,7 +337,9 @@ ifaof_ifpforaddr(addr, ifp)
  * This should be moved to /sys/net/link.c eventually.
  */
 /* 中文：安装带链路层网关的路由时的默认处理，查找真实的接口地址替换路由的接口地址 */
-/* EN: Default action when installing a route with a link-level gateway, looking up a real interface address to replace the route's ifa */
+/* EN: Default action when installing a route with a link-level gateway, looking up a real
+ * interface address to replace the route's ifa
+ */
 void
 link_rtrequest(cmd, rt, sa)
 	int cmd;
@@ -356,7 +368,9 @@ link_rtrequest(cmd, rt, sa)
  * NOTE: must be called at splnet or eqivalent.
  */
 /* 中文：把接口标记为 down，通知各协议状态变化、清空发送队列并发送路由消息 */
-/* EN: Mark an interface down, notifying protocols of the transition, flushing its send queue and sending a routing message */
+/* EN: Mark an interface down, notifying protocols of the transition, flushing its send queue
+ * and sending a routing message
+ */
 void
 if_down(ifp)
 	register struct ifnet *ifp;
@@ -419,7 +433,9 @@ if_qflush(ifq)
  * call the appropriate interface routine on expiration.
  */
 /* 中文：接口看门狗定时器处理，由 softclock 周期调用，递减各接口计时器并在到期时调用其看门狗例程 */
-/* EN: Interface watchdog timer handler called periodically from softclock, decrementing each interface's timer and invoking its watchdog on expiry */
+/* EN: Interface watchdog timer handler called periodically from softclock, decrementing each
+ * interface's timer and invoking its watchdog on expiry
+ */
 void
 if_slowtimo(arg)
 	void *arg;
@@ -442,7 +458,9 @@ if_slowtimo(arg)
  * interface structure pointer.
  */
 /* 中文：把接口名称（如 "ed0"）解析为对应的接口结构指针，匹配名称与单元号 */
-/* EN: Map an interface name such as "ed0" to its interface structure pointer, matching name and unit number */
+/* EN: Map an interface name such as "ed0" to its interface structure pointer, matching name
+ * and unit number
+ */
 struct ifnet *
 ifunit(name)
 	register char *name;
@@ -483,7 +501,9 @@ ifunit(name)
  * Interface ioctls.
  */
 /* 中文：处理网络接口 ioctl，包括获取/设置标志与度量、增删组播地址，并把其余命令交给协议层 */
-/* EN: Handle network interface ioctls for getting/setting flags and metrics, adding/removing multicast addresses, and passing other commands to the protocol layer */
+/* EN: Handle network interface ioctls for getting/setting flags and metrics, adding/removing
+ * multicast addresses, and passing other commands to the protocol layer
+ */
 int
 ifioctl(so, cmd, data, p)
 	struct socket *so;
@@ -617,7 +637,9 @@ ifioctl(so, cmd, data, p)
  */
 /*ARGSUSED*/
 /* 中文：返回系统接口配置列表，把每个接口及其地址以 ifreq 形式复制到用户缓冲区 */
-/* EN: Return the system interface configuration list, copying out each interface and its addresses as ifreq structures */
+/* EN: Return the system interface configuration list, copying out each interface and its
+ * addresses as ifreq structures
+ */
 int
 ifconf(cmd, data)
 	int cmd;
@@ -644,7 +666,7 @@ ifconf(cmd, data)
 			if (error)
 				break;
 			space -= sizeof (ifr), ifrp++;
-		} else 
+		} else
 		    for ( ; space > sizeof (ifr) && ifa; ifa = ifa->ifa_next) {
 			register struct sockaddr *sa = ifa->ifa_addr;
 #ifdef COMPAT_43
@@ -685,7 +707,9 @@ ifconf(cmd, data)
 }
 
 /* 中文：把无符号整数 n 转换为十进制字符串写入 buf 尾部，并返回字符串起始指针 */
-/* EN: Convert an unsigned integer n to a decimal string at the end of buf and return a pointer to its start */
+/* EN: Convert an unsigned integer n to a decimal string at the end of buf and return a pointer
+ * to its start
+ */
 static char *
 sprint_d(n, buf, buflen)
 	u_int n;

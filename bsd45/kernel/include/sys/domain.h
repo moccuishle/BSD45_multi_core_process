@@ -26,7 +26,10 @@ struct	domain {
 	/* dom_dispose：函数指针：dom_dispose（系统接口定义回调） */
 	int	(*dom_dispose)		/* dispose of internalized rights */
 		__P((struct mbuf *));
-	/* protosw/dom_protosw/dom_protoswNPROTOSW：系统接口定义字段 protosw（类型 struct）；系统接口定义字段 dom_protosw（类型 struct）；系统接口定义字段 dom_protoswNPROTOSW（类型 struct） */
+	/* protosw/dom_protosw/dom_protoswNPROTOSW：系统接口定义字段 protosw（类型
+	 * struct）；系统接口定义字段 dom_protosw（类型 struct）；系统接口定义字段
+	 * dom_protoswNPROTOSW（类型 struct）
+	 */
 	struct	protosw *dom_protosw, *dom_protoswNPROTOSW;
 	/* domain/dom_next：协议域；dom：指向下一个节点 */
 	struct	domain *dom_next;

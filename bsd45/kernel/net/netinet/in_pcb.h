@@ -19,15 +19,15 @@ struct inpcb {
 					   for this protocol */
 	/* in_addr/inp_faddr：in：地址；网络协议栈字段 inp_faddr（类型 struct） */
 	struct	in_addr inp_faddr;	/* foreign host table entry */
-	/* u_short/inp_fport：网络协议栈字段 u_short（类型 u_short）；网络协议栈字段 inp_fport（类型 u_short） */
+	/* inp_fport：网络协议栈字段 u_short（类型 u_short）；网络协议栈字段 inp_fport（类型 u_short） */
 	u_short	inp_fport;		/* foreign port */
 	/* in_addr/inp_laddr：in：地址；网络协议栈字段 inp_laddr（类型 struct） */
 	struct	in_addr inp_laddr;	/* local host table entry */
-	/* u_short/inp_lport：网络协议栈字段 u_short（类型 u_short）；网络协议栈字段 inp_lport（类型 u_short） */
+	/* inp_lport：网络协议栈字段 u_short（类型 u_short）；网络协议栈字段 inp_lport（类型 u_short） */
 	u_short	inp_lport;		/* local port */
 	/* socket/inp_socket：网络协议栈字段 socket（类型 struct）；网络协议栈字段 inp_socket（类型 struct） */
 	struct	socket *inp_socket;	/* back pointer to socket */
-	/* caddr_t/inp_ppcb：网络协议栈字段 caddr_t（类型 caddr_t）；网络协议栈字段 inp_ppcb（类型 caddr_t） */
+	/* inp_ppcb：网络协议栈字段 caddr_t（类型 caddr_t）；网络协议栈字段 inp_ppcb（类型 caddr_t） */
 	caddr_t	inp_ppcb;		/* pointer to per-protocol pcb */
 	/* route/inp_route：网络协议栈字段 route（类型 struct）；网络协议栈字段 inp_route（类型 struct） */
 	struct	route inp_route;	/* placeholder for routing entry */

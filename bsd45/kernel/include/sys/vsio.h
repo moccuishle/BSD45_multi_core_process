@@ -23,16 +23,16 @@
  * 									    *
  *									    *
  ****************************************************************************/
-/* 
+/*
  * vsio.h - VS100 I/O command definitions
- * 
+ *
  * Author:	Christopher A. Kent
  *		Digital Equipment Corporation
  *		Western Research Lab
  * Date:	Tue Jun 21 1983
  */
 
-/* 
+/*
  * Possible ioctl calls
  */
 
@@ -57,21 +57,21 @@
 #define	VS_FIB_FINITE	1		/* finite retries */
 #define	VS_FIB_INFINITE	2		/* infinite retries */
 
-/* 
+/*
  * Event queue entries
  */
 
 /* 作用：系统接口定义中使用的 _vs_event 结构，字段含义见各成员注释 */
 typedef struct	_vs_event{
-	/* u_short/vse_x：系统接口定义字段 u_short（类型 u_short）；vse：X 坐标 */
+	/* vse_x：系统接口定义字段 u_short（类型 u_short）；vse：X 坐标 */
 	u_short	vse_x;		/* x position */
-	/* u_short/vse_y：系统接口定义字段 u_short（类型 u_short）；vse：Y 坐标 */
+	/* vse_y：系统接口定义字段 u_short（类型 u_short）；vse：Y 坐标 */
 	u_short	vse_y;		/* y position */
-	/* u_short/vse_time：系统接口定义字段 u_short（类型 u_short）；vse：时间戳 */
+	/* vse_time：系统接口定义字段 u_short（类型 u_short）；vse：时间戳 */
 	u_short	vse_time;	/* 10 millisecond units (button only) */
 	/* vse_type：vse：类型 */
 	char	vse_type;	/* button or motion? */
-	/* u_char/vse_key：系统接口定义字段 u_char（类型 u_char）；系统接口定义字段 vse_key（类型 u_char） */
+	/* vse_key：系统接口定义字段 u_char（类型 u_char）；系统接口定义字段 vse_key（类型 u_char） */
 	u_char	vse_key;	/* the key (button only) */
 	/* vse_direction：系统接口定义字段 vse_direction（类型 char） */
 	char	vse_direction;	/* which direction (button only) */
@@ -136,7 +136,7 @@ typedef struct _vsIoAddr {
 	short	 *ioreg;
 	/* status：状态 */
 	short	 status;
-	/* caddr_t/obuff：系统接口定义字段 caddr_t（类型 caddr_t）；系统接口定义字段 obuff（类型 caddr_t） */
+	/* obuff：系统接口定义字段 caddr_t（类型 caddr_t）；系统接口定义字段 obuff（类型 caddr_t） */
 	caddr_t  obuff;
 	/* obufflen：系统接口定义字段 obufflen（类型 int） */
 	int	 obufflen;

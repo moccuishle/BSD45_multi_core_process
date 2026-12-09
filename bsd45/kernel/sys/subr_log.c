@@ -110,7 +110,9 @@ logclose(dev, flag, mode, p)
 
 /*ARGSUSED*/
 /* 中文：从内核消息缓冲区读取日志数据到 uio，无数据且非阻塞时返回 EWOULDBLOCK */
-/* EN: Read log data from the kernel message buffer into a uio; returns EWOULDBLOCK when empty and non-blocking */
+/* EN: Read log data from the kernel message buffer into a uio; returns EWOULDBLOCK when empty
+ * and non-blocking
+ */
 int
 logread(dev, uio, flag)
 	dev_t dev;
@@ -158,7 +160,9 @@ logread(dev, uio, flag)
 
 /*ARGSUSED*/
 /* 中文：日志设备的 select 实现：有数据可读时返回 1，否则记录等待进程并返回 0 */
-/* EN: select implementation for the log device: returns 1 if data is readable, else records the waiter and returns 0 */
+/* EN: select implementation for the log device: returns 1 if data is readable, else records
+ * the waiter and returns 0
+ */
 int
 logselect(dev, rw, p)
 	dev_t dev;
@@ -182,7 +186,9 @@ logselect(dev, rw, p)
 }
 
 /* 中文：日志缓冲区有新数据时唤醒 select 等待者，并按配置向进程或进程组发送 SIGIO */
-/* EN: Wake select waiters when new log data arrives and send SIGIO to the process/group if configured */
+/* EN: Wake select waiters when new log data arrives and send SIGIO to the process/group if
+ * configured
+ */
 void
 logwakeup()
 {
@@ -193,7 +199,7 @@ logwakeup()
 	selwakeup(&logsoftc.sc_selp);
 	if (logsoftc.sc_state & LOG_ASYNC) {
 		if (logsoftc.sc_pgid < 0)
-			gsignal(-logsoftc.sc_pgid, SIGIO); 
+			gsignal(-logsoftc.sc_pgid, SIGIO);
 		else if (p = pfind(logsoftc.sc_pgid))
 			psignal(p, SIGIO);
 	}
@@ -205,7 +211,9 @@ logwakeup()
 
 /*ARGSUSED*/
 /* 中文：日志设备的 ioctl，处理 FIONREAD/FIONBIO/FIOASYNC/TIOCSPGRP/TIOCGPGRP，未知命令返回 -1 */
-/* EN: ioctl for the log device handling FIONREAD/FIONBIO/FIOASYNC/TIOCSPGRP/TIOCGPGRP; unknown commands return -1 */
+/* EN: ioctl for the log device handling FIONREAD/FIONBIO/FIOASYNC/TIOCSPGRP/TIOCGPGRP; unknown
+ * commands return -1
+ */
 int
 logioctl(dev, com, data, flag, p)
 	dev_t dev;

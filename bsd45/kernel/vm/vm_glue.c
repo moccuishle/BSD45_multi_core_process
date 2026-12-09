@@ -16,7 +16,9 @@ int user_ok_w(unsigned p, unsigned len);
 /* ------------------------------------------------------------------ ramfs */
 
 /* 中文：安全读取用户字符串到内核缓冲 dst：校验地址已映射并逐字节拷贝，遇 NUL 返回长度，越界或无映射返回 -1 */
-/* EN: Safely read a user string into kernel buffer dst: verify pages are mapped and copy bytes, return length at NUL or -1 if invalid */
+/* EN: Safely read a user string into kernel buffer dst: verify pages are mapped and copy
+ * bytes, return length at NUL or -1 if invalid
+ */
 int
 user_str(unsigned p, char *dst, int max)
 {
@@ -37,7 +39,9 @@ user_str(unsigned p, char *dst, int max)
 
 
 /* 中文：从用户地址安全读取一个机器字到 vp，成功返回 0，失败返回 -1 */
-/* EN: Safely read one machine word from a user address into vp, returning 0 on success or -1 on failure */
+/* EN: Safely read one machine word from a user address into vp, returning 0 on success or -1
+ * on failure
+ */
 int
 user_word(unsigned p, unsigned *vp)
 {
@@ -54,7 +58,9 @@ int user_ok(unsigned p, unsigned len);
 
 
 /* 中文：校验用户缓冲 [p,p+len) 可读：逐页检查映射，必要时补页/COW 私有化，全部有效返回 1，否则 0 */
-/* EN: Validate that user buffer [p,p+len) is readable: check each page's mapping, demand-fault/COW as needed, return 1 if all valid else 0 */
+/* EN: Validate that user buffer [p,p+len) is readable: check each page's mapping,
+ * demand-fault/COW as needed, return 1 if all valid else 0
+ */
 int
 user_ok(unsigned p, unsigned len)
 {
@@ -105,7 +111,9 @@ user_ok(unsigned p, unsigned len)
 
 /* Like user_ok(), but the kernel is going to write: the PTE must be RW. */
 /* 中文：校验用户缓冲可写：在 user_ok 基础上额外要求每页 PTE 具 PG_RW，全部满足返回 1 */
-/* EN: Validate that a user buffer is writable: on top of user_ok, additionally require PG_RW on every page's PTE, returning 1 if all satisfied */
+/* EN: Validate that a user buffer is writable: on top of user_ok, additionally require PG_RW
+ * on every page's PTE, returning 1 if all satisfied
+ */
 int
 user_ok_w(unsigned p, unsigned len)
 {
@@ -130,7 +138,9 @@ user_ok_w(unsigned p, unsigned len)
  * is not wired into this port; the contract is the same: 0 or -EFAULT.
  */
 /* 中文：校验用户地址后从用户缓冲拷贝 len 字节到内核 kaddr，成功返回 0，否则 -EFAULT */
-/* EN: After validating the user address, copy len bytes from user buffer into kernel kaddr; returns 0 or -EFAULT */
+/* EN: After validating the user address, copy len bytes from user buffer into kernel kaddr;
+ * returns 0 or -EFAULT
+ */
 int
 ucopyin(void *udaddr, void *kaddr, unsigned len)
 {
@@ -143,7 +153,9 @@ ucopyin(void *udaddr, void *kaddr, unsigned len)
 
 
 /* 中文：校验用户地址可写后从内核 kaddr 拷贝 len 字节到用户缓冲，成功返回 0，否则 -EFAULT */
-/* EN: After validating the user address is writable, copy len bytes from kernel kaddr into the user buffer; returns 0 or -EFAULT */
+/* EN: After validating the user address is writable, copy len bytes from kernel kaddr into the
+ * user buffer; returns 0 or -EFAULT
+ */
 int
 ucopyout(void *kaddr, void *udaddr, unsigned len)
 {
@@ -153,4 +165,3 @@ ucopyout(void *kaddr, void *udaddr, unsigned len)
 	bcopy(kaddr, udaddr, len);
 	return (0);
 }
-

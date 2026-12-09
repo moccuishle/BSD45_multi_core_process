@@ -52,9 +52,13 @@ struct	sockproto route_proto = { PF_ROUTE, };
 
 /* 作用：网络协议栈中使用的 walkarg 结构，字段含义见各成员注释 */
 struct walkarg {
-	/* w_op/w_arg/w_given/w_needed/w_tmemsize：w：操作码；w：参数；网络协议栈字段 w_given（类型 int）；网络协议栈字段 w_needed（类型 int）；网络协议栈字段 w_tmemsize（类型 int） */
+	/* w_op/w_arg/w_given/w_needed/w_tmemsize：w：操作码；w：参数；网络协议栈字段 w_given（类型
+	 * int）；网络协议栈字段 w_needed（类型 int）；网络协议栈字段 w_tmemsize（类型 int）
+	 */
 	int	w_op, w_arg, w_given, w_needed, w_tmemsize;
-	/* caddr_t/w_where/w_tmem：网络协议栈字段 caddr_t（类型 caddr_t）；网络协议栈字段 w_where（类型 caddr_t）；网络协议栈字段 w_tmem（类型 caddr_t） */
+	/* caddr_t/w_where/w_tmem：网络协议栈字段 caddr_t（类型 caddr_t）；网络协议栈字段 w_where（类型
+	 * caddr_t）；网络协议栈字段 w_tmem（类型 caddr_t）
+	 */
 	caddr_t	w_where, w_tmem;
 };
 
@@ -75,7 +79,9 @@ static void	rt_xaddrs __P((caddr_t, caddr_t, struct rt_addrinfo *));
 
 /*ARGSUSED*/
 /* 中文：处理路由套接口的用户请求（PRU_* 操作，如连接、发送与接收路由消息）。 */
-/* EN: Handle routing socket user requests (PRU_* operations such as connect, send and receive of routing messages). */
+/* EN: Handle routing socket user requests (PRU_* operations such as connect, send and receive
+ * of routing messages).
+ */
 int
 route_usrreq(so, req, m, nam, control)
 	register struct socket *so;
@@ -129,7 +135,9 @@ route_usrreq(so, req, m, nam, control)
 
 /*ARGSUSED*/
 /* 中文：处理路由套接口的输出：解析用户写入的路由消息并分发给内核或广播给监听者。 */
-/* EN: Handle routing socket output: parse routing messages written by the user and dispatch them to the kernel or broadcast to listeners. */
+/* EN: Handle routing socket output: parse routing messages written by the user and dispatch
+ * them to the kernel or broadcast to listeners.
+ */
 int
 route_output(m, so)
 	register struct mbuf *m;
@@ -303,7 +311,7 @@ flush:
 	if (rtm) {
 		if (error)
 			rtm->rtm_errno = error;
-		else 
+		else
 			rtm->rtm_flags |= RTF_DONE;
 	}
 	if (rt)
@@ -386,7 +394,9 @@ rt_xaddrs(cp, cplim, rtinfo)
  * chain if necessary.
  */
 /* 中文：从缓冲区拷贝数据回填到指定的 mbuf 链中，从起始处偏移 off 字节开始，必要时扩展 mbuf 链。 */
-/* EN: Copy data from a buffer back into the given mbuf chain starting off bytes from the beginning, extending the chain if necessary. */
+/* EN: Copy data from a buffer back into the given mbuf chain starting off bytes from the
+ * beginning, extending the chain if necessary.
+ */
 void
 m_copyback(m0, off, len, cp)
 	struct	mbuf *m0;
@@ -490,7 +500,9 @@ rt_msg1(type, rtinfo)
 }
 
 /* 中文：构造包含多个 sockaddr（如目的、网关、掩码）的路由消息，可按路由表项生成。 */
-/* EN: Create a routing message containing multiple sockaddrs (destination, gateway, mask), optionally from a route entry. */
+/* EN: Create a routing message containing multiple sockaddrs (destination, gateway, mask),
+ * optionally from a route entry.
+ */
 static int
 rt_msg2(type, rtinfo, cp, w)
 	int type;
@@ -570,7 +582,9 @@ again:
  * destination.
  */
 /* 中文：生成路由套接口消息，通知重定向发生、路由查找失败或协议检测到对某目的地的超时。 */
-/* EN: Generate a routing socket message indicating a redirect, a failed route lookup, or protocol-detected timeouts to a destination. */
+/* EN: Generate a routing socket message indicating a redirect, a failed route lookup, or
+ * protocol-detected timeouts to a destination.
+ */
 void
 rt_missmsg(type, rtinfo, flags, error)
 	int type, flags, error;
@@ -631,7 +645,9 @@ rt_ifmsg(ifp)
  * copies of it.
  */
 /* 中文：生成路由套接口消息，通知网络接口新增或删除了地址。 */
-/* EN: Generate a routing socket message indicating that addresses were added to or removed from an interface. */
+/* EN: Generate a routing socket message indicating that addresses were added to or removed
+ * from an interface.
+ */
 void
 rt_newaddrmsg(cmd, ifa, error, rt)
 	int cmd, error;
@@ -668,7 +684,7 @@ rt_newaddrmsg(cmd, ifa, error, rt)
 		if ((cmd == RTM_ADD && pass == 2) ||
 		    (cmd == RTM_DELETE && pass == 1)) {
 			register struct rt_msghdr *rtm;
-			
+
 			if (rt == 0)
 				continue;
 			netmask = rt_mask(rt);
@@ -691,7 +707,9 @@ rt_newaddrmsg(cmd, ifa, error, rt)
  * This is used in dumping the kernel table via sysctl().
  */
 /* 中文：通过 sysctl() 转储内核路由表时，格式化并输出单条路由表项。 */
-/* EN: Format and output a single routing table entry when dumping the kernel routing table via sysctl(). */
+/* EN: Format and output a single routing table entry when dumping the kernel routing table via
+ * sysctl().
+ */
 int
 sysctl_dumpentry(rn, w)
 	struct radix_node *rn;
@@ -790,7 +808,9 @@ sysctl_iflist(af, w)
 }
 
 /* 中文：处理路由表的 sysctl 请求，作为转储路由表与接口列表的入口。 */
-/* EN: Handle sysctl requests for the routing table, serving as the entry point for dumping routes and interface lists. */
+/* EN: Handle sysctl requests for the routing table, serving as the entry point for dumping
+ * routes and interface lists.
+ */
 int
 sysctl_rtable(name, namelen, where, given, new, newlen)
 	int	*name;

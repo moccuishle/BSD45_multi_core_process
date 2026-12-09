@@ -202,4 +202,3 @@
 #ifndef I386_CR3PAT
 #define	I386_CR3PAT	0x0
 #endif
-

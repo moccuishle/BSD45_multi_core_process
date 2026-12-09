@@ -21,9 +21,9 @@ struct	env87 {
 	long	en_tw;		/* tag word (16bits) */
 	/* en_fip：en：浮点指令指针 */
 	long	en_fip;		/* floating point instruction pointer */
-	/* u_short/en_fcs：浮点协处理器状态字段 u_short（类型 u_short）；en：浮点代码段 */
+	/* en_fcs：浮点协处理器状态字段 u_short（类型 u_short）；en：浮点代码段 */
 	u_short	en_fcs;		/* floating code segment selector */
-	/* u_short/en_opcode：浮点协处理器状态字段 u_short（类型 u_short）；en：操作码 */
+	/* en_opcode：浮点协处理器状态字段 u_short（类型 u_short）；en：操作码 */
 	u_short	en_opcode;	/* opcode last executed (11 bits ) */
 	/* en_foo：en：临时字段 */
 	long	en_foo;		/* floating operand offset */
@@ -34,9 +34,9 @@ struct	env87 {
 /* Contents of each floating point accumulator */
 /* 作用：浮点协处理器状态中使用的 fpacc87 结构，字段含义见各成员注释 */
 struct	fpacc87 {
-	/* u_long/fp_mantlo：u：超长名称计数；帧指针/浮点状态：尾数低32位 */
+	/* fp_mantlo：u：超长名称计数；帧指针/浮点状态：尾数低32位 */
 	u_long	fp_mantlo;	/* mantissa low (31:0) */
-	/* u_long/fp_manthi：u：超长名称计数；帧指针/浮点状态：尾数高32位 */
+	/* fp_manthi：u：超长名称计数；帧指针/浮点状态：尾数高32位 */
 	u_long	fp_manthi;	/* mantissa high (63:32) */
 	/* fp_exp：帧指针/浮点状态：指数 */
 	int	fp_exp:15;	/* exponent */

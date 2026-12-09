@@ -78,9 +78,9 @@ struct	rusage {
 
 /* 作用：系统接口定义中使用的 orlimit 结构，字段含义见各成员注释 */
 struct orlimit {
-	/* int32_t/rlim_cur：系统接口定义字段 int32_t（类型 int32_t）；rlim：当前值 */
+	/* rlim_cur：系统接口定义字段 int32_t（类型 int32_t）；rlim：当前值 */
 	int32_t	rlim_cur;		/* current (soft) limit */
-	/* int32_t/rlim_max：系统接口定义字段 int32_t（类型 int32_t）；rlim：最大值 */
+	/* rlim_max：系统接口定义字段 int32_t（类型 int32_t）；rlim：最大值 */
 	int32_t	rlim_max;		/* maximum value for rlim_cur */
 };
 

@@ -19,7 +19,9 @@ struct	nfsmount {
 	struct	mount *nm_mountp;	/* Vfs structure for this filesystem */
 	/* nm_numgrps：文件系统字段 nm_numgrps（类型 int） */
 	int	nm_numgrps;		/* Max. size of groupslist */
-	/* u_char/nm_fh/NFSX_V3FHMAX：文件系统字段 u_char（类型 u_char）；文件系统字段 nm_fh（类型 u_char）；文件系统字段 NFSX_V3FHMAX（类型 u_char） */
+	/* u_char/nm_fh/NFSX_V3FHMAX：文件系统字段 u_char（类型 u_char）；文件系统字段 nm_fh（类型
+	 * u_char）；文件系统字段 NFSX_V3FHMAX（类型 u_char）
+	 */
 	u_char	nm_fh[NFSX_V3FHMAX];	/* File handle of root dir */
 	/* nm_fhsize：文件系统字段 nm_fhsize（类型 int） */
 	int	nm_fhsize;		/* Size of root file handle */
@@ -59,11 +61,14 @@ struct	nfsmount {
 	int	nm_readahead;		/* Num. of blocks to readahead */
 	/* nm_leaseterm：文件系统字段 nm_leaseterm（类型 int） */
 	int	nm_leaseterm;		/* Term (sec) for NQNFS lease */
-	/* CIRCLEQ_HEAD/nfsnode/nm_timerhead：文件系统字段 CIRCLEQ_HEAD（类型 CIRCLEQ_HEAD(,）；文件系统字段 nfsnode（类型 CIRCLEQ_HEAD(,）；文件系统字段 nm_timerhead（类型 CIRCLEQ_HEAD(,） */
+	/* CIRCLEQ_HEAD/nfsnode/nm_timerhead：文件系统字段 CIRCLEQ_HEAD（类型
+	 * CIRCLEQ_HEAD(,）；文件系统字段 nfsnode（类型 CIRCLEQ_HEAD(,）；文件系统字段
+	 * nm_timerhead（类型 CIRCLEQ_HEAD(,）
+	 */
 	CIRCLEQ_HEAD(, nfsnode) nm_timerhead; /* Head of lease timer queue */
 	/* vnode/nm_inprog：文件系统字段 vnode（类型 struct）；文件系统字段 nm_inprog（类型 struct） */
 	struct vnode *nm_inprog;	/* Vnode in prog by nqnfs_clientd() */
-	/* uid_t/nm_authuid：用户 ID：t；文件系统字段 nm_authuid（类型 uid_t） */
+	/* nm_authuid：用户 ID：t；文件系统字段 nm_authuid（类型 uid_t） */
 	uid_t	nm_authuid;		/* Uid for authenticator */
 	/* nm_authtype：文件系统字段 nm_authtype（类型 int） */
 	int	nm_authtype;		/* Authenticator type */
@@ -75,15 +80,19 @@ struct	nfsmount {
 	char	*nm_verfstr;		/* and the verifier */
 	/* nm_verflen：文件系统字段 nm_verflen（类型 int） */
 	int	nm_verflen;
-	/* u_char/nm_verf/NFSX_V3WRITEVERF：文件系统字段 u_char（类型 u_char）；文件系统字段 nm_verf（类型 u_char）；文件系统字段 NFSX_V3WRITEVERF（类型 u_char） */
+	/* u_char/nm_verf/NFSX_V3WRITEVERF：文件系统字段 u_char（类型 u_char）；文件系统字段
+	 * nm_verf（类型 u_char）；文件系统字段 NFSX_V3WRITEVERF（类型 u_char）
+	 */
 	u_char	nm_verf[NFSX_V3WRITEVERF]; /* V3 write verifier */
 	/* NFSKERBKEY_T/nm_key：文件系统字段 NFSKERBKEY_T（类型 NFSKERBKEY_T）；文件系统字段 nm_key（类型 NFSKERBKEY_T） */
 	NFSKERBKEY_T nm_key;		/* and the session key */
 	/* nm_numuids：文件系统字段 nm_numuids（类型 int） */
 	int	nm_numuids;		/* Number of nfsuid mappings */
-	/* TAILQ_HEAD/nfsuid/nm_uidlruhead：文件系统字段 TAILQ_HEAD（类型 TAILQ_HEAD(,）；文件系统字段 nfsuid（类型 TAILQ_HEAD(,）；文件系统字段 nm_uidlruhead（类型 TAILQ_HEAD(,） */
+	/* TAILQ_HEAD/nfsuid/nm_uidlruhead：文件系统字段 TAILQ_HEAD（类型 TAILQ_HEAD(,）；文件系统字段
+	 * nfsuid（类型 TAILQ_HEAD(,）；文件系统字段 nm_uidlruhead（类型 TAILQ_HEAD(,）
+	 */
 	TAILQ_HEAD(, nfsuid) nm_uidlruhead; /* Lists of nfsuid mappings */
-	/* LIST_HEAD/nfsuid/nm_uidhashtbl/NFS_MUIDHASHSIZ：文件系统字段 LIST_HEAD（类型 LIST_HEAD(,）；文件系统字段 nfsuid（类型 LIST_HEAD(,）；文件系统字段 nm_uidhashtbl（类型 LIST_HEAD(,）；文件系统字段 NFS_MUIDHASHSIZ（类型 LIST_HEAD(,） */
+	/* nm_uidhashtbl：该结构体成员，具体含义见各字段行尾注释 */
 	LIST_HEAD(, nfsuid) nm_uidhashtbl[NFS_MUIDHASHSIZ];
 };
 

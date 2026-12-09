@@ -104,7 +104,7 @@ struct nfs_args {
 	int		sotype;		/* Socket type */
 	/* proto：协议号 */
 	int		proto;		/* and Protocol */
-	/* u_char/fh：系统调用参数字段 u_char（类型 u_char）；系统调用参数字段 fh（类型 u_char） */
+	/* fh：系统调用参数字段 u_char（类型 u_char）；系统调用参数字段 fh（类型 u_char） */
 	u_char		*fh;		/* File handle to be mounted */
 	/* fhsize：系统调用参数字段 fhsize（类型 int） */
 	int		fhsize;		/* Size, in bytes, of fh */
@@ -177,7 +177,7 @@ struct nfs_args {
 struct nfsd_args {
 	/* sock：套接字 */
 	int	sock;		/* Socket to serve */
-	/* caddr_t/name：系统调用参数字段 caddr_t（类型 caddr_t）；名称字符串 */
+	/* name：系统调用参数字段 caddr_t（类型 caddr_t）；名称字符串 */
 	caddr_t	name;		/* Client addr for connection based sockets */
 	/* namelen：名称长度 */
 	int	namelen;	/* Length of name */
@@ -187,23 +187,23 @@ struct nfsd_args {
 struct nfsd_srvargs {
 	/* nfsd/nsd_nfsd：文件系统字段 nfsd（类型 struct）；文件系统字段 nsd_nfsd（类型 struct） */
 	struct nfsd	*nsd_nfsd;	/* Pointer to in kernel nfsd struct */
-	/* uid_t/nsd_uid：用户 ID：t；nsd：用户 ID */
+	/* nsd_uid：用户 ID：t；nsd：用户 ID */
 	uid_t		nsd_uid;	/* Effective uid mapped to cred */
-	/* u_long/nsd_haddr：u：超长名称计数；文件系统字段 nsd_haddr（类型 u_long） */
+	/* nsd_haddr：u：超长名称计数；文件系统字段 nsd_haddr（类型 u_long） */
 	u_long		nsd_haddr;	/* Ip address of client */
 	/* ucred/nsd_cr：文件系统字段 ucred（类型 struct）；文件系统字段 nsd_cr（类型 struct） */
 	struct ucred	nsd_cr;		/* Cred. uid maps to */
 	/* nsd_authlen：文件系统字段 nsd_authlen（类型 int） */
 	int		nsd_authlen;	/* Length of auth string (ret) */
-	/* u_char/nsd_authstr：文件系统字段 u_char（类型 u_char）；文件系统字段 nsd_authstr（类型 u_char） */
+	/* nsd_authstr：文件系统字段 u_char（类型 u_char）；文件系统字段 nsd_authstr（类型 u_char） */
 	u_char		*nsd_authstr;	/* Auth string (ret) */
 	/* nsd_verflen：文件系统字段 nsd_verflen（类型 int） */
 	int		nsd_verflen;	/* and the verfier */
-	/* u_char/nsd_verfstr：文件系统字段 u_char（类型 u_char）；文件系统字段 nsd_verfstr（类型 u_char） */
+	/* nsd_verfstr：文件系统字段 u_char（类型 u_char）；文件系统字段 nsd_verfstr（类型 u_char） */
 	u_char		*nsd_verfstr;
 	/* timeval/nsd_timestamp：文件系统字段 timeval（类型 struct）；文件系统字段 nsd_timestamp（类型 struct） */
 	struct timeval	nsd_timestamp;	/* timestamp from verifier */
-	/* u_long/nsd_ttl：u：超长名称计数；文件系统字段 nsd_ttl（类型 u_long） */
+	/* nsd_ttl：u：超长名称计数；文件系统字段 nsd_ttl（类型 u_long） */
 	u_long		nsd_ttl;	/* credential ttl (sec) */
 	/* NFSKERBKEY_T/nsd_key：文件系统字段 NFSKERBKEY_T（类型 NFSKERBKEY_T）；文件系统字段 nsd_key（类型 NFSKERBKEY_T） */
 	NFSKERBKEY_T	nsd_key;	/* Session key */
@@ -213,17 +213,17 @@ struct nfsd_srvargs {
 struct nfsd_cargs {
 	/* ncd_dirp：文件系统字段 ncd_dirp（类型 char） */
 	char		*ncd_dirp;	/* Mount dir path */
-	/* uid_t/ncd_authuid：用户 ID：t；文件系统字段 ncd_authuid（类型 uid_t） */
+	/* ncd_authuid：用户 ID：t；文件系统字段 ncd_authuid（类型 uid_t） */
 	uid_t		ncd_authuid;	/* Effective uid */
 	/* ncd_authtype：文件系统字段 ncd_authtype（类型 int） */
 	int		ncd_authtype;	/* Type of authenticator */
 	/* ncd_authlen：文件系统字段 ncd_authlen（类型 int） */
 	int		ncd_authlen;	/* Length of authenticator string */
-	/* u_char/ncd_authstr：文件系统字段 u_char（类型 u_char）；文件系统字段 ncd_authstr（类型 u_char） */
+	/* ncd_authstr：文件系统字段 u_char（类型 u_char）；文件系统字段 ncd_authstr（类型 u_char） */
 	u_char		*ncd_authstr;	/* Authenticator string */
 	/* ncd_verflen：文件系统字段 ncd_verflen（类型 int） */
 	int		ncd_verflen;	/* and the verifier */
-	/* u_char/ncd_verfstr：文件系统字段 u_char（类型 u_char）；文件系统字段 ncd_verfstr（类型 u_char） */
+	/* ncd_verfstr：文件系统字段 u_char（类型 u_char）；文件系统字段 ncd_verfstr（类型 u_char） */
 	u_char		*ncd_verfstr;
 	/* NFSKERBKEY_T/ncd_key：文件系统字段 NFSKERBKEY_T（类型 NFSKERBKEY_T）；文件系统字段 ncd_key（类型 NFSKERBKEY_T） */
 	NFSKERBKEY_T	ncd_key;	/* Session key */
@@ -351,7 +351,10 @@ struct uio; struct buf; struct vattr; struct nameidata;	/* XXX */
  */
 /* 作用：NFS 请求描述 */
 struct nfsreq {
-	/* TAILQ_ENTRY/nfsreq/r_chain：文件系统字段 TAILQ_ENTRY（类型 TAILQ_ENTRY(nfsreq)）；文件系统字段 nfsreq（类型 TAILQ_ENTRY(nfsreq)）；文件系统字段 r_chain（类型 TAILQ_ENTRY(nfsreq)） */
+	/* TAILQ_ENTRY/nfsreq/r_chain：文件系统字段 TAILQ_ENTRY（类型
+	 * TAILQ_ENTRY(nfsreq)）；文件系统字段 nfsreq（类型 TAILQ_ENTRY(nfsreq)）；文件系统字段
+	 * r_chain（类型 TAILQ_ENTRY(nfsreq)）
+	 */
 	TAILQ_ENTRY(nfsreq) r_chain;
 	/* mbuf/r_mreq：文件系统字段 mbuf（类型 struct）；文件系统字段 r_mreq（类型 struct） */
 	struct mbuf	*r_mreq;
@@ -359,13 +362,13 @@ struct nfsreq {
 	struct mbuf	*r_mrep;
 	/* mbuf/r_md：文件系统字段 mbuf（类型 struct）；文件系统字段 r_md（类型 struct） */
 	struct mbuf	*r_md;
-	/* caddr_t/r_dpos：文件系统字段 caddr_t（类型 caddr_t）；文件系统字段 r_dpos（类型 caddr_t） */
+	/* r_dpos：文件系统字段 caddr_t（类型 caddr_t）；文件系统字段 r_dpos（类型 caddr_t） */
 	caddr_t		r_dpos;
 	/* nfsmount/r_nmp：文件系统字段 nfsmount（类型 struct）；文件系统字段 r_nmp（类型 struct） */
 	struct nfsmount *r_nmp;
 	/* vnode/r_vp：文件系统字段 vnode（类型 struct）；r：vnode 指针 */
 	struct vnode	*r_vp;
-	/* u_long/r_xid：u：超长名称计数；文件系统字段 r_xid（类型 u_long） */
+	/* r_xid：u：超长名称计数；文件系统字段 r_xid（类型 u_long） */
 	u_long		r_xid;
 	/* r_flags：r：标志位集合 */
 	int		r_flags;	/* flags on request, see below */
@@ -432,9 +435,14 @@ union nethostaddr {
 
 /* 作用：NFS 相关的 nfsuid 结构 */
 struct nfsuid {
-	/* TAILQ_ENTRY/nfsuid/nu_lru：文件系统字段 TAILQ_ENTRY（类型 TAILQ_ENTRY(nfsuid)）；文件系统字段 nfsuid（类型 TAILQ_ENTRY(nfsuid)）；文件系统字段 nu_lru（类型 TAILQ_ENTRY(nfsuid)） */
+	/* TAILQ_ENTRY/nfsuid/nu_lru：文件系统字段 TAILQ_ENTRY（类型
+	 * TAILQ_ENTRY(nfsuid)）；文件系统字段 nfsuid（类型 TAILQ_ENTRY(nfsuid)）；文件系统字段
+	 * nu_lru（类型 TAILQ_ENTRY(nfsuid)）
+	 */
 	TAILQ_ENTRY(nfsuid) nu_lru;	/* LRU chain */
-	/* LIST_ENTRY/nfsuid/nu_hash：文件系统字段 LIST_ENTRY（类型 LIST_ENTRY(nfsuid)）；文件系统字段 nfsuid（类型 LIST_ENTRY(nfsuid)）；文件系统字段 nu_hash（类型 LIST_ENTRY(nfsuid)） */
+	/* LIST_ENTRY/nfsuid/nu_hash：文件系统字段 LIST_ENTRY（类型 LIST_ENTRY(nfsuid)）；文件系统字段
+	 * nfsuid（类型 LIST_ENTRY(nfsuid)）；文件系统字段 nu_hash（类型 LIST_ENTRY(nfsuid)）
+	 */
 	LIST_ENTRY(nfsuid) nu_hash;	/* Hash list */
 	/* nu_flag：nu：标志位 */
 	int		nu_flag;	/* Flags */
@@ -446,7 +454,7 @@ struct nfsuid {
 	int		nu_expire;	/* Expiry time (sec) */
 	/* timeval/nu_timestamp：文件系统字段 timeval（类型 struct）；文件系统字段 nu_timestamp（类型 struct） */
 	struct timeval	nu_timestamp;	/* Kerb. timestamp */
-	/* u_long/nu_nickname：u：超长名称计数；文件系统字段 nu_nickname（类型 u_long） */
+	/* nu_nickname：u：超长名称计数；文件系统字段 nu_nickname（类型 u_long） */
 	u_long		nu_nickname;	/* Nickname on server */
 	/* NFSKERBKEY_T/nu_key：文件系统字段 NFSKERBKEY_T（类型 NFSKERBKEY_T）；文件系统字段 nu_key（类型 NFSKERBKEY_T） */
 	NFSKERBKEY_T	nu_key;		/* and session key */
@@ -461,9 +469,13 @@ struct nfsuid {
 
 /* 作用：NFS 相关的 nfssvc_sock 结构 */
 struct nfssvc_sock {
-	/* TAILQ_ENTRY/nfssvc_sock/ns_chain：文件系统字段 TAILQ_ENTRY（类型 TAILQ_ENTRY(nfssvc_sock)）；nfssvc：套接字；名称服务：chain */
+	/* TAILQ_ENTRY/nfssvc_sock/ns_chain：文件系统字段 TAILQ_ENTRY（类型
+	 * TAILQ_ENTRY(nfssvc_sock)）；nfssvc：套接字；名称服务：chain
+	 */
 	TAILQ_ENTRY(nfssvc_sock) ns_chain;	/* List of all nfssvc_sock's */
-	/* TAILQ_HEAD/nfsuid/ns_uidlruhead：文件系统字段 TAILQ_HEAD（类型 TAILQ_HEAD(,）；文件系统字段 nfsuid（类型 TAILQ_HEAD(,）；名称服务：uidlruhead */
+	/* TAILQ_HEAD/nfsuid/ns_uidlruhead：文件系统字段 TAILQ_HEAD（类型 TAILQ_HEAD(,）；文件系统字段
+	 * nfsuid（类型 TAILQ_HEAD(,）；名称服务：uidlruhead
+	 */
 	TAILQ_HEAD(, nfsuid) ns_uidlruhead;
 	/* file/ns_fp：文件指针；名称服务：帧指针/浮点状态 */
 	struct file	*ns_fp;
@@ -491,13 +503,15 @@ struct nfssvc_sock {
 	int		ns_reclen;
 	/* ns_numuids：名称服务：numuids */
 	int		ns_numuids;
-	/* u_long/ns_sref：u：超长名称计数；名称服务：sref */
+	/* ns_sref：u：超长名称计数；名称服务：sref */
 	u_long		ns_sref;
-	/* LIST_HEAD/nfsrv_descript/ns_tq：文件系统字段 LIST_HEAD（类型 LIST_HEAD(,）；文件系统字段 nfsrv_descript（类型 LIST_HEAD(,）；名称服务：tq */
+	/* LIST_HEAD/nfsrv_descript/ns_tq：文件系统字段 LIST_HEAD（类型 LIST_HEAD(,）；文件系统字段
+	 * nfsrv_descript（类型 LIST_HEAD(,）；名称服务：tq
+	 */
 	LIST_HEAD(, nfsrv_descript) ns_tq;	/* Write gather lists */
-	/* LIST_HEAD/nfsuid/ns_uidhashtbl/NFS_UIDHASHSIZ：文件系统字段 LIST_HEAD（类型 LIST_HEAD(,）；文件系统字段 nfsuid（类型 LIST_HEAD(,）；名称服务：uidhashtbl；文件系统字段 NFS_UIDHASHSIZ（类型 LIST_HEAD(,） */
+	/* ns_uidhashtbl：该结构体成员，具体含义见各字段行尾注释 */
 	LIST_HEAD(, nfsuid) ns_uidhashtbl[NFS_UIDHASHSIZ];
-	/* LIST_HEAD/nfsrvw_delayhash/nfsrv_descript/ns_wdelayhashtbl/NFS_WDELAYHASHSIZ：文件系统字段 LIST_HEAD（类型 LIST_HEAD(nfsrvw_delayhash,）；文件系统字段 nfsrvw_delayhash（类型 LIST_HEAD(nfsrvw_delayhash,）；文件系统字段 nfsrv_descript（类型 LIST_HEAD(nfsrvw_delayhash,）；名称服务：wdelayhashtbl；文件系统字段 NFS_WDELAYHASHSIZ（类型 LIST_HEAD(nfsrvw_delayhash,） */
+	/* nfsrvw_delayhash / nfsrv_descript / ns_wdelayhashtbl：该结构体成员，具体含义见各字段行尾注释 */
 	LIST_HEAD(nfsrvw_delayhash, nfsrv_descript) ns_wdelayhashtbl[NFS_WDELAYHASHSIZ];
 };
 
@@ -520,7 +534,10 @@ int nfssvc_sockhead_flag;
  */
 /* 作用：NFS 服务端请求状态 */
 struct nfsd {
-	/* TAILQ_ENTRY/nfsd/nfsd_chain：文件系统字段 TAILQ_ENTRY（类型 TAILQ_ENTRY(nfsd)）；文件系统字段 nfsd（类型 TAILQ_ENTRY(nfsd)）；文件系统字段 nfsd_chain（类型 TAILQ_ENTRY(nfsd)） */
+	/* TAILQ_ENTRY/nfsd/nfsd_chain：文件系统字段 TAILQ_ENTRY（类型
+	 * TAILQ_ENTRY(nfsd)）；文件系统字段 nfsd（类型 TAILQ_ENTRY(nfsd)）；文件系统字段
+	 * nfsd_chain（类型 TAILQ_ENTRY(nfsd)）
+	 */
 	TAILQ_ENTRY(nfsd) nfsd_chain;	/* List of all nfsd's */
 	/* nfsd_flag：nfsd：标志位 */
 	int		nfsd_flag;	/* NFSD_ flags */
@@ -528,11 +545,15 @@ struct nfsd {
 	struct nfssvc_sock *nfsd_slp;	/* Current socket */
 	/* nfsd_authlen：文件系统字段 nfsd_authlen（类型 int） */
 	int		nfsd_authlen;	/* Authenticator len */
-	/* u_char/nfsd_authstr/RPCAUTH_MAXSIZ：文件系统字段 u_char（类型 u_char）；文件系统字段 nfsd_authstr（类型 u_char）；文件系统字段 RPCAUTH_MAXSIZ（类型 u_char） */
+	/* u_char/nfsd_authstr/RPCAUTH_MAXSIZ：文件系统字段 u_char（类型 u_char）；文件系统字段
+	 * nfsd_authstr（类型 u_char）；文件系统字段 RPCAUTH_MAXSIZ（类型 u_char）
+	 */
 	u_char		nfsd_authstr[RPCAUTH_MAXSIZ]; /* Authenticator data */
 	/* nfsd_verflen：文件系统字段 nfsd_verflen（类型 int） */
 	int		nfsd_verflen;	/* and the Verifier */
-	/* u_char/nfsd_verfstr/RPCVERF_MAXSIZ：文件系统字段 u_char（类型 u_char）；文件系统字段 nfsd_verfstr（类型 u_char）；文件系统字段 RPCVERF_MAXSIZ（类型 u_char） */
+	/* u_char/nfsd_verfstr/RPCVERF_MAXSIZ：文件系统字段 u_char（类型 u_char）；文件系统字段
+	 * nfsd_verfstr（类型 u_char）；文件系统字段 RPCVERF_MAXSIZ（类型 u_char）
+	 */
 	u_char		nfsd_verfstr[RPCVERF_MAXSIZ];
 	/* process/nfsd_procp：文件系统字段 process（类型 struct）；文件系统字段 nfsd_procp（类型 struct） */
 	struct process	*nfsd_procp;	/* Proc ptr */
@@ -558,11 +579,20 @@ struct nfsrv_descript {
 	off_t			nd_off;		/* Start byte offset */
 	/* off_t/nd_eoff：偏移量：t；文件系统字段 nd_eoff（类型 off_t） */
 	off_t			nd_eoff;	/* and end byte offset */
-	/* LIST_ENTRY/nfsrv_descript/nd_hash：文件系统字段 LIST_ENTRY（类型 LIST_ENTRY(nfsrv_descript)）；文件系统字段 nfsrv_descript（类型 LIST_ENTRY(nfsrv_descript)）；文件系统字段 nd_hash（类型 LIST_ENTRY(nfsrv_descript)） */
+	/* LIST_ENTRY/nfsrv_descript/nd_hash：文件系统字段 LIST_ENTRY（类型
+	 * LIST_ENTRY(nfsrv_descript)）；文件系统字段 nfsrv_descript（类型
+	 * LIST_ENTRY(nfsrv_descript)）；文件系统字段 nd_hash（类型 LIST_ENTRY(nfsrv_descript)）
+	 */
 	LIST_ENTRY(nfsrv_descript) nd_hash;	/* Hash list */
-	/* LIST_ENTRY/nfsrv_descript/nd_tq：文件系统字段 LIST_ENTRY（类型 LIST_ENTRY(nfsrv_descript)）；文件系统字段 nfsrv_descript（类型 LIST_ENTRY(nfsrv_descript)）；文件系统字段 nd_tq（类型 LIST_ENTRY(nfsrv_descript)） */
+	/* LIST_ENTRY/nfsrv_descript/nd_tq：文件系统字段 LIST_ENTRY（类型
+	 * LIST_ENTRY(nfsrv_descript)）；文件系统字段 nfsrv_descript（类型
+	 * LIST_ENTRY(nfsrv_descript)）；文件系统字段 nd_tq（类型 LIST_ENTRY(nfsrv_descript)）
+	 */
 	LIST_ENTRY(nfsrv_descript) nd_tq;		/* and timer list */
-	/* LIST_HEAD/nfsrv_descript/nd_coalesce：文件系统字段 LIST_HEAD（类型 LIST_HEAD(,nfsrv_descript)）；文件系统字段 nfsrv_descript（类型 LIST_HEAD(,nfsrv_descript)）；文件系统字段 nd_coalesce（类型 LIST_HEAD(,nfsrv_descript)） */
+	/* LIST_HEAD/nfsrv_descript/nd_coalesce：文件系统字段 LIST_HEAD（类型
+	 * LIST_HEAD(,nfsrv_descript)）；文件系统字段 nfsrv_descript（类型
+	 * LIST_HEAD(,nfsrv_descript)）；文件系统字段 nd_coalesce（类型 LIST_HEAD(,nfsrv_descript)）
+	 */
 	LIST_HEAD(,nfsrv_descript) nd_coalesce;	/* coalesced writes */
 	/* mbuf/nd_mrep：文件系统字段 mbuf（类型 struct）；文件系统字段 nd_mrep（类型 struct） */
 	struct mbuf		*nd_mrep;	/* Request mbuf list */
@@ -574,7 +604,7 @@ struct nfsrv_descript {
 	struct mbuf		*nd_nam;	/* and socket addr */
 	/* mbuf/nd_nam2：文件系统字段 mbuf（类型 struct）；文件系统字段 nd_nam2（类型 struct） */
 	struct mbuf		*nd_nam2;	/* return socket addr */
-	/* caddr_t/nd_dpos：文件系统字段 caddr_t（类型 caddr_t）；文件系统字段 nd_dpos（类型 caddr_t） */
+	/* nd_dpos：文件系统字段 caddr_t（类型 caddr_t）；文件系统字段 nd_dpos（类型 caddr_t） */
 	caddr_t			nd_dpos;	/* Current dissect pos */
 	/* nd_procnum：文件系统字段 nd_procnum（类型 int） */
 	int			nd_procnum;	/* RPC # */
@@ -586,9 +616,9 @@ struct nfsrv_descript {
 	int			nd_len;		/* Length of this write */
 	/* nd_repstat：文件系统字段 nd_repstat（类型 int） */
 	int			nd_repstat;	/* Reply status */
-	/* u_long/nd_retxid：u：超长名称计数；文件系统字段 nd_retxid（类型 u_long） */
+	/* nd_retxid：u：超长名称计数；文件系统字段 nd_retxid（类型 u_long） */
 	u_long			nd_retxid;	/* Reply xid */
-	/* u_long/nd_duration：u：超长名称计数；文件系统字段 nd_duration（类型 u_long） */
+	/* nd_duration：u：超长名称计数；文件系统字段 nd_duration（类型 u_long） */
 	u_long			nd_duration;	/* Lease duration */
 	/* timeval/nd_starttime：文件系统字段 timeval（类型 struct）；文件系统字段 nd_starttime（类型 struct） */
 	struct timeval		nd_starttime;	/* Time RPC initiated */

@@ -15,7 +15,7 @@ struct consdev {
 	int	(*cn_putc)();	/* kernel putchar interface */
 	/* tty/cn_tp：控制终端；控制台：终端指针 */
 	struct	tty *cn_tp;	/* tty structure for console device */
-	/* dev_t/cn_dev：设备号：t；控制台：设备号 */
+	/* cn_dev：设备号：t；控制台：设备号 */
 	dev_t	cn_dev;		/* major/minor of device */
 	/* cn_pri：控制台：优先级 */
 	short	cn_pri;		/* pecking order; the higher the better */

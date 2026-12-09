@@ -22,13 +22,27 @@ struct sysregs {
 	int	zero, at, v0, v1;
 	/* a0/a1/a2/a3：系统寄存器字段 a0（类型 int）；系统寄存器字段 a1（类型 int）；系统寄存器字段 a2（类型 int）；系统寄存器字段 a3（类型 int） */
 	int	a0, a1, a2, a3;
-	/* t0/t1/t2/t3/t4/t5/t6/t7：系统寄存器字段 t0（类型 int）；系统寄存器字段 t1（类型 int）；系统寄存器字段 t2（类型 int）；系统寄存器字段 t3（类型 int）；系统寄存器字段 t4（类型 int）；系统寄存器字段 t5（类型 int）；系统寄存器字段 t6（类型 int）；系统寄存器字段 t7（类型 int） */
+	/* t0/t1/t2/t3/t4/t5/t6/t7：系统寄存器字段 t0（类型 int）；系统寄存器字段 t1（类型
+	 * int）；系统寄存器字段 t2（类型 int）；系统寄存器字段 t3（类型 int）；系统寄存器字段 t4（类型
+	 * int）；系统寄存器字段 t5（类型 int）；系统寄存器字段 t6（类型 int）；系统寄存器字段 t7（类型
+	 * int）
+	 */
 	int	t0, t1, t2, t3, t4, t5, t6, t7;
-	/* s0/s1/s2/s3/s4/s5/s6/s7：系统寄存器字段 s0（类型 int）；系统寄存器字段 s1（类型 int）；系统寄存器字段 s2（类型 int）；系统寄存器字段 s3（类型 int）；系统寄存器字段 s4（类型 int）；系统寄存器字段 s5（类型 int）；系统寄存器字段 s6（类型 int）；系统寄存器字段 s7（类型 int） */
+	/* s0/s1/s2/s3/s4/s5/s6/s7：系统寄存器字段 s0（类型 int）；系统寄存器字段 s1（类型
+	 * int）；系统寄存器字段 s2（类型 int）；系统寄存器字段 s3（类型 int）；系统寄存器字段 s4（类型
+	 * int）；系统寄存器字段 s5（类型 int）；系统寄存器字段 s6（类型 int）；系统寄存器字段 s7（类型
+	 * int）
+	 */
 	int	s0, s1, s2, s3, s4, s5, s6, s7;
-	/* t8/t9/k0/k1/gp/sp/fp/ra：系统寄存器字段 t8（类型 int）；系统寄存器字段 t9（类型 int）；系统寄存器字段 k0（类型 int）；系统寄存器字段 k1（类型 int）；系统寄存器字段 gp（类型 int）；栈指针；帧指针/浮点状态；系统寄存器字段 ra（类型 int） */
+	/* t8/t9/k0/k1/gp/sp/fp/ra：系统寄存器字段 t8（类型 int）；系统寄存器字段 t9（类型
+	 * int）；系统寄存器字段 k0（类型 int）；系统寄存器字段 k1（类型 int）；系统寄存器字段 gp（类型
+	 * int）；栈指针；帧指针/浮点状态；系统寄存器字段 ra（类型 int）
+	 */
 	int	t8, t9, k0, k1, gp, sp, fp, ra;
-	/* hi/lo/pc/status/cause/badvaddr：系统寄存器字段 hi（类型 int）；系统寄存器字段 lo（类型 int）；程序计数器；状态；系统寄存器字段 cause（类型 int）；系统寄存器字段 badvaddr（类型 int） */
+	/* hi/lo/pc/status/cause/badvaddr：系统寄存器字段 hi（类型 int）；系统寄存器字段 lo（类型
+	 * int）；程序计数器；状态；系统寄存器字段 cause（类型 int）；系统寄存器字段 badvaddr（类型
+	 * int）
+	 */
 	int	hi, lo, pc, status, cause, badvaddr;
 	/* arg5：系统寄存器字段 arg5（类型 int） */
 	int	arg5;		/* o32 fifth syscall argument (stack-passed) */

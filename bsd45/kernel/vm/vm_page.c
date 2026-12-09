@@ -45,7 +45,9 @@ unsigned page_nalloc, page_nfree, page_ninuse;
 
 
 /* 中文：把物理地址换算为 COW 引用计数表索引，超出表覆盖范围返回 0 */
-/* EN: Convert a physical address into an index in the COW reference-count table, returning 0 when out of range */
+/* EN: Convert a physical address into an index in the COW reference-count table, returning 0
+ * when out of range
+ */
 unsigned
 page_index(unsigned pa)
 {
@@ -70,7 +72,9 @@ page_ref_set(unsigned pa, unsigned v)
 
 
 /* 中文：读取物理页的 COW 引用计数，超出表范围的页视作独占返回 1 */
-/* EN: Get the COW reference count of a physical page, returning 1 (treated as unshared) for pages outside the table */
+/* EN: Get the COW reference count of a physical page, returning 1 (treated as unshared) for
+ * pages outside the table
+ */
 unsigned
 page_ref_get(unsigned pa)
 {
@@ -107,7 +111,9 @@ page_ref_add(unsigned pa, int delta)
 
 
 /* 中文：递增物理页的 COW 引用计数（原子），超出表范围则忽略 */
-/* EN: Atomically increment a physical page's COW reference count, ignoring pages outside the table */
+/* EN: Atomically increment a physical page's COW reference count, ignoring pages outside the
+ * table
+ */
 void
 page_ref_inc(unsigned pa)
 {
@@ -117,7 +123,9 @@ page_ref_inc(unsigned pa)
 
 
 /* 中文：释放对物理页的一次引用（原子）：旧值大于 1 只递减，否则清零并放回空闲链表 */
-/* EN: Release one reference to a physical page (atomically): decrement when the old value was above 1, otherwise clear it and return the page to the free list */
+/* EN: Release one reference to a physical page (atomically): decrement when the old value was
+ * above 1, otherwise clear it and return the page to the free list
+ */
 void
 page_put(unsigned pa)
 {
@@ -216,7 +224,9 @@ page_alloc(void)
 
 
 /* 中文：释放一页物理内存：忽略非法地址，把页压入 LIFO 空闲链表并更新引用计数与统计 */
-/* EN: Free a physical page: ignore invalid addresses, push it on the LIFO free list and update refcount and statistics */
+/* EN: Free a physical page: ignore invalid addresses, push it on the LIFO free list and update
+ * refcount and statistics
+ */
 void
 page_free(unsigned pa)
 {
@@ -362,4 +372,3 @@ zero_page(unsigned pa)
 	for (i = 0; i < PAGE_SIZE; i++)
 		p[i] = 0;
 }
-

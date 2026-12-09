@@ -21,7 +21,7 @@ struct pcb {
 	int		pcb_flags;
 	/* pcb_iml：进程控制块：iml */
 	int		pcb_iml;
-	/* caddr_t/pcb_onfault：进程/信号上下文字段 caddr_t（类型 caddr_t）；进程控制块：onfault */
+	/* pcb_onfault：进程/信号上下文字段 caddr_t（类型 caddr_t）；进程控制块：onfault */
 	caddr_t		pcb_onfault;
 	/* pcb_sigc：进程控制块：sigc */
 	int		pcb_sigc;

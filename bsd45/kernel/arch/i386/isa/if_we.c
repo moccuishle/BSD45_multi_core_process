@@ -41,7 +41,7 @@
  *
  * 8/28/89 - Initial version(if_wd.c), Tim L Tucker
  */
- 
+
 #include "we.h"
 #if NWE > 0
 /*
@@ -78,7 +78,7 @@
 
 #include <i386/isa/if_wereg.h>
 #include <i386/isa/isa_device.h>
- 
+
 /*
  * This constant should really be 60 because the we adds 4 bytes of crc.
  * However when set to 60 our packets are ignored by deuna's , 3coms are
@@ -87,7 +87,7 @@
 #define ETHER_MIN_LEN 64
 #define	ETHER_ADDR_LEN 6
 #define ETHER_HDR_SIZE 14
- 
+
 /*
  * Ethernet software status per interface.
  *
@@ -107,20 +107,20 @@ struct	we_softc {
 #define WDF_TXBUSY	0x02
 
 	u_char	we_type;		/* interface type code		*/
-	/* u_short/we_vector：设备软状态字段 u_short（类型 u_short）；以太网控制器：vector */
+	/* we_vector：设备软状态字段 u_short（类型 u_short）；以太网控制器：vector */
 	u_short	we_vector;		/* interrupt vector 		*/
 	/* we_io_ctl_addr：以太网控制器：io：ctl：地址 */
 	short	we_io_ctl_addr;		/* i/o bus address, control	*/
 	/* we_io_nic_addr：以太网控制器：io：nic：地址 */
 	short	we_io_nic_addr;		/* i/o bus address, DS8390	*/
 
-	/* caddr_t/we_vmem_addr：设备软状态字段 caddr_t（类型 caddr_t）；以太网控制器：vmem：地址 */
+	/* we_vmem_addr：设备软状态字段 caddr_t（类型 caddr_t）；以太网控制器：vmem：地址 */
 	caddr_t	we_vmem_addr;		/* card RAM virtual memory base */
-	/* u_long/we_vmem_size：u：超长名称计数；以太网控制器：vmem：对象/缓冲区大小 */
+	/* we_vmem_size：u：超长名称计数；以太网控制器：vmem：对象/缓冲区大小 */
 	u_long	we_vmem_size;		/* card RAM bytes		*/
-	/* caddr_t/we_vmem_ring：设备软状态字段 caddr_t（类型 caddr_t）；以太网控制器：vmem：ring */
+	/* we_vmem_ring：设备软状态字段 caddr_t（类型 caddr_t）；以太网控制器：vmem：ring */
 	caddr_t	we_vmem_ring;		/* receive ring RAM vaddress	*/
-	/* caddr_t/we_vmem_end：设备软状态字段 caddr_t（类型 caddr_t）；以太网控制器：vmem：结束位置 */
+	/* we_vmem_end：设备软状态字段 caddr_t（类型 caddr_t）；以太网控制器：vmem：结束位置 */
 	caddr_t	we_vmem_end;		/* receive ring RAM end	*/
 } we_softc[NWE];
 
@@ -130,12 +130,17 @@ int	weinit(), ether_output(), weioctl(), wereset(), wewatchdog();
 struct	isa_driver wedriver = {
 	weprobe, weattach, "we",
 };
- 
+
 /*
  * Probe the WD8003 to see if it's there
  */
-/* EN: Checks the wd8003 8-byte ROM checksum and type (ETHER/STARLAN/ETHER2), saves io/mem/irq/MAC, maps card RAM at 0xd000, verifies zero readback; returns WD_IO_PORTS or 0. */
-/* 中文：校验 wd8003 的 8 字节 ROM 校验和与类型（ETHER/STARLAN/ETHER2），记录 iobase/网卡口/IRQ/内存与 MAC，把卡上 RAM 映射到 0xd000 并验证回读为零；成功返回 WD_IO_PORTS，否则 0。 */
+/* EN: Checks the wd8003 8-byte ROM checksum and type (ETHER/STARLAN/ETHER2), saves
+ * io/mem/irq/MAC, maps card RAM at 0xd000, verifies zero readback; returns WD_IO_PORTS or 0.
+ */
+/* 中文：校验 wd8003 的 8 字节 ROM 校验和与类型（ETHER/STARLAN/ETHER2），记录
+ * iobase/网卡口/IRQ/内存与 MAC，把卡上 RAM 映射到 0xd000 并验证回读为零；成功返回
+ * WD_IO_PORTS，否则 0。
+ */
 weprobe(is)
 	struct isa_device *is;
 {
@@ -143,7 +148,7 @@ weprobe(is)
 	register struct we_softc *sc = &we_softc[is->id_unit];
 	union we_mem_sel wem;
 	u_char sum;
- 
+
 	/*
 	 * Here we check the card ROM, if the checksum passes, and the
 	 * type code and ethernet address check out, then we know we have
@@ -201,21 +206,26 @@ weprobe(is)
 
 	return (WD_IO_PORTS);
 }
- 
+
 /*
  * Interface exists: make available by filling in network interface
  * record.  System will initialize the interface when it is ready
  * to accept packets.
  */
-/* EN: Stops the DS8390, fills we_if with name "we", ETHERMTU, BROADCAST|SIMPLEX|NOTRAILERS and weinit/westart/weioctl/wereset/wewatchdog hooks, if_attach()s it, prints the MAC. */
-/* 中文：先置 DS8390 停止位，然后为 we_if 填名字 we、MTU ETHERMTU、标志 BROADCAST|SIMPLEX|NOTRAILERS 及 weinit/westart/weioctl/wereset/wewatchdog 钩子，调用 if_attach() 并打印 MAC。 */
+/* EN: Stops the DS8390, fills we_if with name "we", ETHERMTU, BROADCAST|SIMPLEX|NOTRAILERS and
+ * weinit/westart/weioctl/wereset/wewatchdog hooks, if_attach()s it, prints the MAC.
+ */
+/* 中文：先置 DS8390 停止位，然后为 we_if 填名字 we、MTU ETHERMTU、标志
+ * BROADCAST|SIMPLEX|NOTRAILERS 及 weinit/westart/weioctl/wereset/wewatchdog 钩子，调用
+ * if_attach() 并打印 MAC。
+ */
 weattach(is)
 	struct isa_device *is;
 {
 	register struct we_softc *sc = &we_softc[is->id_unit];
 	register struct ifnet *ifp = &sc->we_if;
 	union we_command wecmd;
- 
+
 	wecmd.cs_byte = inb(sc->we_io_nic_addr + WD_P0_COMMAND);
 	wecmd.cs_stp = 1;
 	wecmd.cs_sta = 0;
@@ -235,7 +245,7 @@ weattach(is)
 	ifp->if_reset = wereset;
 	ifp->if_watchdog = wewatchdog;
 	if_attach(ifp);
- 
+
 	/*
 	 * Banner...
 	 */
@@ -243,12 +253,16 @@ weattach(is)
 		((sc->we_type != WD_STARLAN) ? "ethernet" : "starlan"),
 		ether_sprintf(sc->we_addr));
 }
- 
+
 /*
  * Reset of interface.
  */
-/* EN: Ignores units >= NWE, prints "we%d: reset" and re-runs weinit(); it clears no softc state itself, leaving IFF_RUNNING and WDF_TXBUSY handling to weinit. */
-/* 中文：unit >= NWE 时返回；否则打印 "we%d: reset" 并重新执行 weinit()；本函数不清理软状态，IFF_RUNNING 与 WDF_TXBUSY 交由 weinit 处理。 */
+/* EN: Ignores units >= NWE, prints "we%d: reset" and re-runs weinit(); it clears no softc
+ * state itself, leaving IFF_RUNNING and WDF_TXBUSY handling to weinit.
+ */
+/* 中文：unit >= NWE 时返回；否则打印 "we%d: reset" 并重新执行
+ * weinit()；本函数不清理软状态，IFF_RUNNING 与 WDF_TXBUSY 交由 weinit 处理。
+ */
 wereset(unit, uban)
 	int unit, uban;
 {
@@ -258,11 +272,13 @@ wereset(unit, uban)
 /*	we_softc[unit].we_flags &= ~WDF_RUNNING; */
 	weinit(unit);
 }
- 
+
 /*
  * Take interface offline.
  */
-/* EN: Takes the interface offline: at splimp sets the DS8390 stop bit and clears start, writing the command register, then restores the interrupt mask with splx. */
+/* EN: Takes the interface offline: at splimp sets the DS8390 stop bit and clears start,
+ * writing the command register, then restores the interrupt mask with splx.
+ */
 /* 中文：使接口下线：在 splimp 下向命令寄存器写入 DS8390 停止位并清 start，随后用 splx 恢复中断屏蔽。 */
 westop(unit)
 	int unit;
@@ -270,7 +286,7 @@ westop(unit)
 	register struct we_softc *sc = &we_softc[unit];
 	union we_command wecmd;
 	int s;
- 
+
 	/*
 	 * Shutdown DS8390
 	 */
@@ -292,10 +308,15 @@ wewatchdog(unit) {
 
 static Bdry;
 /*
- * Initialization of interface (really just DS8390). 
+ * Initialization of interface (really just DS8390).
  */
-/* EN: Returns if no ifaddr; at splhigh programs DS8390 RCR/TCR/TPSR, ring bounds, BNRY/ISR/IMR and page-1 PAR/MAR, then starts the NIC, sets IFF_RUNNING and calls westart(). */
-/* 中文：无协议地址时返回；在 splhigh 下按 NSC 手册初始化 DS8390 第 0 页寄存器（RBCR/RCR/TCR/TPSR/PSTART/PSTOP/BNRY/ISR/IMR）与第 1 页 PAR/MAR，启动网卡，置 IFF_RUNNING、清 WDF_TXBUSY，最后调用 westart()。 */
+/* EN: Returns if no ifaddr; at splhigh programs DS8390 RCR/TCR/TPSR, ring bounds, BNRY/ISR/IMR
+ * and page-1 PAR/MAR, then starts the NIC, sets IFF_RUNNING and calls westart().
+ */
+/* 中文：无协议地址时返回；在 splhigh 下按 NSC 手册初始化 DS8390 第 0
+ * 页寄存器（RBCR/RCR/TCR/TPSR/PSTART/PSTOP/BNRY/ISR/IMR）与第 1 页 PAR/MAR，启动网卡，置
+ * IFF_RUNNING、清 WDF_TXBUSY，最后调用 westart()。
+ */
 weinit(unit)
 	int unit;
 {
@@ -303,7 +324,7 @@ weinit(unit)
 	register struct ifnet *ifp = &sc->we_if;
 	union we_command wecmd;
 	int i, s;
- 
+
 	/* address not known */
 	if (ifp->if_addrlist == (struct ifaddr *)0)
 		return;
@@ -349,7 +370,7 @@ Bdry = 0;
 	outb(sc->we_io_nic_addr + WD_P0_RCR, WD_R_CONFIG);
 
 	/*
-	 * Take the interface out of reset, program the vector, 
+	 * Take the interface out of reset, program the vector,
 	 * enable interrupts, and tell the world we are up.
 	 */
 	ifp->if_flags |= IFF_RUNNING;
@@ -357,12 +378,16 @@ Bdry = 0;
 	(void) splx(s);
 	westart(ifp);
 }
- 
+
 /*
  * Start output on interface.
  */
-/* EN: At splhigh returns if WDF_TXBUSY or the queue is empty; else sets WDF_TXBUSY, copies the mbuf chain into card RAM, frees it, pads to ETHER_MIN_LEN, writes TBCR and txp. */
-/* 中文：在 splhigh 下若 WDF_TXBUSY 或发送队列为空则返回；否则置 WDF_TXBUSY，把 mbuf 链拷入卡上内存并释放，长度补齐到 ETHER_MIN_LEN，写 TBCR0/1 并置 txp 启动发送。 */
+/* EN: At splhigh returns if WDF_TXBUSY or the queue is empty; else sets WDF_TXBUSY, copies the
+ * mbuf chain into card RAM, frees it, pads to ETHER_MIN_LEN, writes TBCR and txp.
+ */
+/* 中文：在 splhigh 下若 WDF_TXBUSY 或发送队列为空则返回；否则置 WDF_TXBUSY，把 mbuf
+ * 链拷入卡上内存并释放，长度补齐到 ETHER_MIN_LEN，写 TBCR0/1 并置 txp 启动发送。
+ */
 westart(ifp)
 	struct ifnet *ifp;
 {
@@ -371,7 +396,7 @@ westart(ifp)
 	register caddr_t buffer;
 	int len, s;
 	union we_command wecmd;
- 
+
 	/*
 	 * The DS8390 has only one transmit buffer, if it is busy we
 	 * must wait until the transmit interrupt completes.
@@ -386,7 +411,7 @@ westart(ifp)
 		(void) splx(s);
 		return;
 	}
-	sc->we_flags |= WDF_TXBUSY; 
+	sc->we_flags |= WDF_TXBUSY;
 	(void) splx(s);
 
 	/*
@@ -416,12 +441,16 @@ westart(ifp)
 	outb(sc->we_io_nic_addr + WD_P0_COMMAND, wecmd.cs_byte);
 	(void) splx(s);
 }
- 
+
 /*
  * Ethernet interface interrupt processor
  */
-/* EN: Reads and acks ISR, counts TXE/RXE errors, calls wetint on PTX/TXE and werint on PRX/RXE, restarts TX, re-enables IMR 0xff, loops while ISR is set and bails after 10 rounds. */
-/* 中文：读取并确认 ISR，统计 TXE/RXE 错误，在 PTX/TXE 时调 wetint、PRX/RXE 时调 werint，再调 westart，恢复 IMR 为 0xff，若 ISR 仍非零则循环，超过 10 轮打印告警退出。 */
+/* EN: Reads and acks ISR, counts TXE/RXE errors, calls wetint on PTX/TXE and werint on
+ * PRX/RXE, restarts TX, re-enables IMR 0xff, loops while ISR is set and bails after 10 rounds.
+ */
+/* 中文：读取并确认 ISR，统计 TXE/RXE 错误，在 PTX/TXE 时调 wetint、PRX/RXE 时调 werint，再调
+ * westart，恢复 IMR 为 0xff，若 ISR 仍非零则循环，超过 10 轮打印告警退出。
+ */
 weintr(unit)
 	int unit;
 {
@@ -431,7 +460,7 @@ weintr(unit)
 	int nloops = 10;
 
 	unit =0;
- 
+
 	/* disable onboard interrupts, then get interrupt status */
 	wecmd.cs_byte = inb(sc->we_io_nic_addr + WD_P0_COMMAND);
 	wecmd.cs_ps = 0;
@@ -488,11 +517,13 @@ loop:
 		goto loop;
 	}
 }
- 
+
 /*
  * Ethernet interface transmit interrupt.
  */
-/* EN: Transmit-complete bookkeeping: clears WDF_TXBUSY, zeroes if_timer, increments if_opackets and adds the TBCR0 retry count to if_collisions. */
+/* EN: Transmit-complete bookkeeping: clears WDF_TXBUSY, zeroes if_timer, increments
+ * if_opackets and adds the TBCR0 retry count to if_collisions.
+ */
 /* 中文：发送完成统计：清除 WDF_TXBUSY，将 if_timer 归零，if_opackets 加一，并把 TBCR0 中的重传计数累加到 if_collisions。 */
 wetint(unit)
 	int unit;
@@ -502,17 +533,22 @@ wetint(unit)
 	/*
 	 * Do some statistics (assume page zero of NIC mapped in)
 	 */
-	sc->we_flags &= ~WDF_TXBUSY; 
+	sc->we_flags &= ~WDF_TXBUSY;
 	sc->we_if.if_timer = 0;
 	++sc->we_if.if_opackets;
 	sc->we_if.if_collisions += inb(sc->we_io_nic_addr + WD_P0_TBCR0);
 }
- 
+
 /*
  * Ethernet interface receiver interrupt.
  */
-/* EN: Walks the card RX ring from BNRY to CURR, weread()s descriptors with 30 < len <= ETHERMTU+100, printf-rejects others, advances BNRY with wrap/overflow handling, saves it in Bdry. */
-/* 中文：从 BNRY 到 CURR 遍历网卡接收环，对 30 < len <= ETHERMTU+100 的描述符调用 weread、其余 printf 丢弃，带环绕与网卡溢出处理地前移 BNRY，并存入静态变量 Bdry。 */
+/* EN: Walks the card RX ring from BNRY to CURR, weread()s descriptors with 30 < len <=
+ * ETHERMTU+100, printf-rejects others, advances BNRY with wrap/overflow handling, saves it in
+ * Bdry.
+ */
+/* 中文：从 BNRY 到 CURR 遍历网卡接收环，对 30 < len <= ETHERMTU+100 的描述符调用 weread、其余
+ * printf 丢弃，带环绕与网卡溢出处理地前移 BNRY，并存入静态变量 Bdry。
+ */
 werint(unit)
 	int unit;
 {
@@ -521,7 +557,7 @@ werint(unit)
 	long len;
 	union we_command wecmd;
 	struct we_ring *wer;
- 
+
 	/*
 	 * Traverse the receive ring looking for packets to pass back.
 	 * The search is complete when we find a descriptor not in use.
@@ -558,7 +594,7 @@ outofbufs:
 			bnry = WD_TXBUF_SIZE;
 			outb(sc->we_io_nic_addr + WD_P0_BNRY,
 					sc->we_vmem_size / WD_PAGE_SIZE-1);
-	
+
 		} else {
 			if (len > 30 && len <= ETHERMTU+100)
 				bnry = wer->we_next_packet;
@@ -585,8 +621,12 @@ Bdry = bnry;
 /*
  * Process an ioctl request.
  */
-/* EN: At splimp: SIOCSIFADDR sets IFF_UP, calls weinit, AF_INET stores ac_ipaddr then calls arpwhohas (AF_NS rewrites address, re-inits); SIOCSIFFLAGS stops/inits; else EINVAL. */
-/* 中文：在 splimp 下：SIOCSIFADDR 置 IFF_UP 并调用 weinit，AF_INET 时记录 ac_ipaddr 再调 arpwhohas（AF_NS 改写地址并重新初始化）；SIOCSIFFLAGS 停止或启动；其它命令返回 EINVAL。 */
+/* EN: At splimp: SIOCSIFADDR sets IFF_UP, calls weinit, AF_INET stores ac_ipaddr then calls
+ * arpwhohas (AF_NS rewrites address, re-inits); SIOCSIFFLAGS stops/inits; else EINVAL.
+ */
+/* 中文：在 splimp 下：SIOCSIFADDR 置 IFF_UP 并调用 weinit，AF_INET 时记录 ac_ipaddr 再调
+ * arpwhohas（AF_NS 改写地址并重新初始化）；SIOCSIFFLAGS 停止或启动；其它命令返回 EINVAL。
+ */
 weioctl(ifp, cmd, data)
 	register struct ifnet *ifp;
 	int cmd;
@@ -595,9 +635,9 @@ weioctl(ifp, cmd, data)
 	struct we_softc *sc = &we_softc[ifp->if_unit];
 	struct ifaddr *ifa = (struct ifaddr *)data;
 	int s = splimp(), error = 0;
- 
+
 	switch (cmd) {
- 
+
 	case SIOCSIFADDR:
 		ifp->if_flags |= IFF_UP;
 		weinit(ifp->if_unit);
@@ -606,7 +646,9 @@ weioctl(ifp, cmd, data)
 		case AF_INET:
 			((struct arpcom *)ifp)->ac_ipaddr =
 				IA_SIN(ifa)->sin_addr;
-			/* EN: Not defined in this file; both weioctl copies call it, the live one after weinit() and ac_ipaddr assignment, so ARP broadcasts a request for the newly configured address. */
+			/* EN: Not defined in this file; both weioctl copies call it, the live one after weinit() and
+			 * ac_ipaddr assignment, so ARP broadcasts a request for the newly configured address.
+			 */
 			/* 中文：本文件未定义该函数；两个 weioctl 版本都调用它，实际生效的那个在 weinit() 与记录 ac_ipaddr 之后调用，由 ARP 为新配置的地址广播请求。 */
 			arpwhohas((struct arpcom *)ifp, &IA_SIN(ifa)->sin_addr);
 			break;
@@ -615,7 +657,7 @@ weioctl(ifp, cmd, data)
 		case AF_NS:
 		    {
 			register struct ns_addr *ina = &(IA_SNS(ifa)->sns_addr);
-			
+
 			if (ns_nullhost(*ina))
 				ina->x_host = *(union ns_host *)(sc->we_addr);
 			else
@@ -637,18 +679,22 @@ weioctl(ifp, cmd, data)
 
 	default:
 		error = EINVAL;
- 
+
 	}
 	(void) splx(s);
 	return (error);
 }
 #endif
- 
+
 /*
  * Process an ioctl request.
  */
-/* EN: At splimp: SIOCSIFADDR sets IFF_UP, calls weinit, AF_INET stores ac_ipaddr then calls arpwhohas (AF_NS rewrites address, re-inits); SIOCSIFFLAGS stops/inits; else EINVAL. */
-/* 中文：在 splimp 下：SIOCSIFADDR 置 IFF_UP 并调用 weinit，AF_INET 时记录 ac_ipaddr 再调 arpwhohas（AF_NS 改写地址并重新初始化）；SIOCSIFFLAGS 停止或启动；其它命令返回 EINVAL。 */
+/* EN: At splimp: SIOCSIFADDR sets IFF_UP, calls weinit, AF_INET stores ac_ipaddr then calls
+ * arpwhohas (AF_NS rewrites address, re-inits); SIOCSIFFLAGS stops/inits; else EINVAL.
+ */
+/* 中文：在 splimp 下：SIOCSIFADDR 置 IFF_UP 并调用 weinit，AF_INET 时记录 ac_ipaddr 再调
+ * arpwhohas（AF_NS 改写地址并重新初始化）；SIOCSIFFLAGS 停止或启动；其它命令返回 EINVAL。
+ */
 weioctl(ifp, cmd, data)
 	register struct ifnet *ifp;
 	int cmd;
@@ -671,7 +717,9 @@ weioctl(ifp, cmd, data)
 			weinit(ifp->if_unit);	/* before arpwhohas */
 			((struct arpcom *)ifp)->ac_ipaddr =
 				IA_SIN(ifa)->sin_addr;
-			/* EN: Not defined in this file; both weioctl copies call it, the live one after weinit() and ac_ipaddr assignment, so ARP broadcasts a request for the newly configured address. */
+			/* EN: Not defined in this file; both weioctl copies call it, the live one after weinit() and
+			 * ac_ipaddr assignment, so ARP broadcasts a request for the newly configured address.
+			 */
 			/* 中文：本文件未定义该函数；两个 weioctl 版本都调用它，实际生效的那个在 weinit() 与记录 ac_ipaddr 之后调用，由 ARP 为新配置的地址广播请求。 */
 			arpwhohas((struct arpcom *)ifp, &IA_SIN(ifa)->sin_addr);
 			break;
@@ -684,12 +732,12 @@ weioctl(ifp, cmd, data)
 			if (ns_nullhost(*ina))
 				ina->x_host = *(union ns_host *)(sc->ns_addr);
 			else {
-				/* 
-				 * The manual says we can't change the address 
+				/*
+				 * The manual says we can't change the address
 				 * while the receiver is armed,
 				 * so reset everything
 				 */
-				ifp->if_flags &= ~IFF_RUNNING; 
+				ifp->if_flags &= ~IFF_RUNNING;
 				bcopy((caddr_t)ina->x_host.c_host,
 				    (caddr_t)sc->ns_addr, sizeof(sc->ns_addr));
 			}
@@ -729,8 +777,12 @@ weioctl(ifp, cmd, data)
 /*
  * set ethernet address for unit
  */
-/* EN: Copies ETHER_ADDR_LEN bytes of physaddr into sc->we_addr, clears WDF_RUNNING and calls weinit() so the DS8390 PAR registers are rewritten and the NIC restarted. */
-/* 中文：把 physaddr 的 ETHER_ADDR_LEN 字节拷入 sc->we_addr，清除 WDF_RUNNING 并调用 weinit()，从而重写 DS8390 的 PAR 寄存器并重启网卡。 */
+/* EN: Copies ETHER_ADDR_LEN bytes of physaddr into sc->we_addr, clears WDF_RUNNING and calls
+ * weinit() so the DS8390 PAR registers are rewritten and the NIC restarted.
+ */
+/* 中文：把 physaddr 的 ETHER_ADDR_LEN 字节拷入 sc->we_addr，清除 WDF_RUNNING 并调用
+ * weinit()，从而重写 DS8390 的 PAR 寄存器并重启网卡。
+ */
 wesetaddr(physaddr, unit)
 	u_char *physaddr;
 	int unit;
@@ -746,7 +798,7 @@ wesetaddr(physaddr, unit)
 	sc->we_flags &= ~WDF_RUNNING;
 	weinit(unit);
 }
- 
+
 #define	wedataaddr(sc, eh, off, type) \
 	((type) ((caddr_t)((eh)+1)+(off) >= (sc)->we_vmem_end) ? \
 		(((caddr_t)((eh)+1)+(off))) - (sc)->we_vmem_end \
@@ -756,7 +808,9 @@ wesetaddr(physaddr, unit)
  * Pass a packet to the higher levels.
  * We deal with the trailer protocol here.
  */
-/* EN: Handles trailer frames (recomputes type/len, checks off/resid), subtracts the Ethernet header from len, builds mbufs with weget and hands the packet to ether_input. */
+/* EN: Handles trailer frames (recomputes type/len, checks off/resid), subtracts the Ethernet
+ * header from len, builds mbufs with weget and hands the packet to ether_input.
+ */
 /* 中文：处理共享内存缓冲中的 trailer 协议帧（重算类型与长度、检查 off/resid 合法性），从 len 中扣除以太头，用 weget 构链后调用 ether_input。 */
 weread(sc, buf, len)
 	register struct we_softc *sc;
@@ -811,8 +865,12 @@ weread(sc, buf, len)
  * data into mbufs.  When full cluster sized units are present
  * we copy into clusters.
  */
-/* EN: Allocates the mbuf chain (MCLGET past MINCLSIZE), copies totlen bytes from card RAM wrapping we_vmem_end to we_vmem_ring, sets rcvif; frees all and returns 0 on failure. */
-/* 中文：分配 mbuf 链（长度 >=MINCLSIZE 用 MCLGET 集群），从卡上内存拷贝 totlen 字节并在 we_vmem_end 处回绕到 we_vmem_ring，按 trailer 偏移调整，设置 rcvif；失败则释放并返回 0。 */
+/* EN: Allocates the mbuf chain (MCLGET past MINCLSIZE), copies totlen bytes from card RAM
+ * wrapping we_vmem_end to we_vmem_ring, sets rcvif; frees all and returns 0 on failure.
+ */
+/* 中文：分配 mbuf 链（长度 >=MINCLSIZE 用 MCLGET 集群），从卡上内存拷贝 totlen 字节并在
+ * we_vmem_end 处回绕到 we_vmem_ring，按 trailer 偏移调整，设置 rcvif；失败则释放并返回 0。
+ */
 struct mbuf *
 weget(buf, totlen, off0, ifp, sc)
 	caddr_t buf;

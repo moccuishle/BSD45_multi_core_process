@@ -55,7 +55,9 @@ static void aio_soft(void *arg);
 
 
 /* 中文：初始化用户态异步 I/O：清零 aio 槽、为每个槽分配并映射内核缓冲页，注册延迟软中断处理 */
-/* EN: Initialize userland async I/O: clear aio slots, allocate and map a kernel buffer page per slot, and register the deferred softirq handler */
+/* EN: Initialize userland async I/O: clear aio slots, allocate and map a kernel buffer page
+ * per slot, and register the deferred softirq handler
+ */
 void
 aio_user_init(void)
 {
@@ -75,7 +77,9 @@ aio_user_init(void)
 
 
 /* 中文：异步 I/O 完成回调：记录结果，读操作把内核缓冲拷回用户，若来自 ring 则压 CQE 并唤醒，否则触发 aio_soft */
-/* EN: Async I/O completion callback: record the result, copy kernel buffer back to user for reads, push a CQE and wake if from a ring, else raise aio_soft */
+/* EN: Async I/O completion callback: record the result, copy kernel buffer back to user for
+ * reads, push a CQE and wake if from a ring, else raise aio_soft
+ */
 void
 aio_complete_kiocb(struct kiocb *ki, int r)
 {
@@ -203,7 +207,9 @@ aio_complete_kiocb(struct kiocb *ki, int r)
 
 
 /* 中文：aio 完成软中断：找到等待该 token 的进程，把结果写入其 regs.eax、置为可运行并释放槽位；ring 完成不走此路 */
-/* EN: aio completion softirq: find the process waiting on the token, write the result into regs.eax, make it runnable and free the slot; ring completions skip this */
+/* EN: aio completion softirq: find the process waiting on the token, write the result into
+ * regs.eax, make it runnable and free the slot; ring completions skip this
+ */
 static void
 aio_soft(void *arg)
 {
@@ -309,7 +315,9 @@ aio_proc_exit(struct process *p)
 
 
 /* 中文：提交一次异步读写：校验 fd、长度与用户缓冲，占用一个 aio 槽，写时拷入用户数据并发起异步 VFS 读写，成功返回 token */
-/* EN: Submit one async read/write: validate fd, length and user buffer, reserve an aio slot, copy in user data for writes and start async VFS I/O, returning a token on success */
+/* EN: Submit one async read/write: validate fd, length and user buffer, reserve an aio slot,
+ * copy in user data for writes and start async VFS I/O, returning a token on success
+ */
 
 /*
  * S7.8.5 probe (temporary): aiotest occasionally reports "data mismatch"
@@ -450,7 +458,9 @@ aio_submit_sys(int fd, int op, unsigned ubuf, unsigned len, unsigned off)
 
 
 /* 中文：等待异步 I/O token：已完成则立即返回结果并释放槽，否则保存上下文、阻塞进程并调度，由 aio_soft 唤醒 */
-/* EN: Wait for an async I/O token: return the result and free the slot if done, else save context, block the process and schedule, to be woken by aio_soft */
+/* EN: Wait for an async I/O token: return the result and free the slot if done, else save
+ * context, block the process and schedule, to be woken by aio_soft
+ */
 int
 aio_wait_sys(int token, struct sysregs *r)
 {
@@ -505,7 +515,9 @@ aio_wait_sys(int token, struct sysregs *r)
 
 
 /* 中文：轮询异步 I/O token：完成则返回结果并释放槽，未完成返回 -EAGAIN，token 无效返回 -EINVAL */
-/* EN: Poll an async I/O token: return result and free the slot if done, -EAGAIN if still pending, -EINVAL for an invalid token */
+/* EN: Poll an async I/O token: return result and free the slot if done, -EAGAIN if still
+ * pending, -EINVAL for an invalid token
+ */
 int
 aio_poll_sys(int token)
 {
@@ -543,7 +555,9 @@ aio_poll_sys(int token)
 
 
 /* 中文：向 io_uring 环的完成队列压入一个 CQE（user_data/result），队列满则增加 overflow 并返回 0 */
-/* EN: Push a CQE (user_data/result) onto an io_uring ring's completion queue; on overflow increment the counter and return 0 */
+/* EN: Push a CQE (user_data/result) onto an io_uring ring's completion queue; on overflow
+ * increment the counter and return 0
+ */
 static int
 uring_cqe_push(struct uring_ring *rg, unsigned user_data, int result)
 {
@@ -563,7 +577,9 @@ uring_cqe_push(struct uring_ring *rg, unsigned user_data, int result)
 
 
 /* 中文：唤醒等待 io_uring 的进程：当本批完成数达到期望值时把结果写入其 regs.eax 并置为可运行 */
-/* EN: Wake the process waiting on an io_uring ring: when this batch's completions reach the expected count, write the result into regs.eax and make it runnable */
+/* EN: Wake the process waiting on an io_uring ring: when this batch's completions reach the
+ * expected count, write the result into regs.eax and make it runnable
+ */
 static void
 uring_wake(struct uring_ring *rg)
 {
@@ -589,7 +605,9 @@ uring_wake(struct uring_ring *rg)
 
 
 /* 中文：创建 io_uring 环：分配空闲环与一页共享内存，映射内核/用户视图，初始化 SQE/CQ 头并返回用户虚拟地址 */
-/* EN: Set up an io_uring ring: allocate a free ring and a shared page, map kernel/user views, initialize SQE/CQ headers and return the user VA */
+/* EN: Set up an io_uring ring: allocate a free ring and a shared page, map kernel/user views,
+ * initialize SQE/CQ headers and return the user VA
+ */
 int
 uring_setup_sys(unsigned entries)
 {
@@ -640,7 +658,9 @@ uring_setup_sys(unsigned entries)
 
 
 /* 中文：进入/提交 io_uring：取出提交队列中的 SQE 逐个发起 aio 操作并关联到环，可选阻塞等待本批完成，返回提交数 */
-/* EN: Enter/submit an io_uring: take SQEs from the submission queue, start aio operations tied to the ring, optionally block waiting for the batch, returning the submitted count */
+/* EN: Enter/submit an io_uring: take SQEs from the submission queue, start aio operations tied
+ * to the ring, optionally block waiting for the batch, returning the submitted count
+ */
 int
 uring_enter_sys(unsigned to_submit, int wait, struct sysregs *r)
 {
@@ -705,7 +725,9 @@ uring_enter_sys(unsigned to_submit, int wait, struct sysregs *r)
 
 
 /* 中文：拆除 io_uring 环：解除用户映射与内核映射、释放物理页并标记环空闲 */
-/* EN: Tear down an io_uring ring: unmap user and kernel views, free the physical page and mark the ring unused */
+/* EN: Tear down an io_uring ring: unmap user and kernel views, free the physical page and mark
+ * the ring unused
+ */
 int
 uring_teardown_sys(void)
 {
@@ -726,4 +748,3 @@ uring_teardown_sys(void)
 	hal_address_space_activate(cur->uk_pd);
 	return (0);
 }
-

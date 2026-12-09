@@ -40,9 +40,9 @@ struct tty {
 	struct	clist t_outq;		/* Device output queue. */
 	/* t_outcc：系统接口定义字段 t_outcc（类型 long） */
 	long	t_outcc;		/* Output queue statistics. */
-	/* u_char/t_line：系统接口定义字段 u_char（类型 u_char）；t：行号 */
+	/* t_line：系统接口定义字段 u_char（类型 u_char）；t：行号 */
 	u_char	t_line;			/* Interface to device drivers. */
-	/* dev_t/t_dev：设备号：t；t：设备号 */
+	/* t_dev：设备号：t；t：设备号 */
 	dev_t	t_dev;			/* Device. */
 	/* t_state：t：状态 */
 	int	t_state;		/* Device and driver (TS*) state. */

@@ -69,7 +69,9 @@ hal_kernel_stack_set(unsigned long top)
 }
 
 /* 中文：通过 kswitch 汇编例程把当前栈指针切换到给定的新栈，old_sp 用于保存原栈指针 */
-/* EN: Switch the current stack pointer to a new stack via the kswitch assembly routine, with old_sp saving the previous pointer */
+/* EN: Switch the current stack pointer to a new stack via the kswitch assembly routine, with
+ * old_sp saving the previous pointer
+ */
 void
 hal_switch_stack(unsigned long *old_sp, unsigned long new_sp)
 {
@@ -97,7 +99,9 @@ hal_kthread_stack_init(unsigned long *sp, void (*entry)(void))
 }
 
 /* 中文：判断一次中断是否来自用户态：检查保存的 CS 寄存器低两位是否为 3（ring 3） */
-/* EN: Determine whether an interrupt came from user mode by checking if the saved CS register's low two bits are 3 (ring 3) */
+/* EN: Determine whether an interrupt came from user mode by checking if the saved CS
+ * register's low two bits are 3 (ring 3)
+ */
 int
 hal_intr_from_user(const struct sysregs *r)
 {
@@ -106,7 +110,9 @@ hal_intr_from_user(const struct sysregs *r)
 }
 
 /* 中文：为用户态中断返回做准备，在保存的 EFLAGS 中置位 IF，使用户态恢复后中断处于开启状态 */
-/* EN: Prepare for returning to user mode after an interrupt by setting IF in the saved EFLAGS so interrupts are enabled on resume */
+/* EN: Prepare for returning to user mode after an interrupt by setting IF in the saved EFLAGS
+ * so interrupts are enabled on resume
+ */
 void
 hal_intr_user_resume(struct sysregs *r)
 {
@@ -134,7 +140,9 @@ hal_exec_ptr_size(void)
 }
 
 /* 中文：通过加载 CR3 控制寄存器来激活给定的页目录，切换当前地址空间 */
-/* EN: Activate a given page directory by loading it into control register CR3, switching the current address space */
+/* EN: Activate a given page directory by loading it into control register CR3, switching the
+ * current address space
+ */
 void
 hal_address_space_activate(unsigned pd)
 {
@@ -143,7 +151,9 @@ hal_address_space_activate(unsigned pd)
 }
 
 /* 中文：读取 CR3 控制寄存器，返回当前激活的页目录物理地址 */
-/* EN: Read control register CR3 and return the physical address of the currently active page directory */
+/* EN: Read control register CR3 and return the physical address of the currently active page
+ * directory
+ */
 unsigned
 hal_address_space_current(void)
 {
@@ -152,7 +162,9 @@ hal_address_space_current(void)
 }
 
 /* 中文：暂停 CPU 执行，调用底层 cpu_halt 让处理器进入停机状态 */
-/* EN: Halt CPU execution by calling the low-level cpu_halt to put the processor into a stopped state */
+/* EN: Halt CPU execution by calling the low-level cpu_halt to put the processor into a stopped
+ * state
+ */
 void
 hal_cpu_halt(void)
 {
@@ -180,7 +192,9 @@ hal_cpu_idle(void)
 }
 
 /* 中文：在 IDT 中安装 0x80 号系统调用门，指向 syscall_entry 并设为用户态可见的 386 陷阱门 */
-/* EN: Install the 0x80 system-call gate in the IDT pointing at syscall_entry as a user-visible 386 trap gate */
+/* EN: Install the 0x80 system-call gate in the IDT pointing at syscall_entry as a user-visible
+ * 386 trap gate
+ */
 void
 hal_syscall_gate_init(void)
 {

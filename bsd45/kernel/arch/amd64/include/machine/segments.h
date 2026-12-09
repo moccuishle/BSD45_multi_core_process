@@ -20,10 +20,10 @@
  */
 
 #define	ISPL(s)	((s)&3)		/* what is the priority level of a selector */
-#define	SEL_KPL	0		/* kernel priority level */	
-#define	SEL_UPL	3		/* user priority level */	
+#define	SEL_KPL	0		/* kernel priority level */
+#define	SEL_UPL	3		/* user priority level */
 #define	ISLDT(s)	((s)&SEL_LDT)	/* is it local or global */
-#define	SEL_LDT	4		/* local descriptor table */	
+#define	SEL_LDT	4		/* local descriptor table */
 #define	IDXSEL(s)	(((s)>>3) & 0x1fff)		/* index of selector */
 #define	LSEL(s,r)	(((s)<<3) | SEL_LDT | r)	/* a local selector */
 #define	GSEL(s,r)	(((s)<<3) | r)			/* a global selector */

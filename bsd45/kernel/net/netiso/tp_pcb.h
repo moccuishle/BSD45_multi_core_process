@@ -7,13 +7,13 @@
 
                       All Rights Reserved
 
-Permission to use, copy, modify, and distribute this software and its 
-documentation for any purpose and without fee is hereby granted, 
+Permission to use, copy, modify, and distribute this software and its
+documentation for any purpose and without fee is hereby granted,
 provided that the above copyright notice appear in all copies and that
-both that copyright notice and this permission notice appear in 
+both that copyright notice and this permission notice appear in
 supporting documentation, and that the name of IBM not be
 used in advertising or publicity pertaining to distribution of the
-software without specific, written prior permission.  
+software without specific, written prior permission.
 
 IBM DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE, INCLUDING
 ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS, IN NO EVENT SHALL
@@ -28,13 +28,13 @@ SOFTWARE.
 /*
  * ARGO Project, Computer Sciences Dept., University of Wisconsin - Madison
  */
-/* 
+/*
  * ARGO TP
  *
  * $Header: tp_pcb.h,v 5.2 88/11/18 17:09:32 nhall Exp $
  * $Source: /usr/argo/sys/netiso/RCS/tp_pcb.h,v $
  *
- * 
+ *
  * This file defines the transport protocol control block (tpcb).
  * and a bunch of #define values that are used in the tpcb.
  */
@@ -133,7 +133,9 @@ struct nl_protosw {
 	int		(*nlp_dgoutput)();		/* prepare a packet to give to nl */
 	/* nlp_ctloutput：函数指针：nlp_ctloutput（网络协议栈回调） */
 	int		(*nlp_ctloutput)();		/* hook for network set/get options */
-	/* caddr_t/nlp_pcblist：网络协议栈字段 caddr_t（类型 caddr_t）；网络协议栈字段 nlp_pcblist（类型 caddr_t） */
+	/* nlp_pcblist：网络协议栈字段 caddr_t（类型 caddr_t）；网络协议栈字段 nlp_pcblist（类型
+	 * caddr_t）
+	 */
 	caddr_t	nlp_pcblist;			/* list of xx_pcb's for connections */
 };
 
@@ -148,11 +150,11 @@ struct tp_pcb {
 	struct tp_pcb		*tp_nextlisten; /* chain all listeners */
 	/* socket/tp_sock：网络协议栈字段 socket（类型 struct）；终端指针：套接字 */
 	struct socket 		*tp_sock;		/* back ptr */
-	/* u_short/tp_state：网络协议栈字段 u_short（类型 u_short）；终端指针：状态 */
+	/* tp_state：网络协议栈字段 u_short（类型 u_short）；终端指针：状态 */
 	u_short 			tp_state;		/* state of fsm */
 	/* tp_retrans：终端指针：retrans */
 	short 				tp_retrans;		/* # times can still retrans */
-	/* caddr_t/tp_npcb：网络协议栈字段 caddr_t（类型 caddr_t）；终端指针：npcb */
+	/* tp_npcb：网络协议栈字段 caddr_t（类型 caddr_t）；终端指针：npcb */
 	caddr_t				tp_npcb;		/* to lower layer pcb */
 	/* nl_protosw/tp_nlproto：行号：protosw；终端指针：nlproto */
 	struct nl_protosw	*tp_nlproto;	/* lower-layer dependent routines */
@@ -165,28 +167,28 @@ struct tp_pcb {
 	/* RefNum/tp_fref：引用计数：数量；终端指针：fref */
 	RefNum 				tp_fref;		/* foreign reference */
 
-	/* u_int/tp_seqmask：网络协议栈字段 u_int（类型 u_int）；终端指针：seqmask */
+	/* tp_seqmask：网络协议栈字段 u_int（类型 u_int）；终端指针：seqmask */
 	u_int				tp_seqmask;		/* mask for seq space */
-	/* u_int/tp_seqbit：网络协议栈字段 u_int（类型 u_int）；终端指针：seqbit */
+	/* tp_seqbit：网络协议栈字段 u_int（类型 u_int）；终端指针：seqbit */
 	u_int				tp_seqbit;		/* bit for seq number wraparound */
-	/* u_int/tp_seqhalf：网络协议栈字段 u_int（类型 u_int）；终端指针：seqhalf */
+	/* tp_seqhalf：网络协议栈字段 u_int（类型 u_int）；终端指针：seqhalf */
 	u_int				tp_seqhalf;		/* half the seq space */
 
 	/* mbuf/tp_ucddata：网络协议栈字段 mbuf（类型 struct）；终端指针：ucddata */
 	struct mbuf			*tp_ucddata;	/* user connect/disconnect data */
 
 	/* credit & sequencing info for SENDING */
-	/* u_short/tp_fcredit：网络协议栈字段 u_short（类型 u_short）；终端指针：fcredit */
+	/* tp_fcredit：网络协议栈字段 u_short（类型 u_short）；终端指针：fcredit */
 	u_short 			tp_fcredit;		/* current remote credit in # packets */
-	/* u_short/tp_maxfcredit：网络协议栈字段 u_short（类型 u_short）；终端指针：maxfcredit */
+	/* tp_maxfcredit：网络协议栈字段 u_short（类型 u_short）；终端指针：maxfcredit */
 	u_short 			tp_maxfcredit;	/* max remote credit in # packets */
-	/* u_short/tp_dupacks：网络协议栈字段 u_short（类型 u_short）；终端指针：dupacks */
+	/* tp_dupacks：网络协议栈字段 u_short（类型 u_short）；终端指针：dupacks */
 	u_short				tp_dupacks;		/* intuit packet loss before rxt timo */
-	/* u_long/tp_cong_win：u：超长名称计数；终端指针：cong：win */
+	/* tp_cong_win：u：超长名称计数；终端指针：cong：win */
 	u_long				tp_cong_win;	/* congestion window in bytes.
 										 * see profuse comments in TCP code
 										 */
-	/* u_long/tp_ssthresh：u：超长名称计数；终端指针：ssthresh */
+	/* tp_ssthresh：u：超长名称计数；终端指针：ssthresh */
 	u_long				tp_ssthresh;	/* cong_win threshold for slow start
 										 * exponential to linear switch
 										 */
@@ -211,22 +213,22 @@ struct tp_pcb {
 	/* SeqNum/tp_sent_uwe：序号：数量；终端指针：sent：uwe */
 	SeqNum	 			tp_sent_uwe;	/* uwe according to last ack sent */
 	/* SeqNum/tp_sent_rcvnxt：序号：数量；终端指针：sent：rcvnxt */
-	SeqNum	 			tp_sent_rcvnxt;	/* rcvnxt according to last ack sent 
+	SeqNum	 			tp_sent_rcvnxt;	/* rcvnxt according to last ack sent
 										 * needed for perf measurements only
 										 */
-	/* u_short/tp_lcredit：网络协议栈字段 u_short（类型 u_short）；终端指针：lcredit */
+	/* tp_lcredit：网络协议栈字段 u_short（类型 u_short）；终端指针：lcredit */
 	u_short				tp_lcredit;		/* current local credit in # packets */
-	/* u_short/tp_maxlcredit：网络协议栈字段 u_short（类型 u_short）；终端指针：maxlcredit */
+	/* tp_maxlcredit：网络协议栈字段 u_short（类型 u_short）；终端指针：maxlcredit */
 	u_short				tp_maxlcredit;	/* needed for reassembly queue */
 	/* mbuf/tp_rsyq：网络协议栈字段 mbuf（类型 struct）；终端指针：rsyq */
 	struct mbuf			**tp_rsyq;		/* unacked stuff recvd out of order */
 	/* tp_rsycnt：终端指针：rsycnt */
 	int					tp_rsycnt;		/* number of packets "" "" "" ""    */
-	/* u_long/tp_rhiwat：u：超长名称计数；终端指针：rhiwat */
+	/* tp_rhiwat：u：超长名称计数；终端指针：rhiwat */
 	u_long				tp_rhiwat;		/* remember original RCVBUF size */
 
 	/* receiver congestion state stuff ...  */
-	/* u_int/tp_win_recv：网络协议栈字段 u_int（类型 u_int）；终端指针：win：recv */
+	/* tp_win_recv：网络协议栈字段 u_int（类型 u_int）；终端指针：win：recv */
 	u_int               tp_win_recv;
 
 	/* receive window as a scaled int (8 bit fraction part) */
@@ -244,7 +246,7 @@ struct tp_pcb {
 
 	/* parameters per-connection controllable by user */
 	/* tp_conn_param/_tp_param：终端指针：conn：param；终端指针：param */
-	struct tp_conn_param _tp_param; 
+	struct tp_conn_param _tp_param;
 
 #define	tp_Nretrans _tp_param.p_Nretrans
 #define	tp_dr_ticks _tp_param.p_dr_ticks
@@ -292,11 +294,11 @@ struct tp_pcb {
 	short				tp_rxtcur;		/* current retransmit value */
 	/* tp_rxtshift：终端指针：rxtshift */
 	short				tp_rxtshift;	/* log(2) of rexmt exp. backoff */
-	/* u_char/tp_cebit_off：网络协议栈字段 u_char（类型 u_char）；终端指针：cebit：偏移量 */
+	/* tp_cebit_off：网络协议栈字段 u_char（类型 u_char）；终端指针：cebit：偏移量 */
 	u_char				tp_cebit_off;	/* real DEC bit algorithms not in use */
-	/* u_char/tp_oktonagle：网络协议栈字段 u_char（类型 u_char）；终端指针：oktonagle */
+	/* tp_oktonagle：网络协议栈字段 u_char（类型 u_char）；终端指针：oktonagle */
 	u_char				tp_oktonagle;	/* Last unsent pckt may be append to */
-	/* u_char/tp_flags：网络协议栈字段 u_char（类型 u_char）；终端指针：标志位集合 */
+	/* tp_flags：网络协议栈字段 u_char（类型 u_char）；终端指针：标志位集合 */
 	u_char				tp_flags;		/* values: */
 #define TPF_NLQOS_PDN	 	TPFLAG_NLQOS_PDN
 #define TPF_PEER_ON_SAMENET	TPFLAG_PEER_ON_SAMENET
@@ -308,7 +310,7 @@ struct tp_pcb {
 #define USES_PDN(t)			(((t)->tp_flags & TPF_NLQOS_PDN) != 0)
 
 
-	unsigned 
+	unsigned
 		tp_sendfcc:1,			/* shall next ack include FCC parameter? */
 		tp_trace:1,				/* is this pcb being traced? (not used yet) */
 		tp_perf_on:1,			/* 0/1 -> performance measuring on  */
@@ -329,11 +331,11 @@ struct tp_pcb {
 	 * that lsuffix and fsuffix are aligned to a short addr.
 	 * having them follow the u_short *suffixlen should suffice (choke)
 	 */
-	/* u_short/tp_fsuffixlen：网络协议栈字段 u_short（类型 u_short）；终端指针：fsuffixlen */
+	/* tp_fsuffixlen：网络协议栈字段 u_short（类型 u_short）；终端指针：fsuffixlen */
 	u_short				tp_fsuffixlen;	/* foreign suffix */
 	/* tp_fsuffix/MAX_TSAP_SEL_LEN：终端指针：fsuffix；网络协议栈字段 MAX_TSAP_SEL_LEN（类型 char） */
 	char				tp_fsuffix[MAX_TSAP_SEL_LEN];
-	/* u_short/tp_lsuffixlen：网络协议栈字段 u_short（类型 u_short）；终端指针：lsuffixlen */
+	/* tp_lsuffixlen：网络协议栈字段 u_short（类型 u_short）；终端指针：lsuffixlen */
 	u_short				tp_lsuffixlen;	/* local suffix */
 	/* tp_lsuffix/MAX_TSAP_SEL_LEN：终端指针：lsuffix；网络协议栈字段 MAX_TSAP_SEL_LEN（类型 char） */
 	char				tp_lsuffix[MAX_TSAP_SEL_LEN];
@@ -342,13 +344,15 @@ struct tp_pcb {
 
 	/* Timer stuff */
 	u_char 				tp_vers;			/* protocol version */
-	/* u_char/tp_peer_acktime：网络协议栈字段 u_char（类型 u_char）；终端指针：peer：acktime */
+	/* tp_peer_acktime：网络协议栈字段 u_char（类型 u_char）；终端指针：peer：acktime */
 	u_char 				tp_peer_acktime;	/* used for DT retrans time */
-	/* u_char/tp_refstate：网络协议栈字段 u_char（类型 u_char）；终端指针：refstate */
+	/* tp_refstate：网络协议栈字段 u_char（类型 u_char）；终端指针：refstate */
 	u_char	 			tp_refstate;		/* values REF_FROZEN, etc. above */
 	/* tp_pcb/tp_fasttimeo：终端指针：进程控制块；终端指针：fasttimeo */
 	struct tp_pcb		*tp_fasttimeo;		/* limit pcbs to examine */
-	/* u_int/tp_timer/TM_NTIMERS：网络协议栈字段 u_int（类型 u_int）；终端指针：timer；网络协议栈字段 TM_NTIMERS（类型 u_int） */
+	/* tp_timer/TM_NTIMERS：网络协议栈字段 u_int（类型 u_int）；终端指针：timer；网络协议栈字段
+	 * TM_NTIMERS（类型 u_int）
+	 */
 	u_int			 	tp_timer[TM_NTIMERS]; /* C timers */
 
 	/* sockbuf/tp_Xsnd：网络协议栈字段 sockbuf（类型 struct）；终端指针：Xsnd */
@@ -362,9 +366,9 @@ struct tp_pcb {
 	SeqNum				tp_Xrcvnxt;	/* next XPD seq # expect to recv */
 
 	/* AK subsequencing */
-	/* u_short/tp_s_subseq：网络协议栈字段 u_short（类型 u_short）；终端指针：套接字/文件描述符参数：subseq */
+	/* tp_s_subseq：网络协议栈字段 u_short（类型 u_short）；终端指针：套接字/文件描述符参数：subseq */
 	u_short				tp_s_subseq;	/* next subseq to send */
-	/* u_short/tp_r_subseq：网络协议栈字段 u_short（类型 u_short）；终端指针：r：subseq */
+	/* tp_r_subseq：网络协议栈字段 u_short（类型 u_short）；终端指针：r：subseq */
 	u_short				tp_r_subseq;	/* highest recv subseq */
 
 };

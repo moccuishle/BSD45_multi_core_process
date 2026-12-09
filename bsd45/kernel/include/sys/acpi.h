@@ -37,9 +37,13 @@ struct acpi_madt {
 	int	n_ioapic;
 	/* ioapic_id/ACPI_MAX_IOAPIC：ioapic：标识符；系统接口定义字段 ACPI_MAX_IOAPIC（类型 unsigned） */
 	unsigned ioapic_id[ACPI_MAX_IOAPIC];
-	/* ioapic_pa/ACPI_MAX_IOAPIC：系统接口定义字段 ioapic_pa（类型 unsigned）；系统接口定义字段 ACPI_MAX_IOAPIC（类型 unsigned） */
+	/* ioapic_pa/ACPI_MAX_IOAPIC：系统接口定义字段 ioapic_pa（类型 unsigned）；系统接口定义字段
+	 * ACPI_MAX_IOAPIC（类型 unsigned）
+	 */
 	unsigned ioapic_pa[ACPI_MAX_IOAPIC];
-	/* ioapic_gsi/ACPI_MAX_IOAPIC：系统接口定义字段 ioapic_gsi（类型 unsigned）；系统接口定义字段 ACPI_MAX_IOAPIC（类型 unsigned） */
+	/* ioapic_gsi/ACPI_MAX_IOAPIC：系统接口定义字段 ioapic_gsi（类型 unsigned）；系统接口定义字段
+	 * ACPI_MAX_IOAPIC（类型 unsigned）
+	 */
 	unsigned ioapic_gsi[ACPI_MAX_IOAPIC];
 	/* n_iso：系统接口定义字段 n_iso（类型 int） */
 	int	n_iso;

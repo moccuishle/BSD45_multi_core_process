@@ -7,13 +7,13 @@
 
                       All Rights Reserved
 
-Permission to use, copy, modify, and distribute this software and its 
-documentation for any purpose and without fee is hereby granted, 
+Permission to use, copy, modify, and distribute this software and its
+documentation for any purpose and without fee is hereby granted,
 provided that the above copyright notice appear in all copies and that
-both that copyright notice and this permission notice appear in 
+both that copyright notice and this permission notice appear in
 supporting documentation, and that the name of IBM not be
 used in advertising or publicity pertaining to distribution of the
-software without specific, written prior permission.  
+software without specific, written prior permission.
 
 IBM DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE, INCLUDING
 ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS, IN NO EVENT SHALL
@@ -35,14 +35,16 @@ SOFTWARE.
 struct snpa_req {
 	/* iso_addr/sr_isoa：iso：地址；网络协议栈字段 sr_isoa（类型 struct） */
 	struct iso_addr	sr_isoa;		/* nsap address */
-	/* u_char/sr_len：网络协议栈字段 u_char（类型 u_char）；sr：数据长度（字节） */
+	/* sr_len：网络协议栈字段 u_char（类型 u_char）；sr：数据长度（字节） */
 	u_char			sr_len;			/* length of snpa */
-	/* u_char/sr_snpa/MAX_SNPALEN：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 sr_snpa（类型 u_char）；网络协议栈字段 MAX_SNPALEN（类型 u_char） */
-	u_char			sr_snpa[MAX_SNPALEN];	/* snpa associated 
+	/* u_char/sr_snpa/MAX_SNPALEN：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段
+	 * sr_snpa（类型 u_char）；网络协议栈字段 MAX_SNPALEN（类型 u_char）
+	 */
+	u_char			sr_snpa[MAX_SNPALEN];	/* snpa associated
 												with nsap address */
-	/* u_char/sr_flags：网络协议栈字段 u_char（类型 u_char）；sr：标志位集合 */
+	/* sr_flags：网络协议栈字段 u_char（类型 u_char）；sr：标志位集合 */
 	u_char			sr_flags;		/* true if entry is valid */
-	/* u_short/sr_ht：网络协议栈字段 u_short（类型 u_short）；网络协议栈字段 sr_ht（类型 u_short） */
+	/* sr_ht：网络协议栈字段 u_short（类型 u_short）；网络协议栈字段 sr_ht（类型 u_short） */
 	u_short			sr_ht;			/* holding time */
 };
 
@@ -67,7 +69,7 @@ struct systype_req {
 struct esis_req {
 	/* er_ht：网络协议栈字段 er_ht（类型 short） */
 	short	er_ht;			/* holding time */
-	/* u_char/er_flags：网络协议栈字段 u_char（类型 u_char）；er：标志位集合 */
+	/* er_flags：网络协议栈字段 u_char（类型 u_char）；er：标志位集合 */
 	u_char	er_flags;		/* type and validity */
 };
 /*

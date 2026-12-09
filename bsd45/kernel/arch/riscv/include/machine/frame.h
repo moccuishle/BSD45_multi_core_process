@@ -26,9 +26,13 @@ struct trapframe {
 	unsigned	tf_t0, tf_t1, tf_t2;
 	/* tf_s0/tf_s1：陷阱帧：s0；陷阱帧：s1 */
 	unsigned	tf_s0, tf_s1;
-	/* tf_a0/tf_a1/tf_a2/tf_a3/tf_a4/tf_a5/tf_a6/tf_a7：陷阱帧：a0；陷阱帧：a1；陷阱帧：a2；陷阱帧：a3；陷阱帧：a4；陷阱帧：a5；陷阱帧：a6；陷阱帧：a7 */
+	/* tf_a0/tf_a1/tf_a2/tf_a3/tf_a4/tf_a5/tf_a6/tf_a7：陷阱帧：a0；陷阱帧：a1；陷阱帧：a2；陷阱帧
+	 * ：a3；陷阱帧：a4；陷阱帧：a5；陷阱帧：a6；陷阱帧：a7
+	 */
 	unsigned	tf_a0, tf_a1, tf_a2, tf_a3, tf_a4, tf_a5, tf_a6, tf_a7;
-	/* tf_s2/tf_s3/tf_s4/tf_s5/tf_s6/tf_s7/tf_s8/tf_s9：陷阱帧：s2；陷阱帧：s3；陷阱帧：s4；陷阱帧：s5；陷阱帧：s6；陷阱帧：s7；陷阱帧：s8；陷阱帧：s9 */
+	/* tf_s2/tf_s3/tf_s4/tf_s5/tf_s6/tf_s7/tf_s8/tf_s9：陷阱帧：s2；陷阱帧：s3；陷阱帧：s4；陷阱帧
+	 * ：s5；陷阱帧：s6；陷阱帧：s7；陷阱帧：s8；陷阱帧：s9
+	 */
 	unsigned	tf_s2, tf_s3, tf_s4, tf_s5, tf_s6, tf_s7, tf_s8, tf_s9;
 	/* tf_s10/tf_s11：陷阱帧：s10；陷阱帧：s11 */
 	unsigned	tf_s10, tf_s11;

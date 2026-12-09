@@ -111,8 +111,12 @@ int biosmem;
 
 extern cyloffset;
 
-/* EN: Maps msgbuf at end of core, two-pass allocates kernel tables, buffers and callout free list, creates buffer/exec/phys/mbuf submaps, then initcpu, bufinit and configure. */
-/* 中文：在核心末尾映射 msgbuf，两遍分配内核表、缓冲区与 callout 空闲链，建立 buffer/exec/phys/mbuf 子映射，最后调用 initcpu、bufinit 和 configure。 */
+/* EN: Maps msgbuf at end of core, two-pass allocates kernel tables, buffers and callout free
+ * list, creates buffer/exec/phys/mbuf submaps, then initcpu, bufinit and configure.
+ */
+/* 中文：在核心末尾映射 msgbuf，两遍分配内核表、缓冲区与 callout 空闲链，建立
+ * buffer/exec/phys/mbuf 子映射，最后调用 initcpu、bufinit 和 configure。
+ */
 cpu_startup(firstaddr)
 	int firstaddr;
 {
@@ -302,7 +306,9 @@ again:
  * ipl, return error code.
  */
 /*ARGSUSED*/
-/* EN: PGINPROF-only helper: returns elapsed microseconds as ((time.tv_sec-otime)*60 + lbolt-olbolt)*16667 against saved time/lbolt values, compiled under PGINPROF. */
+/* EN: PGINPROF-only helper: returns elapsed microseconds as ((time.tv_sec-otime)*60 +
+ * lbolt-olbolt)*16667 against saved time/lbolt values, compiled under PGINPROF.
+ */
 /* 中文：仅在 PGINPROF 下编译的辅助函数：按 ((time.tv_sec-otime)*60+lbolt-olbolt)*16667 计算相对保存时刻的微秒差。 */
 vmtime(otime, olbolt, oicr)
 	register int otime, olbolt, oicr;
@@ -323,11 +329,11 @@ struct sigframe {
 	/* sig_t/sf_handler：信号编号：t；进程/信号上下文字段 sf_handler（类型 sig_t） */
 	sig_t	sf_handler;
 	/* sf_eax：sf：x86 累加器寄存器 EAX */
-	int	sf_eax;	
+	int	sf_eax;
 	/* sf_edx：sf：x86 数据寄存器 EDX */
-	int	sf_edx;	
+	int	sf_edx;
 	/* sf_ecx：sf：x86 计数寄存器 ECX */
-	int	sf_ecx;	
+	int	sf_ecx;
 	/* sigcontext/sf_sc：进程/信号上下文字段 sigcontext（类型 struct）；sf：信号上下文 */
 	struct	sigcontext sf_sc;
 } ;
@@ -344,7 +350,9 @@ extern int kstack[];
  * frame pointer, it returns to the user
  * specified pc, psl.
  */
-/* EN: Builds a sigframe on the user or alternate stack, grows and useracc-checks it, saves regs and sigcontext, sets ESP/EIP to the sigcode trampoline; bad stack gets SIGILL. */
+/* EN: Builds a sigframe on the user or alternate stack, grows and useracc-checks it, saves
+ * regs and sigcontext, sets ESP/EIP to the sigcode trampoline; bad stack gets SIGILL.
+ */
 /* 中文：在用户或备用栈上构造 sigframe，扩展并 useracc 校验，保存寄存器与 sigcontext，把 ESP/EIP 指向 sigcode 跳板；栈无效时改投 SIGILL。 */
 void
 sendsig(catcher, sig, mask, code)
@@ -383,7 +391,7 @@ sendsig(catcher, sig, mask, code)
 				- sizeof(struct sigframe));
 	}
 
-	if ((unsigned)fp <= USRSTACK - ctob(p->p_vmspace->vm_ssize)) 
+	if ((unsigned)fp <= USRSTACK - ctob(p->p_vmspace->vm_ssize))
 		(void)grow(p, (unsigned)fp);
 
 	if (useracc((caddr_t)fp, sizeof (struct sigframe), B_WRITE) == 0) {
@@ -400,7 +408,7 @@ sendsig(catcher, sig, mask, code)
 		return;
 	}
 
-	/* 
+	/*
 	 * Build the argument list for the signal handler.
 	 */
 	fp->sf_signum = sig;
@@ -455,8 +463,12 @@ struct sigreturn_args {
 	/* sigcontext/sigcntxp：系统调用参数字段 sigcontext（类型 struct）；系统调用参数字段 sigcntxp（类型 struct） */
 	struct sigcontext *sigcntxp;
 };
-/* EN: Restores scratch regs and sigcontext (sp/fp/pc/ps, signal mask, onstack flag) from the frame left by sendsig after useracc checks, returns EJUSTRETURN to resume user code. */
-/* 中文：经 useracc 校验后从 sendsig 留下的帧恢复寄存器与 sigcontext（sp/fp/pc/ps、信号屏蔽、onstack 标志），返回 EJUSTRETURN 继续用户态执行。 */
+/* EN: Restores scratch regs and sigcontext (sp/fp/pc/ps, signal mask, onstack flag) from the
+ * frame left by sendsig after useracc checks, returns EJUSTRETURN to resume user code.
+ */
+/* 中文：经 useracc 校验后从 sendsig 留下的帧恢复寄存器与
+ * sigcontext（sp/fp/pc/ps、信号屏蔽、onstack 标志），返回 EJUSTRETURN 继续用户态执行。
+ */
 sigreturn(p, uap, retval)
 	struct process *p;
 	struct sigreturn_args *uap;
@@ -500,7 +512,9 @@ sigreturn(p, uap, retval)
 
 int	waittime = -1;
 
-/* EN: Reboots: unless RB_NOSYNC with waittime<0 it syncs disks, unmounts filesystems and waits up to 20 rounds for busy buffers, then halts, dumps or resets the CPU. */
+/* EN: Reboots: unless RB_NOSYNC with waittime<0 it syncs disks, unmounts filesystems and waits
+ * up to 20 rounds for busy buffers, then halts, dumps or resets the CPU.
+ */
 /* 中文：重启流程：非 RB_NOSYNC 时同步磁盘、卸载文件系统并最多等待 20 轮忙缓冲区，随后按 RB_HALT 停机、按 RB_DUMP 转储或复位 CPU。 */
 boot(arghowto)
 	int arghowto;
@@ -555,7 +569,7 @@ extern int cold;
 		for (;;) ;
 	} else {
 		if (howto & RB_DUMP) {
-			dumpsys();	
+			dumpsys();
 			/*NOTREACHED*/
 		}
 	}
@@ -578,8 +592,12 @@ int	dumpsize = 0;		/* also for savecore */
  * getting on the dump stack, either when called above, or by
  * the auto-restart code.
  */
-/* EN: When dumpdev is valid and its minor&7 == 1, sets dumpsize=physmem and calls the device d_dump, printing success or ENXIO/EFAULT/EINVAL/EIO diagnostics. */
-/* 中文：当 dumpdev 有效且 minor&7==1 时置 dumpsize=physmem 并调用块设备 d_dump 转储内存，按返回码打印成功或 ENXIO/EFAULT/EINVAL/EIO 信息。 */
+/* EN: When dumpdev is valid and its minor&7 == 1, sets dumpsize=physmem and calls the device
+ * d_dump, printing success or ENXIO/EFAULT/EINVAL/EIO diagnostics.
+ */
+/* 中文：当 dumpdev 有效且 minor&7==1 时置 dumpsize=physmem 并调用块设备 d_dump
+ * 转储内存，按返回码打印成功或 ENXIO/EFAULT/EINVAL/EIO 信息。
+ */
 dumpsys()
 {
 
@@ -616,7 +634,9 @@ dumpsys()
 	DELAY(1000);
 }
 
-/* EN: Returns the current time with microsecond resolution: copies time into *tvp under splhigh, adds the pending tick and normalizes tv_usec below 1000000. */
+/* EN: Returns the current time with microsecond resolution: copies time into *tvp under
+ * splhigh, adds the pending tick and normalizes tv_usec below 1000000.
+ */
 /* 中文：给出微秒级当前时间：在 splhigh 下把 time 复制到 *tvp，加上未结算的 tick，并把 tv_usec 归一到 1000000 以内。 */
 microtime(tvp)
 	register struct timeval *tvp;
@@ -633,7 +653,10 @@ microtime(tvp)
 }
 
 /* 中文：物理 I/O 策略例程：vmapbuf 映射缓冲区后调用下层 strat，脏页推送不等待，否则在 splbio 下睡眠等待 B_DONE，最后还原映射与地址 */
-/* EN: Physical I/O strategy: maps the buffer with vmapbuf and calls strat; returns immediately for dirty-page pushes, otherwise sleeps at splbio until B_DONE, then unmaps and restores the address */
+/* EN: Physical I/O strategy: maps the buffer with vmapbuf and calls strat; returns immediately
+ * for dirty-page pushes, otherwise sleeps at splbio until B_DONE, then unmaps and restores the
+ * address
+ */
 physstrat(bp, strat, prio)
 	struct buf *bp;
 	int (*strat)(), prio;
@@ -646,7 +669,7 @@ physstrat(bp, strat, prio)
 	 * can be restored after vunmapbuf.  This is truely rude, we
 	 * should really be storing this in a field in the buf struct
 	 * but none are available and I didn't want to add one at
-	 * this time.  Note that b_addr for dirty page pushes is 
+	 * this time.  Note that b_addr for dirty page pushes is
 	 * restored in vunmapbuf. (ugh!)
 	 */
 	baddr = bp->b_un.b_addr;
@@ -663,7 +686,9 @@ physstrat(bp, strat, prio)
 	bp->b_un.b_addr = baddr;
 }
 
-/* EN: Empty stub compiled on this port: performs no CPU register or cache setup; cpu_startup calls it after system memory has been configured. */
+/* EN: Empty stub compiled on this port: performs no CPU register or cache setup; cpu_startup
+ * calls it after system memory has been configured.
+ */
 /* 中文：本移植版中的空函数：不做任何 CPU 寄存器或缓存设置，由 cpu_startup 在系统内存配置完成后调用。 */
 initcpu()
 {
@@ -672,7 +697,9 @@ initcpu()
 /*
  * Clear registers on exec
  */
-/* EN: Resets registers for exec: EBP=0, EIP=entry, pcb_flags=0, sets CR0_EM to emulate floating point, and reinitializes the NPX via npxinit when configured. */
+/* EN: Resets registers for exec: EBP=0, EIP=entry, pcb_flags=0, sets CR0_EM to emulate
+ * floating point, and reinitializes the NPX via npxinit when configured.
+ */
 /* 中文：为 exec 重置寄存器：EBP 清零、EIP=entry、pcb_flags=0，置 CR0_EM 进入浮点模拟，并在配置了 NPX 时调用 npxinit 重新初始化。 */
 setregs(p, entry, retval)
 	register struct process *p;
@@ -693,8 +720,12 @@ setregs(p, entry, retval)
 /*
  * machine dependent system variables.
  */
-/* EN: Machine-dependent sysctl handler: only CPU_CONSDEV is supported, returning cn_tty->t_dev via sysctl_rdstruct; namelen!=1 gives ENOTDIR, other names EOPNOTSUPP. */
-/* 中文：机器相关 sysctl 处理：仅支持 CPU_CONSDEV，用 sysctl_rdstruct 返回 cn_tty->t_dev；namelen!=1 返回 ENOTDIR，其余名字返回 EOPNOTSUPP。 */
+/* EN: Machine-dependent sysctl handler: only CPU_CONSDEV is supported, returning cn_tty->t_dev
+ * via sysctl_rdstruct; namelen!=1 gives ENOTDIR, other names EOPNOTSUPP.
+ */
+/* 中文：机器相关 sysctl 处理：仅支持 CPU_CONSDEV，用 sysctl_rdstruct 返回
+ * cn_tty->t_dev；namelen!=1 返回 ENOTDIR，其余名字返回 EOPNOTSUPP。
+ */
 cpu_sysctl(name, namelen, oldp, oldlenp, newp, newlen, p)
 	int *name;
 	u_int namelen;
@@ -888,7 +919,9 @@ struct region_descriptor r_idt = {
 };
 
 /* 中文：在 IDT 的 idx 号表项中填入中断/陷阱门：设置处理函数偏移、内核代码选择子、类型 typ、权限 dpl 并置存在位 */
-/* EN: Fill IDT entry idx with an interrupt/trap gate: set the handler offset, kernel code selector, type typ, privilege dpl and present bit */
+/* EN: Fill IDT entry idx with an interrupt/trap gate: set the handler offset, kernel code
+ * selector, type typ, privilege dpl and present bit
+ */
 setidt(idx, func, typ, dpl) char *func; {
 	struct gate_descriptor *ip = idt + idx;
 
@@ -949,8 +982,11 @@ int lcr0(), lcr3(), rcr0(), rcr2();
 int _udatasel, _ucodesel, _gsel_tss;
 
 /* 中文：初始化 386 保护模式运行环境：初始化控制台、构造 GDT/LDT 段与 IDT 异常门、加载表寄存器、读取 BIOS 内存大小、引导 pmap 并切换到用户态 */
-/* EN: Initialize the 386 protected-mode environment: set up console, build GDT/LDT segments and IDT exception gates, load table registers, read BIOS memory size, bootstrap pmap and prepare user-mode entry */
-init386(first) { extern ssdtosd(), lgdt(), lidt(), lldt(), etext; 
+/* EN: Initialize the 386 protected-mode environment: set up console, build GDT/LDT segments
+ * and IDT exception gates, load table registers, read BIOS memory size, bootstrap pmap and
+ * prepare user-mode entry
+ */
+init386(first) { extern ssdtosd(), lgdt(), lidt(), lldt(), etext;
 	MTRACE('1');
 	int x, *pi;
 	unsigned biosbasemem, biosextmem, ext16;
@@ -1106,7 +1142,7 @@ init386(first) { extern ssdtosd(), lgdt(), lidt(), lldt(), etext;
 
 	/* make a call gate to reenter kernel with */
 	gdp = &ldt[LSYS5CALLS_SEL].gd;
-	
+
 	x = (int) &IDTVEC(syscall);
 	gdp->gd_looffset = x++;
 	gdp->gd_selector = GSEL(GCODE_SEL,SEL_KPL);
@@ -1134,7 +1170,9 @@ extern caddr_t		CADDR1, CADDR2;
  * specified in relocation units (NBPG bytes)
  */
 /* 中文：通过 CMAP2 映射指定物理页并清零一页，用于清零以 NBPG 为单位给出的物理内存段 */
-/* EN: Map a physical page through CMAP2 and zero one page, used to clear a physical memory segment given in NBPG relocation units */
+/* EN: Map a physical page through CMAP2 and zero one page, used to clear a physical memory
+ * segment given in NBPG relocation units
+ */
 clearseg(n) {
 
 	*(int *)CMAP2 = PG_V | PG_KW | ctob(n);
@@ -1148,7 +1186,9 @@ clearseg(n) {
  * specified in relocation units (NBPG bytes)
  */
 /* 中文：通过 CMAP2 映射目标物理页，把以 NBPG 为单位给出的源物理页内容复制一页过去 */
-/* EN: Map the destination physical page through CMAP2 and copy one page from the source physical page given in NBPG relocation units */
+/* EN: Map the destination physical page through CMAP2 and copy one page from the source
+ * physical page given in NBPG relocation units
+ */
 copyseg(frm, n) {
 
 	*(int *)CMAP2 = PG_V | PG_KW | ctob(n);
@@ -1161,7 +1201,9 @@ copyseg(frm, n) {
  * specified in relocation units (NBPG bytes)
  */
 /* 中文：通过 CMAP1 与 CMAP2 分别映射源、目的物理页，把一页物理内存从 frm 复制到 to */
-/* EN: Map source and destination physical pages through CMAP1 and CMAP2 respectively and copy one page of physical memory from frm to to */
+/* EN: Map source and destination physical pages through CMAP1 and CMAP2 respectively and copy
+ * one page of physical memory from frm to to
+ */
 physcopyseg(frm, to) {
 
 	*(int *)CMAP1 = PG_V | PG_KW | ctob(frm);
@@ -1181,10 +1223,12 @@ setsoftclock() {
 }
 
 /*
- * insert an element into a queue 
+ * insert an element into a queue
  */
 #undef insque
-/* EN: Inserts element into the doubly linked prochd queue immediately after head, patching the successor's ph_rlink too; the body takes no locks or interrupt masking. */
+/* EN: Inserts element into the doubly linked prochd queue immediately after head, patching the
+ * successor's ph_rlink too; the body takes no locks or interrupt masking.
+ */
 /* 中文：把 element 插入以 head 为头的双向 prochd 队列的头节点之后，并修补后继节点的 ph_rlink；函数体不加锁也不屏蔽中断。 */
 _insque(element, head)
 	register struct prochd *element, *head;
@@ -1199,7 +1243,9 @@ _insque(element, head)
  * remove an element from a queue
  */
 #undef remque
-/* EN: Unlinks element from the doubly linked prochd queue by fixing its neighbours' ph_link/ph_rlink, then clears element->ph_rlink; no locking is performed. */
+/* EN: Unlinks element from the doubly linked prochd queue by fixing its neighbours'
+ * ph_link/ph_rlink, then clears element->ph_rlink; no locking is performed.
+ */
 /* 中文：把 element 从双向 prochd 队列中摘除：修补前后节点的 ph_link/ph_rlink，再把 element->ph_rlink 清零；不做加锁。 */
 _remque(element)
 	register struct prochd *element;
@@ -1217,7 +1263,10 @@ vmunaccess() {}
  * Below written in C to allow access to debugging code
  */
 /* 中文：以 fubyte 从用户态逐字节复制 NUL 结尾字符串到内核，最多 maxlength 字节，成功返回 0，出错返回 EFAULT/ENAMETOOLONG 并可选回写复制字节数 */
-/* EN: Copy a NUL-terminated string from user space to the kernel byte by byte via fubyte, up to maxlength bytes; returns 0 on success or EFAULT/ENAMETOOLONG, optionally writing back the copied count */
+/* EN: Copy a NUL-terminated string from user space to the kernel byte by byte via fubyte, up
+ * to maxlength bytes; returns 0 on success or EFAULT/ENAMETOOLONG, optionally writing back the
+ * copied count
+ */
 copyinstr(fromaddr, toaddr, maxlength, lencopied) u_int *lencopied, maxlength;
 	void *toaddr, *fromaddr; {
 	int c,tally;
@@ -1241,7 +1290,10 @@ copyinstr(fromaddr, toaddr, maxlength, lencopied) u_int *lencopied, maxlength;
 }
 
 /* 中文：以 subyte 从内核逐字节复制 NUL 结尾字符串到用户态，最多 maxlength 字节，成功返回 0，出错返回 EFAULT/ENAMETOOLONG 并可选回写复制字节数 */
-/* EN: Copy a NUL-terminated string from the kernel to user space byte by byte via subyte, up to maxlength bytes; returns 0 on success or EFAULT/ENAMETOOLONG, optionally writing back the copied count */
+/* EN: Copy a NUL-terminated string from the kernel to user space byte by byte via subyte, up
+ * to maxlength bytes; returns 0 on success or EFAULT/ENAMETOOLONG, optionally writing back the
+ * copied count
+ */
 copyoutstr(fromaddr, toaddr, maxlength, lencopied) u_int *lencopied, maxlength;
 	void *fromaddr, *toaddr; {
 	int c;
@@ -1262,7 +1314,9 @@ copyoutstr(fromaddr, toaddr, maxlength, lencopied) u_int *lencopied, maxlength;
 }
 
 /* 中文：在内核地址空间之间以 C 实现复制 NUL 结尾字符串，最多 maxlength 字节，成功返回 0，超长返回 ENAMETOOLONG 并可选回写复制字节数 */
-/* EN: Copy a NUL-terminated string between kernel addresses in C, up to maxlength bytes; returns 0 on success or ENAMETOOLONG on overflow, optionally writing back the copied count */
+/* EN: Copy a NUL-terminated string between kernel addresses in C, up to maxlength bytes;
+ * returns 0 on success or ENAMETOOLONG on overflow, optionally writing back the copied count
+ */
 copystr(fromaddr, toaddr, maxlength, lencopied) u_int *lencopied, maxlength;
 	void *fromaddr, *toaddr; {
 	u_int tally;

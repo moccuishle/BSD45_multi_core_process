@@ -31,7 +31,9 @@ int	netisr;
  * pmap.c's debug printf macro (PMAP_DEBUG is off in a normal build).
  */
 /* 中文：pmap 调试 printf 宏的空桩实现（正常构建下 PMAP_DEBUG 关闭），恒返回 0 */
-/* EN: No-op stub for pmap's debug printf macro (PMAP_DEBUG is off in normal builds), always returning 0 */
+/* EN: No-op stub for pmap's debug printf macro (PMAP_DEBUG is off in normal builds), always
+ * returning 0
+ */
 int
 pg(const char *fmt, ...)
 {
@@ -44,7 +46,9 @@ pg(const char *fmt, ...)
  * PIC masked and polls, so these are never entered.
  */
 /* 中文：原始中断入口的空桩：引导内核屏蔽 PIC 并轮询，故永不进入，返回 0 */
-/* EN: No-op stub for the raw interrupt entry: the bring-up kernel masks the PIC and polls, so it is never entered; returns 0 */
+/* EN: No-op stub for the raw interrupt entry: the bring-up kernel masks the PIC and polls, so
+ * it is never entered; returns 0
+ */
 int
 rawintr(int unit)
 {
@@ -77,7 +81,9 @@ static char	heap[HEAP_SIZE] __attribute__((aligned(16)));
 static unsigned	heap_used;
 
 /* 中文：内核 malloc：在静态堆上做按 16 字节对齐的 bump 分配，堆耗尽时 panic */
-/* EN: Kernel malloc: a 16-byte-aligned bump allocator over a static heap, panicking when the heap is exhausted */
+/* EN: Kernel malloc: a 16-byte-aligned bump allocator over a static heap, panicking when the
+ * heap is exhausted
+ */
 void *
 malloc(unsigned long size, int type, int flags)
 {

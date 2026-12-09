@@ -26,7 +26,7 @@ struct pcb {
 	unsigned	pcb_cpsr;	/* resume CPSR */
 	/* pcb_flags：进程控制块：标志位集合 */
 	int		pcb_flags;
-	/* caddr_t/pcb_onfault：进程/信号上下文字段 caddr_t（类型 caddr_t）；进程控制块：onfault */
+	/* pcb_onfault：进程/信号上下文字段 caddr_t（类型 caddr_t）；进程控制块：onfault */
 	caddr_t		pcb_onfault;	/* copyin/out fault recovery */
 };
 

@@ -132,7 +132,7 @@ looutput(ifp, m, dst, rt)
 		m0.m_next = m;
 		m0.m_len = 4;
 		m0.m_data = (char *)&af;
-		
+
 		bpf_mtap(loif.if_bpf, &m0);
 	}
 #endif

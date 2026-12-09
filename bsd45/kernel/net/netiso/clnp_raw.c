@@ -38,13 +38,13 @@
 
                       All Rights Reserved
 
-Permission to use, copy, modify, and distribute this software and its 
-documentation for any purpose and without fee is hereby granted, 
+Permission to use, copy, modify, and distribute this software and its
+documentation for any purpose and without fee is hereby granted,
 provided that the above copyright notice appear in all copies and that
-both that copyright notice and this permission notice appear in 
+both that copyright notice and this permission notice appear in
 supporting documentation, and that the name of IBM not be
 used in advertising or publicity pertaining to distribution of the
-software without specific, written prior permission.  
+software without specific, written prior permission.
 
 IBM DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE, INCLUDING
 ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS, IN NO EVENT SHALL
@@ -93,13 +93,15 @@ struct sockproto	rclnp_proto	= { PF_ISO, 0 };
  *
  * RETURNS:			none
  *
- * SIDE EFFECTS:	
+ * SIDE EFFECTS:
  *
  * NOTES:			The protocol field of rclnp_proto is set to zero indicating
  *					no protocol.
  */
 /* 中文：为原始 CLNP 输入准备通用地址与协议结构，连同 mbuf 链一起交给 raw_input 处理 */
-/* EN: Set up generic address and protocol structures for raw CLNP input and pass them with the mbuf chain to raw_input */
+/* EN: Set up generic address and protocol structures for raw CLNP input and pass them with the
+ * mbuf chain to raw_input
+ */
 rclnp_input(m, src, dst, hdrlen)
 struct mbuf 		*m;		/* ptr to packet */
 struct sockaddr_iso	*src;	/* ptr to src address */
@@ -126,12 +128,14 @@ int					hdrlen; /* length (in bytes) of clnp header */
  * RETURNS:			success - 0
  *					failure - an appropriate error code
  *
- * SIDE EFFECTS:	
+ * SIDE EFFECTS:
  *
- * NOTES:			
+ * NOTES:
  */
 /* 中文：准备并发送一个原始 CLNP 包：校验后设置源/目的地址，再调用 clnp_output 发送 */
-/* EN: Prepare and send a raw CLNP packet: validate and set up source/destination addresses, then call clnp_output to transmit it */
+/* EN: Prepare and send a raw CLNP packet: validate and set up source/destination addresses,
+ * then call clnp_output to transmit it
+ */
 rclnp_output(m0, so)
 struct mbuf		*m0;		/* packet to send */
 struct socket	*so;	/* socket to send from */
@@ -175,7 +179,7 @@ bad:
  * FUNCTION:		rclnp_ctloutput
  *
  * PURPOSE:			Raw clnp socket option processing
- *					All options are stored inside an mbuf. 
+ *					All options are stored inside an mbuf.
  *
  * RETURNS:			success - 0
  *					failure - unix error code
@@ -183,7 +187,7 @@ bad:
  * SIDE EFFECTS:	If the options mbuf does not exist, it the mbuf passed
  *					is used.
  *
- * NOTES:			
+ * NOTES:
  */
 /* 中文：处理原始 CLNP 套接字选项，校验并设置 CLNP 标志与选项数据 */
 /* EN: Handle raw CLNP socket options, validating and setting CLNP flags and option data */
@@ -217,14 +221,14 @@ struct mbuf		**m;			/* ptr to ptr to option data */
 			switch (optname) {
 				case CLNPOPT_FLAGS: {
 					u_short	usr_flags;
-					/* 
-					 *	Insure that the data passed has exactly one short in it 
+					/*
+					 *	Insure that the data passed has exactly one short in it
 					 */
 					if ((*m == NULL) || ((*m)->m_len != sizeof(short))) {
 						error = EINVAL;
 						break;
 					}
-					 
+
 					/*
 					 *	Don't allow invalid flags to be set
 					 */
@@ -236,18 +240,18 @@ struct mbuf		**m;			/* ptr to ptr to option data */
 						rp->risop_flags |= usr_flags;
 
 					} break;
-			
+
 				case CLNPOPT_OPTS:
 					if (error = clnp_set_opts(&rp->risop_isop.isop_options, m))
 						break;
 					rp->risop_isop.isop_optindex = m_get(M_WAIT, MT_SOOPTS);
-					(void) clnp_opt_sanity(rp->risop_isop.isop_options, 
+					(void) clnp_opt_sanity(rp->risop_isop.isop_options,
 						mtod(rp->risop_isop.isop_options, caddr_t),
-						rp->risop_isop.isop_options->m_len, 
+						rp->risop_isop.isop_options->m_len,
 						mtod(rp->risop_isop.isop_optindex,
 							struct clnp_optidx *));
 					break;
-			} 
+			}
 			break;
 
 		case PRCO_GETOPT:
@@ -269,12 +273,14 @@ struct mbuf		**m;			/* ptr to ptr to option data */
 		m_freem(*m);
 		*m = NULL;
 	}
-	
+
 	return error;
 }
 
 /* 中文：原始 CLNP 套接字的用户请求处理：实现 attach/detach/bind/connect，其余请求交给 raw_usrreq */
-/* EN: User-request handler for raw CLNP sockets: implement attach/detach/bind/connect and pass other requests to raw_usrreq */
+/* EN: User-request handler for raw CLNP sockets: implement attach/detach/bind/connect and pass
+ * other requests to raw_usrreq
+ */
 /*ARGSUSED*/
 clnp_usrreq(so, req, m, nam, control)
 	register struct socket *so;
@@ -308,7 +314,7 @@ clnp_usrreq(so, req, m, nam, control)
 			rp->risop_rcb.rcb_laddr = 0;
 		/* free clnp cached hdr if necessary */
 		if (rp->risop_isop.isop_clnpcache != NULL) {
-			struct clnp_cache *clcp = 
+			struct clnp_cache *clcp =
 				mtod(rp->risop_isop.isop_clnpcache, struct clnp_cache *);
 			if (clcp->clc_hdr != NULL) {
 				m_free(clcp->clc_hdr);

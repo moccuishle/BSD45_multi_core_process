@@ -38,13 +38,13 @@
 
                       All Rights Reserved
 
-Permission to use, copy, modify, and distribute this software and its 
-documentation for any purpose and without fee is hereby granted, 
+Permission to use, copy, modify, and distribute this software and its
+documentation for any purpose and without fee is hereby granted,
 provided that the above copyright notice appear in all copies and that
-both that copyright notice and this permission notice appear in 
+both that copyright notice and this permission notice appear in
 supporting documentation, and that the name of IBM not be
 used in advertising or publicity pertaining to distribution of the
-software without specific, written prior permission.  
+software without specific, written prior permission.
 
 IBM DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE, INCLUDING
 ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS, IN NO EVENT SHALL
@@ -59,16 +59,16 @@ SOFTWARE.
 /*
  * ARGO Project, Computer Sciences Dept., University of Wisconsin - Madison
  */
-/* 
+/*
  * ARGO TP
- * $Header: tp_inet.c,v 5.3 88/11/18 17:27:29 nhall Exp $ 
+ * $Header: tp_inet.c,v 5.3 88/11/18 17:27:29 nhall Exp $
  * $Source: /usr/argo/sys/netiso/RCS/tp_inet.c,v $
  *
  * Here is where you find the inet-dependent code.  We've tried
  * keep all net-level and (primarily) address-family-dependent stuff
  * out of the tp source, and everthing here is reached indirectly
- * through a switch table (struct nl_protosw *) tpcb->tp_nlproto 
- * (see tp_pcb.c). 
+ * through a switch table (struct nl_protosw *) tpcb->tp_nlproto
+ * (see tp_pcb.c).
  * The routines here are:
  * 	in_getsufx: gets transport suffix out of an inpcb structure.
  * 	in_putsufx: put transport suffix into an inpcb structure.
@@ -110,7 +110,7 @@ SOFTWARE.
 /*
  * NAME:			in_getsufx()
 
- * CALLED FROM: 	pr_usrreq() on PRU_BIND, 
+ * CALLED FROM: 	pr_usrreq() on PRU_BIND,
  *					PRU_CONNECT, PRU_ACCEPT, and PRU_PEERADDR
  *
  * FUNCTION, ARGUMENTS, and RETURN VALUE:
@@ -120,12 +120,14 @@ SOFTWARE.
  * RETURNS:		internet port / transport suffix
  *  			(CAST TO AN INT)
  *
- * SIDE EFFECTS:	
+ * SIDE EFFECTS:
  *
- * NOTES:			
+ * NOTES:
  */
 /* 中文：从 inpcb 取传输后缀(本地或远端端口)写入 data_out，并把长度置为 2 字节 */
-/* EN: get the transport suffix (local or foreign port) from an inpcb into data_out, setting the length to 2 bytes */
+/* EN: get the transport suffix (local or foreign port) from an inpcb into data_out, setting
+ * the length to 2 bytes
+ */
 in_getsufx(inp, lenp, data_out, which)
 	struct inpcb *inp;
 	u_short *lenp;
@@ -147,7 +149,7 @@ in_getsufx(inp, lenp, data_out, which)
 /*
  * NAME:		in_putsufx()
  *
- * CALLED FROM: tp_newsocket(); i.e., when a connection 
+ * CALLED FROM: tp_newsocket(); i.e., when a connection
  *		is being established by an incoming CR_TPDU.
  *
  * FUNCTION, ARGUMENTS:
@@ -156,9 +158,9 @@ in_getsufx(inp, lenp, data_out, which)
  *
  * RETURNS:		Nada
  *
- * SIDE EFFECTS:	
+ * SIDE EFFECTS:
  *
- * NOTES:			
+ * NOTES:
  */
 /*ARGSUSED*/
 /* 中文：把传输后缀写入 inpcb，which 为 TP_FOREIGN 时写入远端端口 */
@@ -175,19 +177,19 @@ in_putsufx(inp, sufxloc, sufxlen, which)
 }
 
 /*
- * NAME:	in_recycle_tsuffix()	
+ * NAME:	in_recycle_tsuffix()
  *
  * CALLED FROM:	tp.trans whenever we go into REFWAIT state.
  *
  * FUNCTION and ARGUMENT:
- *	 Called when a ref is frozen, to allow the suffix to be reused. 
- * 	(inp) is the net level pcb.  
+ *	 Called when a ref is frozen, to allow the suffix to be reused.
+ * 	(inp) is the net level pcb.
  *
  * RETURNS:			Nada
  *
- * SIDE EFFECTS:	
+ * SIDE EFFECTS:
  *
- * NOTES:	This really shouldn't have to be done in a NET level pcb 
+ * NOTES:	This really shouldn't have to be done in a NET level pcb
  *	but... for the internet world that just the way it is done in BSD...
  * 	The alternative is to have the port unusable until the reference
  * 	timer goes off.
@@ -215,10 +217,10 @@ in_recycle_tsuffix(inp)
  *
  * RETURNS:		Nada
  *
- * SIDE EFFECTS:	
+ * SIDE EFFECTS:
  *
- * NOTES:			
- */ 
+ * NOTES:
+ */
 /* 中文：把 sockaddr_in 中的 IP 地址拷入 inpcb 的本地或远端地址字段 */
 /* EN: copy the IP address from a sockaddr_in into the inpcb's local or foreign address */
 void
@@ -229,14 +231,14 @@ in_putnetaddr(inp, name, which)
 {
 	switch (which) {
 	case TP_LOCAL:
-		bcopy((caddr_t)&name->sin_addr, 
+		bcopy((caddr_t)&name->sin_addr,
 			(caddr_t)&inp->inp_laddr, sizeof(struct in_addr));
 			/* won't work if the dst address (name) is INADDR_ANY */
 
 		break;
 	case TP_FOREIGN:
 		if( name != (struct sockaddr_in *)0 ) {
-			bcopy((caddr_t)&name->sin_addr, 
+			bcopy((caddr_t)&name->sin_addr,
 				(caddr_t)&inp->inp_faddr, sizeof(struct in_addr));
 		}
 	}
@@ -256,10 +258,10 @@ in_putnetaddr(inp, name, which)
  *
  * RETURNS:		Nada
  *
- * SIDE EFFECTS:	
+ * SIDE EFFECTS:
  *
- * NOTES:			
- */ 
+ * NOTES:
+ */
 /* 中文：比较 sockaddr_in 中的地址(及端口)与 inpcb 中本地或远端地址是否一致 */
 /* EN: compare a sockaddr_in address (and port) with the inpcb's local or foreign address */
 in_cmpnetaddr(inp, name, which)
@@ -289,10 +291,10 @@ in_cmpnetaddr(inp, name, which)
  *
  * RETURNS:		Nada
  *
- * SIDE EFFECTS:	
+ * SIDE EFFECTS:
  *
- * NOTES:			
- */ 
+ * NOTES:
+ */
 
 /* 中文：把 inpcb 的本地或远端地址与端口写入 mbuf 中的 sockaddr_in */
 /* EN: write the inpcb's local or foreign address and port into a sockaddr_in in an mbuf */
@@ -332,7 +334,7 @@ in_getnetaddr( inp, name, which)
  * It appears that setting a double pointer to the rtentry associated with
  * the destination, and returning the header size for the network protocol
  * suffices.
- * 
+ *
  * SIDE EFFECTS:
  * Sets tp_routep pointer in pcb.
  *
@@ -366,12 +368,12 @@ register struct tp_pcb *tpcb;
  *  of the fields.
  *  inp is the inpcb structure; datalen is the length of the data in the
  *  mbuf string m0.
- * RETURNS:			
+ * RETURNS:
  *  whatever (E*) is returned form the net layer output routine.
  *
- * SIDE EFFECTS:	
+ * SIDE EFFECTS:
  *
- * NOTES:			
+ * NOTES:
  */
 
 /* 中文：把 TP 报文 m0 封装成 IP 可接受的格式：用 inpcb 的地址与路由调用 tpip_output_dg */
@@ -397,17 +399,19 @@ tpip_output(inp, m0, datalen, nochksum)
  *  instead of a pcb.  It's used by the tp_error_emit, when we
  *  don't have an in_pcb with which to call the normal output rtn.
  *
- * RETURNS:	 ENOBUFS or  whatever (E*) is 
+ * RETURNS:	 ENOBUFS or  whatever (E*) is
  *	returned form the net layer output routine.
  *
- * SIDE EFFECTS:	
+ * SIDE EFFECTS:
  *
- * NOTES:			
+ * NOTES:
  */
 
 /*ARGSUSED*/
 /* 中文：用给定的源/目的地址把 TP 报文封装成 IP 包并交给 ip_output 发送 */
-/* EN: package a TP packet into an IP datagram using explicit source/destination addresses and send via ip_output */
+/* EN: package a TP packet into an IP datagram using explicit source/destination addresses and
+ * send via ip_output
+ */
 int
 tpip_output_dg(laddr, faddr, m0, datalen, ro, nochksum)
 	struct in_addr		*laddr, *faddr;
@@ -439,7 +443,7 @@ tpip_output_dg(laddr, faddr, m0, datalen, ro, nochksum)
 
 	ip->ip_p = IPPROTO_TP;
 	m->m_pkthdr.len = ip->ip_len = sizeof(struct ip) + datalen;
-	ip->ip_ttl = MAXTTL;	
+	ip->ip_ttl = MAXTTL;
 		/* don't know why you need to set ttl;
 		 * overlay doesn't even make this available
 		 */
@@ -475,14 +479,16 @@ bad:
  * FUNCTION and ARGUMENTS:
  * Take a packet (m) from ip, strip off the ip header and give it to tp
  *
- * RETURNS:  No return value.  
- * 
+ * RETURNS:  No return value.
+ *
  * SIDE EFFECTS:
  *
  * NOTES:
  */
 /* 中文：从 IP 层接收报文，剥离 IP 头、pullup TP 头后交给 tp_input 处理 */
-/* EN: receive a packet from IP, strip the IP header, pull up the TP header and hand it to tp_input */
+/* EN: receive a packet from IP, strip the IP header, pull up the TP header and hand it to
+ * tp_input
+ */
 ProtoHook
 tpip_input(m, iplen)
 	struct mbuf *m;
@@ -507,7 +513,7 @@ tpip_input(m, iplen)
 	if((m = m_pullup(m, iplen + 1)) == MNULL)
 		goto discard;
 	CHANGE_MTYPE(m, TPMT_DATA);
-	
+
 	/*
 	 * Now pull up the whole tp header:
 	 * Unfortunately, there may be IP options to skip past so we
@@ -523,15 +529,15 @@ tpip_input(m, iplen)
 			goto discard;
 		}
 	}
-	/* 
-	 * cannot use tp_inputprep() here 'cause you don't 
+	/*
+	 * cannot use tp_inputprep() here 'cause you don't
 	 * have quite the same situation
 	 */
 
 	IFDEBUG(D_TPINPUT)
 		dump_mbuf(m, "after tpip_input both pullups");
 	ENDDEBUG
-	/* 
+	/*
 	 * m_pullup may have returned a different mbuf
 	 */
 	ip = mtod(m, struct ip *);
@@ -547,7 +553,7 @@ tpip_input(m, iplen)
 	src.sin_family  = AF_INET;
 	src.sin_len  = sizeof(src);
 	dst.sin_addr = *(struct in_addr *)&(ip->ip_dst);
-	dst.sin_family  = AF_INET; 
+	dst.sin_family  = AF_INET;
 	dst.sin_len  = sizeof(dst);
 
 	(void) tp_input(m, (struct sockaddr *)&src, (struct sockaddr *)&dst,
@@ -581,9 +587,9 @@ extern void tp_quench();
  *
  * RETURNS:	Nada
  *
- * SIDE EFFECTS:	
+ * SIDE EFFECTS:
  *
- * NOTES:			
+ * NOTES:
  */
 
 /* 中文：从 inpcb 找到 tpcb 并以 PRC_QUENCH 调用 tp_quench 做源抑制处理 */
@@ -606,17 +612,19 @@ tpin_quench(inp)
  *	It either returns an error status to the user or
  *	causes all connections on this address to be aborted
  *	by calling the appropriate xx_notify() routine.
- *	(cmd) is the type of ICMP error.   
+ *	(cmd) is the type of ICMP error.
  * 	(sa) the address of the sender
  *
  * RETURNS:	 Nothing
  *
- * SIDE EFFECTS:	
+ * SIDE EFFECTS:
  *
- * NOTES:			
+ * NOTES:
  */
 /* 中文：处理来自网络层的 ICMP 等价控制事件，按类型通知/抑制/中止相关连接 */
-/* EN: handle ICMP-equivalent control events from the network layer, notifying/quenching/aborting affected connections */
+/* EN: handle ICMP-equivalent control events from the network layer,
+ * notifying/quenching/aborting affected connections
+ */
 ProtoHook
 tpip_ctlinput(cmd, sin)
 	int cmd;
@@ -685,9 +693,9 @@ tpip_ctlinput(cmd, sin)
  *
  * RETURNS:	 Nothing
  *
- * SIDE EFFECTS:	
+ * SIDE EFFECTS:
  *
- * NOTES:			
+ * NOTES:
  */
 
 /* 中文：伪造一个 ER TPDU 事件交给 tp_driver，以网络层错误原因中止连接 */

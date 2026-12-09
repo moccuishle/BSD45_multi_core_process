@@ -9,7 +9,9 @@
  * mmap(addr, len, prot, flags, fd): returns the user address or -errno.
  */
 /* 中文：mmap 核心实现：校验参数与文件描述符，确定映射起始地址并登记一个 VMA；页面在首次访问时才分配 */
-/* EN: mmap core: validate arguments and fd, choose the mapping start address and register a VMA; pages are allocated lazily on first touch */
+/* EN: mmap core: validate arguments and fd, choose the mapping start address and register a
+ * VMA; pages are allocated lazily on first touch
+ */
 int
 do_mmap(unsigned addr, unsigned len, int prot, int flags, int fd)
 {
@@ -84,7 +86,9 @@ do_mmap(unsigned addr, unsigned len, int prot, int flags, int fd)
 
 
 /* 中文：munmap 核心：找到起始地址处的 VMA，逐页解除映射；共享页释放页缓存引用，私有页释放物理页，并收缩或清空 VMA */
-/* EN: munmap core: find the VMA at addr, unmap pages; shared pages drop page-cache references, private pages are freed, then shrink or clear the VMA */
+/* EN: munmap core: find the VMA at addr, unmap pages; shared pages drop page-cache references,
+ * private pages are freed, then shrink or clear the VMA
+ */
 int
 do_munmap(unsigned addr, unsigned len)
 {
@@ -151,7 +155,9 @@ do_munmap(unsigned addr, unsigned len)
  * The ISO9660 root is read-only, so only tmpfs mappings can succeed.
  */
 /* 中文：msync 核心：把 MAP_SHARED 文件映射的脏页经 vnode write 写回，仅 tmpfs 可写成功，ISO9660 只读则跳过 */
-/* EN: msync core: write back dirty MAP_SHARED file-mapping pages via vnode write; only tmpfs succeeds, read-only ISO9660 is skipped */
+/* EN: msync core: write back dirty MAP_SHARED file-mapping pages via vnode write; only tmpfs
+ * succeeds, read-only ISO9660 is skipped
+ */
 int
 do_msync(unsigned addr, unsigned len)
 {
@@ -196,7 +202,9 @@ do_msync(unsigned addr, unsigned len)
  * are left for free_address_space().
  */
 /* 中文：地址空间销毁前清理所有映射：共享页解除映射并释放页缓存引用，私有页留给 free_address_space 处理 */
-/* EN: Drop all mappings before the address space goes away: unmap shared pages and drop cache references, leaving private pages to free_address_space */
+/* EN: Drop all mappings before the address space goes away: unmap shared pages and drop cache
+ * references, leaving private pages to free_address_space
+ */
 void
 mmap_teardown(struct process *p)
 {
@@ -223,4 +231,3 @@ mmap_teardown(struct process *p)
 	}
 	p->uk_p_mmap_base = mmap_base;
 }
-

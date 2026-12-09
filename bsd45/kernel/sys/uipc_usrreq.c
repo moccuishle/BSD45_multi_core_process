@@ -62,7 +62,9 @@ ino_t	unp_ino;			/* prototype for fake inode numbers */
 
 /*ARGSUSED*/
 /* 中文：Unix 域套接字协议的用户请求入口，按 req 分发 attach/bind/connect/send 等操作到对应 unp_* 函数 */
-/* EN: Unix-domain socket usrreq entry point that dispatches attach/bind/connect/send requests to the corresponding unp_* routines */
+/* EN: Unix-domain socket usrreq entry point that dispatches attach/bind/connect/send requests
+ * to the corresponding unp_* routines
+ */
 int
 uipc_usrreq(so, req, m, nam, control)
 	struct socket *so;
@@ -325,7 +327,7 @@ unp_attach(so)
 	register struct mbuf *m;
 	register struct unpcb *unp;
 	int error;
-	
+
 	if (so->so_snd.sb_hiwat == 0 || so->so_rcv.sb_hiwat == 0) {
 		switch (so->so_type) {
 
@@ -353,12 +355,14 @@ unp_attach(so)
 }
 
 /* 中文：分离并释放 unpcb：断开连接、丢弃引用、释放地址并回收控制块 */
-/* EN: Detach and release a unpcb: disconnect, drop refs, free address and reclaim the control block */
+/* EN: Detach and release a unpcb: disconnect, drop refs, free address and reclaim the control
+ * block
+ */
 void
 unp_detach(unp)
 	register struct unpcb *unp;
 {
-	
+
 	if (unp->unp_vnode) {
 		unp->unp_vnode->v_socket = 0;
 		vrele(unp->unp_vnode);
@@ -494,7 +498,9 @@ bad:
 }
 
 /* 中文：在两个已存在的 Unix 域套接字之间建立连接，按流/数据报分别维护连接关系 */
-/* EN: Connect two existing Unix-domain sockets, maintaining linkage per SOCK_STREAM/SOCK_DGRAM semantics */
+/* EN: Connect two existing Unix-domain sockets, maintaining linkage per SOCK_STREAM/SOCK_DGRAM
+ * semantics
+ */
 int
 unp_connect2(so, so2)
 	register struct socket *so;
@@ -592,7 +598,9 @@ unp_shutdown(unp)
 }
 
 /* 中文：把 unpcb 的连接置为错误 errno，断开连接并按需释放控制块与套接字 */
-/* EN: Drop a unpcb with error errno: disconnect and, if it is a listening child, free the pcb and socket */
+/* EN: Drop a unpcb with error errno: disconnect and, if it is a listening child, free the pcb
+ * and socket
+ */
 void
 unp_drop(unp, errno)
 	struct unpcb *unp;
@@ -620,7 +628,9 @@ unp_drain()
 #endif
 
 /* 中文：接收时把控制消息中的文件描述符安装到接收进程，失败则丢弃这些描述符 */
-/* EN: On receive, install descriptors carried in a control message into the receiving process, discarding them on failure */
+/* EN: On receive, install descriptors carried in a control message into the receiving process,
+ * discarding them on failure
+ */
 int
 unp_externalize(rights)
 	struct mbuf *rights;
@@ -654,7 +664,9 @@ unp_externalize(rights)
 }
 
 /* 中文：发送时把控制消息中的整数 fd 转换为内核 file 结构指针并增加引用计数 */
-/* EN: On send, translate integer fds in a control message into kernel file pointers and bump their refcounts */
+/* EN: On send, translate integer fds in a control message into kernel file pointers and bump
+ * their refcounts
+ */
 int
 unp_internalize(control, p)
 	struct mbuf *control;
@@ -693,7 +705,9 @@ int	unp_defer, unp_gcing;
 extern	struct domain unixdomain;
 
 /* 中文：Unix 域套接字垃圾回收：扫描消息中传递的文件描述符，释放不可达的文件引用 */
-/* EN: Unix-domain socket garbage collector: scan descriptors in flight and release unreachable file references */
+/* EN: Unix-domain socket garbage collector: scan descriptors in flight and release unreachable
+ * file references
+ */
 void
 unp_gc()
 {

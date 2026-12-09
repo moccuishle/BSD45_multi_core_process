@@ -7,13 +7,13 @@
 
                       All Rights Reserved
 
-Permission to use, copy, modify, and distribute this software and its 
-documentation for any purpose and without fee is hereby granted, 
+Permission to use, copy, modify, and distribute this software and its
+documentation for any purpose and without fee is hereby granted,
 provided that the above copyright notice appear in all copies and that
-both that copyright notice and this permission notice appear in 
+both that copyright notice and this permission notice appear in
 supporting documentation, and that the name of IBM not be
 used in advertising or publicity pertaining to distribution of the
-software without specific, written prior permission.  
+software without specific, written prior permission.
 
 IBM DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE, INCLUDING
 ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS, IN NO EVENT SHALL
@@ -39,9 +39,9 @@ SOFTWARE.
 
 /* 作用：网络协议栈中使用的 dte_addr 结构，字段含义见各成员注释 */
 struct dte_addr {
-	/* u_char/dtea_addr：网络协议栈字段 u_char（类型 u_char）；dtea：地址 */
+	/* dtea_addr：网络协议栈字段 u_char（类型 u_char）；dtea：地址 */
 	u_char 	dtea_addr[7];
-	/* u_char/dtea_niblen：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 dtea_niblen（类型 u_char） */
+	/* dtea_niblen：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 dtea_niblen（类型 u_char） */
 	u_char	dtea_niblen;
 };
 

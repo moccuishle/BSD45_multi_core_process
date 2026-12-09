@@ -7,13 +7,13 @@
 
                       All Rights Reserved
 
-Permission to use, copy, modify, and distribute this software and its 
-documentation for any purpose and without fee is hereby granted, 
+Permission to use, copy, modify, and distribute this software and its
+documentation for any purpose and without fee is hereby granted,
 provided that the above copyright notice appear in all copies and that
-both that copyright notice and this permission notice appear in 
+both that copyright notice and this permission notice appear in
 supporting documentation, and that the name of IBM not be
 used in advertising or publicity pertaining to distribution of the
-software without specific, written prior permission.  
+software without specific, written prior permission.
 
 IBM DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE, INCLUDING
 ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS, IN NO EVENT SHALL
@@ -38,19 +38,19 @@ SOFTWARE.
 #define E_LINK	2
 #define E_ES 	3
 #define E_IS 	4
- 
 
-/* 
+
+/*
  * this overlays a sockaddr_iso
  */
 
 /* 作用：EON（OSI over IP）地址 */
 struct sockaddr_eon {
-	/* u_char/seon_len：网络协议栈字段 u_char（类型 u_char）；seon：数据长度（字节） */
+	/* seon_len：网络协议栈字段 u_char（类型 u_char）；seon：数据长度（字节） */
 	u_char 			seon_len;	/* Length */
-	/* u_char/seon_family：网络协议栈字段 u_char（类型 u_char）；seon：地址族 */
+	/* seon_family：网络协议栈字段 u_char（类型 u_char）；seon：地址族 */
 	u_char 			seon_family;	/* AF_ISO */
-	/* u_char/seon_status：网络协议栈字段 u_char（类型 u_char）；seon：状态 */
+	/* seon_status：网络协议栈字段 u_char（类型 u_char）；seon：状态 */
 	u_char			seon_status;	/* overlays session suffixlen */
 #define EON_ESLINK_UP		0x1
 #define EON_ESLINK_DOWN		0x2
@@ -58,30 +58,32 @@ struct sockaddr_eon {
 #define EON_ISLINK_DOWN		0x20
 /* no change is neither up or down */
 	u_char			seon_pad1;	/* 0, overlays tsfxlen */
-	/* u_char/seon_adrlen：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 seon_adrlen（类型 u_char） */
+	/* seon_adrlen：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 seon_adrlen（类型 u_char） */
 	u_char			seon_adrlen;
-	/* u_char/seon_afi：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 seon_afi（类型 u_char） */
+	/* seon_afi：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 seon_afi（类型 u_char） */
 	u_char			seon_afi;		/* 47 */
-	/* u_char/seon_idi：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 seon_idi（类型 u_char） */
+	/* seon_idi：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 seon_idi（类型 u_char） */
 	u_char			seon_idi[2];	/* 0006 */
-	/* u_char/seon_vers：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 seon_vers（类型 u_char） */
+	/* seon_vers：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 seon_vers（类型 u_char） */
 	u_char			seon_vers;		/* 03 */
-	/* u_char/seon_glbnum：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 seon_glbnum（类型 u_char） */
+	/* seon_glbnum：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 seon_glbnum（类型 u_char） */
 	u_char			seon_glbnum[2];	/* see RFC 1069 */
-	/* u_char/seon_RDN：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 seon_RDN（类型 u_char） */
+	/* seon_RDN：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 seon_RDN（类型 u_char） */
 	u_char			seon_RDN[2];	/* see RFC 1070 */
-	/* u_char/seon_pad2：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 seon_pad2（类型 u_char） */
+	/* seon_pad2：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 seon_pad2（类型 u_char） */
 	u_char			seon_pad2[3];	/* see RFC 1070 */
-	/* u_char/seon_LAREA：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 seon_LAREA（类型 u_char） */
+	/* seon_LAREA：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 seon_LAREA（类型 u_char） */
 	u_char			seon_LAREA[2];	/* see RFC 1070 */
-	/* u_char/seon_pad3：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 seon_pad3（类型 u_char） */
+	/* seon_pad3：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 seon_pad3（类型 u_char） */
 	u_char			seon_pad3[2];	/* see RFC 1070 */
 		/* right now ip addr is  aligned  -- be careful --
 		 * future revisions may have it u_char[4]
 		 */
-	/* u_int/seon_ipaddr：网络协议栈字段 u_int（类型 u_int）；网络协议栈字段 seon_ipaddr（类型 u_int） */
+	/* seon_ipaddr：网络协议栈字段 u_int（类型 u_int）；网络协议栈字段 seon_ipaddr（类型 u_int） */
 	u_int			seon_ipaddr;	/* a.b.c.d */
-	/* u_char/seon_protoid：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 seon_protoid（类型 u_char） */
+	/* seon_protoid：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 seon_protoid（类型
+	 * u_char）
+	 */
 	u_char			seon_protoid;	/* NSEL */
 };
 
@@ -100,9 +102,9 @@ struct sockaddr_eon eon_template = {
 
 /* 作用：eon_hdr 的数据首部，定义报文/记录头部的字段布局 */
 struct eon_hdr {
-	/* u_char/eonh_vers：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 eonh_vers（类型 u_char） */
+	/* eonh_vers：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 eonh_vers（类型 u_char） */
 	u_char 	eonh_vers; /* value 1 */
-	/* u_char/eonh_class：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 eonh_class（类型 u_char） */
+	/* eonh_class：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 eonh_class（类型 u_char） */
 	u_char 	eonh_class;  /* address multicast class, below */
 #define		EON_NORMAL_ADDR		0x0
 #define		EON_MULTICAST_ES	0x1

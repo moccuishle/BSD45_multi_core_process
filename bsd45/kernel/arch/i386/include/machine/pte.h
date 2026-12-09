@@ -16,7 +16,7 @@
 #ifndef LOCORE
 struct pde
 {
-unsigned int	
+unsigned int
 		pd_v:1,			/* valid bit */
 		pd_prot:2,		/* access control */
 		pd_mbz1:2,		/* reserved, must be zero */
@@ -28,7 +28,7 @@ unsigned int
 };
 struct pte
 {
-unsigned int	
+unsigned int
 		pg_v:1,			/* valid bit */
 		pg_prot:2,		/* access control */
 		pg_mbz1:2,		/* reserved, must be zero */
@@ -42,13 +42,13 @@ unsigned int
 };
 struct hpte
 {
-unsigned int	
+unsigned int
 		pg_high:12,		/* special for clustering */
 		pg_pfnum:20;
 };
 struct fpte
 {
-unsigned int	
+unsigned int
 		pg_v:1,			/* valid bit */
 		pg_prot:2,		/* access control */
 		:5,

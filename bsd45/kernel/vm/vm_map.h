@@ -49,14 +49,16 @@ struct vm_map_entry {
 	union vm_map_object	object;		/* object I point to */
 	/* vm_offset_t/offset：虚拟内存：对象内偏移：t；对象内偏移 */
 	vm_offset_t		offset;		/* offset into object */
-	/* boolean_t/is_a_map：虚拟内存子系统字段 boolean_t（类型 boolean_t）；is：a.out 头：map */
+	/* is_a_map：虚拟内存子系统字段 boolean_t（类型 boolean_t）；is：a.out 头：map */
 	boolean_t		is_a_map;	/* Is "object" a map? */
-	/* boolean_t/is_sub_map：虚拟内存子系统字段 boolean_t（类型 boolean_t）；虚拟内存子系统字段 is_sub_map（类型 boolean_t） */
+	/* is_sub_map：虚拟内存子系统字段 boolean_t（类型 boolean_t）；虚拟内存子系统字段
+	 * is_sub_map（类型 boolean_t）
+	 */
 	boolean_t		is_sub_map;	/* Is "object" a submap? */
 		/* Only in sharing maps: */
-	/* boolean_t/copy_on_write：虚拟内存子系统字段 boolean_t（类型 boolean_t）；写时复制标记：on：写 */
+	/* copy_on_write：虚拟内存子系统字段 boolean_t（类型 boolean_t）；写时复制标记：on：写 */
 	boolean_t		copy_on_write;	/* is data copy-on-write */
-	/* boolean_t/needs_copy：虚拟内存子系统字段 boolean_t（类型 boolean_t）；needs：写时复制标记 */
+	/* needs_copy：虚拟内存子系统字段 boolean_t（类型 boolean_t）；needs：写时复制标记 */
 	boolean_t		needs_copy;	/* does object need to be copied */
 		/* Only in task maps: */
 	/* vm_prot_t/protection：虚拟内存：prot：t；虚拟内存子系统字段 protection（类型 vm_prot_t） */
@@ -87,7 +89,9 @@ struct vm_map {
 	int			nentries;	/* Number of entries */
 	/* vm_size_t/size：虚拟内存：对象/缓冲区大小：t；对象/缓冲区大小 */
 	vm_size_t		size;		/* virtual size */
-	/* boolean_t/is_main_map：虚拟内存管理字段 boolean_t（类型 boolean_t）；虚拟内存管理字段 is_main_map（类型 boolean_t） */
+	/* is_main_map：虚拟内存管理字段 boolean_t（类型 boolean_t）；虚拟内存管理字段
+	 * is_main_map（类型 boolean_t）
+	 */
 	boolean_t		is_main_map;	/* Am I a main map? */
 	/* ref_count：引用计数：计数 */
 	int			ref_count;	/* Reference count */
@@ -99,7 +103,9 @@ struct vm_map {
 	simple_lock_data_t	hint_lock;	/* lock for hint storage */
 	/* vm_map_entry_t/first_free：虚拟内存：map：链表条目：t；首项：空闲标记 */
 	vm_map_entry_t		first_free;	/* First free space hint */
-	/* boolean_t/entries_pageable：虚拟内存管理字段 boolean_t（类型 boolean_t）；虚拟内存管理字段 entries_pageable（类型 boolean_t） */
+	/* boolean_t/entries_pageable：虚拟内存管理字段 boolean_t（类型 boolean_t）；虚拟内存管理字段
+	 * entries_pageable（类型 boolean_t）
+	 */
 	boolean_t		entries_pageable; /* map entries pageable?? */
 	/* timestamp：虚拟内存管理字段 timestamp（类型 unsigned） */
 	unsigned int		timestamp;	/* Version number */

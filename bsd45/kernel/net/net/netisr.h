@@ -47,7 +47,7 @@
 }
 #ifndef LOCORE
 #ifdef KERNEL
-int	softem;	
+int	softem;
 #endif
 #endif
 

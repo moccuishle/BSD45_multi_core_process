@@ -47,4 +47,3 @@
 #define	WD_STEP		0		/* winchester- default 35us step */
 
 #define	WDSD_IBM	0xa0		/* forced to 512 byte sector, ecc */
-

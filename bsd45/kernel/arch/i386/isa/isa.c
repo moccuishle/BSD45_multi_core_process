@@ -57,7 +57,9 @@
  * Configure all ISA devices
  */
 /* 中文：配置全部 ISA 设备：在 splhigh 下逐类探测 bio/tty/net/null 设备表，整合中断屏蔽位，处理 netmask 为 0 的特例后恢复中断级 */
-/* EN: Configure all ISA devices: under splhigh probe the bio/tty/net/null device tables, merge interrupt masks, handle the netmask==0 special case and restore the interrupt level */
+/* EN: Configure all ISA devices: under splhigh probe the bio/tty/net/null device tables, merge
+ * interrupt masks, handle the netmask==0 special case and restore the interrupt level
+ */
 isa_configure() {
 	struct isa_device *dvp;
 	struct isa_driver *dp;
@@ -92,14 +94,16 @@ isa_configure() {
 /*
  * Configure an ISA device.
  */
-/* EN: Probes an ISA device through id_driver->probe; if alive, prints name/unit, calls attach, enables and masks the IRQ, installs its IDT gate; returns 1, else 0. */
+/* EN: Probes an ISA device through id_driver->probe; if alive, prints name/unit, calls attach,
+ * enables and masks the IRQ, installs its IDT gate; returns 1, else 0.
+ */
 /* 中文：经 id_driver->probe 探测 ISA 设备，存活则打印名称、调用 attach、使能并屏蔽中断、安装 IDT 门，返回 1；无驱动时返回 0。 */
 config_isadev(isdp, mp)
 	struct isa_device *isdp;
 	int *mp;
 {
 	struct isa_driver *dp;
- 
+
 	if (dp = isdp->id_driver) {
 		if (isdp->id_maddr) {
 			extern int atdevbase;
@@ -135,13 +139,15 @@ extern	IDTVEC(intr0), IDTVEC(intr1), IDTVEC(intr2), IDTVEC(intr3),
 	IDTVEC(intr4), IDTVEC(intr5), IDTVEC(intr6), IDTVEC(intr7),
 	IDTVEC(intr8), IDTVEC(intr9), IDTVEC(intr10), IDTVEC(intr11),
 	IDTVEC(intr12), IDTVEC(intr13), IDTVEC(intr14), IDTVEC(intr15);
-	
+
 /*
  * Fill in default interrupt table (in case of spuruious interrupt
  * during configuration of kernel, setup interrupt control unit
  */
 /* 中文：填充默认中断向量表，为两级 8259 的 16 个 IRQ 安装 IDT 中断门并初始化两片 8259 控制器 */
-/* EN: Fill the default interrupt vector table by installing IDT gates for both 8259's 16 IRQs and initializing the two 8259 controllers */
+/* EN: Fill the default interrupt vector table by installing IDT gates for both 8259's 16 IRQs
+ * and initializing the two 8259 controllers
+ */
 isa_defaultirq() {
 
 /* first icu */
@@ -185,7 +191,9 @@ struct buf *dma_bounce[8];
 #define MAXDMASZ 512
 
 /* XXX temporary crud */
-/* EN: Pure predicate returning 1 when address x is at or above KERNBASE (kernel virtual space) and 0 otherwise; used to decide if DMA needs a bounce buffer. */
+/* EN: Pure predicate returning 1 when address x is at or above KERNBASE (kernel virtual space)
+ * and 0 otherwise; used to decide if DMA needs a bounce buffer.
+ */
 /* 中文：纯判断函数：地址 x 位于 KERNBASE 及以上的内核虚拟空间时返回 1，否则返回 0，用于决定 DMA 是否需要弹跳缓冲区。 */
 kernel_space(x)
 unsigned long x;
@@ -199,8 +207,12 @@ unsigned long x;
 /*                                 at_dma                                   */
 /* set up DMA read/write operation and virtual address addr for nbytes      */
 /****************************************************************************/
-/* EN: Programs 8237 DMA channel chan: user-space addresses go through dma_bounce[chan] (geteblk buffer, copied on write); writes mode, pmap_extract'd address and count-1. */
-/* 中文：为 8237 DMA 通道 chan 编程：用户空间地址改用 geteblk 分配的 dma_bounce[chan] 并在写时拷贝，再写模式、pmap_extract 物理地址与计数减一。 */
+/* EN: Programs 8237 DMA channel chan: user-space addresses go through dma_bounce[chan]
+ * (geteblk buffer, copied on write); writes mode, pmap_extract'd address and count-1.
+ */
+/* 中文：为 8237 DMA 通道 chan 编程：用户空间地址改用 geteblk 分配的 dma_bounce[chan]
+ * 并在写时拷贝，再写模式、pmap_extract 物理地址与计数减一。
+ */
 at_dma(read,addr,nbytes, chan)
 int read;
 unsigned long addr;
@@ -249,7 +261,9 @@ int nbytes;
  * return true to panic system, false to ignore.
  */
 /* 中文：处理 NMI（可能是机器校验）：以 LOG_CRIT 记录 0x61 与 0x70 端口值，返回 0 表示忽略而不触发 panic */
-/* EN: Handle an NMI (possibly a machine check): log port 0x61 and 0x70 at LOG_CRIT and return 0 to ignore it rather than panic */
+/* EN: Handle an NMI (possibly a machine check): log port 0x61 and 0x70 at LOG_CRIT and return
+ * 0 to ignore it rather than panic
+ */
 isa_nmi(cd) {
 
 	log(LOG_CRIT, "\nNMI port 61 %x, port 70 %x\n", inb(0x61), inb(0x70));

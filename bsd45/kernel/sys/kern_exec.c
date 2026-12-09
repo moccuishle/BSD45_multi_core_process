@@ -64,7 +64,9 @@ map_segment(unsigned pdpa, const unsigned char *img, unsigned off,
 
 
 /* 中文：把 ELF32 映像的 PT_LOAD 段逐页映射到指定页目录并回写入口地址 */
-/* EN: Map an ELF32 image's PT_LOAD segments into the page directory and write back the entry point */
+/* EN: Map an ELF32 image's PT_LOAD segments into the page directory and write back the entry
+ * point
+ */
 static int
 load_elf32(unsigned pdpa, const unsigned char *img, unsigned len, unsigned *entry)
 {
@@ -90,7 +92,9 @@ load_elf32(unsigned pdpa, const unsigned char *img, unsigned len, unsigned *entr
 
 
 /* 中文：把 ELF64 映像的 PT_LOAD 段逐页映射到指定页目录并回写入口地址 */
-/* EN: Map an ELF64 image's PT_LOAD segments into the page directory and write back the entry point */
+/* EN: Map an ELF64 image's PT_LOAD segments into the page directory and write back the entry
+ * point
+ */
 static int
 load_elf64(unsigned pdpa, const unsigned char *img, unsigned len, unsigned *entry)
 {
@@ -253,7 +257,9 @@ build_args(unsigned pdpa, char **argv, int argc, char **envp, int envc)
 
 
 /* 中文：从 ELF 映像构建可执行用户映像：创建页目录、加载 ELF 段、压入 argv/envp，返回页目录与入口/栈指针 */
-/* EN: Build an executable user image from an ELF blob: create a page directory, load ELF segments, push argv/envp, returning the PD and entry/stack pointers */
+/* EN: Build an executable user image from an ELF blob: create a page directory, load ELF
+ * segments, push argv/envp, returning the PD and entry/stack pointers
+ */
 static unsigned
 build_image(const unsigned char *img, unsigned len, unsigned *entry,
     char **argv, int argc, char **envp, int envc, unsigned *uesp)
@@ -274,7 +280,9 @@ build_image(const unsigned char *img, unsigned len, unsigned *entry,
 
 
 /* 中文：exec 核心：经 VFS 读取可执行文件到内核窗口，从用户态复制 argv/envp，构建新映像并切换地址空间与上下文；vfork 子进程唤醒父进程 */
-/* EN: exec core: read the executable via VFS into a kernel window, copy argv/envp from user, build a new image and switch address space and context; a vfork child wakes its parent */
+/* EN: exec core: read the executable via VFS into a kernel window, copy argv/envp from user,
+ * build a new image and switch address space and context; a vfork child wakes its parent
+ */
 int
 exec_image(const char *path, unsigned uargv, unsigned uenvp, struct sysregs *r)
 {
@@ -460,7 +468,9 @@ exec_image(const char *path, unsigned uargv, unsigned uenvp, struct sysregs *r)
 
 
 /* 中文：启动首个用户程序：经 VFS 读取并构建映像，初始化 pid 1 进程与主线程，安装系统调用门后经 enter_user 切到用户态 */
-/* EN: Start the first user program: read and build the image via VFS, init pid 1 and its main thread, install the syscall gate and switch to user mode via enter_user */
+/* EN: Start the first user program: read and build the image via VFS, init pid 1 and its main
+ * thread, install the syscall gate and switch to user mode via enter_user
+ */
 void
 start_prog(const char *path, const char *script)
 {
@@ -581,4 +591,3 @@ start_userland(const char *script)
 
 	start_prog("/sbin/init", script);
 }
-

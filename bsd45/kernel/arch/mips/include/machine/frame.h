@@ -18,11 +18,17 @@ struct trapframe {
 	int	tf_zero, tf_at, tf_v0, tf_v1;
 	/* tf_a0/tf_a1/tf_a2/tf_a3：陷阱帧：a0；陷阱帧：a1；陷阱帧：a2；陷阱帧：a3 */
 	int	tf_a0, tf_a1, tf_a2, tf_a3;
-	/* tf_t0/tf_t1/tf_t2/tf_t3/tf_t4/tf_t5/tf_t6/tf_t7：陷阱帧：t0；陷阱帧：t1；陷阱帧：t2；陷阱帧：t3；陷阱帧：t4；陷阱帧：t5；陷阱帧：t6；陷阱帧：t7 */
+	/* tf_t0/tf_t1/tf_t2/tf_t3/tf_t4/tf_t5/tf_t6/tf_t7：陷阱帧：t0；陷阱帧：t1；陷阱帧：t2；陷阱帧
+	 * ：t3；陷阱帧：t4；陷阱帧：t5；陷阱帧：t6；陷阱帧：t7
+	 */
 	int	tf_t0, tf_t1, tf_t2, tf_t3, tf_t4, tf_t5, tf_t6, tf_t7;
-	/* tf_s0/tf_s1/tf_s2/tf_s3/tf_s4/tf_s5/tf_s6/tf_s7：陷阱帧：s0；陷阱帧：s1；陷阱帧：s2；陷阱帧：s3；陷阱帧：s4；陷阱帧：s5；陷阱帧：s6；陷阱帧：s7 */
+	/* tf_s0/tf_s1/tf_s2/tf_s3/tf_s4/tf_s5/tf_s6/tf_s7：陷阱帧：s0；陷阱帧：s1；陷阱帧：s2；陷阱帧
+	 * ：s3；陷阱帧：s4；陷阱帧：s5；陷阱帧：s6；陷阱帧：s7
+	 */
 	int	tf_s0, tf_s1, tf_s2, tf_s3, tf_s4, tf_s5, tf_s6, tf_s7;
-	/* tf_t8/tf_t9/tf_k0/tf_k1/tf_gp/tf_sp/tf_fp/tf_ra：陷阱帧：t8；陷阱帧：t9；陷阱帧：k0；陷阱帧：k1；陷阱帧：gp；陷阱帧：栈指针；陷阱帧：帧指针/浮点状态；陷阱帧：ra */
+	/* tf_t8/tf_t9/tf_k0/tf_k1/tf_gp/tf_sp/tf_fp/tf_ra：陷阱帧：t8；陷阱帧：t9；陷阱帧：k0；陷阱帧
+	 * ：k1；陷阱帧：gp；陷阱帧：栈指针；陷阱帧：帧指针/浮点状态；陷阱帧：ra
+	 */
 	int	tf_t8, tf_t9, tf_k0, tf_k1, tf_gp, tf_sp, tf_fp, tf_ra;
 	/* tf_hi/tf_lo：陷阱帧：hi；陷阱帧：lo */
 	int	tf_hi, tf_lo;

@@ -4,7 +4,7 @@
 
 /*
  * Definitions for SLIP interface data structures
- * 
+ *
  * (This exists so programs like slstats can get at the definition
  *  of sl_softc.)
  */
@@ -16,15 +16,15 @@ struct sl_softc {
 	struct	ifqueue sc_fastq;	/* interactive output queue */
 	/* tty/sc_ttyp：控制终端；信号上下文：ttyp */
 	struct	tty *sc_ttyp;		/* pointer to tty structure */
-	/* u_char/sc_mp：设备软状态字段 u_char（类型 u_char）；信号上下文：mbuf 指针 */
+	/* sc_mp：设备软状态字段 u_char（类型 u_char）；信号上下文：mbuf 指针 */
 	u_char	*sc_mp;			/* pointer to next available buf char */
-	/* u_char/sc_ep：设备软状态字段 u_char（类型 u_char）；信号上下文：ep */
+	/* sc_ep：设备软状态字段 u_char（类型 u_char）；信号上下文：ep */
 	u_char	*sc_ep;			/* pointer to last available buf char */
-	/* u_char/sc_buf：设备软状态字段 u_char（类型 u_char）；信号上下文：数据缓冲区 */
+	/* sc_buf：设备软状态字段 u_char（类型 u_char）；信号上下文：数据缓冲区 */
 	u_char	*sc_buf;		/* input buffer */
-	/* u_int/sc_flags：设备软状态字段 u_int（类型 u_int）；信号上下文：标志位集合 */
+	/* sc_flags：设备软状态字段 u_int（类型 u_int）；信号上下文：标志位集合 */
 	u_int	sc_flags;		/* see below */
-	/* u_int/sc_escape：设备软状态字段 u_int（类型 u_int）；信号上下文：escape */
+	/* sc_escape：设备软状态字段 u_int（类型 u_int）；信号上下文：escape */
 	u_int	sc_escape;	/* =1 if last char input was FRAME_ESCAPE */
 	/* sc_lasttime：信号上下文：lasttime */
 	long	sc_lasttime;		/* last time a char arrived */

@@ -7,13 +7,13 @@
 
                       All Rights Reserved
 
-Permission to use, copy, modify, and distribute this software and its 
-documentation for any purpose and without fee is hereby granted, 
+Permission to use, copy, modify, and distribute this software and its
+documentation for any purpose and without fee is hereby granted,
 provided that the above copyright notice appear in all copies and that
-both that copyright notice and this permission notice appear in 
+both that copyright notice and this permission notice appear in
 supporting documentation, and that the name of IBM not be
 used in advertising or publicity pertaining to distribution of the
-software without specific, written prior permission.  
+software without specific, written prior permission.
 
 IBM DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE, INCLUDING
 ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS, IN NO EVENT SHALL
@@ -28,7 +28,7 @@ SOFTWARE.
 /*
  * ARGO Project, Computer Sciences Dept., University of Wisconsin - Madison
  */
-/* 
+/*
  * ARGO TP
  *
  * $Header: tp_tpdu.h,v 4.4 88/07/26 16:45:40 nhall Exp $
@@ -64,7 +64,7 @@ SOFTWARE.
  */
 /* 作用：网络协议栈中使用的 tpdu_fixed 结构，字段含义见各成员注释 */
 struct tpdu_fixed {
-	/* u_char/_tpduf_li/if/BYTE_ORDER/LITTLE_ENDIAN/_tpduf_cdt/_tpduf_type：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 _tpduf_li（类型 u_char）；网络接口；网络协议栈字段 BYTE_ORDER（类型 u_char）；网络协议栈字段 LITTLE_ENDIAN（类型 u_char）；网络协议栈字段 _tpduf_cdt（类型 u_char）；tpduf：类型 */
+	/* _tpduf_li / _tpduf_cdt / _tpduf_type：该结构体成员，具体含义见各字段行尾注释 */
 	u_char			_tpduf_li:8,		/* length indicator */
 #if BYTE_ORDER == LITTLE_ENDIAN
 				_tpduf_cdt: 4,		/* credit */
@@ -81,10 +81,12 @@ struct tpdu_fixed {
 #define tpdu_type _tpduf._tpduf_type
 #define tpdu_cdt _tpduf._tpduf_cdt
 #define tpdu_dref _tpduf._tpduf_dref
-			
+
 /* 作用：网络协议栈中使用的 tp0du 结构，字段含义见各成员注释 */
 struct tp0du {
-	/* u_char/_tp0_li/_tp0_cdt_type/if/BYTE_ORDER/BIG_ENDIAN/_tp0_eot/_tp0_mbz/endif/if/BYTE_ORDER/LITTLE_ENDIAN/_tp0_mbz/_tp0_eot/endif/_tp0_notused：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 _tp0_li（类型 u_char）；tp0：cdt：类型；网络接口；网络协议栈字段 BYTE_ORDER（类型 u_char）；网络协议栈字段 BIG_ENDIAN（类型 u_char）；网络协议栈字段 _tp0_eot（类型 u_char）；网络协议栈字段 _tp0_mbz（类型 u_char）；网络协议栈字段 endif（类型 u_char）；网络接口；网络协议栈字段 BYTE_ORDER（类型 u_char）；网络协议栈字段 LITTLE_ENDIAN（类型 u_char）；网络协议栈字段 _tp0_mbz（类型 u_char）；网络协议栈字段 _tp0_eot（类型 u_char）；网络协议栈字段 endif（类型 u_char）；网络协议栈字段 _tp0_notused（类型 u_char） */
+	/* _tp0_li / _tp0_cdt_type / _tp0_eot / _tp0_mbz /
+	 * _tp0_notused：该结构体成员，具体含义见各字段行尾注释
+	 */
 	u_char		_tp0_li,
 				_tp0_cdt_type,		/* same as in tpdu_fixed */
 #if BYTE_ORDER == BIG_ENDIAN
@@ -100,10 +102,10 @@ struct tp0du {
 
 #define tp0du_eot _tp0_eot
 #define tp0du_mbz _tp0_mbz
-			
+
 /*
  * This is used when the extended format seqence numbers are
- * being sent and received. 
+ * being sent and received.
  */
 				/*
 				 * the seqeot field is an int that overlays the seq
@@ -135,7 +137,9 @@ union  tpdu_fixed_rest {
 
 		/* 作用：匿名结构体，用于把相关字段组合成一个局部数据单位 */
 		struct {
-			/* u_short/_tpdufr_sref/if/BYTE_ORDER/BIG_ENDIAN/_tpdufr_class/_tpdufr_opt/endif/if/BYTE_ORDER/LITTLE_ENDIAN/_tpdufr_opt/_tpdufr_class/endif/_tpdufr_xx：网络协议栈字段 u_short（类型 u_short）；网络协议栈字段 _tpdufr_sref（类型 u_short）；网络接口；网络协议栈字段 BYTE_ORDER（类型 u_short）；网络协议栈字段 BIG_ENDIAN（类型 u_short）；网络协议栈字段 _tpdufr_class（类型 u_short）；tpdufr：选项；网络协议栈字段 endif（类型 u_short）；网络接口；网络协议栈字段 BYTE_ORDER（类型 u_short）；网络协议栈字段 LITTLE_ENDIAN（类型 u_short）；tpdufr：选项；网络协议栈字段 _tpdufr_class（类型 u_short）；网络协议栈字段 endif（类型 u_short）；tpdufr：保留位 */
+			/* _tpdufr_sref / _tpdufr_class / _tpdufr_opt /
+			 * _tpdufr_xx：该结构体成员，具体含义见各字段行尾注释
+			 */
 			u_short		_tpdufr_sref, 		/* source reference */
 #if BYTE_ORDER == BIG_ENDIAN
 						_tpdufr_class: 4,	/* class [ ISO 8073 13.3.3.e ] */

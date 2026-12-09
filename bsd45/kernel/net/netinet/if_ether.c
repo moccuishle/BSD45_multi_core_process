@@ -119,7 +119,9 @@ arptimer(ignored_arg)
  * Parallel to llc_rtrequest.
  */
 /* 中文：与 llc_rtrequest 对应的 ARP 路由请求处理：为路由项解析并填充网关的以太网地址。 */
-/* EN: ARP counterpart of llc_rtrequest: resolve and fill in the gateway's Ethernet address for a route entry. */
+/* EN: ARP counterpart of llc_rtrequest: resolve and fill in the gateway's Ethernet address for
+ * a route entry.
+ */
 void
 arp_rtrequest(req, rt, sa)
 	int req;
@@ -245,7 +247,9 @@ arpwhohas(ac, addr)
  *	- arp header source ethernet address
  */
 /* 中文：广播一个 ARP 请求报文，调用者指定源/目的 IP 地址及源以太网地址。 */
-/* EN: Broadcast an ARP request; the caller specifies the source/target IP addresses and the source Ethernet address. */
+/* EN: Broadcast an ARP request; the caller specifies the source/target IP addresses and the
+ * source Ethernet address.
+ */
 static void
 arprequest(ac, sip, tip, enaddr)
 	register struct arpcom *ac;
@@ -292,7 +296,10 @@ arprequest(ac, sip, tip, enaddr)
  * taken over here, either now or for later transmission.
  */
 /* 中文：将 IP 地址解析为以太网地址：命中则填充 desten 返回 1；未命中则建立表项、广播请求并暂存报文等待解析，返回 0。 */
-/* EN: Resolve an IP address to an Ethernet address: fill desten and return 1 on success; on a miss create an entry, broadcast a request and hold the mbuf for later transmission, returning 0. */
+/* EN: Resolve an IP address to an Ethernet address: fill desten and return 1 on success; on a
+ * miss create an entry, broadcast a request and hold the mbuf for later transmission,
+ * returning 0.
+ */
 int
 arpresolve(ac, rt, m, dst, desten)
 	register struct arpcom *ac;
@@ -364,7 +371,9 @@ arpresolve(ac, rt, m, dst, desten)
  * then the protocol-specific routine is called.
  */
 /* 中文：ARP 输入处理：先做通用的长度与类型检查，再调用协议相关的处理例程。 */
-/* EN: ARP input handling: perform common length and type checks, then call the protocol-specific routine. */
+/* EN: ARP input handling: perform common length and type checks, then call the
+ * protocol-specific routine.
+ */
 void
 arpintr()
 {
@@ -410,7 +419,9 @@ arpintr()
  * but formerly didn't normally send requests.
  */
 /* 中文：按 RFC 826 处理以太网上 IPv4 的 ARP 报文，并对发送方协议地址做合法性检查以防范伪装。 */
-/* EN: Handle ARP for IPv4 on Ethernet per RFC 826, with a sanity check on the sender's protocol address to catch impersonators. */
+/* EN: Handle ARP for IPv4 on Ethernet per RFC 826, with a sanity check on the sender's
+ * protocol address to catch impersonators.
+ */
 static void
 in_arpinput(m)
 	struct mbuf *m;

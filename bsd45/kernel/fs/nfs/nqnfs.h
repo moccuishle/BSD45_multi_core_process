@@ -55,27 +55,29 @@ struct nqhost {
 	union {
 		/* 作用：匿名结构体，用于把相关字段组合成一个局部数据单位 */
 		struct {
-			/* u_short/udp_flag：文件系统字段 u_short（类型 u_short）；UDP 协议：标志位 */
+			/* udp_flag：文件系统字段 u_short（类型 u_short）；UDP 协议：标志位 */
 			u_short udp_flag;
-			/* u_short/udp_port：文件系统字段 u_short（类型 u_short）；UDP 协议：端口号 */
+			/* udp_port：文件系统字段 u_short（类型 u_short）；UDP 协议：端口号 */
 			u_short	udp_port;
 			/* nethostaddr/udp_haddr：文件系统字段 nethostaddr（类型 union）；UDP 协议：haddr */
 			union nethostaddr udp_haddr;
 		} un_udp;
 		/* 作用：匿名结构体，用于把相关字段组合成一个局部数据单位 */
 		struct {
-			/* u_short/connless_flag：文件系统字段 u_short（类型 u_short）；connless：标志位 */
+			/* connless_flag：文件系统字段 u_short（类型 u_short）；connless：标志位 */
 			u_short connless_flag;
-			/* u_short/connless_spare：文件系统字段 u_short（类型 u_short）；文件系统字段 connless_spare（类型 u_short） */
+			/* connless_spare：文件系统字段 u_short（类型 u_short）；文件系统字段 connless_spare（类型
+			 * u_short）
+			 */
 			u_short connless_spare;
 			/* nethostaddr/connless_haddr：文件系统字段 nethostaddr（类型 union）；文件系统字段 connless_haddr（类型 union） */
 			union nethostaddr connless_haddr;
 		} un_connless;
 		/* 作用：匿名结构体，用于把相关字段组合成一个局部数据单位 */
 		struct {
-			/* u_short/conn_flag：文件系统字段 u_short（类型 u_short）；conn：标志位 */
+			/* conn_flag：文件系统字段 u_short（类型 u_short）；conn：标志位 */
 			u_short conn_flag;
-			/* u_short/conn_spare：文件系统字段 u_short（类型 u_short）；文件系统字段 conn_spare（类型 u_short） */
+			/* conn_spare：文件系统字段 u_short（类型 u_short）；文件系统字段 conn_spare（类型 u_short） */
 			u_short conn_spare;
 			/* nfssvc_sock/conn_slp：nfssvc：套接字；文件系统字段 conn_slp（类型 struct） */
 			struct nfssvc_sock *conn_slp;
@@ -92,11 +94,17 @@ struct nqhost {
 
 /* 作用：NFS 客户端租约状态 */
 struct nqlease {
-	/* LIST_ENTRY/nqlease/lc_hash：文件系统字段 LIST_ENTRY（类型 LIST_ENTRY(nqlease)）；文件系统字段 nqlease（类型 LIST_ENTRY(nqlease)）；文件系统字段 lc_hash（类型 LIST_ENTRY(nqlease)） */
+	/* LIST_ENTRY/nqlease/lc_hash：文件系统字段 LIST_ENTRY（类型
+	 * LIST_ENTRY(nqlease)）；文件系统字段 nqlease（类型 LIST_ENTRY(nqlease)）；文件系统字段
+	 * lc_hash（类型 LIST_ENTRY(nqlease)）
+	 */
 	LIST_ENTRY(nqlease) lc_hash;	/* Fhandle hash list */
-	/* CIRCLEQ_ENTRY/nqlease/lc_timer：文件系统字段 CIRCLEQ_ENTRY（类型 CIRCLEQ_ENTRY(nqlease)）；文件系统字段 nqlease（类型 CIRCLEQ_ENTRY(nqlease)）；文件系统字段 lc_timer（类型 CIRCLEQ_ENTRY(nqlease)） */
+	/* CIRCLEQ_ENTRY/nqlease/lc_timer：文件系统字段 CIRCLEQ_ENTRY（类型
+	 * CIRCLEQ_ENTRY(nqlease)）；文件系统字段 nqlease（类型 CIRCLEQ_ENTRY(nqlease)）；文件系统字段
+	 * lc_timer（类型 CIRCLEQ_ENTRY(nqlease)）
+	 */
 	CIRCLEQ_ENTRY(nqlease) lc_timer; /* Timer queue list */
-	/* time_t/lc_expiry：时间戳：t；文件系统字段 lc_expiry（类型 time_t） */
+	/* lc_expiry：时间戳：t；文件系统字段 lc_expiry（类型 time_t） */
 	time_t		lc_expiry;	/* Expiry time (sec) */
 	/* nqhost/lc_host：文件系统字段 nqhost（类型 struct）；文件系统字段 lc_host（类型 struct） */
 	struct nqhost	lc_host;	/* Host that got lease */
@@ -129,7 +137,9 @@ struct nqlease {
 struct nqm {
 	/* nqm/lpm_next：文件系统字段 nqm（类型 struct）；lpm：指向下一个节点 */
 	struct nqm	*lpm_next;
-	/* nqhost/lpm_hosts/LC_MOREHOSTSIZ：文件系统字段 nqhost（类型 struct）；文件系统字段 lpm_hosts（类型 struct）；文件系统字段 LC_MOREHOSTSIZ（类型 struct） */
+	/* nqhost/lpm_hosts/LC_MOREHOSTSIZ：文件系统字段 nqhost（类型 struct）；文件系统字段
+	 * lpm_hosts（类型 struct）；文件系统字段 LC_MOREHOSTSIZ（类型 struct）
+	 */
 	struct nqhost	lpm_hosts[LC_MOREHOSTSIZ];
 };
 

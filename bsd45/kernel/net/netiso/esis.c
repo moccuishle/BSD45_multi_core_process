@@ -38,13 +38,13 @@
 
                       All Rights Reserved
 
-Permission to use, copy, modify, and distribute this software and its 
-documentation for any purpose and without fee is hereby granted, 
+Permission to use, copy, modify, and distribute this software and its
+documentation for any purpose and without fee is hereby granted,
 provided that the above copyright notice appear in all copies and that
-both that copyright notice and this permission notice appear in 
+both that copyright notice and this permission notice appear in
 supporting documentation, and that the name of IBM not be
 used in advertising or publicity pertaining to distribution of the
-software without specific, written prior permission.  
+software without specific, written prior permission.
 
 IBM DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE, INCLUDING
 ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS, IN NO EVENT SHALL
@@ -124,9 +124,9 @@ extern char		all_es_snpa[], all_is_snpa[];
  *
  * RETURNS:			nothing
  *
- * SIDE EFFECTS:	
+ * SIDE EFFECTS:
  *
- * NOTES:			
+ * NOTES:
  */
 /* 中文：初始化 ESIS 协议的内核部分。 */
 /* EN: Initialize the kernel portion of the ESIS protocol. */
@@ -158,12 +158,14 @@ esis_init()
  *
  * RETURNS:			0 or appropriate errno
  *
- * SIDE EFFECTS:	
+ * SIDE EFFECTS:
  *
  */
 /*ARGSUSED*/
 /* 中文：处理 ESIS 协议的用户请求（PRU_* 操作，如绑定、连接、发送与接收）。 */
-/* EN: Handle ESIS protocol user requests (PRU_* operations such as bind, connect, send and receive). */
+/* EN: Handle ESIS protocol user requests (PRU_* operations such as bind, connect, send and
+ * receive).
+ */
 esis_usrreq(so, req, m, nam, control)
 struct socket	*so;		/* socket: used only to get to this code */
 int				req;		/* request */
@@ -242,9 +244,9 @@ release:
  *
  * RETURNS:			nothing
  *
- * SIDE EFFECTS:	
+ * SIDE EFFECTS:
  *
- * NOTES:			
+ * NOTES:
  */
 /* 中文：处理收到的 ESIS 报文，按类型分派给相应的输入处理例程。 */
 /* EN: Process an incoming ESIS packet, dispatching by type to the appropriate input routine. */
@@ -300,7 +302,7 @@ bad:
  *
  * RETURNS:			nothing
  *
- * SIDE EFFECTS:	
+ * SIDE EFFECTS:
  *
  * NOTES:			Assumes there is enough space for fixed part of header,
  *					DA, BSNPA and NET in first mbuf.
@@ -374,14 +376,14 @@ struct rtentry		*rt;			/* snpa cache info regarding next hop of
 	cp += sdl->sdl_alen;
 	len += (sdl->sdl_alen + 1);
 
-	/* 
+	/*
 	 *	If the next hop is not the destination, then it ought to be
 	 *	an IS and it should be inserted next. Else, set the
 	 *	NETL to 0
 	 */
 	/* PHASE2 use mask from ifp of outgoing interface */
 	if (!iso_addrmatch1(rd_dstnsap, rd_gwnsap)) {
-		/* this should not happen: 
+		/* this should not happen:
 		if ((nhop_sc->sc_flags & SNPA_IS) == 0) {
 			printf("esis_rdoutput: next hop is not dst and not an IS\n");
 			m_freem(m0);
@@ -400,7 +402,7 @@ struct rtentry		*rt;			/* snpa cache info regarding next hop of
 	 *	used should be the mask present in the routing entry used to
 	 *	forward the original data packet.
 	 */
-	
+
 	/*
 	 *	Copy Qos, priority, or security options present in original npdu
 	 */
@@ -419,7 +421,7 @@ struct rtentry		*rt;			/* snpa cache info regarding next hop of
 			/* assumes MLEN > optlen */
 		}
 		/* assume MLEN-len > optlen */
-		/* 
+		/*
 		 *	When copying options, copy from ptr - 2 in order to grab
 		 *	the option code and length
 		 */
@@ -434,7 +436,7 @@ struct rtentry		*rt;			/* snpa cache info regarding next hop of
 			cp += 3;
 		}
 		if (inbound_oidx->cni_securep) {
-			bcopy(mtod(inbound_m, caddr_t) + inbound_oidx->cni_securep - 2, cp, 
+			bcopy(mtod(inbound_m, caddr_t) + inbound_oidx->cni_securep - 2, cp,
 				(unsigned)(inbound_oidx->cni_secure_len + 2));
 			cp += inbound_oidx->cni_secure_len + 2;
 		}
@@ -466,7 +468,9 @@ struct rtentry		*rt;			/* snpa cache info regarding next hop of
  * NOTES:			Plus 1 here is for length byte
  */
 /* 中文：把一个 ISO 地址插入缓冲区，缓冲区足够大时返回真，并按地址长度推进 buf 与 len。 */
-/* EN: Insert an ISO address into a buffer, returning true if it fits and advancing buf and len by the address size. */
+/* EN: Insert an ISO address into a buffer, returning true if it fits and advancing buf and len
+ * by the address size.
+ */
 esis_insert_addr(buf, len, isoa, m, nsellen)
 register caddr_t			*buf;		/* ptr to buffer to put address into */
 int							*len;		/* ptr to length of buffer so far */
@@ -495,7 +499,7 @@ int							nsellen;
 	    if (b > buflim) {esis_stat.es_toosmall++; goto bad;}}
 int ESHonly = 0;
 /*
- 
+
 /*
  * FUNCTION:		esis_eshinput
  *
@@ -503,9 +507,9 @@ int ESHonly = 0;
  *
  * RETURNS:			nothing
  *
- * SIDE EFFECTS:	
+ * SIDE EFFECTS:
  *
- * NOTES:			
+ * NOTES:
  */
 /* 中文：处理收到的 ESH（端系统 Hello）协议数据单元。 */
 /* EN: Process an incoming ESH (End System Hello) protocol data unit. */
@@ -556,7 +560,7 @@ struct snpa_hdr	*shp;	/* subnetwork header */
 			if (nsellength != 0) for (buf2 = buf; buf2 < buflim;) {
 				ESIS_EXTRACT_ADDR(nsap2, buf2);
 				IFDEBUG(D_ESISINPUT)
-					printf("esis_eshinput: comparing %s ", 
+					printf("esis_eshinput: comparing %s ",
 						clnp_iso_addrp(nsap));
 					printf("and %s\n", clnp_iso_addrp(nsap2));
 				ENDDEBUG
@@ -572,7 +576,7 @@ struct snpa_hdr	*shp;	/* subnetwork header */
 		}
 	}
 	IFDEBUG(D_ESISINPUT)
-		printf("esis_eshinput: nsap %s is %s\n", 
+		printf("esis_eshinput: nsap %s is %s\n",
 			clnp_iso_addrp(nsap), new_entry ? "new" : "old");
 	ENDDEBUG
 	if (new_entry && (iso_systype & SNPA_IS))
@@ -587,11 +591,11 @@ bad:
  *
  * PURPOSE:			process an incoming ISH pdu
  *
- * RETURNS:			
+ * RETURNS:
  *
- * SIDE EFFECTS:	
+ * SIDE EFFECTS:
  *
- * NOTES:			
+ * NOTES:
  */
 /* 中文：处理收到的 ISH（中间系统 Hello）协议数据单元。 */
 /* EN: Process an incoming ISH (Intermediate System Hello) protocol data unit. */
@@ -631,7 +635,7 @@ struct snpa_hdr	*shp;	/* subnetwork header */
 				esis_config();
 			}
 			break;
-		
+
 		default:
 			printf("Unknown ISH option: %x\n", *buf);
 		}
@@ -639,12 +643,12 @@ struct snpa_hdr	*shp;	/* subnetwork header */
 	}
 	new_entry = snpac_add(shp->snh_ifp, nsap, shp->snh_shost, SNPA_IS, ht, 0);
 	IFDEBUG(D_ESISINPUT)
-		printf("esis_ishinput: nsap %s is %s\n", 
+		printf("esis_ishinput: nsap %s is %s\n",
 			clnp_iso_addrp(nsap), new_entry ? "new" : "old");
 	ENDDEBUG
 
 	if (new_entry)
-		esis_shoutput(shp->snh_ifp, 
+		esis_shoutput(shp->snh_ifp,
 			iso_systype & SNPA_ES ? ESIS_ESH : ESIS_ISH,
 			esis_holding_time, shp->snh_shost, 6, (struct iso_addr *)0);
 bad:
@@ -656,11 +660,11 @@ bad:
  *
  * PURPOSE:			Process an incoming RD pdu
  *
- * RETURNS:			
+ * RETURNS:
  *
- * SIDE EFFECTS:	
+ * SIDE EFFECTS:
  *
- * NOTES:			
+ * NOTES:
  */
 /* 中文：处理收到的 RD（重定向）协议数据单元。 */
 /* EN: Process an incoming RD (redirect) protocol data unit. */
@@ -753,14 +757,16 @@ bad: ;    /* Needed by ESIS_NEXT_OPTION */
  *
  * PURPOSE:			Report configuration
  *
- * RETURNS:			
+ * RETURNS:
  *
- * SIDE EFFECTS:	
+ * SIDE EFFECTS:
  *
  * NOTES:			Called every esis_config_time seconds
  */
 /* 中文：定期（每 esis_config_time 秒）报告 ESIS 协议的配置与状态信息。 */
-/* EN: Report ESIS configuration and status information periodically (every esis_config_time seconds). */
+/* EN: Report ESIS configuration and status information periodically (every esis_config_time
+ * seconds).
+ */
 void
 esis_config()
 {
@@ -768,8 +774,8 @@ esis_config()
 
 	timeout(esis_config, (caddr_t)0, hz * esis_config_time);
 
-	/* 
-	 *	Report configuration for each interface that 
+	/*
+	 *	Report configuration for each interface that
 	 *	- is UP
 	 *	- has BROADCAST capability
 	 *	- has an ISO address
@@ -779,7 +785,7 @@ esis_config()
 	 * a method in the iso_ifaddr structure to encapsulate and
 	 * transmit it.  This could work to advantage for non-broadcast media
 	 */
-	
+
 	for (ifp = ifnet; ifp; ifp = ifp->if_next) {
 		if ((ifp->if_flags & IFF_UP) &&
 		    (ifp->if_flags & IFF_BROADCAST)) {
@@ -788,10 +794,10 @@ esis_config()
 
 			for (ia = ifp->if_addrlist; ia; ia = ia->ifa_next) {
 				if (ia->ifa_addr->sa_family == AF_ISO) {
-					esis_shoutput(ifp, 
+					esis_shoutput(ifp,
 						iso_systype & SNPA_ES ? ESIS_ESH : ESIS_ISH,
 						esis_holding_time,
-						(caddr_t)(iso_systype & SNPA_ES ? all_is_snpa : 
+						(caddr_t)(iso_systype & SNPA_ES ? all_is_snpa :
 						all_es_snpa), 6, (struct iso_addr *)0);
 					break;
 				}
@@ -807,9 +813,9 @@ esis_config()
  *
  * RETURNS:			nothing
  *
- * SIDE EFFECTS:	
+ * SIDE EFFECTS:
  *
- * NOTES:			
+ * NOTES:
  */
 /* 中文：发送一个 ESH 或 ISH 协议数据单元。 */
 /* EN: Transmit an ESH or ISH protocol data unit. */
@@ -831,7 +837,7 @@ struct	iso_addr *isoa;
 
 	if (type == ESIS_ESH)
 		esis_stat.es_eshsent++;
-	else if (type == ESIS_ISH) 
+	else if (type == ESIS_ISH)
 		esis_stat.es_ishsent++;
 	else {
 		printf("esis_shoutput: bad pdu type\n");
@@ -885,7 +891,7 @@ struct	iso_addr *isoa;
 		naddr = 1;
 	}
 	for (ia = iso_ifaddr; ia; ia = ia->ia_next) {
-		int nsellen = (type == ESIS_ISH ? ia->ia_addr.siso_tlen : 0); 
+		int nsellen = (type == ESIS_ISH ? ia->ia_addr.siso_tlen : 0);
 		int n = ia->ia_addr.siso_nlen;
 		register struct iso_ifaddr *ia2;
 
@@ -901,7 +907,7 @@ struct	iso_addr *isoa;
 			continue;	/* Ditto */
 		}
 		IFDEBUG(D_ESISOUTPUT)
-			printf("esis_shoutput: adding NSAP %s\n", 
+			printf("esis_shoutput: adding NSAP %s\n",
 				clnp_iso_addrp(&ia->ia_addr.siso_addr));
 		ENDDEBUG
 		if (!esis_insert_addr(&cp, &len,
@@ -951,9 +957,9 @@ struct	iso_addr *isoa;
  *
  * RETURNS:			nothing
  *
- * SIDE EFFECTS:	
+ * SIDE EFFECTS:
  *
- * NOTES:			
+ * NOTES:
  */
 /* 中文：处理收到的 IS-IS 报文。 */
 /* EN: Process an incoming IS-IS packet. */
@@ -970,7 +976,7 @@ struct snpa_hdr	*shp;	/* subnetwork header */
 	IFDEBUG(D_ISISINPUT)
 		int i;
 
-		printf("isis_input: pkt on ifp x%x (%s%d): from:", ifp, 
+		printf("isis_input: pkt on ifp x%x (%s%d): from:", ifp,
 			ifp->if_name, ifp->if_unit);
 		for (i=0; i<6; i++)
 			printf("%x%c", shp->snh_shost[i]&0xff, (i<5) ? ':' : ' ');
@@ -1068,14 +1074,16 @@ release:
  *
  * RETURNS:			nothing
  *
- * SIDE EFFECTS:	
+ * SIDE EFFECTS:
  *
  * NOTES:			Calls snpac_flush for interface specified.
  *					The loop through iso_ifaddr is stupid because
  *					back in if_down, we knew the ifp...
  */
 /* 中文：处理 PRC_IFDOWN 控制事件，对指定接口调用 snpac_flush 清理缓存的 SNPA 地址。 */
-/* EN: Handle the PRC_IFDOWN control event, calling snpac_flush to purge cached SNPAs for the interface. */
+/* EN: Handle the PRC_IFDOWN control event, calling snpac_flush to purge cached SNPAs for the
+ * interface.
+ */
 esis_ctlinput(req, siso)
 int						req;		/* request: we handle only PRC_IFDOWN */
 struct sockaddr_iso		*siso;		/* address of ifp */

@@ -24,7 +24,7 @@ struct timeval {
  */
 /* 作用：时间值（秒 + 纳秒） */
 struct timespec {
-	/* time_t/ts_sec：时间戳：t；ts：秒 */
+	/* ts_sec：时间戳：t；ts：秒 */
 	time_t	ts_sec;		/* seconds */
 	/* ts_nsec：ts：纳秒 */
 	long	ts_nsec;	/* and nanoseconds */

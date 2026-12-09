@@ -65,7 +65,6 @@ extern	unsigned short netmask; /* group of interrupts masked with splimp() */
 	INTR_TAIL(unit,mask,offst)
 
 
-
 /* Interrupt vector exit macros */
 
 /* First eight interrupts (ICU1) */

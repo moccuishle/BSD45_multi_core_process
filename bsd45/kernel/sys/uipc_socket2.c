@@ -76,7 +76,7 @@ u_long	sb_max = SB_MAX;		/* patchable */
  * structure queued on so_q0 by calling sonewconn().  When the connection
  * is established, soisconnected() is called, and transfers the
  * socket structure to so_q, making it available to accept().
- * 
+ *
  * If a socket is closed with sockets on either
  * so_q0 or so_q, these sockets are dropped.
  *
@@ -97,7 +97,9 @@ soisconnecting(so)
 }
 
 /* 中文：把 socket 状态切换为已连接：更新状态位、把接受队列中的连接移入完成队列并唤醒相关等待者 */
-/* EN: Mark a socket as connected: update state bits, move a pending connection into the completed queue and wake waiters */
+/* EN: Mark a socket as connected: update state bits, move a pending connection into the
+ * completed queue and wake waiters
+ */
 void
 soisconnected(so)
 	register struct socket *so;
@@ -118,7 +120,9 @@ soisconnected(so)
 }
 
 /* 中文：把 socket 状态切换为正在断开：设置断开及不可收发标志，唤醒读写的等待者 */
-/* EN: Mark a socket as disconnecting: set disconnecting and cannot-send/receive flags and wake read/write waiters */
+/* EN: Mark a socket as disconnecting: set disconnecting and cannot-send/receive flags and wake
+ * read/write waiters
+ */
 void
 soisdisconnecting(so)
 	register struct socket *so;
@@ -132,7 +136,9 @@ soisdisconnecting(so)
 }
 
 /* 中文：把 socket 状态切换为已断开：清除连接相关标志，设置不可再收发并唤醒等待者 */
-/* EN: Mark a socket as disconnected: clear connection flags, set cannot-send/receive and wake waiters */
+/* EN: Mark a socket as disconnected: clear connection flags, set cannot-send/receive and wake
+ * waiters
+ */
 void
 soisdisconnected(so)
 	register struct socket *so;
@@ -157,7 +163,9 @@ soisdisconnected(so)
  * to catch calls that are missing the (new) second parameter.
  */
 /* 中文：在侦听 socket 上新建一个连接：检查队列长度限制，分配并初始化一个新的 socket 挂入接受队列 */
-/* EN: Create a new connection on a listening socket: check queue limits, allocate and initialize a socket and enqueue it for accept */
+/* EN: Create a new connection on a listening socket: check queue limits, allocate and
+ * initialize a socket and enqueue it for accept
+ */
 struct socket *
 sonewconn1(head, connstatus)
 	register struct socket *head;
@@ -169,7 +177,7 @@ sonewconn1(head, connstatus)
 	if (head->so_qlen + head->so_q0len > 3 * head->so_qlimit / 2)
 		return ((struct socket *)0);
 	MALLOC(so, struct socket *, sizeof(*so), M_SOCKET, M_DONTWAIT);
-	if (so == NULL) 
+	if (so == NULL)
 		return ((struct socket *)0);
 	bzero((caddr_t)so, sizeof(*so));
 	so->so_type = head->so_type;
@@ -286,7 +294,9 @@ socantrcvmore(so)
  * Wait for data to arrive at/drain from a socket buffer.
  */
 /* 中文：等待 socket 缓冲区中有数据到达或排空：在 sb_cc 上调用 tsleep 并支持超时与可中断标志 */
-/* EN: Wait for data to arrive at or drain from a socket buffer: tsleep on sb_cc with timeout and interruptibility options */
+/* EN: Wait for data to arrive at or drain from a socket buffer: tsleep on sb_cc with timeout
+ * and interruptibility options
+ */
 int
 sbwait(sb)
 	struct sockbuf *sb;
@@ -298,12 +308,14 @@ sbwait(sb)
 	    sb->sb_timeo));
 }
 
-/* 
+/*
  * Lock a sockbuf already known to be locked;
  * return any error returned from sleep (EINTR).
  */
 /* 中文：锁定 socket 缓冲区：若已被锁则设置 SB_WANT 并睡眠等待，返回睡眠可能产生的错误 */
-/* EN: Lock a socket buffer: if already locked, set SB_WANT and sleep until free, returning any sleep error */
+/* EN: Lock a socket buffer: if already locked, set SB_WANT and sleep until free, returning any
+ * sleep error
+ */
 int
 sb_lock(sb)
 	register struct sockbuf *sb;
@@ -312,7 +324,7 @@ sb_lock(sb)
 
 	while (sb->sb_flags & SB_LOCK) {
 		sb->sb_flags |= SB_WANT;
-		if (error = tsleep((caddr_t)&sb->sb_flags, 
+		if (error = tsleep((caddr_t)&sb->sb_flags,
 		    (sb->sb_flags & SB_NOINTR) ? PSOCK : PSOCK|PCATCH,
 		    netio, 0))
 			return (error);
@@ -327,7 +339,9 @@ sb_lock(sb)
  * if the socket has the SS_ASYNC flag set.
  */
 /* 中文：唤醒等待 socket 缓冲区的进程，并在设置了 SS_ASYNC 时通过 SIGIO 进行异步通知 */
-/* EN: Wake processes waiting on a socket buffer and issue SIGIO asynchronous notification when SS_ASYNC is set */
+/* EN: Wake processes waiting on a socket buffer and issue SIGIO asynchronous notification when
+ * SS_ASYNC is set
+ */
 void
 sowakeup(so, sb)
 	register struct socket *so;
@@ -412,7 +426,9 @@ bad:
  * if buffering efficiency is near the normal case.
  */
 /* 中文：为一个 sockbuf 预留指定字节数的 mbuf 空间：设置高水位与 mbmax，并调整低水位 */
-/* EN: Reserve the given number of bytes of mbuf space in a sockbuf: set high-water and mbmax, adjusting the low-water mark */
+/* EN: Reserve the given number of bytes of mbuf space in a sockbuf: set high-water and mbmax,
+ * adjusting the low-water mark
+ */
 int
 sbreserve(sb, cc)
 	struct sockbuf *sb;
@@ -474,7 +490,9 @@ sbrelease(sb)
  * discarded and mbufs are compacted where possible.
  */
 /* 中文：把 mbuf 链 m 追加到 socket 缓冲区 sb 的最后一条记录，丢弃空 mbuf 并在可能时压缩 */
-/* EN: Append mbuf chain m to the last record in socket buffer sb, discarding empty mbufs and compacting where possible */
+/* EN: Append mbuf chain m to the last record in socket buffer sb, discarding empty mbufs and
+ * compacting where possible
+ */
 void
 sbappend(sb, m)
 	struct sockbuf *sb;
@@ -499,7 +517,9 @@ sbappend(sb, m)
 
 #ifdef SOCKBUF_DEBUG
 /* 中文：校验 socket 缓冲区的一致性：重新统计长度与 mbuf 计数，与记录值不符则报错 */
-/* EN: Validate a socket buffer's consistency: recount length and mbuf usage, reporting a mismatch against stored counters */
+/* EN: Validate a socket buffer's consistency: recount length and mbuf usage, reporting a
+ * mismatch against stored counters
+ */
 void
 sbcheck(sb)
 	register struct sockbuf *sb;
@@ -528,7 +548,9 @@ sbcheck(sb)
  * begins a new record.
  */
 /* 中文：把 mbuf 链作为一条新记录追加到 socket 缓冲区（与 sbappend 的区别是开启新记录） */
-/* EN: Append an mbuf chain to a socket buffer as a new record (differs from sbappend by starting a new record) */
+/* EN: Append an mbuf chain to a socket buffer as a new record (differs from sbappend by
+ * starting a new record)
+ */
 void
 sbappendrecord(sb, m0)
 	register struct sockbuf *sb;
@@ -565,7 +587,9 @@ sbappendrecord(sb, m0)
  * but after any other OOB data.
  */
 /* 中文：把带外数据 mbuf 链插入 socket 缓冲区开头，但放在已有带外/控制数据之后 */
-/* EN: Insert out-of-band mbuf data at the front of a socket buffer, after any existing OOB/control data */
+/* EN: Insert out-of-band mbuf data at the front of a socket buffer, after any existing
+ * OOB/control data
+ */
 void
 sbinsertoob(sb, m0)
 	register struct sockbuf *sb;
@@ -612,7 +636,9 @@ sbinsertoob(sb, m0)
  * Returns 0 if no space in sockbuf or insufficient mbufs.
  */
 /* 中文：把地址、数据以及可选的辅助控制数据追加到 socket 的接收队列，空间不足时返回 0 */
-/* EN: Append an address, data and optional ancillary control data to a socket's receive queue, returning 0 if space is insufficient */
+/* EN: Append an address, data and optional ancillary control data to a socket's receive queue,
+ * returning 0 if space is insufficient
+ */
 int
 sbappendaddr(sb, asa, m0, control)
 	register struct sockbuf *sb;
@@ -657,7 +683,9 @@ panic("sbappendaddr");
 }
 
 /* 中文：把控制（辅助）数据及其关联数据追加到 socket 缓冲区，空间不足时返回 0 */
-/* EN: Append control (ancillary) data with its associated data to a socket buffer, returning 0 if space is insufficient */
+/* EN: Append control (ancillary) data with its associated data to a socket buffer, returning 0
+ * if space is insufficient
+ */
 int
 sbappendcontrol(sb, m0, control)
 	struct sockbuf *sb;
@@ -696,7 +724,9 @@ sbappendcontrol(sb, m0, control)
  * is null, the buffer is presumed empty.
  */
 /* 中文：把 mbuf 链 m 压缩合并到 socket 缓冲区中 n 之后的位置，丢弃空 mbuf 并尽量复用空间 */
-/* EN: Compress mbuf chain m into the socket buffer after mbuf n, discarding empty mbufs and reusing space */
+/* EN: Compress mbuf chain m into the socket buffer after mbuf n, discarding empty mbufs and
+ * reusing space
+ */
 void
 sbcompress(sb, m, n)
 	register struct sockbuf *sb;
@@ -811,7 +841,9 @@ sbdrop(sb, len)
  * and move the next record to the front.
  */
 /* 中文：从 socket 缓冲区头部丢弃一条完整记录，并把下一条记录移到开头 */
-/* EN: Drop a whole record from the front of a socket buffer and move the next record to the front */
+/* EN: Drop a whole record from the front of a socket buffer and move the next record to the
+ * front
+ */
 void
 sbdroprecord(sb)
 	register struct sockbuf *sb;

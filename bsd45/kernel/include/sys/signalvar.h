@@ -18,7 +18,9 @@
 struct	sigacts {
 	/* sig_t/ps_sigact/NSIG：信号编号：t；处理器状态字：sigact；系统接口定义字段 NSIG（类型 sig_t） */
 	sig_t	ps_sigact[NSIG];	/* disposition of signals */
-	/* sigset_t/ps_catchmask/NSIG：系统接口定义字段 sigset_t（类型 sigset_t）；处理器状态字：catchmask；系统接口定义字段 NSIG（类型 sigset_t） */
+	/* sigset_t/ps_catchmask/NSIG：系统接口定义字段 sigset_t（类型
+	 * sigset_t）；处理器状态字：catchmask；系统接口定义字段 NSIG（类型 sigset_t）
+	 */
 	sigset_t ps_catchmask[NSIG];	/* signals to be blocked */
 	/* sigset_t/ps_sigonstack：系统接口定义字段 sigset_t（类型 sigset_t）；处理器状态字：sigonstack */
 	sigset_t ps_sigonstack;		/* signals to take on sigstack */

@@ -15,7 +15,7 @@ struct nameidata {
 	/*
 	 * Arguments to namei/lookup.
 	 */
-	/* caddr_t/ni_dirp：系统接口定义字段 caddr_t（类型 caddr_t）；系统接口定义字段 ni_dirp（类型 caddr_t） */
+	/* ni_dirp：系统接口定义字段 caddr_t（类型 caddr_t）；系统接口定义字段 ni_dirp（类型 caddr_t） */
 	caddr_t	ni_dirp;		/* pathname pointer */
 	/* uio_seg/ni_segflg：系统接口定义字段 uio_seg（类型 enum）；系统接口定义字段 ni_segflg（类型 enum） */
 	enum	uio_seg ni_segflg;	/* location of pathname */
@@ -44,7 +44,7 @@ struct nameidata {
 	long	ni_pathlen;		/* remaining chars in path */
 	/* ni_next：ni：指向下一个节点 */
 	char	*ni_next;		/* next location in pathname */
-	/* u_long/ni_loopcnt：u：超长名称计数；系统接口定义字段 ni_loopcnt（类型 u_long） */
+	/* ni_loopcnt：u：超长名称计数；系统接口定义字段 ni_loopcnt（类型 u_long） */
 	u_long	ni_loopcnt;		/* count of symlinks encountered */
 	/*
 	 * Lookup parameters: this structure describes the subset of
@@ -56,9 +56,9 @@ struct nameidata {
 		/*
 		 * Arguments to lookup.
 		 */
-		/* u_long/cn_nameiop：u：超长名称计数；控制台：nameiop */
+		/* cn_nameiop：u：超长名称计数；控制台：nameiop */
 		u_long	cn_nameiop;	/* namei operation */
-		/* u_long/cn_flags：u：超长名称计数；控制台：标志位集合 */
+		/* cn_flags：u：超长名称计数；控制台：标志位集合 */
 		u_long	cn_flags;	/* flags to namei */
 		/* process/cn_proc：系统接口定义字段 process（类型 struct）；控制台：进程指针 */
 		struct	process *cn_proc;	/* process requesting lookup */
@@ -73,7 +73,7 @@ struct nameidata {
 		char	*cn_nameptr;	/* pointer to looked up name */
 		/* cn_namelen：控制台：名称长度 */
 		long	cn_namelen;	/* length of looked up component */
-		/* u_long/cn_hash：u：超长名称计数；控制台：hash */
+		/* cn_hash：u：超长名称计数；控制台：hash */
 		u_long	cn_hash;	/* hash value of looked up name */
 		/* cn_consume：控制台：consume */
 		long	cn_consume;	/* chars to consume in lookup() */
@@ -148,17 +148,23 @@ struct nameidata {
 
 /* 作用：目录项名称缓存条目 */
 struct	namecache {
-	/* LIST_ENTRY/namecache/nc_hash：系统接口定义字段 LIST_ENTRY（类型 LIST_ENTRY(namecache)）；系统接口定义字段 namecache（类型 LIST_ENTRY(namecache)）；系统接口定义字段 nc_hash（类型 LIST_ENTRY(namecache)） */
+	/* LIST_ENTRY/namecache/nc_hash：系统接口定义字段 LIST_ENTRY（类型
+	 * LIST_ENTRY(namecache)）；系统接口定义字段 namecache（类型
+	 * LIST_ENTRY(namecache)）；系统接口定义字段 nc_hash（类型 LIST_ENTRY(namecache)）
+	 */
 	LIST_ENTRY(namecache) nc_hash;	/* hash chain */
-	/* TAILQ_ENTRY/namecache/nc_lru：系统接口定义字段 TAILQ_ENTRY（类型 TAILQ_ENTRY(namecache)）；系统接口定义字段 namecache（类型 TAILQ_ENTRY(namecache)）；系统接口定义字段 nc_lru（类型 TAILQ_ENTRY(namecache)） */
+	/* TAILQ_ENTRY/namecache/nc_lru：系统接口定义字段 TAILQ_ENTRY（类型
+	 * TAILQ_ENTRY(namecache)）；系统接口定义字段 namecache（类型
+	 * TAILQ_ENTRY(namecache)）；系统接口定义字段 nc_lru（类型 TAILQ_ENTRY(namecache)）
+	 */
 	TAILQ_ENTRY(namecache) nc_lru;	/* LRU chain */
 	/* vnode/nc_dvp：系统接口定义字段 vnode（类型 struct）；系统接口定义字段 nc_dvp（类型 struct） */
 	struct	vnode *nc_dvp;		/* vnode of parent of name */
-	/* u_long/nc_dvpid：u：超长名称计数；系统接口定义字段 nc_dvpid（类型 u_long） */
+	/* nc_dvpid：u：超长名称计数；系统接口定义字段 nc_dvpid（类型 u_long） */
 	u_long	nc_dvpid;		/* capability number of nc_dvp */
 	/* vnode/nc_vp：系统接口定义字段 vnode（类型 struct）；nc：vnode 指针 */
 	struct	vnode *nc_vp;		/* vnode the name refers to */
-	/* u_long/nc_vpid：u：超长名称计数；系统接口定义字段 nc_vpid（类型 u_long） */
+	/* nc_vpid：u：超长名称计数；系统接口定义字段 nc_vpid（类型 u_long） */
 	u_long	nc_vpid;		/* capability number of nc_vp */
 	/* nc_nlen：nc：名称长度 */
 	char	nc_nlen;		/* length of name */

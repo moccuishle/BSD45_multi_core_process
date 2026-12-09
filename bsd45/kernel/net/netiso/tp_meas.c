@@ -38,13 +38,13 @@
 
                       All Rights Reserved
 
-Permission to use, copy, modify, and distribute this software and its 
-documentation for any purpose and without fee is hereby granted, 
+Permission to use, copy, modify, and distribute this software and its
+documentation for any purpose and without fee is hereby granted,
 provided that the above copyright notice appear in all copies and that
-both that copyright notice and this permission notice appear in 
+both that copyright notice and this permission notice appear in
 supporting documentation, and that the name of IBM not be
 used in advertising or publicity pertaining to distribution of the
-software without specific, written prior permission.  
+software without specific, written prior permission.
 
 IBM DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE, INCLUDING
 ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS, IN NO EVENT SHALL
@@ -62,7 +62,7 @@ SOFTWARE.
 /*
  * $Header: tp_meas.c,v 5.2 88/11/18 17:28:04 nhall Exp $
  * $Source: /usr/argo/sys/netiso/RCS/tp_meas.c,v $
- * 
+ *
  * tp_meas.c : create a performance measurement event
  * in the circular buffer tp_Meas[]
  */
@@ -89,17 +89,19 @@ struct tp_Meas tp_Meas[TPMEASN];
  *  stashes a performance-measurement event for the given reference (ref)
  *  (kind) tells which kind of event, timev is the time to be stored
  *  with this event, (seq), (win), and (size) are integers that usually
- *  refer to the sequence number, window number (on send) and 
+ *  refer to the sequence number, window number (on send) and
  *  size of tpdu or window.
  *
  * RETURNS:		Nada
  *
- * SIDE EFFECTS:	
+ * SIDE EFFECTS:
  *
- * NOTES:			
+ * NOTES:
  */
 /* 中文：把一个性能测量事件存入循环缓冲区 tp_Meas，记录引用、类型、时间、序号、窗口与大小等信息 */
-/* EN: Store a performance measurement event into the circular buffer tp_Meas, recording reference, kind, time, sequence, window and size */
+/* EN: Store a performance measurement event into the circular buffer tp_Meas, recording
+ * reference, kind, time, sequence, window and size
+ */
 void
 Tpmeas(ref, kind, timev, seq, win, size)
 	u_int 	ref;
@@ -119,7 +121,7 @@ Tpmeas(ref, kind, timev, seq, win, size)
 	if(kind == TPtime_from_ll)
 		bcopy((caddr_t)timev, (caddr_t)&tpm->tpm_time, sizeof(struct timeval));
 	else
-		bcopy( (caddr_t)&time, 
+		bcopy( (caddr_t)&time,
 			(caddr_t)&tpm->tpm_time, sizeof(struct timeval) );
 	tpm->tpm_seq = seq;
 	tpm->tpm_window = win;

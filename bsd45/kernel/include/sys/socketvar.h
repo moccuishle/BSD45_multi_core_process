@@ -20,7 +20,7 @@ struct socket {
 	short	so_linger;		/* time to linger while closing */
 	/* so_state：so：状态 */
 	short	so_state;		/* internal state flags SS_*, below */
-	/* caddr_t/so_pcb：系统接口定义字段 caddr_t（类型 caddr_t）；so：进程控制块 */
+	/* so_pcb：系统接口定义字段 caddr_t（类型 caddr_t）；so：进程控制块 */
 	caddr_t	so_pcb;			/* protocol control block */
 	/* protosw/so_proto：系统接口定义字段 protosw（类型 struct）；so：协议号 */
 	struct	protosw *so_proto;	/* protocol handle */
@@ -49,24 +49,24 @@ struct socket {
 	short	so_qlimit;		/* max number queued connections */
 	/* so_timeo：系统接口定义字段 so_timeo（类型 short） */
 	short	so_timeo;		/* connection timeout */
-	/* u_short/so_error：系统接口定义字段 u_short（类型 u_short）；so：错误码 */
+	/* so_error：系统接口定义字段 u_short（类型 u_short）；so：错误码 */
 	u_short	so_error;		/* error affecting connection */
 	/* pid_t/so_pgid：进程 ID：t；so：进程组 ID */
 	pid_t	so_pgid;		/* pgid for signals */
-	/* u_long/so_oobmark：u：超长名称计数；系统接口定义字段 so_oobmark（类型 u_long） */
+	/* so_oobmark：u：超长名称计数；系统接口定义字段 so_oobmark（类型 u_long） */
 	u_long	so_oobmark;		/* chars to oob mark */
 /*
  * Variables for socket buffering.
  */
 	/* 作用：套接字发送/接收缓冲区 */
 	struct	sockbuf {
-		/* u_long/sb_cc：u：超长名称计数；套接字缓冲区：cc */
+		/* sb_cc：u：超长名称计数；套接字缓冲区：cc */
 		u_long	sb_cc;		/* actual chars in buffer */
-		/* u_long/sb_hiwat：u：超长名称计数；套接字缓冲区：hiwat */
+		/* sb_hiwat：u：超长名称计数；套接字缓冲区：hiwat */
 		u_long	sb_hiwat;	/* max actual char count */
-		/* u_long/sb_mbcnt：u：超长名称计数；套接字缓冲区：mbcnt */
+		/* sb_mbcnt：u：超长名称计数；套接字缓冲区：mbcnt */
 		u_long	sb_mbcnt;	/* chars of mbufs used */
-		/* u_long/sb_mbmax：u：超长名称计数；套接字缓冲区：mbmax */
+		/* sb_mbmax：u：超长名称计数；套接字缓冲区：mbmax */
 		u_long	sb_mbmax;	/* max chars of mbufs to use */
 		/* sb_lowat：套接字缓冲区：lowat */
 		long	sb_lowat;	/* low water mark */
@@ -91,7 +91,9 @@ struct socket {
 	caddr_t	so_tpcb;		/* Wisc. protocol control block XXX */
 	/* so_upcall：函数指针：so_upcall（系统接口定义回调） */
 	void	(*so_upcall) __P((struct socket *so, caddr_t arg, int waitf));
-	/* caddr_t/so_upcallarg：系统接口定义字段 caddr_t（类型 caddr_t）；系统接口定义字段 so_upcallarg（类型 caddr_t） */
+	/* so_upcallarg：系统接口定义字段 caddr_t（类型 caddr_t）；系统接口定义字段 so_upcallarg（类型
+	 * caddr_t）
+	 */
 	caddr_t	so_upcallarg;		/* Arg for above */
 };
 

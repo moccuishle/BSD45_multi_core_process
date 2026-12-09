@@ -17,7 +17,9 @@ struct dmap {
 	swblk_t dm_size;	/* current size used by process */
 	/* swblk_t/dm_alloc：系统接口定义字段 swblk_t（类型 swblk_t）；系统接口定义字段 dm_alloc（类型 swblk_t） */
 	swblk_t dm_alloc;	/* amount of physical swap space allocated */
-	/* swblk_t/dm_map/NDMAP：系统接口定义字段 swblk_t（类型 swblk_t）；系统接口定义字段 dm_map（类型 swblk_t）；系统接口定义字段 NDMAP（类型 swblk_t） */
+	/* swblk_t/dm_map/NDMAP：系统接口定义字段 swblk_t（类型 swblk_t）；系统接口定义字段
+	 * dm_map（类型 swblk_t）；系统接口定义字段 NDMAP（类型 swblk_t）
+	 */
 	swblk_t dm_map[NDMAP];	/* first disk block number in each chunk */
 };
 #ifdef KERNEL

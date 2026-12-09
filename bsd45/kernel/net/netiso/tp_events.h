@@ -5,7 +5,7 @@ struct tp_event {
 	/* ev_number：网络协议栈字段 ev_number（类型 int） */
 	int ev_number;
 	 /* timeval/e_time：网络协议栈字段 timeval（类型 struct）；a.out 头：时间戳 */
-	 struct timeval e_time; 
+	 struct timeval e_time;
 #define TM_inact 0x0
 #define TM_retrans 0x1
 #define TM_sendack 0x2
@@ -22,7 +22,7 @@ struct { SeqNum e_low; SeqNum e_high; int e_retrans; } EV_TM_data_retrans;
 #define TM_data_retrans 0x5
 /* 作用：匿名结构体，用于把相关字段组合成一个局部数据单位 */
 struct {
-				  /* u_char/e_reason：网络协议栈字段 u_char（类型 u_char）；a.out 头：reason */
+				  /* e_reason：网络协议栈字段 u_char（类型 u_char）；a.out 头：reason */
 				  u_char		e_reason;
 				} EV_ER_TPDU;
 
@@ -31,7 +31,7 @@ struct {
 struct { struct mbuf 	*e_data;	/* first field */
 				  /* e_datalen：a.out 头：datalen */
 				  int 			e_datalen; /* 2nd field */
-				  /* u_int/e_cdt：网络协议栈字段 u_int（类型 u_int）；a.out 头：cdt */
+				  /* e_cdt：网络协议栈字段 u_int（类型 u_int）；a.out 头：cdt */
 				  u_int			e_cdt;
 				} EV_CR_TPDU;
 
@@ -40,9 +40,9 @@ struct { struct mbuf 	*e_data;	/* first field */
 struct { struct mbuf 	*e_data;	/* first field */
 				  /* e_datalen：a.out 头：datalen */
 				  int 			e_datalen; /* 2nd field */
-				  /* u_short/e_sref：网络协议栈字段 u_short（类型 u_short）；a.out 头：sref */
+				  /* e_sref：网络协议栈字段 u_short（类型 u_short）；a.out 头：sref */
 				  u_short		e_sref;
-				  /* u_char/e_reason：网络协议栈字段 u_char（类型 u_char）；a.out 头：reason */
+				  /* e_reason：网络协议栈字段 u_char（类型 u_char）；a.out 头：reason */
 				  u_char		e_reason;
 				} EV_DR_TPDU;
 
@@ -52,21 +52,21 @@ struct { struct mbuf 	*e_data;	/* first field */
 struct { struct mbuf 	*e_data;	/* first field */
 				  /* e_datalen：a.out 头：datalen */
 				  int 			e_datalen; /* 2nd field */
-				  /* u_short/e_sref：网络协议栈字段 u_short（类型 u_short）；a.out 头：sref */
+				  /* e_sref：网络协议栈字段 u_short（类型 u_short）；a.out 头：sref */
 				  u_short		e_sref;
-				  /* u_int/e_cdt：网络协议栈字段 u_int（类型 u_int）；a.out 头：cdt */
+				  /* e_cdt：网络协议栈字段 u_int（类型 u_int）；a.out 头：cdt */
 				  u_int			e_cdt;
 				} EV_CC_TPDU;
 
 #define CC_TPDU 0xa
 /* 作用：匿名结构体，用于把相关字段组合成一个局部数据单位 */
-struct { u_int			e_cdt;	
+struct { u_int			e_cdt;
 				  /* SeqNum/e_seq：序号：数量；a.out 头：序号 */
-				  SeqNum 	 	e_seq;		
+				  SeqNum 	 	e_seq;
 				  /* SeqNum/e_subseq：序号：数量；a.out 头：subseq */
-				  SeqNum 	 	e_subseq;		
-				  /* u_char/e_fcc_present：网络协议栈字段 u_char（类型 u_char）；a.out 头：fcc：present */
-				  u_char 	 	e_fcc_present;		
+				  SeqNum 	 	e_subseq;
+				  /* e_fcc_present：网络协议栈字段 u_char（类型 u_char）；a.out 头：fcc：present */
+				  u_char 	 	e_fcc_present;
 				} EV_AK_TPDU;
 
 #define AK_TPDU 0xb
@@ -74,10 +74,10 @@ struct { u_int			e_cdt;
 struct { struct mbuf	*e_data; 	/* first field */
 				  /* e_datalen：a.out 头：datalen */
 				  int 			e_datalen; /* 2nd field */
-				  /* u_int/e_eot：网络协议栈字段 u_int（类型 u_int）；a.out 头：eot */
+				  /* e_eot：网络协议栈字段 u_int（类型 u_int）；a.out 头：eot */
 				  u_int 		e_eot;
 				  /* SeqNum/e_seq：序号：数量；a.out 头：序号 */
-				  SeqNum		e_seq; 
+				  SeqNum		e_seq;
 				} EV_DT_TPDU;
 
 #define DT_TPDU 0xc
@@ -86,7 +86,7 @@ struct { struct mbuf 	*e_data;	/* first field */
 				  /* e_datalen：a.out 头：datalen */
 				  int 			e_datalen; 	/* 2nd field */
 				  /* SeqNum/e_seq：序号：数量；a.out 头：序号 */
-				  SeqNum 		e_seq;	
+				  SeqNum 		e_seq;
 				} EV_XPD_TPDU;
 
 #define XPD_TPDU 0xd

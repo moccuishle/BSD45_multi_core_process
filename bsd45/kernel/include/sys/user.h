@@ -23,7 +23,7 @@
  * This structure may or may not be at the same kernel address
  * in all processes.
  */
- 
+
 /* 作用：用户态进程的用户区上下文，包含PCB副本、信号动作与统计信息 */
 struct	user {
 	/* pcb/u_pcb：进程控制块；u：进程控制块 */

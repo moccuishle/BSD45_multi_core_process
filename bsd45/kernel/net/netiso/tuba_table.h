@@ -14,9 +14,9 @@ struct tuba_cache {
 	int	tc_flags;
 #define TCF_PERM	1
 	int	tc_index;
-	/* u_short/tc_sum：网络协议栈字段 u_short（类型 u_short）；网络协议栈字段 tc_sum（类型 u_short） */
+	/* tc_sum：网络协议栈字段 u_short（类型 u_short）；网络协议栈字段 tc_sum（类型 u_short） */
 	u_short	tc_sum;				/* cksum of nsap inc. length */
-	/* u_short/tc_ssum：网络协议栈字段 u_short（类型 u_short）；网络协议栈字段 tc_ssum（类型 u_short） */
+	/* tc_ssum：网络协议栈字段 u_short（类型 u_short）；网络协议栈字段 tc_ssum（类型 u_short） */
 	u_short	tc_ssum;			/* swab(tc_sum) */
 	/* sockaddr_iso/tc_siso：网络协议栈字段 sockaddr_iso（类型 struct）；网络协议栈字段 tc_siso（类型 struct） */
 	struct	sockaddr_iso tc_siso;		/* for responding */

@@ -21,9 +21,11 @@ typedef struct { int32_t val[2]; } fsid_t;	/* file system id type */
 
 /* 作用：文件系统私有文件标识（变长字节） */
 struct fid {
-	/* u_short/fid_len：系统接口定义字段 u_short（类型 u_short）；fid：数据长度（字节） */
+	/* fid_len：系统接口定义字段 u_short（类型 u_short）；fid：数据长度（字节） */
 	u_short		fid_len;		/* length of data in bytes */
-	/* u_short/fid_reserved：系统接口定义字段 u_short（类型 u_short）；系统接口定义字段 fid_reserved（类型 u_short） */
+	/* fid_reserved：系统接口定义字段 u_short（类型 u_short）；系统接口定义字段 fid_reserved（类型
+	 * u_short）
+	 */
 	u_short		fid_reserved;		/* force longword alignment */
 	/* fid_data/MAXFIDSZ：fid：数据区；系统接口定义字段 MAXFIDSZ（类型 char） */
 	char		fid_data[MAXFIDSZ];	/* data (variable length) */
@@ -58,7 +60,7 @@ struct statfs {
 	long	f_ffree;		/* free file nodes in fs */
 	/* fsid_t/f_fsid：系统接口定义字段 fsid_t（类型 fsid_t）；系统接口定义字段 f_fsid（类型 fsid_t） */
 	fsid_t	f_fsid;			/* file system id */
-	/* uid_t/f_owner：用户 ID：t；f：所有者 */
+	/* f_owner：用户 ID：t；f：所有者 */
 	uid_t	f_owner;		/* user that mounted the filesystem */
 	/* f_spare：系统接口定义字段 f_spare（类型 long） */
 	long	f_spare[4];		/* spare for later */
@@ -79,7 +81,9 @@ LIST_HEAD(vnodelst, vnode);
 
 /* 作用：文件系统挂载实例 */
 struct mount {
-	/* CIRCLEQ_ENTRY/mount/mnt_list：系统接口定义字段 CIRCLEQ_ENTRY（类型 CIRCLEQ_ENTRY(mount)）；系统接口定义字段 mount（类型 CIRCLEQ_ENTRY(mount)）；mnt：链表 */
+	/* CIRCLEQ_ENTRY/mount/mnt_list：系统接口定义字段 CIRCLEQ_ENTRY（类型
+	 * CIRCLEQ_ENTRY(mount)）；系统接口定义字段 mount（类型 CIRCLEQ_ENTRY(mount)）；mnt：链表
+	 */
 	CIRCLEQ_ENTRY(mount) mnt_list;		/* mount list */
 	/* vfsops/mnt_op：系统接口定义字段 vfsops（类型 struct）；mnt：操作码 */
 	struct vfsops	*mnt_op;		/* operations on fs */
@@ -196,7 +200,7 @@ typedef struct fhandle	fhandle_t;
 struct export_args {
 	/* ex_flags：ex：标志位集合 */
 	int	ex_flags;		/* export related flags */
-	/* uid_t/ex_root：用户 ID：t；系统调用参数字段 ex_root（类型 uid_t） */
+	/* ex_root：用户 ID：t；系统调用参数字段 ex_root（类型 uid_t） */
 	uid_t	ex_root;		/* mapping for root uid */
 	/* ucred/ex_anon：系统调用参数字段 ucred（类型 struct）；系统调用参数字段 ex_anon（类型 struct） */
 	struct	ucred ex_anon;		/* mapping for anonymous user */

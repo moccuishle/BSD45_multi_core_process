@@ -37,7 +37,9 @@ console_pte_check(void)
 
 
 /* 中文：分配一页物理内存：内存紧张时先尝试压缩回收私有匿名页，否则从空闲链表取或推进 bump 指针 */
-/* EN: Allocate a physical page: under memory pressure first try to reclaim private anonymous pages via compression, then pop the free list or bump the pointer */
+/* EN: Allocate a physical page: under memory pressure first try to reclaim private anonymous
+ * pages via compression, then pop the free list or bump the pointer
+ */
 /*
  * S7.8.5.5: the VGA text buffer is physical 0xB8000 and this kernel writes
  * every console character into it as (ATTR << 8) | c, i.e. one byte of text
@@ -127,4 +129,3 @@ mem_report(void)
 	printf("mem: %d pages in use, %d allocated, next free %x\n",
 	    page_ninuse, page_nalloc, next_pa);
 }
-

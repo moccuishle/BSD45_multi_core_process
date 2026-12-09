@@ -43,21 +43,21 @@ struct i386tss {
 #define	tss_pc	tss_eip
 	int	tss_eflags; 	/* program status longword */
 #define	tss_psl	tss_eflags
-	int	tss_eax; 
+	int	tss_eax;
 	/* tss_ecx：任务状态段：x86 计数寄存器 ECX */
-	int	tss_ecx; 
+	int	tss_ecx;
 	/* tss_edx：任务状态段：x86 数据寄存器 EDX */
-	int	tss_edx; 
+	int	tss_edx;
 	/* tss_ebx：任务状态段：x86 基址寄存器 EBX */
-	int	tss_ebx; 
+	int	tss_ebx;
 	/* tss_esp：任务状态段：x86 栈指针寄存器 ESP */
 	int	tss_esp; 	/* user stack pointer */
 #define	tss_usp	tss_esp
 	int	tss_ebp; 	/* user frame pointer */
 #define	tss_fp	tss_ebp
-	int	tss_esi; 
+	int	tss_esi;
 	/* tss_edi：任务状态段：x86 目的变址寄存器 EDI */
-	int	tss_edi; 
+	int	tss_edi;
 	/* tss_es：任务状态段：附加段寄存器 */
 	int	tss_es;		/* actually 16 bits: top 16 bits must be zero */
 	/* tss_cs：任务状态段：代码段寄存器 */

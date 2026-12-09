@@ -38,13 +38,13 @@
 
                       All Rights Reserved
 
-Permission to use, copy, modify, and distribute this software and its 
-documentation for any purpose and without fee is hereby granted, 
+Permission to use, copy, modify, and distribute this software and its
+documentation for any purpose and without fee is hereby granted,
 provided that the above copyright notice appear in all copies and that
-both that copyright notice and this permission notice appear in 
+both that copyright notice and this permission notice appear in
 supporting documentation, and that the name of IBM not be
 used in advertising or publicity pertaining to distribution of the
-software without specific, written prior permission.  
+software without specific, written prior permission.
 
 IBM DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE, INCLUDING
 ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS, IN NO EVENT SHALL
@@ -95,18 +95,20 @@ struct mbuf	*clnp_comp_pdu();
  * RETURNS:			success - 0
  *					failure - unix error code
  *
- * SIDE EFFECTS:	
+ * SIDE EFFECTS:
  *
  * NOTES:			If there is an error sending the packet, clnp_discard
  *					is called to discard the packet and send an ER. If
  *					clnp_fragment was called from clnp_output, then
- *					we generated the packet, and should not send an 
+ *					we generated the packet, and should not send an
  *					ER -- clnp_emit_er will check for this. Otherwise,
  *					the packet was fragmented during forwarding. In this
  *					case, we ought to send an ER back.
  */
 /* 中文：把数据报分片并通过接口逐个发送各分片，不能分片时丢弃并回送 ER */
-/* EN: Fragment a datagram and send the pieces out over an interface, discarding and sending an ER when fragmentation is not possible */
+/* EN: Fragment a datagram and send the pieces out over an interface, discarding and sending an
+ * ER when fragmentation is not possible
+ */
 clnp_fragment(ifp, m, first_hop, total_len, segoff, flags, rt)
 struct ifnet	*ifp;		/* ptr to outgoing interface */
 struct mbuf		*m;			/* ptr to packet */
@@ -154,20 +156,20 @@ struct rtentry *rt;			/* route if direct ether */
 				int tot_mlen = 0;
 				printf("clnp_fragment: total_len %d:\n", total_len);
 				while (mdump != NULL) {
-					printf("\tmbuf x%x, m_len %d\n", 
+					printf("\tmbuf x%x, m_len %d\n",
 						mdump, mdump->m_len);
 					tot_mlen += mdump->m_len;
 					mdump = mdump->m_next;
 				}
 				printf("clnp_fragment: sum of mbuf chain %d:\n", tot_mlen);
 			ENDDEBUG
-			
+
 			frag_size = min(total_len, frag_size);
 			if ((remaining = total_len - frag_size) == 0)
 				last_frag = 1;
 			else {
 				/*
-				 *  If this fragment will cause the last one to 
+				 *  If this fragment will cause the last one to
 				 *	be less than 8 bytes, shorten this fragment a bit.
 				 *  The obscure test on frag_size above ensures that
 				 *  frag_size will be positive.
@@ -176,17 +178,17 @@ struct rtentry *rt;			/* route if direct ether */
 				if (remaining < 8)
 						frag_size -= 8;
 			}
-			
+
 
 			IFDEBUG(D_FRAG)
-				printf("clnp_fragment: seg off %d, size %d, remaining %d\n", 
+				printf("clnp_fragment: seg off %d, size %d, remaining %d\n",
 					ntohs(seg_part.cng_off), frag_size, total_len-frag_size);
 				if (last_frag)
 					printf("clnp_fragment: last fragment\n");
 			ENDDEBUG
 
 			if (last_frag) {
-				/* 
+				/*
 				 *	this is the last fragment; we don't need to get any other
 				 *	mbufs.
 				 */
@@ -211,7 +213,7 @@ struct rtentry *rt;			/* route if direct ether */
 
 			if (!last_frag)
 				clnp->cnf_type |= CNF_MORE_SEGS;
-			
+
 			/* link together */
 			m_cat(frag_hdr, frag_data);
 
@@ -249,7 +251,7 @@ struct rtentry *rt;			/* route if direct ether */
 #endif	/* TROLL */
 
 			/*
-			 *	Tough situation: if the error occured on the last 
+			 *	Tough situation: if the error occured on the last
 			 *	fragment, we can not send an ER, as the if_output
 			 *	routine consumed the packet. If the error occured
 			 *	on any intermediate packets, we can send an ER
@@ -257,7 +259,7 @@ struct rtentry *rt;			/* route if direct ether */
 			 */
 			if (error) {
 				if (frag_hdr != hdr) {
-					/* 
+					/*
 					 *	The error was not on the last fragment. We must
 					 *	free hdr and m before returning
 					 */
@@ -279,7 +281,7 @@ struct rtentry *rt;			/* route if direct ether */
 			if ((trollctl.tr_ops & TR_DUPEND) && (!last_frag)) {
 				int num_bytes = frag_size;
 
-				if (trollctl.tr_dup_size > 0) 
+				if (trollctl.tr_dup_size > 0)
 					num_bytes *= trollctl.tr_dup_size;
 				else
 					num_bytes *= troll_random();
@@ -310,21 +312,23 @@ struct rtentry *rt;			/* route if direct ether */
  *					are present), then return a pointer to an mbuf chain
  *					containing the reassembled packet. This packet will
  *					appear in the mbufs as if it had just arrived in
- *					one piece. 
+ *					one piece.
  *
  *					If reassembly fails, then save this fragment and
  *					return 0.
  *
  * RETURNS:			Ptr to assembled packet, or 0
  *
- * SIDE EFFECTS:	
+ * SIDE EFFECTS:
  *
- * NOTES:			
+ * NOTES:
  *		clnp_slowtimo can not affect this code because clnpintr, and thus
  *		this code, is called at a higher priority than clnp_slowtimo.
  */
 /* 中文：尝试用当前分片重组 clnp 报文，找到同属一包的分片则插入并尝试合成，成功返回重组报文否则保存分片返回 0 */
-/* EN: Attempt to reassemble a CLNP packet with the current fragment, inserting it into a matching packet and completing it; returns the assembled packet or 0 */
+/* EN: Attempt to reassemble a CLNP packet with the current fragment, inserting it into a
+ * matching packet and completing it; returns the assembled packet or 0
+ */
 struct mbuf *
 clnp_reass(m, src, dst, seg)
 struct mbuf 		*m;		/* new fragment */
@@ -337,7 +341,7 @@ struct clnp_segment	*seg;	/* segment part of fragment header */
 	/* look for other fragments of this datagram */
 	for (cfh = clnp_frags; cfh != NULL; cfh = cfh->cfl_next) {
 		if (seg->cng_id == cfh->cfl_id &&
-		    iso_addrmatch1(src, &cfh->cfl_src) && 
+		    iso_addrmatch1(src, &cfh->cfl_src) &&
 			iso_addrmatch1(dst, &cfh->cfl_dst)) {
 			IFDEBUG(D_REASS)
 				printf("clnp_reass: found packet\n");
@@ -382,12 +386,14 @@ struct clnp_segment	*seg;	/* segment part of fragment header */
  *
  * RETURNS:			non-zero if it succeeds, zero if fails.
  *
- * SIDE EFFECTS:	
+ * SIDE EFFECTS:
  *
  * NOTES:			Failure is only due to insufficient resources.
  */
 /* 中文：为新的分片报文分配并初始化分片链表头结构，记录源/目的、首部副本等信息，成功返回非 0 */
-/* EN: Allocate and initialize the fragment-list header structures for a new fragmented packet, recording source/destination and a header copy; returns nonzero on success */
+/* EN: Allocate and initialize the fragment-list header structures for a new fragmented packet,
+ * recording source/destination and a header copy; returns nonzero on success
+ */
 clnp_newpkt(m, src, dst, seg)
 struct mbuf 		*m;		/* new fragment */
 struct iso_addr		*src;	/* src of new fragment */
@@ -397,10 +403,10 @@ struct clnp_segment	*seg;	/* segment part of fragment header */
 	register struct clnp_fragl		*cfh;
 	register struct clnp_fixed		*clnp;
 	struct mbuf 					*m0;
-	
+
 	clnp = mtod(m, struct clnp_fixed *);
 
-	/* 
+	/*
 	 *	Allocate new clnp fragl structure to act as header of all fragments
 	 *	for this datagram.
 	 */
@@ -410,7 +416,7 @@ struct clnp_segment	*seg;	/* segment part of fragment header */
 	}
 	cfh = mtod(m0, struct clnp_fragl *);
 
-	/* 
+	/*
 	 *	Duplicate the header of this fragment, and save in cfh.
 	 *	Free m0 and return if m_copy does not succeed.
 	 */
@@ -418,7 +424,7 @@ struct clnp_segment	*seg;	/* segment part of fragment header */
 		m_freem(m0);
 		return (0);
 	}
-	
+
 	/* Fill in rest of fragl structure */
 	bcopy((caddr_t)src, (caddr_t)&cfh->cfl_src, sizeof(struct iso_addr));
 	bcopy((caddr_t)dst, (caddr_t)&cfh->cfl_dst, sizeof(struct iso_addr));
@@ -444,7 +450,7 @@ struct clnp_segment	*seg;	/* segment part of fragment header */
  *
  * RETURNS:			nothing
  *
- * SIDE EFFECTS:	
+ * SIDE EFFECTS:
  *
  * NOTES:			This is the 'guts' of the reassembly algorithm.
  *					Each fragment in this list contains a clnp_frag
@@ -453,7 +459,9 @@ struct clnp_segment	*seg;	/* segment part of fragment header */
  *					part of the old clnp header.
  */
 /* 中文：把一个新分片按偏移插入分片链表，并裁剪掉与前后分片重叠的数据，是重组算法的核心 */
-/* EN: Insert a new fragment by offset into the fragment list, trimming data that overlaps neighboring fragments; the core of the reassembly algorithm */
+/* EN: Insert a new fragment by offset into the fragment list, trimming data that overlaps
+ * neighboring fragments; the core of the reassembly algorithm
+ */
 clnp_insert_frag(cfh, m, seg)
 struct clnp_fragl	*cfh;	/* header of list of packet fragments */
 struct mbuf 		*m;		/* new fragment */
@@ -466,7 +474,7 @@ struct clnp_segment	*seg;	/* segment part of fragment header */
 	u_short						first;	/* offset of first byte of initial pdu*/
 	u_short						last;	/* offset of last byte of initial pdu */
 	u_short						fraglen;/* length of fragment */
-	
+
 	clnp = mtod(m, struct clnp_fixed *);
 	first = seg->cng_off;
 	CTOH(clnp->cnf_seglen_msb, clnp->cnf_seglen_lsb, fraglen);
@@ -497,12 +505,12 @@ struct clnp_segment	*seg;	/* segment part of fragment header */
 			printf("clnp_insert_frag: Previous frag is ");
 			if (cf_prev == NULL)
 				printf("NULL\n");
-			else 
+			else
 				printf("[%d ... %d]\n", cf_prev->cfr_first, cf_prev->cfr_last);
 			printf("clnp_insert_frag: Subsequent frag is ");
 			if (cf_sub == NULL)
 				printf("NULL\n");
-			else 
+			else
 				printf("[%d ... %d]\n", cf_sub->cfr_first, cf_sub->cfr_last);
 		ENDDEBUG
 
@@ -576,10 +584,10 @@ struct clnp_segment	*seg;	/* segment part of fragment header */
 	/*
 	 *	Insert the new fragment beween cf_prev and cf_sub
 	 *
-	 *	Note: the clnp hdr is still in the mbuf. 
+	 *	Note: the clnp hdr is still in the mbuf.
 	 *	If the data of the mbuf is not word aligned, shave off enough
 	 *	so that it is. Then, cast the clnp_frag structure on top
-	 *	of the clnp header. 
+	 *	of the clnp header.
 	 *	The clnp_hdr will not be used again (as we already have
 	 *	saved a copy of it).
 	 *
@@ -652,7 +660,9 @@ struct clnp_segment	*seg;	/* segment part of fragment header */
  *					fragment pdus.
  */
 /* 中文：扫描分片链表合并相邻分片，若判断报文已完整则去掉分片头、还原 clnp 首部并返回重组报文，否则返回 0 */
-/* EN: Scan the fragment list merging contiguous fragments; if the packet is complete, strip the fragment headers, restore the CLNP header and return the assembled packet, else return 0 */
+/* EN: Scan the fragment list merging contiguous fragments; if the packet is complete, strip
+ * the fragment headers, restore the CLNP header and return the assembled packet, else return 0
+ */
 struct mbuf *
 clnp_comp_pdu(cfh)
 struct clnp_fragl	*cfh;		/* fragment header */
@@ -664,7 +674,7 @@ struct clnp_fragl	*cfh;		/* fragment header */
 
 		IFDEBUG(D_REASS)
 			printf("clnp_comp_pdu: comparing: [%d ... %d] to [%d ... %d]\n",
-				cf->cfr_first, cf->cfr_last, cf_next->cfr_first, 
+				cf->cfr_first, cf->cfr_last, cf_next->cfr_first,
 				cf_next->cfr_last);
 		ENDDEBUG
 
@@ -686,7 +696,7 @@ struct clnp_fragl	*cfh;		/* fragment header */
 				struct mbuf *mdump;
 				int l;
 				printf("clnp_comp_pdu: merging fragments\n");
-				printf("clnp_comp_pdu: 1st: [%d ... %d] (bytes %d)\n", 
+				printf("clnp_comp_pdu: 1st: [%d ... %d] (bytes %d)\n",
 					cf->cfr_first, cf->cfr_last, cf->cfr_bytes);
 				mdump = cf->cfr_data;
 				l = 0;
@@ -696,7 +706,7 @@ struct clnp_fragl	*cfh;		/* fragment header */
 					mdump = mdump->m_next;
 				}
 				printf("\ttotal len: %d\n", l);
-				printf("clnp_comp_pdu: 2nd: [%d ... %d] (bytes %d)\n", 
+				printf("clnp_comp_pdu: 2nd: [%d ... %d] (bytes %d)\n",
 					cf_next->cfr_first, cf_next->cfr_last, cf_next->cfr_bytes);
 				mdump = cf_next->cfr_data;
 				l = 0;
@@ -714,7 +724,7 @@ struct clnp_fragl	*cfh;		/* fragment header */
 			 *	have adjusted the clnp_frag structure away...
 			 */
 			IFDEBUG(D_REASS)
-				printf("clnp_comp_pdu: shaving off %d bytes\n", 
+				printf("clnp_comp_pdu: shaving off %d bytes\n",
 					cf_next_hdr.cfr_bytes);
 			ENDDEBUG
 			m_adj(cf_next_hdr.cfr_data, (int)cf_next_hdr.cfr_bytes);
@@ -801,12 +811,14 @@ static int troll_cnt;
  *
  * RETURNS:			the random number
  *
- * SIDE EFFECTS:	
+ * SIDE EFFECTS:
  *
  * NOTES:			This is based on the clock.
  */
 /* 中文：基于系统时钟产生一个 0 到 1 之间的伪随机数，用于 troll 测试 */
-/* EN: Generate a pseudo-random number between 0 and 1 based on the system clock, for troll testing */
+/* EN: Generate a pseudo-random number between 0 and 1 based on the system clock, for troll
+ * testing
+ */
 float troll_random()
 {
 	extern struct timeval time;
@@ -827,13 +839,15 @@ float troll_random()
  *
  * RETURNS:			0, or unix error code
  *
- * SIDE EFFECTS:	
+ * SIDE EFFECTS:
  *
  * NOTES:			The operation of this procedure is regulated by the
  *					troll control structure (Troll).
  */
 /* 中文：按 troll 控制结构对数据报做恶意处理（复制、丢弃、裁剪或篡改字节）后再从接口输出，返回 0 或错误码 */
-/* EN: Maliciously manipulate the datagram per the troll control struct (duplicate, drop, trim or munge bytes) before output, returning 0 or an error code */
+/* EN: Maliciously manipulate the datagram per the troll control struct (duplicate, drop, trim
+ * or munge bytes) before output, returning 0 or an error code
+ */
 troll_output(ifp, m, dst, rt)
 struct ifnet	*ifp;
 struct mbuf		*m;

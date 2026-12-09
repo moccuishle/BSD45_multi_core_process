@@ -38,13 +38,13 @@
 
                       All Rights Reserved
 
-Permission to use, copy, modify, and distribute this software and its 
-documentation for any purpose and without fee is hereby granted, 
+Permission to use, copy, modify, and distribute this software and its
+documentation for any purpose and without fee is hereby granted,
 provided that the above copyright notice appear in all copies and that
-both that copyright notice and this permission notice appear in 
+both that copyright notice and this permission notice appear in
 supporting documentation, and that the name of IBM not be
 used in advertising or publicity pertaining to distribution of the
-software without specific, written prior permission.  
+software without specific, written prior permission.
 
 IBM DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE, INCLUDING
 ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS, IN NO EVENT SHALL
@@ -154,7 +154,9 @@ union sockunion {
  * NOTES:			This does a lot of obscure magic;
  */
 /* 中文：管理 ISO/LLC 专用的路由表项：处理 ADD/RESOLVE/DELETE，维护 llinfo_llc 链并设置 MTU */
-/* EN: manage ISO/LLC-specific routing entries: handle ADD/RESOLVE/DELETE, maintain the llinfo_llc chain and set the MTU */
+/* EN: manage ISO/LLC-specific routing entries: handle ADD/RESOLVE/DELETE, maintain the
+ * llinfo_llc chain and set the MTU
+ */
 llc_rtrequest(req, rt, sa)
 int req;
 register struct rtentry *rt;
@@ -273,7 +275,7 @@ iso_setmcasts(ifp, req)
  * RETURNS:			0 if addr is resolved
  *					errno if addr is unknown
  *
- * SIDE EFFECTS:	
+ * SIDE EFFECTS:
  *
  * NOTES:			Now that we have folded the snpa cache into the routing
  *					table, we know there is no snpa address known for this
@@ -287,7 +289,9 @@ iso_setmcasts(ifp, req)
  *					being invoked if the system is an IS.
  */
 /* 中文：把 ISO 地址解析为 SNPA 地址：内嵌 SNPA、已知 IS 或 all-ES 组播，结果写入 snpa */
-/* EN: resolve an ISO address to an SNPA: embedded SNPA, a known IS or the all-ES multicast, written into snpa */
+/* EN: resolve an ISO address to an SNPA: embedded SNPA, a known IS or the all-ES multicast,
+ * written into snpa
+ */
 iso_snparesolve(ifp, dest, snpa, snpa_len)
 struct	ifnet *ifp;			/* outgoing interface */
 struct	sockaddr_iso *dest;	/* destination */
@@ -300,7 +304,7 @@ int		*snpa_len;			/* RESULT: length of snpa */
 
 	/*
 	 *	This hack allows us to send esis packets that have the destination snpa
-	 *	addresss embedded in the destination nsap address 
+	 *	addresss embedded in the destination nsap address
 	 */
 	if (dest->siso_data[0] == AFI_SNA) {
 		/*
@@ -311,7 +315,7 @@ int		*snpa_len;			/* RESULT: length of snpa */
 		ENDDEBUG
 		addrlen = dest->siso_nlen - 1;	/* subtract size of AFI */
 		found_snpa = (caddr_t) dest->siso_data + 1;
-	/* 
+	/*
 	 * If we are an IS, we can't do much with the packet;
 	 *	Check if we know about an IS.
 	 */
@@ -323,7 +327,7 @@ int		*snpa_len;			/* RESULT: length of snpa */
 		found_snpa = LLADDR(sdl);
 		addrlen = sdl->sdl_alen;
 	} else if (ifp->if_flags & IFF_BROADCAST) {
-		/* 
+		/*
 		 *	no IS, no match. Return "all es" multicast address for this
 		 *	interface, as per Query Configuration Function (9542 sec 6.5)
 		 *
@@ -348,7 +352,7 @@ int		*snpa_len;			/* RESULT: length of snpa */
  *
  * RETURNS:			nothing
  *
- * SIDE EFFECTS:	
+ * SIDE EFFECTS:
  *
  * NOTES:			If there is a route entry associated with cache
  *					entry, then delete that as well
@@ -377,14 +381,16 @@ register struct llinfo_llc *lc;		/* entry to free */
  *
  * PURPOSE:			Add an entry to the snpa cache
  *
- * RETURNS:			
+ * RETURNS:
  *
- * SIDE EFFECTS:	
+ * SIDE EFFECTS:
  *
  * NOTES:			If entry already exists, then update holding time.
  */
 /* 中文：向 snpa 缓存添加或更新表项：建立/查找路由、填入链路层地址、设置保持时间与类型标志 */
-/* EN: add or update an snpa cache entry: create/find a route, fill the link-layer address and set holding time and type flags */
+/* EN: add or update an snpa cache entry: create/find a route, fill the link-layer address and
+ * set holding time and type flags
+ */
 snpac_add(ifp, nsap, snpa, type, ht, nsellength)
 struct ifnet		*ifp;		/* interface info is related to */
 struct iso_addr		*nsap;		/* nsap to add */
@@ -493,12 +499,14 @@ snpac_fixdstandmask(nsellength)
  *
  * RETURNS:			0 on success, or unix error code
  *
- * SIDE EFFECTS:	
+ * SIDE EFFECTS:
  *
- * NOTES:			
+ * NOTES:
  */
 /* 中文：处理 SIOCSSTYPE/SIOCGSTYPE ioctl，设置或查询系统类型(ES/IS)与 ESIS 定时参数 */
-/* EN: handle SIOCSSTYPE/SIOCGSTYPE ioctls to set or query the system type (ES/IS) and ESIS timers */
+/* EN: handle SIOCSSTYPE/SIOCGSTYPE ioctls to set or query the system type (ES/IS) and ESIS
+ * timers
+ */
 snpac_ioctl (so, cmd, data)
 struct socket *so;
 u_long	cmd;	/* ioctl to process */
@@ -551,9 +559,9 @@ caddr_t	data;	/* data for the cmd */
  *
  * RETURNS:			nothing
  *
- * SIDE EFFECTS:	
+ * SIDE EFFECTS:
  *
- * NOTES:			
+ * NOTES:
  */
 /* 中文：把传入的 IS 路由登记为默认 IS，必要时更新默认路由的网关 */
 /* EN: record the given IS route as the default IS, updating the default route gateway if needed */
@@ -576,7 +584,7 @@ register struct rtentry *sc;
 		rtrequest(RTM_ADD, S(zsi), rt_key(sc), S(zmk),
 						RTF_DYNAMIC|RTF_GATEWAY, 0);
 	else {
-		if ((rt->rt_flags & RTF_DYNAMIC) && 
+		if ((rt->rt_flags & RTF_DYNAMIC) &&
 		    (rt->rt_flags & RTF_GATEWAY) && rt_mask(rt)->sa_len == 0)
 			rt_setgate(rt, rt_key(rt), rt_key(sc));
 	}
@@ -587,9 +595,9 @@ register struct rtentry *sc;
  *
  * PURPOSE:			Time out snpac entries
  *
- * RETURNS:			
+ * RETURNS:
  *
- * SIDE EFFECTS:	
+ * SIDE EFFECTS:
  *
  * NOTES:			When encountering an entry for the first time, snpac_age
  *					may delete up to SNPAC_AGE too many seconds. Ie.
@@ -604,7 +612,9 @@ register struct rtentry *sc;
  *					than the current time.
  */
 /* 中文：周期性老化 snpa 缓存表项，删除已过期的有效表项并重新调度定时器 */
-/* EN: periodically age snpa cache entries, freeing expired valid entries and rescheduling the timer */
+/* EN: periodically age snpa cache entries, freeing expired valid entries and rescheduling the
+ * timer
+ */
 void
 snpac_age()
 {
@@ -631,9 +641,9 @@ snpac_age()
  *
  * RETURNS:			true or false
  *
- * SIDE EFFECTS:	
+ * SIDE EFFECTS:
  *
- * NOTES:			Used by interface drivers when not in eavesdrop mode 
+ * NOTES:			Used by interface drivers when not in eavesdrop mode
  *					as interm kludge until
  *					real multicast addresses can be configured
  */
@@ -656,9 +666,9 @@ u_int	len;
  *
  * RETURNS:			nothing
  *
- * SIDE EFFECTS:	
+ * SIDE EFFECTS:
  *
- * NOTES:			
+ * NOTES:
  */
 /* 中文：清除指定接口上的所有有效 snpa 缓存表项 */
 /* EN: flush all valid snpa cache entries associated with a given interface */
@@ -680,7 +690,7 @@ struct ifnet	*ifp;
  *
  * RETURNS:			nothing
  *
- * SIDE EFFECTS:	
+ * SIDE EFFECTS:
  *
  * NOTES:			In the future, this should make a request of a user
  *					level routing daemon.
@@ -703,7 +713,7 @@ struct rtentry	**ret_nrt;
 			printf("add");
 		else if (req == RTM_DELETE)
 			printf("delete");
-		else 
+		else
 			printf("unknown command");
 		printf(" dst: %s\n", clnp_iso_addrp(host));
 		printf("\tgateway: %s\n", clnp_iso_addrp(gateway));
@@ -729,7 +739,7 @@ struct rtentry	**ret_nrt;
  *
  * RETURNS:			nothing
  *
- * SIDE EFFECTS:	
+ * SIDE EFFECTS:
  *
  * NOTES:			If a cache entry exists for gateway, then
  *					make a routing entry (host, gateway) and associate
@@ -738,7 +748,7 @@ struct rtentry	**ret_nrt;
  *					If a route already exists and is different, first delete
  *					it.
  *
- *					This could be made more efficient by checking 
+ *					This could be made more efficient by checking
  *					the existing route before adding a new one.
  */
 /* 中文：把网关的 snpac 表项与目标主机关联，通过 rtredirect 建立到该主机的路由 */

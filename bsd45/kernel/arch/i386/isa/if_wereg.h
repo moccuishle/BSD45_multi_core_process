@@ -3,16 +3,18 @@
  */
 
 /*
- * Western Digital 8003 ethernet/starlan adapter 
+ * Western Digital 8003 ethernet/starlan adapter
  */
- 
+
 /*
  * Memory Select Register (MSR)
  */
 union we_mem_sel {
     /* 作用：体系结构相关代码中使用的 memory_decode 结构，字段含义见各成员注释 */
     struct memory_decode {
-        /* u_char/msd_addr/msd_enable/msd_reset：体系结构相关代码字段 u_char（类型 u_char）；msd：地址；体系结构相关代码字段 msd_enable（类型 u_char）；msd：复位 */
+        /* u_char/msd_addr/msd_enable/msd_reset：体系结构相关代码字段 u_char（类型
+         * u_char）；msd：地址；体系结构相关代码字段 msd_enable（类型 u_char）；msd：复位
+         */
         u_char msd_addr:6,		/* Memory decode bits		*/
 	       msd_enable:1,		/* Memory (RAM) enable		*/
 	       msd_reset:1;		/* Software reset 		*/
@@ -38,7 +40,9 @@ union we_mem_sel {
 struct we_ring	{
 	/* 作用：体系结构相关代码中使用的 wer_status 结构，字段含义见各成员注释 */
 	struct wer_status {		/* received packet status	*/
-	    /* u_char/rs_prx/rs_crc/rs_fae/rs_fo/rs_mpa/rs_phy/rs_dis/rs_dfr：体系结构相关代码字段 u_char（类型 u_char）；体系结构相关代码字段 rs_prx（类型 u_char）；体系结构相关代码字段 rs_crc（类型 u_char）；体系结构相关代码字段 rs_fae（类型 u_char）；体系结构相关代码字段 rs_fo（类型 u_char）；体系结构相关代码字段 rs_mpa（类型 u_char）；体系结构相关代码字段 rs_phy（类型 u_char）；体系结构相关代码字段 rs_dis（类型 u_char）；体系结构相关代码字段 rs_dfr（类型 u_char） */
+	    /* rs_prx / rs_crc / rs_fae / rs_fo / rs_mpa / rs_phy / rs_dis /
+	     * rs_dfr：该结构体成员，具体含义见各字段行尾注释
+	     */
 	    u_char rs_prx:1,		    /* packet received intack	*/
 		   rs_crc:1,		    /* crc error		*/
 	           rs_fae:1,		    /* frame alignment error	*/
@@ -48,9 +52,11 @@ struct we_ring	{
 	           rs_dis:1,		    /* packet received intack	*/
 	           rs_dfr:1;		    /* packet received intack	*/
 	} we_rcv_status;		/* received packet status	*/
-	/* u_char/we_next_packet：体系结构相关代码字段 u_char（类型 u_char）；以太网控制器：指向下一个节点：packet */
+	/* we_next_packet：体系结构相关代码字段 u_char（类型
+	 * u_char）；以太网控制器：指向下一个节点：packet
+	 */
 	u_char	we_next_packet;		/* pointer to next packet	*/
-	/* u_short/we_count：体系结构相关代码字段 u_short（类型 u_short）；以太网控制器：计数 */
+	/* we_count：体系结构相关代码字段 u_short（类型 u_short）；以太网控制器：计数 */
 	u_short	we_count;		/* bytes in packet (length + 4)	*/
 };
 
@@ -60,7 +66,7 @@ struct we_ring	{
 union we_command {
     /* 作用：体系结构相关代码中使用的 command_decode 结构，字段含义见各成员注释 */
     struct command_decode {
-	/* u_char/csd_stp/csd_sta/csd_txp/csd_rd/csd_ps：体系结构相关代码字段 u_char（类型 u_char）；体系结构相关代码字段 csd_stp（类型 u_char）；体系结构相关代码字段 csd_sta（类型 u_char）；体系结构相关代码字段 csd_txp（类型 u_char）；体系结构相关代码字段 csd_rd（类型 u_char）；csd：处理器状态字 */
+	/* csd_stp / csd_sta / csd_txp / csd_rd / csd_ps：该结构体成员，具体含义见各字段行尾注释 */
 	u_char csd_stp:1,		/* STOP!			*/
 	       csd_sta:1,		/* START!			*/
                csd_txp:1,		/* Transmit packet		*/
@@ -81,7 +87,9 @@ union we_command {
 union we_interrupt {
     /* 作用：体系结构相关代码中使用的 interrupt_decode 结构，字段含义见各成员注释 */
     struct interrupt_decode {
-	/* u_char/isd_prx/isd_ptx/isd_rxe/isd_txe/isd_ovw/isd_cnt/isd_rdc/isd_rst：体系结构相关代码字段 u_char（类型 u_char）；体系结构相关代码字段 isd_prx（类型 u_char）；体系结构相关代码字段 isd_ptx（类型 u_char）；体系结构相关代码字段 isd_rxe（类型 u_char）；体系结构相关代码字段 isd_txe（类型 u_char）；体系结构相关代码字段 isd_ovw（类型 u_char）；isd：计数；体系结构相关代码字段 isd_rdc（类型 u_char）；体系结构相关代码字段 isd_rst（类型 u_char） */
+	/* isd_prx / isd_ptx / isd_rxe / isd_txe / isd_ovw / isd_cnt / isd_rdc /
+	 * isd_rst：该结构体成员，具体含义见各字段行尾注释
+	 */
 	u_char isd_prx:1,		/* Packet received		*/
 	       isd_ptx:1,		/* Packet transmitted		*/
                isd_rxe:1,		/* Receive error		*/
@@ -101,14 +109,16 @@ union we_interrupt {
 #define is_rst		isd_decode.isd_rst
     u_char is_byte;			/* entire interrupt byte	*/
 };
- 
+
 /*
  * Status word definition (transmit)
  */
 union wet_status {
     /* 作用：体系结构相关代码中使用的 tstat 结构，字段含义见各成员注释 */
     struct tstat {
-	/* u_char/tsd_ptx/tsd_dfr/tsd_col/tsd_abt/tsd_crs/tsd_fu/tsd_chd/tsd_owc：体系结构相关代码字段 u_char（类型 u_char）；体系结构相关代码字段 tsd_ptx（类型 u_char）；体系结构相关代码字段 tsd_dfr（类型 u_char）；tsd：列号；体系结构相关代码字段 tsd_abt（类型 u_char）；体系结构相关代码字段 tsd_crs（类型 u_char）；体系结构相关代码字段 tsd_fu（类型 u_char）；体系结构相关代码字段 tsd_chd（类型 u_char）；体系结构相关代码字段 tsd_owc（类型 u_char） */
+	/* tsd_ptx / tsd_dfr / tsd_col / tsd_abt / tsd_crs / tsd_fu / tsd_chd /
+	 * tsd_owc：该结构体成员，具体含义见各字段行尾注释
+	 */
 	u_char tsd_ptx:1,		/* Packet transmitted intack	*/
 	       tsd_dfr:1,		/* Non deferred transmition	*/
                tsd_col:1,		/* Transmit Collided		*/

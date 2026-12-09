@@ -79,7 +79,9 @@ extern	struct isopcb tuba_isopcb;
  */
 /*ARGSUSED*/
 /* 中文：处理 tuba 上 TCP 的用户请求：先分配/绑定 ISO PCB 与 TCP PCB 并关联，再按 PRU_ATTACH/BIND/CONNECT/DETACH 等分派处理 */
-/* EN: Handle TCP user requests on tuba: allocate/bind the ISO and TCP PCBs and associate them, then dispatch PRU_ATTACH/BIND/CONNECT/DETACH and other operations */
+/* EN: Handle TCP user requests on tuba: allocate/bind the ISO and TCP PCBs and associate them,
+ * then dispatch PRU_ATTACH/BIND/CONNECT/DETACH and other operations
+ */
 tuba_usrreq(so, req, m, nam, control)
 	struct socket *so;
 	int req;
@@ -171,7 +173,7 @@ tuba_usrreq(so, req, m, nam, control)
 			error = EINVAL;
 			break;
 		}
-		if ((error = iso_pcbbind(isop, nam)) || 
+		if ((error = iso_pcbbind(isop, nam)) ||
 		    (siso = isop->isop_laddr) == 0)
 			break;
 		bcopy(TSEL(siso), &inp->inp_lport, 2);
@@ -217,7 +219,7 @@ tuba_usrreq(so, req, m, nam, control)
 		}
 		bcopy(TSEL(isop->isop_faddr), &inp->inp_fport, 2);
 		if (inp->inp_laddr.s_addr == 0 &&
-		     (inp->inp_laddr.s_addr = 
+		     (inp->inp_laddr.s_addr =
 			    tuba_lookup(isop->isop_laddr, M_WAITOK)) == 0)
 			goto unconnect;
 		if ((tp->t_template = tcp_template(tp)) == 0)
@@ -302,7 +304,9 @@ notrace:
 }
 
 /* 中文：把 socket 选项控制请求按 level 分派给 clnp_ctloutput 或 tcp_ctloutput */
-/* EN: Dispatch socket option control requests to clnp_ctloutput or tcp_ctloutput based on the level */
+/* EN: Dispatch socket option control requests to clnp_ctloutput or tcp_ctloutput based on the
+ * level
+ */
 tuba_ctloutput(op, so, level, optname, mp)
 	int op;
 	struct socket *so;

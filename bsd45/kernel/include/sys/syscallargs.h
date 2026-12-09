@@ -16,7 +16,7 @@ struct read_args {
 	syscallarg(int) fd;
 	/* buf：数据缓冲区 */
 	syscallarg(char *) buf;
-	/* u_int/nbyte：系统调用参数字段 u_int（类型 syscallarg(u_int)）；字节数 */
+	/* nbyte：系统调用参数字段 u_int（类型 syscallarg(u_int)）；字节数 */
 	syscallarg(u_int) nbyte;
 };
 
@@ -26,7 +26,7 @@ struct write_args {
 	syscallarg(int) fd;
 	/* buf：数据缓冲区 */
 	syscallarg(char *) buf;
-	/* u_int/nbyte：系统调用参数字段 u_int（类型 syscallarg(u_int)）；字节数 */
+	/* nbyte：系统调用参数字段 u_int（类型 syscallarg(u_int)）；字节数 */
 	syscallarg(u_int) nbyte;
 };
 
@@ -154,7 +154,7 @@ struct mount_args {
 	syscallarg(char *) path;
 	/* flags：标志位集合 */
 	syscallarg(int) flags;
-	/* caddr_t/data：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；数据区 */
+	/* data：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；数据区 */
 	syscallarg(caddr_t) data;
 };
 
@@ -168,7 +168,7 @@ struct unmount_args {
 
 /* 作用：setuid(2) 系统调用的参数结构，供内核从用户态取参并校验 */
 struct setuid_args {
-	/* uid_t/uid：用户 ID：t；用户 ID */
+	/* uid：用户 ID：t；用户 ID */
 	syscallarg(uid_t) uid;
 };
 
@@ -178,7 +178,7 @@ struct ptrace_args {
 	syscallarg(int) req;
 	/* pid_t/pid：进程 ID：t；进程 ID */
 	syscallarg(pid_t) pid;
-	/* caddr_t/addr：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；地址 */
+	/* addr：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；地址 */
 	syscallarg(caddr_t) addr;
 	/* data：数据区 */
 	syscallarg(int) data;
@@ -198,7 +198,9 @@ struct recvmsg_args {
 struct sendmsg_args {
 	/* s：套接字/文件描述符参数 */
 	syscallarg(int) s;
-	/* caddr_t/msg：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；系统调用参数字段 msg（类型 syscallarg(caddr_t)） */
+	/* msg：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；系统调用参数字段 msg（类型
+	 * syscallarg(caddr_t)）
+	 */
 	syscallarg(caddr_t) msg;
 	/* flags：标志位集合 */
 	syscallarg(int) flags;
@@ -208,13 +210,13 @@ struct sendmsg_args {
 struct recvfrom_args {
 	/* s：套接字/文件描述符参数 */
 	syscallarg(int) s;
-	/* caddr_t/buf：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；数据缓冲区 */
+	/* buf：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；数据缓冲区 */
 	syscallarg(caddr_t) buf;
-	/* size_t/len：对象/缓冲区大小：t；数据长度（字节） */
+	/* len：对象/缓冲区大小：t；数据长度（字节） */
 	syscallarg(size_t) len;
 	/* flags：标志位集合 */
 	syscallarg(int) flags;
-	/* caddr_t/from：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；来源地址 */
+	/* from：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；来源地址 */
 	syscallarg(caddr_t) from;
 	/* fromlenaddr：系统调用参数字段 fromlenaddr（类型 syscallarg(int） */
 	syscallarg(int *) fromlenaddr;
@@ -224,7 +226,7 @@ struct recvfrom_args {
 struct accept_args {
 	/* s：套接字/文件描述符参数 */
 	syscallarg(int) s;
-	/* caddr_t/name：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；名称字符串 */
+	/* name：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；名称字符串 */
 	syscallarg(caddr_t) name;
 	/* anamelen：系统调用参数字段 anamelen（类型 syscallarg(int） */
 	syscallarg(int *) anamelen;
@@ -234,7 +236,9 @@ struct accept_args {
 struct getpeername_args {
 	/* fdes：系统调用参数字段 fdes（类型 syscallarg(int)） */
 	syscallarg(int) fdes;
-	/* caddr_t/asa：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；系统调用参数字段 asa（类型 syscallarg(caddr_t)） */
+	/* asa：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；系统调用参数字段 asa（类型
+	 * syscallarg(caddr_t)）
+	 */
 	syscallarg(caddr_t) asa;
 	/* alen：地址长度 */
 	syscallarg(int *) alen;
@@ -244,7 +248,9 @@ struct getpeername_args {
 struct getsockname_args {
 	/* fdes：系统调用参数字段 fdes（类型 syscallarg(int)） */
 	syscallarg(int) fdes;
-	/* caddr_t/asa：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；系统调用参数字段 asa（类型 syscallarg(caddr_t)） */
+	/* asa：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；系统调用参数字段 asa（类型
+	 * syscallarg(caddr_t)）
+	 */
 	syscallarg(caddr_t) asa;
 	/* alen：地址长度 */
 	syscallarg(int *) alen;
@@ -300,19 +306,23 @@ struct compat_43_lstat_args {
 
 /* 作用：dup(2) 系统调用的参数结构，供内核从用户态取参并校验 */
 struct dup_args {
-	/* u_int/fd：系统调用参数字段 u_int（类型 syscallarg(u_int)）；文件描述符 */
+	/* fd：系统调用参数字段 u_int（类型 syscallarg(u_int)）；文件描述符 */
 	syscallarg(u_int) fd;
 };
 
 /* 作用：profil(2) 系统调用的参数结构，供内核从用户态取参并校验 */
 struct profil_args {
-	/* caddr_t/samples：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；系统调用参数字段 samples（类型 syscallarg(caddr_t)） */
+	/* caddr_t/samples：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；系统调用参数字段
+	 * samples（类型 syscallarg(caddr_t)）
+	 */
 	syscallarg(caddr_t) samples;
-	/* u_int/size：系统调用参数字段 u_int（类型 syscallarg(u_int)）；对象/缓冲区大小 */
+	/* size：系统调用参数字段 u_int（类型 syscallarg(u_int)）；对象/缓冲区大小 */
 	syscallarg(u_int) size;
-	/* u_int/offset：系统调用参数字段 u_int（类型 syscallarg(u_int)）；对象内偏移 */
+	/* offset：系统调用参数字段 u_int（类型 syscallarg(u_int)）；对象内偏移 */
 	syscallarg(u_int) offset;
-	/* u_int/scale：系统调用参数字段 u_int（类型 syscallarg(u_int)）；系统调用参数字段 scale（类型 syscallarg(u_int)） */
+	/* scale：系统调用参数字段 u_int（类型 syscallarg(u_int)）；系统调用参数字段 scale（类型
+	 * syscallarg(u_int)）
+	 */
 	syscallarg(u_int) scale;
 };
 
@@ -350,7 +360,7 @@ struct sigprocmask_args {
 struct getlogin_args {
 	/* namebuf：系统调用参数字段 namebuf（类型 syscallarg(char） */
 	syscallarg(char *) namebuf;
-	/* u_int/namelen：系统调用参数字段 u_int（类型 syscallarg(u_int)）；名称长度 */
+	/* namelen：系统调用参数字段 u_int（类型 syscallarg(u_int)）；名称长度 */
 	syscallarg(u_int) namelen;
 };
 
@@ -378,9 +388,9 @@ struct sigaltstack_args {
 struct ioctl_args {
 	/* fd：文件描述符 */
 	syscallarg(int) fd;
-	/* u_long/com：u：超长名称计数；系统调用参数字段 com（类型 syscallarg(u_long)） */
+	/* com：u：超长名称计数；系统调用参数字段 com（类型 syscallarg(u_long)） */
 	syscallarg(u_long) com;
-	/* caddr_t/data：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；数据区 */
+	/* data：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；数据区 */
 	syscallarg(caddr_t) data;
 };
 
@@ -458,7 +468,7 @@ struct compat_43_getkerninfo_args {
 
 /* 作用：msync(2) 系统调用的参数结构，供内核从用户态取参并校验 */
 struct msync_args {
-	/* caddr_t/addr：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；地址 */
+	/* addr：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；地址 */
 	syscallarg(caddr_t) addr;
 	/* len：数据长度（字节） */
 	syscallarg(int) len;
@@ -478,7 +488,7 @@ struct sstk_args {
 
 /* 作用：4.3BSD 兼容 mmap(2) 系统调用的参数结构，供内核从用户态取参并校验 */
 struct compat_43_mmap_args {
-	/* caddr_t/addr：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；地址 */
+	/* addr：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；地址 */
 	syscallarg(caddr_t) addr;
 	/* len：数据长度（字节） */
 	syscallarg(int) len;
@@ -500,7 +510,7 @@ struct ovadvise_args {
 
 /* 作用：munmap(2) 系统调用的参数结构，供内核从用户态取参并校验 */
 struct munmap_args {
-	/* caddr_t/addr：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；地址 */
+	/* addr：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；地址 */
 	syscallarg(caddr_t) addr;
 	/* len：数据长度（字节） */
 	syscallarg(int) len;
@@ -508,7 +518,7 @@ struct munmap_args {
 
 /* 作用：mprotect(2) 系统调用的参数结构，供内核从用户态取参并校验 */
 struct mprotect_args {
-	/* caddr_t/addr：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；地址 */
+	/* addr：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；地址 */
 	syscallarg(caddr_t) addr;
 	/* len：数据长度（字节） */
 	syscallarg(int) len;
@@ -518,7 +528,7 @@ struct mprotect_args {
 
 /* 作用：madvise(2) 系统调用的参数结构，供内核从用户态取参并校验 */
 struct madvise_args {
-	/* caddr_t/addr：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；地址 */
+	/* addr：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；地址 */
 	syscallarg(caddr_t) addr;
 	/* len：数据长度（字节） */
 	syscallarg(int) len;
@@ -528,7 +538,7 @@ struct madvise_args {
 
 /* 作用：mincore(2) 系统调用的参数结构，供内核从用户态取参并校验 */
 struct mincore_args {
-	/* caddr_t/addr：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；地址 */
+	/* addr：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；地址 */
 	syscallarg(caddr_t) addr;
 	/* len：数据长度（字节） */
 	syscallarg(int) len;
@@ -538,17 +548,21 @@ struct mincore_args {
 
 /* 作用：getgroups(2) 系统调用的参数结构，供内核从用户态取参并校验 */
 struct getgroups_args {
-	/* u_int/gidsetsize：系统调用参数字段 u_int（类型 syscallarg(u_int)）；系统调用参数字段 gidsetsize（类型 syscallarg(u_int)） */
+	/* u_int/gidsetsize：系统调用参数字段 u_int（类型 syscallarg(u_int)）；系统调用参数字段
+	 * gidsetsize（类型 syscallarg(u_int)）
+	 */
 	syscallarg(u_int) gidsetsize;
-	/* gid_t/gidset：组 ID：t；系统调用参数字段 gidset（类型 syscallarg(gid_t） */
+	/* gidset：组 ID：t；系统调用参数字段 gidset（类型 syscallarg(gid_t） */
 	syscallarg(gid_t *) gidset;
 };
 
 /* 作用：setgroups(2) 系统调用的参数结构，供内核从用户态取参并校验 */
 struct setgroups_args {
-	/* u_int/gidsetsize：系统调用参数字段 u_int（类型 syscallarg(u_int)）；系统调用参数字段 gidsetsize（类型 syscallarg(u_int)） */
+	/* u_int/gidsetsize：系统调用参数字段 u_int（类型 syscallarg(u_int)）；系统调用参数字段
+	 * gidsetsize（类型 syscallarg(u_int)）
+	 */
 	syscallarg(u_int) gidsetsize;
-	/* gid_t/gidset：组 ID：t；系统调用参数字段 gidset（类型 syscallarg(gid_t） */
+	/* gidset：组 ID：t；系统调用参数字段 gidset（类型 syscallarg(gid_t） */
 	syscallarg(gid_t *) gidset;
 };
 
@@ -562,7 +576,7 @@ struct setpgid_args {
 
 /* 作用：setitimer(2) 系统调用的参数结构，供内核从用户态取参并校验 */
 struct setitimer_args {
-	/* u_int/which：系统调用参数字段 u_int（类型 syscallarg(u_int)）；选择项/资源类别 */
+	/* which：系统调用参数字段 u_int（类型 syscallarg(u_int)）；选择项/资源类别 */
 	syscallarg(u_int) which;
 	/* itimerval/itv：系统调用参数字段 itimerval（类型 syscallarg(struct）；系统调用参数字段 itv（类型 syscallarg(struct） */
 	syscallarg(struct itimerval *) itv;
@@ -578,7 +592,7 @@ struct swapon_args {
 
 /* 作用：getitimer(2) 系统调用的参数结构，供内核从用户态取参并校验 */
 struct getitimer_args {
-	/* u_int/which：系统调用参数字段 u_int（类型 syscallarg(u_int)）；选择项/资源类别 */
+	/* which：系统调用参数字段 u_int（类型 syscallarg(u_int)）；选择项/资源类别 */
 	syscallarg(u_int) which;
 	/* itimerval/itv：系统调用参数字段 itimerval（类型 syscallarg(struct）；系统调用参数字段 itv（类型 syscallarg(struct） */
 	syscallarg(struct itimerval *) itv;
@@ -588,7 +602,7 @@ struct getitimer_args {
 struct compat_43_gethostname_args {
 	/* hostname：系统调用参数字段 hostname（类型 syscallarg(char） */
 	syscallarg(char *) hostname;
-	/* u_int/len：系统调用参数字段 u_int（类型 syscallarg(u_int)）；数据长度（字节） */
+	/* len：系统调用参数字段 u_int（类型 syscallarg(u_int)）；数据长度（字节） */
 	syscallarg(u_int) len;
 };
 
@@ -596,15 +610,15 @@ struct compat_43_gethostname_args {
 struct compat_43_sethostname_args {
 	/* hostname：系统调用参数字段 hostname（类型 syscallarg(char） */
 	syscallarg(char *) hostname;
-	/* u_int/len：系统调用参数字段 u_int（类型 syscallarg(u_int)）；数据长度（字节） */
+	/* len：系统调用参数字段 u_int（类型 syscallarg(u_int)）；数据长度（字节） */
 	syscallarg(u_int) len;
 };
 
 /* 作用：dup2(2) 系统调用的参数结构，供内核从用户态取参并校验 */
 struct dup2_args {
-	/* u_int/from：系统调用参数字段 u_int（类型 syscallarg(u_int)）；来源地址 */
+	/* from：系统调用参数字段 u_int（类型 syscallarg(u_int)）；来源地址 */
 	syscallarg(u_int) from;
-	/* u_int/to：系统调用参数字段 u_int（类型 syscallarg(u_int)）；目标地址 */
+	/* to：系统调用参数字段 u_int（类型 syscallarg(u_int)）；目标地址 */
 	syscallarg(u_int) to;
 };
 
@@ -620,7 +634,9 @@ struct fcntl_args {
 
 /* 作用：select(2) 系统调用的参数结构，供内核从用户态取参并校验 */
 struct select_args {
-	/* u_int/nd：系统调用参数字段 u_int（类型 syscallarg(u_int)）；系统调用参数字段 nd（类型 syscallarg(u_int)） */
+	/* nd：系统调用参数字段 u_int（类型 syscallarg(u_int)）；系统调用参数字段 nd（类型
+	 * syscallarg(u_int)）
+	 */
 	syscallarg(u_int) nd;
 	/* fd_set/in：文件描述符：set；系统调用参数字段 in（类型 syscallarg(fd_set） */
 	syscallarg(fd_set *) in;
@@ -662,7 +678,7 @@ struct socket_args {
 struct connect_args {
 	/* s：套接字/文件描述符参数 */
 	syscallarg(int) s;
-	/* caddr_t/name：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；名称字符串 */
+	/* name：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；名称字符串 */
 	syscallarg(caddr_t) name;
 	/* namelen：名称长度 */
 	syscallarg(int) namelen;
@@ -672,7 +688,7 @@ struct connect_args {
 struct compat_43_accept_args {
 	/* s：套接字/文件描述符参数 */
 	syscallarg(int) s;
-	/* caddr_t/name：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；名称字符串 */
+	/* name：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；名称字符串 */
 	syscallarg(caddr_t) name;
 	/* anamelen：系统调用参数字段 anamelen（类型 syscallarg(int） */
 	syscallarg(int *) anamelen;
@@ -690,7 +706,7 @@ struct getpriority_args {
 struct compat_43_send_args {
 	/* s：套接字/文件描述符参数 */
 	syscallarg(int) s;
-	/* caddr_t/buf：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；数据缓冲区 */
+	/* buf：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；数据缓冲区 */
 	syscallarg(caddr_t) buf;
 	/* len：数据长度（字节） */
 	syscallarg(int) len;
@@ -702,7 +718,7 @@ struct compat_43_send_args {
 struct compat_43_recv_args {
 	/* s：套接字/文件描述符参数 */
 	syscallarg(int) s;
-	/* caddr_t/buf：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；数据缓冲区 */
+	/* buf：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；数据缓冲区 */
 	syscallarg(caddr_t) buf;
 	/* len：数据长度（字节） */
 	syscallarg(int) len;
@@ -712,7 +728,9 @@ struct compat_43_recv_args {
 
 /* 作用：sigreturn(2) 系统调用的参数结构，供内核从用户态取参并校验 */
 struct sigreturn_args {
-	/* sigcontext/sigcntxp：系统调用参数字段 sigcontext（类型 syscallarg(struct）；系统调用参数字段 sigcntxp（类型 syscallarg(struct） */
+	/* sigcontext/sigcntxp：系统调用参数字段 sigcontext（类型 syscallarg(struct）；系统调用参数字段
+	 * sigcntxp（类型 syscallarg(struct）
+	 */
 	syscallarg(struct sigcontext *) sigcntxp;
 };
 
@@ -720,7 +738,7 @@ struct sigreturn_args {
 struct bind_args {
 	/* s：套接字/文件描述符参数 */
 	syscallarg(int) s;
-	/* caddr_t/name：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；名称字符串 */
+	/* name：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；名称字符串 */
 	syscallarg(caddr_t) name;
 	/* namelen：名称长度 */
 	syscallarg(int) namelen;
@@ -734,7 +752,7 @@ struct setsockopt_args {
 	syscallarg(int) level;
 	/* name：名称字符串 */
 	syscallarg(int) name;
-	/* caddr_t/val：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；数值 */
+	/* val：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；数值 */
 	syscallarg(caddr_t) val;
 	/* valsize：系统调用参数字段 valsize（类型 syscallarg(int)） */
 	syscallarg(int) valsize;
@@ -798,7 +816,9 @@ struct compat_43_recvmsg_args {
 struct compat_43_sendmsg_args {
 	/* s：套接字/文件描述符参数 */
 	syscallarg(int) s;
-	/* caddr_t/msg：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；系统调用参数字段 msg（类型 syscallarg(caddr_t)） */
+	/* msg：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；系统调用参数字段 msg（类型
+	 * syscallarg(caddr_t)）
+	 */
 	syscallarg(caddr_t) msg;
 	/* flags：标志位集合 */
 	syscallarg(int) flags;
@@ -836,7 +856,7 @@ struct getsockopt_args {
 	syscallarg(int) level;
 	/* name：名称字符串 */
 	syscallarg(int) name;
-	/* caddr_t/val：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；数值 */
+	/* val：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；数值 */
 	syscallarg(caddr_t) val;
 	/* avalsize：系统调用参数字段 avalsize（类型 syscallarg(int） */
 	syscallarg(int *) avalsize;
@@ -854,7 +874,9 @@ struct readv_args {
 	syscallarg(int) fd;
 	/* iovec/iovp：系统调用参数字段 iovec（类型 syscallarg(struct）；系统调用参数字段 iovp（类型 syscallarg(struct） */
 	syscallarg(struct iovec *) iovp;
-	/* u_int/iovcnt：系统调用参数字段 u_int（类型 syscallarg(u_int)）；系统调用参数字段 iovcnt（类型 syscallarg(u_int)） */
+	/* iovcnt：系统调用参数字段 u_int（类型 syscallarg(u_int)）；系统调用参数字段 iovcnt（类型
+	 * syscallarg(u_int)）
+	 */
 	syscallarg(u_int) iovcnt;
 };
 
@@ -864,7 +886,9 @@ struct writev_args {
 	syscallarg(int) fd;
 	/* iovec/iovp：系统调用参数字段 iovec（类型 syscallarg(struct）；系统调用参数字段 iovp（类型 syscallarg(struct） */
 	syscallarg(struct iovec *) iovp;
-	/* u_int/iovcnt：系统调用参数字段 u_int（类型 syscallarg(u_int)）；系统调用参数字段 iovcnt（类型 syscallarg(u_int)） */
+	/* iovcnt：系统调用参数字段 u_int（类型 syscallarg(u_int)）；系统调用参数字段 iovcnt（类型
+	 * syscallarg(u_int)）
+	 */
 	syscallarg(u_int) iovcnt;
 };
 
@@ -898,13 +922,13 @@ struct fchmod_args {
 struct compat_43_recvfrom_args {
 	/* s：套接字/文件描述符参数 */
 	syscallarg(int) s;
-	/* caddr_t/buf：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；数据缓冲区 */
+	/* buf：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；数据缓冲区 */
 	syscallarg(caddr_t) buf;
-	/* size_t/len：对象/缓冲区大小：t；数据长度（字节） */
+	/* len：对象/缓冲区大小：t；数据长度（字节） */
 	syscallarg(size_t) len;
 	/* flags：标志位集合 */
 	syscallarg(int) flags;
-	/* caddr_t/from：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；来源地址 */
+	/* from：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；来源地址 */
 	syscallarg(caddr_t) from;
 	/* fromlenaddr：系统调用参数字段 fromlenaddr（类型 syscallarg(int） */
 	syscallarg(int *) fromlenaddr;
@@ -970,13 +994,13 @@ struct mkfifo_args {
 struct sendto_args {
 	/* s：套接字/文件描述符参数 */
 	syscallarg(int) s;
-	/* caddr_t/buf：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；数据缓冲区 */
+	/* buf：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；数据缓冲区 */
 	syscallarg(caddr_t) buf;
-	/* size_t/len：对象/缓冲区大小：t；数据长度（字节） */
+	/* len：对象/缓冲区大小：t；数据长度（字节） */
 	syscallarg(size_t) len;
 	/* flags：标志位集合 */
 	syscallarg(int) flags;
-	/* caddr_t/to：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；目标地址 */
+	/* to：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；目标地址 */
 	syscallarg(caddr_t) to;
 	/* tolen：系统调用参数字段 tolen（类型 syscallarg(int)） */
 	syscallarg(int) tolen;
@@ -1028,7 +1052,9 @@ struct utimes_args {
 struct adjtime_args {
 	/* timeval/delta：系统调用参数字段 timeval（类型 syscallarg(struct）；系统调用参数字段 delta（类型 syscallarg(struct） */
 	syscallarg(struct timeval *) delta;
-	/* timeval/olddelta：系统调用参数字段 timeval（类型 syscallarg(struct）；系统调用参数字段 olddelta（类型 syscallarg(struct） */
+	/* timeval/olddelta：系统调用参数字段 timeval（类型 syscallarg(struct）；系统调用参数字段
+	 * olddelta（类型 syscallarg(struct）
+	 */
 	syscallarg(struct timeval *) olddelta;
 };
 
@@ -1036,7 +1062,9 @@ struct adjtime_args {
 struct compat_43_getpeername_args {
 	/* fdes：系统调用参数字段 fdes（类型 syscallarg(int)） */
 	syscallarg(int) fdes;
-	/* caddr_t/asa：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；系统调用参数字段 asa（类型 syscallarg(caddr_t)） */
+	/* asa：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；系统调用参数字段 asa（类型
+	 * syscallarg(caddr_t)）
+	 */
 	syscallarg(caddr_t) asa;
 	/* alen：地址长度 */
 	syscallarg(int *) alen;
@@ -1044,13 +1072,15 @@ struct compat_43_getpeername_args {
 
 /* 作用：4.3BSD 兼容 sethostid(2) 系统调用的参数结构，供内核从用户态取参并校验 */
 struct compat_43_sethostid_args {
-	/* int32_t/hostid：系统调用参数字段 int32_t（类型 syscallarg(int32_t)）；系统调用参数字段 hostid（类型 syscallarg(int32_t)） */
+	/* int32_t/hostid：系统调用参数字段 int32_t（类型 syscallarg(int32_t)）；系统调用参数字段
+	 * hostid（类型 syscallarg(int32_t)）
+	 */
 	syscallarg(int32_t) hostid;
 };
 
 /* 作用：4.3BSD 兼容 getrlimit(2) 系统调用的参数结构，供内核从用户态取参并校验 */
 struct compat_43_getrlimit_args {
-	/* u_int/which：系统调用参数字段 u_int（类型 syscallarg(u_int)）；选择项/资源类别 */
+	/* which：系统调用参数字段 u_int（类型 syscallarg(u_int)）；选择项/资源类别 */
 	syscallarg(u_int) which;
 	/* ogetrlimit/rlp：系统调用参数字段 ogetrlimit（类型 syscallarg(struct）；系统调用参数字段 rlp（类型 syscallarg(struct） */
 	syscallarg(struct ogetrlimit *) rlp;
@@ -1058,7 +1088,7 @@ struct compat_43_getrlimit_args {
 
 /* 作用：4.3BSD 兼容 setrlimit(2) 系统调用的参数结构，供内核从用户态取参并校验 */
 struct compat_43_setrlimit_args {
-	/* u_int/which：系统调用参数字段 u_int（类型 syscallarg(u_int)）；选择项/资源类别 */
+	/* which：系统调用参数字段 u_int（类型 syscallarg(u_int)）；选择项/资源类别 */
 	syscallarg(u_int) which;
 	/* ogetrlimit/rlp：系统调用参数字段 ogetrlimit（类型 syscallarg(struct）；系统调用参数字段 rlp（类型 syscallarg(struct） */
 	syscallarg(struct ogetrlimit *) rlp;
@@ -1080,7 +1110,7 @@ struct quotactl_args {
 	syscallarg(int) cmd;
 	/* uid：用户 ID */
 	syscallarg(int) uid;
-	/* caddr_t/arg：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；参数 */
+	/* arg：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；参数 */
 	syscallarg(caddr_t) arg;
 };
 
@@ -1088,7 +1118,9 @@ struct quotactl_args {
 struct compat_43_getsockname_args {
 	/* fdec：系统调用参数字段 fdec（类型 syscallarg(int)） */
 	syscallarg(int) fdec;
-	/* caddr_t/asa：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；系统调用参数字段 asa（类型 syscallarg(caddr_t)） */
+	/* asa：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；系统调用参数字段 asa（类型
+	 * syscallarg(caddr_t)）
+	 */
 	syscallarg(caddr_t) asa;
 	/* alen：地址长度 */
 	syscallarg(int *) alen;
@@ -1098,7 +1130,9 @@ struct compat_43_getsockname_args {
 struct nfssvc_args {
 	/* flag：标志位 */
 	syscallarg(int) flag;
-	/* caddr_t/argp：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；系统调用参数字段 argp（类型 syscallarg(caddr_t)） */
+	/* argp：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；系统调用参数字段 argp（类型
+	 * syscallarg(caddr_t)）
+	 */
 	syscallarg(caddr_t) argp;
 };
 
@@ -1108,7 +1142,7 @@ struct compat_43_getdirentries_args {
 	syscallarg(int) fd;
 	/* buf：数据缓冲区 */
 	syscallarg(char *) buf;
-	/* u_int/count：系统调用参数字段 u_int（类型 syscallarg(u_int)）；计数 */
+	/* count：系统调用参数字段 u_int（类型 syscallarg(u_int)）；计数 */
 	syscallarg(u_int) count;
 	/* basep：系统调用参数字段 basep（类型 syscallarg(long） */
 	syscallarg(long *) basep;
@@ -1134,7 +1168,9 @@ struct fstatfs_args {
 struct getfh_args {
 	/* fname：系统调用参数字段 fname（类型 syscallarg(char） */
 	syscallarg(char *) fname;
-	/* fhandle_t/fhp：系统调用参数字段 fhandle_t（类型 syscallarg(fhandle_t）；系统调用参数字段 fhp（类型 syscallarg(fhandle_t） */
+	/* fhandle_t/fhp：系统调用参数字段 fhandle_t（类型 syscallarg(fhandle_t）；系统调用参数字段
+	 * fhp（类型 syscallarg(fhandle_t）
+	 */
 	syscallarg(fhandle_t *) fhp;
 };
 
@@ -1152,19 +1188,19 @@ struct compat_43_shmsys_args {
 
 /* 作用：setgid(2) 系统调用的参数结构，供内核从用户态取参并校验 */
 struct setgid_args {
-	/* gid_t/gid：组 ID：t；组 ID */
+	/* gid：组 ID：t；组 ID */
 	syscallarg(gid_t) gid;
 };
 
 /* 作用：setegid(2) 系统调用的参数结构，供内核从用户态取参并校验 */
 struct setegid_args {
-	/* gid_t/egid：组 ID：t；有效组 ID */
+	/* egid：组 ID：t；有效组 ID */
 	syscallarg(gid_t) egid;
 };
 
 /* 作用：seteuid(2) 系统调用的参数结构，供内核从用户态取参并校验 */
 struct seteuid_args {
-	/* uid_t/euid：用户 ID：t；有效用户 ID */
+	/* euid：用户 ID：t；有效用户 ID */
 	syscallarg(uid_t) euid;
 };
 
@@ -1172,7 +1208,9 @@ struct seteuid_args {
 struct lfs_bmapv_args {
 	/* fsid_t/fsidp：系统调用参数字段 fsid_t（类型 syscallarg(fsid_t）；系统调用参数字段 fsidp（类型 syscallarg(fsid_t） */
 	syscallarg(fsid_t *) fsidp;
-	/* block_info/blkiov：系统调用参数字段 block_info（类型 syscallarg(struct）；系统调用参数字段 blkiov（类型 syscallarg(struct） */
+	/* block_info/blkiov：系统调用参数字段 block_info（类型 syscallarg(struct）；系统调用参数字段
+	 * blkiov（类型 syscallarg(struct）
+	 */
 	syscallarg(struct block_info *) blkiov;
 	/* blkcnt：系统调用参数字段 blkcnt（类型 syscallarg(int)） */
 	syscallarg(int) blkcnt;
@@ -1182,7 +1220,9 @@ struct lfs_bmapv_args {
 struct lfs_markv_args {
 	/* fsid_t/fsidp：系统调用参数字段 fsid_t（类型 syscallarg(fsid_t）；系统调用参数字段 fsidp（类型 syscallarg(fsid_t） */
 	syscallarg(fsid_t *) fsidp;
-	/* block_info/blkiov：系统调用参数字段 block_info（类型 syscallarg(struct）；系统调用参数字段 blkiov（类型 syscallarg(struct） */
+	/* block_info/blkiov：系统调用参数字段 block_info（类型 syscallarg(struct）；系统调用参数字段
+	 * blkiov（类型 syscallarg(struct）
+	 */
 	syscallarg(struct block_info *) blkiov;
 	/* blkcnt：系统调用参数字段 blkcnt（类型 syscallarg(int)） */
 	syscallarg(int) blkcnt;
@@ -1192,7 +1232,7 @@ struct lfs_markv_args {
 struct lfs_segclean_args {
 	/* fsid_t/fsidp：系统调用参数字段 fsid_t（类型 syscallarg(fsid_t）；系统调用参数字段 fsidp（类型 syscallarg(fsid_t） */
 	syscallarg(fsid_t *) fsidp;
-	/* u_long/segment：u：超长名称计数；系统调用参数字段 segment（类型 syscallarg(u_long)） */
+	/* segment：u：超长名称计数；系统调用参数字段 segment（类型 syscallarg(u_long)） */
 	syscallarg(u_long) segment;
 };
 
@@ -1246,7 +1286,7 @@ struct fpathconf_args {
 
 /* 作用：getrlimit(2) 系统调用的参数结构，供内核从用户态取参并校验 */
 struct getrlimit_args {
-	/* u_int/which：系统调用参数字段 u_int（类型 syscallarg(u_int)）；选择项/资源类别 */
+	/* which：系统调用参数字段 u_int（类型 syscallarg(u_int)）；选择项/资源类别 */
 	syscallarg(u_int) which;
 	/* rlimit/rlp：系统调用参数字段 rlimit（类型 syscallarg(struct）；系统调用参数字段 rlp（类型 syscallarg(struct） */
 	syscallarg(struct rlimit *) rlp;
@@ -1254,7 +1294,7 @@ struct getrlimit_args {
 
 /* 作用：setrlimit(2) 系统调用的参数结构，供内核从用户态取参并校验 */
 struct setrlimit_args {
-	/* u_int/which：系统调用参数字段 u_int（类型 syscallarg(u_int)）；选择项/资源类别 */
+	/* which：系统调用参数字段 u_int（类型 syscallarg(u_int)）；选择项/资源类别 */
 	syscallarg(u_int) which;
 	/* rlimit/rlp：系统调用参数字段 rlimit（类型 syscallarg(struct）；系统调用参数字段 rlp（类型 syscallarg(struct） */
 	syscallarg(struct rlimit *) rlp;
@@ -1266,7 +1306,7 @@ struct getdirentries_args {
 	syscallarg(int) fd;
 	/* buf：数据缓冲区 */
 	syscallarg(char *) buf;
-	/* u_int/count：系统调用参数字段 u_int（类型 syscallarg(u_int)）；计数 */
+	/* count：系统调用参数字段 u_int（类型 syscallarg(u_int)）；计数 */
 	syscallarg(u_int) count;
 	/* basep：系统调用参数字段 basep（类型 syscallarg(long） */
 	syscallarg(long *) basep;
@@ -1274,9 +1314,9 @@ struct getdirentries_args {
 
 /* 作用：mmap(2) 系统调用的参数结构，供内核从用户态取参并校验 */
 struct mmap_args {
-	/* caddr_t/addr：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；地址 */
+	/* addr：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；地址 */
 	syscallarg(caddr_t) addr;
-	/* size_t/len：对象/缓冲区大小：t；数据长度（字节） */
+	/* len：对象/缓冲区大小：t；数据长度（字节） */
 	syscallarg(size_t) len;
 	/* prot：系统调用参数字段 prot（类型 syscallarg(int)） */
 	syscallarg(int) prot;
@@ -1326,31 +1366,31 @@ struct ftruncate_args {
 struct __sysctl_args {
 	/* name：名称字符串 */
 	syscallarg(int *) name;
-	/* u_int/namelen：系统调用参数字段 u_int（类型 syscallarg(u_int)）；名称长度 */
+	/* namelen：系统调用参数字段 u_int（类型 syscallarg(u_int)）；名称长度 */
 	syscallarg(u_int) namelen;
 	/* old：系统调用参数字段 old（类型 syscallarg(void） */
 	syscallarg(void *) old;
-	/* size_t/oldlenp：对象/缓冲区大小：t；系统调用参数字段 oldlenp（类型 syscallarg(size_t） */
+	/* oldlenp：对象/缓冲区大小：t；系统调用参数字段 oldlenp（类型 syscallarg(size_t） */
 	syscallarg(size_t *) oldlenp;
 	/* new：系统调用参数字段 new（类型 syscallarg(void） */
 	syscallarg(void *) new;
-	/* size_t/newlen：对象/缓冲区大小：t；系统调用参数字段 newlen（类型 syscallarg(size_t)） */
+	/* newlen：对象/缓冲区大小：t；系统调用参数字段 newlen（类型 syscallarg(size_t)） */
 	syscallarg(size_t) newlen;
 };
 
 /* 作用：mlock(2) 系统调用的参数结构，供内核从用户态取参并校验 */
 struct mlock_args {
-	/* caddr_t/addr：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；地址 */
+	/* addr：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；地址 */
 	syscallarg(caddr_t) addr;
-	/* size_t/len：对象/缓冲区大小：t；数据长度（字节） */
+	/* len：对象/缓冲区大小：t；数据长度（字节） */
 	syscallarg(size_t) len;
 };
 
 /* 作用：munlock(2) 系统调用的参数结构，供内核从用户态取参并校验 */
 struct munlock_args {
-	/* caddr_t/addr：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；地址 */
+	/* addr：系统调用参数字段 caddr_t（类型 syscallarg(caddr_t)）；地址 */
 	syscallarg(caddr_t) addr;
-	/* size_t/len：对象/缓冲区大小：t；数据长度（字节） */
+	/* len：对象/缓冲区大小：t；数据长度（字节） */
 	syscallarg(size_t) len;
 };
 

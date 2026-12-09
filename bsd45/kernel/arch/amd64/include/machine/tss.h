@@ -42,11 +42,18 @@ struct i386tss {
 	unsigned long	tss_eip;
 	/* tss_eflags：任务状态段：eflags */
 	unsigned long	tss_eflags;
-	/* tss_eax/tss_ecx/tss_edx/tss_ebx：任务状态段：x86 累加器寄存器 EAX；任务状态段：x86 计数寄存器 ECX；任务状态段：x86 数据寄存器 EDX；任务状态段：x86 基址寄存器 EBX */
+	/* tss_eax/tss_ecx/tss_edx/tss_ebx：任务状态段：x86 累加器寄存器 EAX；任务状态段：x86
+	 * 计数寄存器 ECX；任务状态段：x86 数据寄存器 EDX；任务状态段：x86 基址寄存器 EBX
+	 */
 	unsigned long	tss_eax, tss_ecx, tss_edx, tss_ebx;
-	/* tss_esp/tss_ebp/tss_esi/tss_edi：任务状态段：x86 栈指针寄存器 ESP；任务状态段：x86 基址指针寄存器 EBP；任务状态段：x86 源变址寄存器 ESI；任务状态段：x86 目的变址寄存器 EDI */
+	/* tss_esp/tss_ebp/tss_esi/tss_edi：任务状态段：x86 栈指针寄存器 ESP；任务状态段：x86
+	 * 基址指针寄存器 EBP；任务状态段：x86 源变址寄存器 ESI；任务状态段：x86 目的变址寄存器 EDI
+	 */
 	unsigned long	tss_esp, tss_ebp, tss_esi, tss_edi;
-	/* tss_es/tss_cs/tss_ss/tss_ds/tss_fs/tss_gs：任务状态段：附加段寄存器；任务状态段：代码段寄存器；任务状态段：栈段寄存器；任务状态段：数据段寄存器；任务状态段：FS 段寄存器（常用于线程本地存储）；任务状态段：GS 段寄存器（常用于线程本地存储） */
+	/* tss_es/tss_cs/tss_ss/tss_ds/tss_fs/tss_gs：任务状态段：附加段寄存器；任务状态段：代码段寄存
+	 * 器；任务状态段：栈段寄存器；任务状态段：数据段寄存器；任务状态段：FS
+	 * 段寄存器（常用于线程本地存储）；任务状态段：GS 段寄存器（常用于线程本地存储）
+	 */
 	unsigned long	tss_es, tss_cs, tss_ss, tss_ds, tss_fs, tss_gs;
 	/* tss_ldt：任务状态段：局部描述符表 */
 	unsigned long	tss_ldt;

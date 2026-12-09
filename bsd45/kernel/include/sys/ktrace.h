@@ -29,7 +29,7 @@ struct ktr_header {
 	char	ktr_comm[MAXCOMLEN+1];	/* command name */
 	/* timeval/ktr_time：系统接口定义字段 timeval（类型 struct）；内核跟踪：时间戳 */
 	struct	timeval ktr_time;	/* timestamp */
-	/* caddr_t/ktr_buf：系统接口定义字段 caddr_t（类型 caddr_t）；内核跟踪：数据缓冲区 */
+	/* ktr_buf：系统接口定义字段 caddr_t（类型 caddr_t）；内核跟踪：数据缓冲区 */
 	caddr_t	ktr_buf;
 };
 

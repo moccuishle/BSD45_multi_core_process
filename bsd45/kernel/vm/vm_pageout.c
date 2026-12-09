@@ -19,7 +19,9 @@ reclaim_watermark(void)
 
 
 /* 中文：回收最多 n 个当前进程的私有匿名页：把候选页压缩进 zcomp 池并以 PG_ZCOMP 项替换 PTE，释放原物理页 */
-/* EN: Reclaim up to n private anonymous pages of the current process: compress candidates into the zcomp pool, replace their PTEs with PG_ZCOMP entries and free the pages */
+/* EN: Reclaim up to n private anonymous pages of the current process: compress candidates into
+ * the zcomp pool, replace their PTEs with PG_ZCOMP entries and free the pages
+ */
 int
 zcomp_reclaim(int n)
 {
@@ -86,4 +88,3 @@ zcomp_reclaim(int n)
 		smp_tlb_shootdown_all();
 	return (done);
 }
-

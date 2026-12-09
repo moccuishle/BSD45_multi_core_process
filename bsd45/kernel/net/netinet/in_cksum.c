@@ -47,7 +47,9 @@
 #define REDUCE {l_util.l = sum; sum = l_util.s[0] + l_util.s[1]; ADDCARRY(sum);}
 
 /* 中文：计算 Internet 校验和：对 mbuf 链中指定长度的数据按 16 位反码累加求和，并处理首尾未对齐字节 */
-/* EN: Compute the Internet checksum: accumulate a 16-bit one's-complement sum over len bytes of an mbuf chain, handling unaligned head and tail bytes */
+/* EN: Compute the Internet checksum: accumulate a 16-bit one's-complement sum over len bytes
+ * of an mbuf chain, handling unaligned head and tail bytes
+ */
 int
 in_cksum(m, len)
 	register struct mbuf *m;
@@ -77,7 +79,7 @@ in_cksum(m, len)
 			 * of a word spanning between this mbuf and the
 			 * last mbuf.
 			 *
-			 * s_util.c[0] is already saved when scanning previous 
+			 * s_util.c[0] is already saved when scanning previous
 			 * mbuf.
 			 */
 			s_util.c[1] = *(char *)w;

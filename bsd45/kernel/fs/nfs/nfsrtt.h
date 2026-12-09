@@ -77,7 +77,7 @@ struct nfsdrt {
 		int	flag;		/* Bits as defined above */
 		/* proc：进程指针 */
 		int	proc;		/* NFS procedure number */
-		/* u_long/ipadr：u：超长名称计数；文件系统字段 ipadr（类型 u_long） */
+		/* ipadr：u：超长名称计数；文件系统字段 ipadr（类型 u_long） */
 		u_long	ipadr;		/* IP address of client */
 		/* resptime：文件系统字段 resptime（类型 int） */
 		int	resptime;	/* Response time (usec) */

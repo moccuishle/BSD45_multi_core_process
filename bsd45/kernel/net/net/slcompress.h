@@ -18,7 +18,7 @@
  * sequence number changes, one change per bit set in the header
  * (there may be no changes and there are two special cases where
  * the receiver implicitly knows what changed -- see below).
- * 
+ *
  * There are 5 numbers which can change (they are always inserted
  * in the following order): TCP urgent pointer, window,
  * acknowlegement, sequence number and IP ID.  (The urgent pointer
@@ -81,11 +81,11 @@
 struct cstate {
 	/* cstate/cs_next：网络协议栈字段 cstate（类型 struct）；代码段寄存器：指向下一个节点 */
 	struct cstate *cs_next;	/* next most recently used cstate (xmit only) */
-	/* u_short/cs_hlen：网络协议栈字段 u_short（类型 u_short）；代码段寄存器：hlen */
+	/* cs_hlen：网络协议栈字段 u_short（类型 u_short）；代码段寄存器：hlen */
 	u_short cs_hlen;	/* size of hdr (receive only) */
-	/* u_char/cs_id：网络协议栈字段 u_char（类型 u_char）；代码段寄存器：标识符 */
+	/* cs_id：网络协议栈字段 u_char（类型 u_char）；代码段寄存器：标识符 */
 	u_char cs_id;		/* connection # associated with this state */
-	/* u_char/cs_filler：网络协议栈字段 u_char（类型 u_char）；代码段寄存器：filler */
+	/* cs_filler：网络协议栈字段 u_char（类型 u_char）；代码段寄存器：filler */
 	u_char cs_filler;
 	union {
 		char csu_hdr[MAX_HDR];
@@ -103,11 +103,11 @@ struct cstate {
 struct slcompress {
 	/* cstate/last_cs：网络协议栈字段 cstate（类型 struct）；末项：代码段寄存器 */
 	struct cstate *last_cs;	/* most recently used tstate */
-	/* u_char/last_recv：网络协议栈字段 u_char（类型 u_char）；末项：recv */
+	/* last_recv：网络协议栈字段 u_char（类型 u_char）；末项：recv */
 	u_char last_recv;	/* last rcvd conn. id */
-	/* u_char/last_xmit：网络协议栈字段 u_char（类型 u_char）；末项：xmit */
+	/* last_xmit：网络协议栈字段 u_char（类型 u_char）；末项：xmit */
 	u_char last_xmit;	/* last sent conn. id */
-	/* u_short/flags：网络协议栈字段 u_short（类型 u_short）；标志位集合 */
+	/* flags：网络协议栈字段 u_short（类型 u_short）；标志位集合 */
 	u_short flags;
 #ifndef SL_NO_STATS
 	int sls_packets;	/* outbound packets */
@@ -127,7 +127,9 @@ struct slcompress {
 	int sls_tossed;		/* inbound packets tossed because of error */
 #endif
 	struct cstate tstate[MAX_STATES];	/* xmit connection states */
-	/* cstate/rstate/MAX_STATES：网络协议栈字段 cstate（类型 struct）；网络协议栈字段 rstate（类型 struct）；网络协议栈字段 MAX_STATES（类型 struct） */
+	/* cstate/rstate/MAX_STATES：网络协议栈字段 cstate（类型 struct）；网络协议栈字段 rstate（类型
+	 * struct）；网络协议栈字段 MAX_STATES（类型 struct）
+	 */
 	struct cstate rstate[MAX_STATES];	/* receive connection states */
 };
 /* flag values */

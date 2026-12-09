@@ -22,17 +22,17 @@ struct pstats {
 
 	/* 作用：系统接口定义中使用的 uprof 结构，字段含义见各成员注释 */
 	struct uprof {			/* profile arguments */
-		/* caddr_t/pr_base：系统接口定义字段 caddr_t（类型 caddr_t）；pr：基址 */
+		/* pr_base：系统接口定义字段 caddr_t（类型 caddr_t）；pr：基址 */
 		caddr_t	pr_base;	/* buffer base */
-		/* u_long/pr_size：u：超长名称计数；pr：对象/缓冲区大小 */
+		/* pr_size：u：超长名称计数；pr：对象/缓冲区大小 */
 		u_long	pr_size;	/* buffer size */
-		/* u_long/pr_off：u：超长名称计数；pr：偏移量 */
+		/* pr_off：u：超长名称计数；pr：偏移量 */
 		u_long	pr_off;		/* pc offset */
-		/* u_long/pr_scale：u：超长名称计数；系统接口定义字段 pr_scale（类型 u_long） */
+		/* pr_scale：u：超长名称计数；系统接口定义字段 pr_scale（类型 u_long） */
 		u_long	pr_scale;	/* pc scaling */
-		/* u_long/pr_addr：u：超长名称计数；pr：地址 */
+		/* pr_addr：u：超长名称计数；pr：地址 */
 		u_long	pr_addr;	/* temp storage for addr until AST */
-		/* u_long/pr_ticks：u：超长名称计数；pr：时钟滴答数 */
+		/* pr_ticks：u：超长名称计数；pr：时钟滴答数 */
 		u_long	pr_ticks;	/* temp storage for ticks until AST */
 	} p_prof;
 #define	pstat_endcopy	p_start
@@ -49,7 +49,9 @@ struct pstats {
  */
 /* 作用：进程资源限制，支持多进程共享 */
 struct plimit {
-	/* rlimit/pl_rlimit/RLIM_NLIMITS：系统接口定义字段 rlimit（类型 struct）；系统接口定义字段 pl_rlimit（类型 struct）；系统接口定义字段 RLIM_NLIMITS（类型 struct） */
+	/* rlimit/pl_rlimit/RLIM_NLIMITS：系统接口定义字段 rlimit（类型 struct）；系统接口定义字段
+	 * pl_rlimit（类型 struct）；系统接口定义字段 RLIM_NLIMITS（类型 struct）
+	 */
 	struct	rlimit pl_rlimit[RLIM_NLIMITS];
 #define	PL_SHAREMOD	0x01		/* modifications are shared */
 	int	p_lflags;

@@ -124,7 +124,7 @@ extern struct linesw linesw[];
  */
 /* 作用：系统接口定义中使用的 swdevt 结构，字段含义见各成员注释 */
 struct swdevt {
-	/* dev_t/sw_dev：设备号：t；状态字：设备号 */
+	/* sw_dev：设备号：t；状态字：设备号 */
 	dev_t	sw_dev;
 	/* sw_flags：状态字：标志位集合 */
 	int	sw_flags;

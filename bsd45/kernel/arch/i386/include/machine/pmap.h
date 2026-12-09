@@ -22,7 +22,7 @@
 
 struct pde
 {
-unsigned int	
+unsigned int
 		pd_v:1,			/* valid bit */
 		pd_prot:2,		/* access control */
 		pd_mbz1:2,		/* reserved, must be zero */
@@ -40,7 +40,7 @@ unsigned int
 
 struct pte
 {
-unsigned int	
+unsigned int
 		pg_v:1,			/* valid bit */
 		pg_prot:2,		/* access control */
 		pg_mbz1:2,		/* reserved, must be zero */
@@ -120,12 +120,12 @@ extern int	IdlePTD;	/* physical address of "Idle" state directory */
  */
 #define	vtopte(va)	(PTmap + i386_btop(va))
 #define	kvtopte(va)	vtopte(va)
-#define	ptetov(pt)	(i386_ptob(pt - PTmap)) 
+#define	ptetov(pt)	(i386_ptob(pt - PTmap))
 #define	vtophys(va)  (i386_ptob(vtopte(va)->pg_pfnum) | ((int)(va) & PGOFSET))
 #define ispt(va)	((va) >= UPT_MIN_ADDRESS && (va) <= KPT_MAX_ADDRESS)
 
 #define	avtopte(va)	(APTmap + i386_btop(va))
-#define	ptetoav(pt)	(i386_ptob(pt - APTmap)) 
+#define	ptetoav(pt)	(i386_ptob(pt - APTmap))
 #define	avtophys(va)  (i386_ptob(avtopte(va)->pg_pfnum) | ((int)(va) & PGOFSET))
 
 /*
@@ -141,9 +141,9 @@ extern int	IdlePTD;	/* physical address of "Idle" state directory */
 
 /* 作用：物理地址映射结构，管理页表与虚拟地址到物理地址的转换 */
 struct pmap {
-	/* pd_entry_t/pm_pdir：pd：链表条目：t；物理地址映射：页目录 */
+	/* pm_pdir：pd：链表条目：t；物理地址映射：页目录 */
 	pd_entry_t		*pm_pdir;	/* KVA of page directory */
-	/* boolean_t/pm_pdchanged：虚拟内存管理字段 boolean_t（类型 boolean_t）；物理地址映射：pdchanged */
+	/* pm_pdchanged：虚拟内存管理字段 boolean_t（类型 boolean_t）；物理地址映射：pdchanged */
 	boolean_t		pm_pdchanged;	/* pdir changed */
 	/* pm_dref：物理地址映射：页目录引用计数 */
 	short			pm_dref;	/* page directory ref count */

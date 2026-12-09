@@ -7,11 +7,13 @@
  */
 /* 作用：IP 首部覆盖层（协议内部复用字段） */
 struct ipovly {
-	/* caddr_t/ih_next/ih_prev：网络协议栈字段 caddr_t（类型 caddr_t）；ih：指向下一个节点；ih：指向前一个节点 */
+	/* ih_next/ih_prev：网络协议栈字段 caddr_t（类型
+	 * caddr_t）；ih：指向下一个节点；ih：指向前一个节点
+	 */
 	caddr_t	ih_next, ih_prev;	/* for protocol sequence q's */
-	/* u_char/ih_x1：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 ih_x1（类型 u_char） */
+	/* ih_x1：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 ih_x1（类型 u_char） */
 	u_char	ih_x1;			/* (unused) */
-	/* u_char/ih_pr：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 ih_pr（类型 u_char） */
+	/* ih_pr：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 ih_pr（类型 u_char） */
 	u_char	ih_pr;			/* protocol */
 	/* ih_len：ih：数据长度（字节） */
 	short	ih_len;			/* protocol length */
@@ -31,11 +33,11 @@ struct ipovly {
 struct ipq {
 	/* ipq/next/prev：网络协议栈字段 ipq（类型 struct）；指向下一个节点；指向前一个节点 */
 	struct	ipq *next,*prev;	/* to other reass headers */
-	/* u_char/ipq_ttl：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 ipq_ttl（类型 u_char） */
+	/* ipq_ttl：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 ipq_ttl（类型 u_char） */
 	u_char	ipq_ttl;		/* time for reass q to live */
-	/* u_char/ipq_p：网络协议栈字段 u_char（类型 u_char）；ipq：指针 */
+	/* ipq_p：网络协议栈字段 u_char（类型 u_char）；ipq：指针 */
 	u_char	ipq_p;			/* protocol of this fragment */
-	/* u_short/ipq_id：网络协议栈字段 u_short（类型 u_short）；ipq：标识符 */
+	/* ipq_id：网络协议栈字段 u_short（类型 u_short）；ipq：标识符 */
 	u_short	ipq_id;			/* sequence id for reassembly */
 	/* ipasfrag/ipq_next/ipq_prev：网络协议栈字段 ipasfrag（类型 struct）；ipq：指向下一个节点；ipq：指向前一个节点 */
 	struct	ipasfrag *ipq_next,*ipq_prev;
@@ -51,11 +53,11 @@ struct ipq {
  */
 /* 作用：IP 分片重组片段 */
 struct	ipasfrag {
-#if BYTE_ORDER == LITTLE_ENDIAN 
+#if BYTE_ORDER == LITTLE_ENDIAN
 	u_char	ip_hl:4,
 		ip_v:4;
 #endif
-#if BYTE_ORDER == BIG_ENDIAN 
+#if BYTE_ORDER == BIG_ENDIAN
 	u_char	ip_v:4,
 		ip_hl:4;
 #endif
@@ -64,15 +66,15 @@ struct	ipasfrag {
 					 * copied from (ip_off&IP_MF) */
 	/* ip_len：IP 协议：数据长度（字节） */
 	short	ip_len;
-	/* u_short/ip_id：网络协议栈字段 u_short（类型 u_short）；IP 协议：标识符 */
+	/* ip_id：网络协议栈字段 u_short（类型 u_short）；IP 协议：标识符 */
 	u_short	ip_id;
 	/* ip_off：IP 协议：偏移量 */
 	short	ip_off;
-	/* u_char/ip_ttl：网络协议栈字段 u_char（类型 u_char）；IP 协议：ttl */
+	/* ip_ttl：网络协议栈字段 u_char（类型 u_char）；IP 协议：ttl */
 	u_char	ip_ttl;
-	/* u_char/ip_p：网络协议栈字段 u_char（类型 u_char）；IP 协议：指针 */
+	/* ip_p：网络协议栈字段 u_char（类型 u_char）；IP 协议：指针 */
 	u_char	ip_p;
-	/* u_short/ip_sum：网络协议栈字段 u_short（类型 u_short）；IP 协议：sum */
+	/* ip_sum：网络协议栈字段 u_short（类型 u_short）；IP 协议：sum */
 	u_short	ip_sum;
 	/* ipasfrag/ipf_next：网络协议栈字段 ipasfrag（类型 struct）；ipf：指向下一个节点 */
 	struct	ipasfrag *ipf_next;	/* next fragment */
@@ -104,65 +106,72 @@ struct ipoption {
 struct ip_moptions {
 	/* ifnet/imo_multicast_ifp：网络协议栈字段 ifnet（类型 struct）；imo：multicast：网络接口指针 */
 	struct	ifnet *imo_multicast_ifp; /* ifp for outgoing multicasts */
-	/* u_char/imo_multicast_ttl：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 imo_multicast_ttl（类型 u_char） */
+	/* imo_multicast_ttl：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段
+	 * imo_multicast_ttl（类型 u_char）
+	 */
 	u_char	imo_multicast_ttl;	/* TTL for outgoing multicasts */
-	/* u_char/imo_multicast_loop：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 imo_multicast_loop（类型 u_char） */
+	/* imo_multicast_loop：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段
+	 * imo_multicast_loop（类型 u_char）
+	 */
 	u_char	imo_multicast_loop;	/* 1 => hear sends if a member */
-	/* u_short/imo_num_memberships：网络协议栈字段 u_short（类型 u_short）；imo：数量：memberships */
+	/* imo_num_memberships：网络协议栈字段 u_short（类型 u_short）；imo：数量：memberships */
 	u_short	imo_num_memberships;	/* no. memberships this socket */
-	/* in_multi/imo_membership/IP_MAX_MEMBERSHIPS：网络协议栈字段 in_multi（类型 struct）；网络协议栈字段 imo_membership（类型 struct）；网络协议栈字段 IP_MAX_MEMBERSHIPS（类型 struct） */
+	/* in_multi/imo_membership/IP_MAX_MEMBERSHIPS：网络协议栈字段 in_multi（类型
+	 * struct）；网络协议栈字段 imo_membership（类型 struct）；网络协议栈字段
+	 * IP_MAX_MEMBERSHIPS（类型 struct）
+	 */
 	struct	in_multi *imo_membership[IP_MAX_MEMBERSHIPS];
 };
 
 /* 作用：IP 协议统计 */
 struct	ipstat {
-	/* u_long/ips_total：u：超长名称计数；网络协议栈字段 ips_total（类型 u_long） */
+	/* ips_total：u：超长名称计数；网络协议栈字段 ips_total（类型 u_long） */
 	u_long	ips_total;		/* total packets received */
-	/* u_long/ips_badsum：u：超长名称计数；网络协议栈字段 ips_badsum（类型 u_long） */
+	/* ips_badsum：u：超长名称计数；网络协议栈字段 ips_badsum（类型 u_long） */
 	u_long	ips_badsum;		/* checksum bad */
-	/* u_long/ips_tooshort：u：超长名称计数；网络协议栈字段 ips_tooshort（类型 u_long） */
+	/* ips_tooshort：u：超长名称计数；网络协议栈字段 ips_tooshort（类型 u_long） */
 	u_long	ips_tooshort;		/* packet too short */
-	/* u_long/ips_toosmall：u：超长名称计数；网络协议栈字段 ips_toosmall（类型 u_long） */
+	/* ips_toosmall：u：超长名称计数；网络协议栈字段 ips_toosmall（类型 u_long） */
 	u_long	ips_toosmall;		/* not enough data */
-	/* u_long/ips_badhlen：u：超长名称计数；网络协议栈字段 ips_badhlen（类型 u_long） */
+	/* ips_badhlen：u：超长名称计数；网络协议栈字段 ips_badhlen（类型 u_long） */
 	u_long	ips_badhlen;		/* ip header length < data size */
-	/* u_long/ips_badlen：u：超长名称计数；网络协议栈字段 ips_badlen（类型 u_long） */
+	/* ips_badlen：u：超长名称计数；网络协议栈字段 ips_badlen（类型 u_long） */
 	u_long	ips_badlen;		/* ip length < ip header length */
-	/* u_long/ips_fragments：u：超长名称计数；网络协议栈字段 ips_fragments（类型 u_long） */
+	/* ips_fragments：u：超长名称计数；网络协议栈字段 ips_fragments（类型 u_long） */
 	u_long	ips_fragments;		/* fragments received */
-	/* u_long/ips_fragdropped：u：超长名称计数；网络协议栈字段 ips_fragdropped（类型 u_long） */
+	/* ips_fragdropped：u：超长名称计数；网络协议栈字段 ips_fragdropped（类型 u_long） */
 	u_long	ips_fragdropped;	/* frags dropped (dups, out of space) */
-	/* u_long/ips_fragtimeout：u：超长名称计数；网络协议栈字段 ips_fragtimeout（类型 u_long） */
+	/* ips_fragtimeout：u：超长名称计数；网络协议栈字段 ips_fragtimeout（类型 u_long） */
 	u_long	ips_fragtimeout;	/* fragments timed out */
-	/* u_long/ips_forward：u：超长名称计数；网络协议栈字段 ips_forward（类型 u_long） */
+	/* ips_forward：u：超长名称计数；网络协议栈字段 ips_forward（类型 u_long） */
 	u_long	ips_forward;		/* packets forwarded */
-	/* u_long/ips_cantforward：u：超长名称计数；网络协议栈字段 ips_cantforward（类型 u_long） */
+	/* ips_cantforward：u：超长名称计数；网络协议栈字段 ips_cantforward（类型 u_long） */
 	u_long	ips_cantforward;	/* packets rcvd for unreachable dest */
-	/* u_long/ips_redirectsent：u：超长名称计数；网络协议栈字段 ips_redirectsent（类型 u_long） */
+	/* ips_redirectsent：u：超长名称计数；网络协议栈字段 ips_redirectsent（类型 u_long） */
 	u_long	ips_redirectsent;	/* packets forwarded on same net */
-	/* u_long/ips_noproto：u：超长名称计数；网络协议栈字段 ips_noproto（类型 u_long） */
+	/* ips_noproto：u：超长名称计数；网络协议栈字段 ips_noproto（类型 u_long） */
 	u_long	ips_noproto;		/* unknown or unsupported protocol */
-	/* u_long/ips_delivered：u：超长名称计数；网络协议栈字段 ips_delivered（类型 u_long） */
+	/* ips_delivered：u：超长名称计数；网络协议栈字段 ips_delivered（类型 u_long） */
 	u_long	ips_delivered;		/* datagrams delivered to upper level*/
-	/* u_long/ips_localout：u：超长名称计数；网络协议栈字段 ips_localout（类型 u_long） */
+	/* ips_localout：u：超长名称计数；网络协议栈字段 ips_localout（类型 u_long） */
 	u_long	ips_localout;		/* total ip packets generated here */
-	/* u_long/ips_odropped：u：超长名称计数；网络协议栈字段 ips_odropped（类型 u_long） */
+	/* ips_odropped：u：超长名称计数；网络协议栈字段 ips_odropped（类型 u_long） */
 	u_long	ips_odropped;		/* lost packets due to nobufs, etc. */
-	/* u_long/ips_reassembled：u：超长名称计数；网络协议栈字段 ips_reassembled（类型 u_long） */
+	/* ips_reassembled：u：超长名称计数；网络协议栈字段 ips_reassembled（类型 u_long） */
 	u_long	ips_reassembled;	/* total packets reassembled ok */
-	/* u_long/ips_fragmented：u：超长名称计数；网络协议栈字段 ips_fragmented（类型 u_long） */
+	/* ips_fragmented：u：超长名称计数；网络协议栈字段 ips_fragmented（类型 u_long） */
 	u_long	ips_fragmented;		/* datagrams sucessfully fragmented */
-	/* u_long/ips_ofragments：u：超长名称计数；网络协议栈字段 ips_ofragments（类型 u_long） */
+	/* ips_ofragments：u：超长名称计数；网络协议栈字段 ips_ofragments（类型 u_long） */
 	u_long	ips_ofragments;		/* output fragments created */
-	/* u_long/ips_cantfrag：u：超长名称计数；网络协议栈字段 ips_cantfrag（类型 u_long） */
+	/* ips_cantfrag：u：超长名称计数；网络协议栈字段 ips_cantfrag（类型 u_long） */
 	u_long	ips_cantfrag;		/* don't fragment flag was set, etc. */
-	/* u_long/ips_badoptions：u：超长名称计数；网络协议栈字段 ips_badoptions（类型 u_long） */
+	/* ips_badoptions：u：超长名称计数；网络协议栈字段 ips_badoptions（类型 u_long） */
 	u_long	ips_badoptions;		/* error in option processing */
-	/* u_long/ips_noroute：u：超长名称计数；网络协议栈字段 ips_noroute（类型 u_long） */
+	/* ips_noroute：u：超长名称计数；网络协议栈字段 ips_noroute（类型 u_long） */
 	u_long	ips_noroute;		/* packets discarded due to no route */
-	/* u_long/ips_badvers：u：超长名称计数；网络协议栈字段 ips_badvers（类型 u_long） */
+	/* ips_badvers：u：超长名称计数；网络协议栈字段 ips_badvers（类型 u_long） */
 	u_long	ips_badvers;		/* ip version != 4 */
-	/* u_long/ips_rawout：u：超长名称计数；网络协议栈字段 ips_rawout（类型 u_long） */
+	/* ips_rawout：u：超长名称计数；网络协议栈字段 ips_rawout（类型 u_long） */
 	u_long	ips_rawout;		/* total raw ip packets generated */
 };
 

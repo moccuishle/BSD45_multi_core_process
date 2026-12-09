@@ -38,13 +38,13 @@
 
                       All Rights Reserved
 
-Permission to use, copy, modify, and distribute this software and its 
-documentation for any purpose and without fee is hereby granted, 
+Permission to use, copy, modify, and distribute this software and its
+documentation for any purpose and without fee is hereby granted,
 provided that the above copyright notice appear in all copies and that
-both that copyright notice and this permission notice appear in 
+both that copyright notice and this permission notice appear in
 supporting documentation, and that the name of IBM not be
 used in advertising or publicity pertaining to distribution of the
-software without specific, written prior permission.  
+software without specific, written prior permission.
 
 IBM DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE, INCLUDING
 ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS, IN NO EVENT SHALL
@@ -112,10 +112,12 @@ int	x25esis_input();
  * SIDE EFFECTS:	fills in clnp_protox table with correct offsets into
  *					the isosw table.
  *
- * NOTES:			
+ * NOTES:
  */
 /* 中文：初始化 CLNP：填写 CLNP/CLNL 协议交换表并设置 CLNP 输入队列长度 */
-/* EN: Initialize CLNP: fill in the CLNP/CLNL protocol switch tables and set the CLNP input queue length */
+/* EN: Initialize CLNP: fill in the CLNP/CLNL protocol switch tables and set the CLNP input
+ * queue length
+ */
 clnp_init()
 {
 	register struct protosw *pr;
@@ -148,12 +150,14 @@ clnp_init()
  *
  * RETURNS:			nothing.
  *
- * SIDE EFFECTS:	
+ * SIDE EFFECTS:
  *
- * NOTES:			
+ * NOTES:
  */
 /* 中文：处理 clnl 输入队列上的报文：剥离链路层头、校验长度，并按协议号分派给相应的输入例程 */
-/* EN: Process packets on the clnl input queue: strip the link-layer header, validate lengths and dispatch by protocol to the proper input routine */
+/* EN: Process packets on the clnl input queue: strip the link-layer header, validate lengths
+ * and dispatch by protocol to the proper input routine
+ */
 clnlintr()
 {
 	register struct mbuf		*m;		/* ptr to first mbuf of pkt */
@@ -239,7 +243,7 @@ next:
 	/*
 	 *	Drop packet if the length of the header is not reasonable.
 	 */
-	if ((clnl->cnf_hdr_len < CLNP_HDR_MIN) || 
+	if ((clnl->cnf_hdr_len < CLNP_HDR_MIN) ||
 		(clnl->cnf_hdr_len > CLNP_HDR_MAX)) {
 		INCSTAT(cns_badhlen);	/* TODO: use clnl stats */
 		m_freem(m);
@@ -278,13 +282,15 @@ next:
  * RETURNS:			nothing
  *
  * SIDE EFFECTS:	increments fields of clnp_stat structure.
- *					
+ *
  * NOTES:
- *	TODO: I would like to make seg_part a pointer into the mbuf, but 
+ *	TODO: I would like to make seg_part a pointer into the mbuf, but
  *	will it be correctly aligned?
  */
 /* 中文：处理收到的 CLNP 报文：校验校验和与版本、提取源/目的地址与选项、重组分片，最后按 PDU 类型交给上层协议 */
-/* EN: Process an incoming CLNP packet: verify checksum and version, extract source/destination addresses and options, reassemble fragments, then dispatch by PDU type to the upper layer */
+/* EN: Process an incoming CLNP packet: verify checksum and version, extract source/destination
+ * addresses and options, reassemble fragments, then dispatch by PDU type to the upper layer
+ */
 clnp_input(m, shp)
 struct mbuf		*m;		/* ptr to first mbuf of pkt */
 struct snpa_hdr	*shp;	/* subnetwork header */
@@ -302,14 +308,14 @@ struct snpa_hdr	*shp;	/* subnetwork header */
 	struct clnp_optidx			oidx, *oidxp = NULL;	/* option index */
 	extern int 					iso_systype;	/* used by ESIS config resp */
 	extern struct sockaddr_iso	blank_siso;		/* used for initializing */
-	int							need_afrin = 0; 
+	int							need_afrin = 0;
 										/* true if congestion experienced */
 										/* which means you need afrin nose */
 										/* spray. How clever! */
 
 	IFDEBUG(D_INPUT)
 		printf(
-		   "clnp_input: proccessing dg; First mbuf m_len %d, m_type x%x, %s\n", 
+		   "clnp_input: proccessing dg; First mbuf m_len %d, m_type x%x, %s\n",
 			m->m_len, m->m_type, IS_CLUSTER(m) ? "cluster" : "normal");
 	ENDDEBUG
 	need_afrin = 0;
@@ -322,7 +328,7 @@ struct snpa_hdr	*shp;	/* subnetwork header */
 		clnp_discard(m, ADDR_DESTUNREACH);
 		return;
 	}
-	
+
 	INCSTAT(cns_total);
 	clnp = mtod(m, struct clnp_fixed *);
 
@@ -360,11 +366,11 @@ struct snpa_hdr	*shp;	/* subnetwork header */
 	CTOH(clnp->cnf_seglen_msb, clnp->cnf_seglen_lsb, seg_len);
 	if ((m = clnp_data_ck(m, seg_len)) == 0)
 		return;
-	
+
 	clnp = mtod(m, struct clnp_fixed *);
 	hend = (caddr_t)clnp + clnp->cnf_hdr_len;
 
-	/* 
+	/*
 	 *	extract the source and destination address
 	 *	drop packet on failure
 	 */
@@ -427,7 +433,7 @@ struct snpa_hdr	*shp;	/* subnetwork header */
 			errcode = DISC_UNSUPPSECURE;
 
 		/* the er option is valid with ER pdus only */
-		if ((errcode == 0) && (oidxp->cni_er_reason != ER_INVALREAS) && 
+		if ((errcode == 0) && (oidxp->cni_er_reason != ER_INVALREAS) &&
 			((clnp->cnf_type & CNF_TYPE) != CLNP_ER))
 			errcode = DISC_UNSUPPOPT;
 
@@ -453,7 +459,7 @@ struct snpa_hdr	*shp;	/* subnetwork header */
 			return;
 		}
 	}
-	
+
 	/*
 	 *	check if this packet is for us. if not, then forward
 	 */
@@ -498,7 +504,7 @@ struct snpa_hdr	*shp;	/* subnetwork header */
 			return;
 		}
 	}
-	
+
 	/*
 	 *	give the packet to the higher layer
 	 *

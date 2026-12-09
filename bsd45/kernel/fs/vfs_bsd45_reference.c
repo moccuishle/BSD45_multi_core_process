@@ -86,7 +86,9 @@
  *	}
  */
 /* 中文：把路径名解析为指向锁定 vnode 的指针，按标志跟随末尾符号链接并处理起始目录 */
-/* EN: Convert a pathname into a pointer to a locked vnode, following trailing symbolic links as flagged and resolving the starting directory */
+/* EN: Convert a pathname into a pointer to a locked vnode, following trailing symbolic links
+ * as flagged and resolving the starting directory
+ */
 int
 namei(ndp)
 	register struct nameidata *ndp;
@@ -240,7 +242,7 @@ namei(ndp)
  * the target is returned locked, otherwise it is returned unlocked.
  * When creating or renaming and LOCKPARENT is specified, the target may not
  * be ".".  When deleting and LOCKPARENT is specified, the target may be ".".
- * 
+ *
  * Overall outline of lookup:
  *
  * dirloop:
@@ -258,7 +260,9 @@ namei(ndp)
  *	    if WANTPARENT set, return unlocked parent in ni_dvp
  */
 /* 中文：逐段查找路径名，处理 ".."、挂载点跨越、符号链接与目录项缓存，返回目标 vnode 并按需返回父目录 */
-/* EN: Search a pathname component by component, handling "..", mount-point crossing, symbolic links and name caching, returning the target vnode and optionally the parent */
+/* EN: Search a pathname component by component, handling "..", mount-point crossing, symbolic
+ * links and name caching, returning the target vnode and optionally the parent
+ */
 int
 lookup(ndp)
 	register struct nameidata *ndp;
@@ -519,7 +523,9 @@ bad:
  *    Used by lookup to re-aquire things.
  */
 /* 中文：重新查找单个路径名分量以再次获取 vnode，供 lookup 在需要刷新时调用 */
-/* EN: Re-look up a single pathname component to re-acquire its vnode, used by lookup when a refresh is needed */
+/* EN: Re-look up a single pathname component to re-acquire its vnode, used by lookup when a
+ * refresh is needed
+ */
 int
 relookup(dvp, vpp, cnp)
 	struct vnode *dvp, **vpp;
@@ -645,7 +651,7 @@ relookup(dvp, vpp, cnp)
 	/* ASSERT(dvp == ndp->ni_startdir) */
 	if (cnp->cn_flags & SAVESTART)
 		VREF(dvp);
-	
+
 	if (!wantparent)
 		vrele(dvp);
 	if ((cnp->cn_flags & LOCKLEAF) == 0)
@@ -727,7 +733,9 @@ struct 	fileops vnops =
  * Check permissions, and call the VOP_OPEN or VOP_CREATE routine.
  */
 /* 中文：vnode 打开的公共实现：查找路径、按 fmode 检查权限、处理 O_CREAT/O_TRUNC 并调用 VOP_OPEN */
-/* EN: common vnode open: look up the path, check permissions per fmode, handle O_CREAT/O_TRUNC and call VOP_OPEN */
+/* EN: common vnode open: look up the path, check permissions per fmode, handle O_CREAT/O_TRUNC
+ * and call VOP_OPEN
+ */
 vn_open(ndp, fmode, cmode)
 	register struct nameidata *ndp;
 	int fmode, cmode;
@@ -822,7 +830,9 @@ bad:
  * Prototype text segments cannot be written.
  */
 /* 中文：检查 vnode 是否可写：若有共享正文段且无法解除缓存则返回 ETXTBSY */
-/* EN: check whether a vnode may be written, returning ETXTBSY if a shared text segment cannot be uncached */
+/* EN: check whether a vnode may be written, returning ETXTBSY if a shared text segment cannot
+ * be uncached
+ */
 vn_writechk(vp)
 	register struct vnode *vp;
 {
@@ -861,7 +871,9 @@ vn_close(vp, flags, cred, p)
  * Package up an I/O request on a vnode into a uio and do it.
  */
 /* 中文：把对 vnode 的 I/O 请求封装成 uio，按读写方向调用 VOP_READ/VOP_WRITE 并返回剩余字节数 */
-/* EN: package a vnode I/O request into a uio, call VOP_READ/VOP_WRITE and return the residual byte count */
+/* EN: package a vnode I/O request into a uio, call VOP_READ/VOP_WRITE and return the residual
+ * byte count
+ */
 vn_rdwr(rw, vp, base, len, offset, segflg, ioflg, cred, aresid, p)
 	enum uio_rw rw;
 	struct vnode *vp;
@@ -933,7 +945,9 @@ vn_read(fp, uio, cred)
  * File table vnode write routine.
  */
 /* 中文：文件表 vnode 写例程：按追加/非阻塞/同步标志调用 VOP_WRITE 并更新偏移 */
-/* EN: file-table vnode write routine: call VOP_WRITE with append/nonblock/sync flags and update the offset */
+/* EN: file-table vnode write routine: call VOP_WRITE with append/nonblock/sync flags and
+ * update the offset
+ */
 vn_write(fp, uio, cred)
 	struct file *fp;
 	struct uio *uio;
@@ -967,7 +981,9 @@ vn_write(fp, uio, cred)
  * File table vnode stat routine.
  */
 /* 中文：文件表 vnode stat 例程：用 VOP_GETATTR 取属性并转换为 struct stat */
-/* EN: file-table vnode stat routine: fetch attributes via VOP_GETATTR and convert them to a struct stat */
+/* EN: file-table vnode stat routine: fetch attributes via VOP_GETATTR and convert them to a
+ * struct stat
+ */
 vn_stat(vp, sb, p)
 	struct vnode *vp;
 	register struct stat *sb;
@@ -1103,7 +1119,7 @@ vn_lock(vp, flags, p)
 	struct process *p;
 {
 	int error;
-	
+
 	do {
 		if ((flags & LK_INTERLOCK) == 0)
 			simple_lock(&vp->v_interlock);
@@ -1231,7 +1247,9 @@ static struct simplelock spechash_slock;
  * Initialize the vnode management data structures.
  */
 /* 中文：初始化 vnode 管理数据结构：各简单锁、空闲 vnode 链表和挂载点链表 */
-/* EN: Initialize vnode management data structures: the simple locks, free vnode list and mount-point list */
+/* EN: Initialize vnode management data structures: the simple locks, free vnode list and
+ * mount-point list
+ */
 void
 vntblinit()
 {
@@ -1249,7 +1267,9 @@ vntblinit()
  * unmounting. Interlock is not released on failure.
  */
 /* 中文：把文件系统标记为忙以防止卸载：加共享锁，若已在卸载则按 LK_NOWAIT 返回或睡眠等待 */
-/* EN: Mark a filesystem busy to delay unmounting: take a shared lock, or under LK_NOWAIT return, or sleep if already being unmounted */
+/* EN: Mark a filesystem busy to delay unmounting: take a shared lock, or under LK_NOWAIT
+ * return, or sleep if already being unmounted
+ */
 int
 vfs_busy(mp, flags, interlkp, p)
 	struct mount *mp;
@@ -1347,7 +1367,9 @@ vfs_rootmountalloc(fstypename, devname, mpp)
  * works or we have tried them all.
  */
 /* 中文：挂载根文件系统：优先用预设的 mountroot，否则遍历已知文件系统依次尝试其 mountroot 例程 */
-/* EN: Mount the root filesystem: use a preset mountroot if available, else try each known filesystem's mountroot routine */
+/* EN: Mount the root filesystem: use a preset mountroot if available, else try each known
+ * filesystem's mountroot routine
+ */
 int
 vfs_mountroot()
 {
@@ -1458,7 +1480,9 @@ extern struct vattr va_null;
  * Return the next vnode from the free list.
  */
 /* 中文：从空闲链表取一个或新分配一个 vnode，初始化后挂入指定挂载点并返回 */
-/* EN: Get a vnode from the free list or allocate a new one, initialize it and place it on the given mount */
+/* EN: Get a vnode from the free list or allocate a new one, initialize it and place it on the
+ * given mount
+ */
 int
 getnewvnode(tag, mp, vops, vpp)
 	enum vtagtype tag;
@@ -1567,7 +1591,9 @@ insmntque(vp, mp)
  * Update outstanding I/O count and do wakeup if requested.
  */
 /* 中文：减少 vnode 的未完成写 I/O 计数，降为 0 时清 VBWAIT 并唤醒等待者 */
-/* EN: Decrement a vnode's outstanding output count and wake waiters clearing VBWAIT when it reaches zero */
+/* EN: Decrement a vnode's outstanding output count and wake waiters clearing VBWAIT when it
+ * reaches zero
+ */
 void
 vwakeup(bp)
 	register struct buf *bp;
@@ -1592,7 +1618,9 @@ vwakeup(bp)
  * Called with the underlying object locked.
  */
 /* 中文：冲刷并作废与某 vnode 关联的所有缓冲区，V_SAVE 时先 fsync 保存脏数据 */
-/* EN: Flush and invalidate all buffers associated with a vnode, fsyncing dirty data first when V_SAVE is set */
+/* EN: Flush and invalidate all buffers associated with a vnode, fsyncing dirty data first when
+ * V_SAVE is set
+ */
 int
 vinvalbuf(vp, flags, cred, p, slpflag, slptimeo)
 	register struct vnode *vp;
@@ -1688,7 +1716,9 @@ bgetvp(vp, bp)
  * Disassociate a buffer from a vnode.
  */
 /* 中文：解除缓冲区与 vnode 的关联：从链表移除并释放 vnode 引用 */
-/* EN: Disassociate a buffer from its vnode: remove it from the list and release the vnode reference */
+/* EN: Disassociate a buffer from its vnode: remove it from the list and release the vnode
+ * reference
+ */
 void
 brelvp(bp)
 	register struct buf *bp;
@@ -1785,7 +1815,9 @@ bdevvp(dev, vpp)
  * caller is responsible for filling it with its new contents.
  */
 /* 中文：检查新 vnode 是否表示已有 vnode 的特殊设备别名，若是则回收旧内容并返回别名 vnode */
-/* EN: Check whether a new vnode aliases an existing special-device vnode, reclaiming the old contents and returning the alias if so */
+/* EN: Check whether a new vnode aliases an existing special-device vnode, reclaiming the old
+ * contents and returning the alias if so
+ */
 struct vnode *
 checkalias(nvp, nvp_rdev, mp)
 	register struct vnode *nvp;
@@ -1856,7 +1888,9 @@ loop:
  * been changed to a new file system type).
  */
 /* 中文：从空闲链表获取指定 vnode 并加锁，若该 vnode 正被清理则等待并返回 ENOENT */
-/* EN: Grab a vnode, increment its use count and lock it; if being vgone'd, wait then return ENOENT */
+/* EN: Grab a vnode, increment its use count and lock it; if being vgone'd, wait then return
+ * ENOENT
+ */
 int
 vget(vp, flags, p)
 	struct vnode *vp;
@@ -1901,7 +1935,9 @@ vget(vp, flags, p)
  * count is maintained in an auxillary vnode lock structure.
  */
 /* 中文：无底层锁时的 VOP_LOCK 桩函数，仅清除 interlock 并返回成功 */
-/* EN: VOP_LOCK stub for objects with no backing lock, clearing the interlock and returning success */
+/* EN: VOP_LOCK stub for objects with no backing lock, clearing the interlock and returning
+ * success
+ */
 int
 vop_nolock(ap)
 	struct vop_lock_args /* {
@@ -1921,7 +1957,7 @@ vop_nolock(ap)
 	 * function unlock them. Otherwise all intermediate vnode layers
 	 * (such as union, umapfs, etc) must catch these functions to do
 	 * the necessary locking at their layer. Note that the inactive
-	 * and lookup operations also change their lock state, but this 
+	 * and lookup operations also change their lock state, but this
 	 * cannot be avoided, so these two operations will always need
 	 * to be handled in intermediate layers.
 	 */
@@ -2024,7 +2060,9 @@ vref(vp)
  * vput(), just unlock and vrele()
  */
 /* 中文：释放对 vnode 的引用并解锁，引用数归零时调用 VOP_INACTIVE 并放入空闲链表 */
-/* EN: Unlock and release a vnode reference, calling VOP_INACTIVE and freeing it when the count reaches zero */
+/* EN: Unlock and release a vnode reference, calling VOP_INACTIVE and freeing it when the count
+ * reaches zero
+ */
 void
 vput(vp)
 	struct vnode *vp;
@@ -2063,7 +2101,9 @@ vput(vp)
  * If count drops to zero, call inactive routine and return to freelist.
  */
 /* 中文：释放对 vnode 的引用，引用数归零时调用 VOP_INACTIVE 并放入空闲链表 */
-/* EN: Release a vnode reference, calling VOP_INACTIVE and placing it on the free list when the count reaches zero */
+/* EN: Release a vnode reference, calling VOP_INACTIVE and placing it on the free list when the
+ * count reaches zero
+ */
 void
 vrele(vp)
 	struct vnode *vp;
@@ -2144,7 +2184,9 @@ struct ctldebug debug1 = { "busyprt", &busyprt };
 #endif
 
 /* 中文：清除挂载点上属于它的所有 vnode，按标志可跳过系统 vnode 或强制关闭活动 vnode，忙则返回 EBUSY */
-/* EN: Flush all vnodes belonging to a mount, skipping system vnodes or force-closing active ones per flags; returns EBUSY if any are busy */
+/* EN: Flush all vnodes belonging to a mount, skipping system vnodes or force-closing active
+ * ones per flags; returns EBUSY if any are busy
+ */
 int
 vflush(mp, skipvp, flags)
 	struct mount *mp;
@@ -2229,7 +2271,9 @@ loop:
  * The vnode interlock is held on entry.
  */
 /* 中文：解除 vnode 与底层文件系统的关联：冲刷缓冲、关闭、回收并清空特定数据 */
-/* EN: Disassociate a vnode from its underlying filesystem: flush buffers, close, reclaim and clear filesystem-specific data */
+/* EN: Disassociate a vnode from its underlying filesystem: flush buffers, close, reclaim and
+ * clear filesystem-specific data
+ */
 static void
 vclean(vp, flags, p)
 	struct vnode *vp;
@@ -2404,7 +2448,9 @@ vrecycle(vp, inter_lkp, p)
  * in preparation for reuse.
  */
 /* 中文：消除 vnode 上的所有活动以准备复用（加 interlock 后调用 vgonel） */
-/* EN: Eliminate all activity on a vnode in preparation for reuse (takes interlock then calls vgonel) */
+/* EN: Eliminate all activity on a vnode in preparation for reuse (takes interlock then calls
+ * vgonel)
+ */
 void
 vgone(vp)
 	struct vnode *vp;
@@ -2654,7 +2700,9 @@ printlockedvnodes()
  * Top level filesystem related information gathering.
  */
 /* 中文：VFS 通用 sysctl：返回最大类型号、文件系统配置，并把 FS 特有请求转发给对应文件系统的 sysctl */
-/* EN: Generic VFS sysctl: return the max type number and filesystem config, forwarding FS-specific requests to the filesystem's sysctl */
+/* EN: Generic VFS sysctl: return the max type number and filesystem config, forwarding
+ * FS-specific requests to the filesystem's sysctl
+ */
 int
 vfs_sysctl(name, namelen, oldp, oldlenp, newp, newlen, p)
 	int *name;
@@ -2706,7 +2754,9 @@ int kinfo_vgetfailed;
  */
 /* ARGSUSED */
 /* 中文：通过 sysctl 导出所有 vnode 的指针和结构体副本；where 为 NULL 时只回填所需缓冲区大小 */
-/* EN: Export all vnodes' pointers and struct copies via sysctl; when where is NULL, only return the required buffer size */
+/* EN: Export all vnodes' pointers and struct copies via sysctl; when where is NULL, only
+ * return the required buffer size
+ */
 int
 sysctl_vnode(where, sizep, p)
 	char *where;
@@ -2726,7 +2776,7 @@ sysctl_vnode(where, sizep, p)
 		return (0);
 	}
 	ewhere = where + *sizep;
-		
+
 	simple_lock(&mountlist_slock);
 	for (mp = mountlist.cqh_first; mp != (void *)&mountlist; mp = nmp) {
 		if (vfs_busy(mp, LK_NOWAIT, &mountlist_slock, p)) {
@@ -2779,7 +2829,9 @@ again:
  * Check to see if a filesystem is mounted on a block device.
  */
 /* 中文：检查某块设备 vnode 是否被挂载（自身或其别名设置了 SI_MOUNTEDON），忙则返回 EBUSY */
-/* EN: Check whether a block-device vnode is mounted on (itself or an alias has SI_MOUNTEDON), returning EBUSY if so */
+/* EN: Check whether a block-device vnode is mounted on (itself or an alias has SI_MOUNTEDON),
+ * returning EBUSY if so
+ */
 int
 vfs_mountedon(vp)
 	struct vnode *vp;
@@ -2831,7 +2883,9 @@ vfs_unmountall()
  * Called by ufs_mount() to set up the lists of export addresses.
  */
 /* 中文：根据 export_args 建立网络地址的哈希链表并挂到挂载点上，无地址时设置默认导出 */
-/* EN: Build hash lists of export addresses from export_args and hang them off the mount, setting default export when no address is given */
+/* EN: Build hash lists of export addresses from export_args and hang them off the mount,
+ * setting default export when no address is given
+ */
 static int
 vfs_hang_addrlist(mp, nep, argp)
 	struct mount *mp;
@@ -2953,7 +3007,9 @@ vfs_free_addrlist(nep)
 }
 
 /* 中文：根据标志设置或删除文件系统的 NFS 导出属性，更新导出地址链表 */
-/* EN: Set or clear a filesystem's NFS export attributes per flags, updating the export address lists */
+/* EN: Set or clear a filesystem's NFS export attributes per flags, updating the export address
+ * lists
+ */
 int
 vfs_export(mp, nep, argp)
 	struct mount *mp;
@@ -2975,7 +3031,9 @@ vfs_export(mp, nep, argp)
 }
 
 /* 中文：在导出列表中查找与请求地址匹配的网络凭证，未匹配时使用默认导出 */
-/* EN: Look up a network credential matching the request address in the export list, falling back to the default export */
+/* EN: Look up a network credential matching the request address in the export list, falling
+ * back to the default export
+ */
 struct netcred *
 vfs_export_lookup(mp, nep, nam)
 	register struct mount *mp;
@@ -3112,7 +3170,9 @@ int	doclusterraz = 0;
  *	If either is NULL, then you don't have to do the I/O.
  */
 /* 中文：替代 bread 的簇读：在顺序访问时预读多个连续块，按缓存命中情况采用同步或异步读，提升 FFS 顺序读性能。 */
-/* EN: Replace bread with clustered reads: read ahead consecutive blocks on sequential access using sync/async I/O depending on cache hits, improving FFS sequential read performance. */
+/* EN: Replace bread with clustered reads: read ahead consecutive blocks on sequential access
+ * using sync/async I/O depending on cache hits, improving FFS sequential read performance.
+ */
 cluster_read(vp, filesize, lblkno, size, cred, bpp)
 	struct vnode *vp;
 	u_quad_t filesize;
@@ -3253,7 +3313,7 @@ skip_readahead:
 	if (bp)
 		if (bp->b_flags & (B_DONE | B_DELWRI))
 			panic("cluster_read: DONE bp");
-		else 
+		else
 			error = VOP_STRATEGY(bp);
 
 	if (rbp)
@@ -3282,7 +3342,9 @@ skip_readahead:
  * and then parcel them up into logical blocks in the buffer hash table.
  */
 /* 中文：当磁盘上块连续时构建簇预读：一次读入尽可能多的连续块，再拆分封装到缓冲区哈希表中。 */
-/* EN: Build clustered read-ahead when blocks are contiguous on disk: read as many sequential blocks as possible and parcel them into the buffer hash table. */
+/* EN: Build clustered read-ahead when blocks are contiguous on disk: read as many sequential
+ * blocks as possible and parcel them into the buffer hash table.
+ */
 struct buf *
 cluster_rbuild(vp, filesize, bp, lbn, blkno, size, run, flags)
 	struct vnode *vp;
@@ -3372,7 +3434,7 @@ cluster_rbuild(vp, filesize, bp, lbn, blkno, size, run, flags)
 					bdata -= CLBYTES;
 					pagemove(bdata, bdata + size, CLBYTES);
 				}
-			} else 
+			} else
 				pagemove(bdata, bdata + size, tbp->b_bufsize);
 		}
 		tbp->b_blkno = bn;
@@ -3433,7 +3495,9 @@ cluster_newbuf(vp, bp, flags, blkno, lblkno, size, run)
  * that we will need to shift around.
  */
 /* 中文：簇读/写完成后的清理回调：处理缓冲区可能带有的额外内存并重新归位。 */
-/* EN: Cleanup callback after a clustered read/write: handle and relocate extra memory that buffers may carry. */
+/* EN: Cleanup callback after a clustered read/write: handle and relocate extra memory that
+ * buffers may carry.
+ */
 void
 cluster_callback(bp)
 	struct buf *bp;
@@ -3503,7 +3567,9 @@ cluster_callback(bp)
  *	4.	end of a cluster - asynchronously write cluster
  */
 /* 中文：为 FFS 执行簇写：按非顺序、簇首、簇中、簇尾分别采用异步写或累积策略写入。 */
-/* EN: Perform clustered writes for FFS: handle non-sequential, cluster-start, middle and end cases with async writes or accumulation. */
+/* EN: Perform clustered writes for FFS: handle non-sequential, cluster-start, middle and end
+ * cases with async writes or accumulation.
+ */
 void
 cluster_write(bp, filesize)
         struct buf *bp;
@@ -3618,7 +3684,9 @@ cluster_write(bp, filesize)
  * the current block (if last_bp == NULL).
  */
 /* 中文：构建簇写：把当前块合并进已有簇，校验块位置并在簇满时写出。 */
-/* EN: Build a write cluster: merge the current block into an existing cluster, validating block positions and writing out full clusters. */
+/* EN: Build a write cluster: merge the current block into an existing cluster, validating
+ * block positions and writing out full clusters.
+ */
 void
 cluster_wbuild(vp, last_bp, size, start_lbn, len, lbn)
 	struct vnode *vp;
@@ -3891,7 +3959,9 @@ vn_default_error()
  * that is a(whole)nother story.) This is a feature.
  */
 /* 中文：为各文件系统层分配并填充 vnode 操作向量，把每个操作按偏移写入向量，未指定的条目用默认例程填补 */
-/* EN: Allocate and fill in vnode operation vectors for each filesystem layer, placing each op at its offset and defaulting unspecified entries */
+/* EN: Allocate and fill in vnode operation vectors for each filesystem layer, placing each op
+ * at its offset and defaulting unspecified entries
+ */
 void
 vfs_opv_init()
 {
@@ -3968,7 +4038,7 @@ vfs_opv_init()
 		}
 		for (k = 0; k<vfs_opv_numops; k++)
 			if (opv_desc_vector[k] == NULL)
-				opv_desc_vector[k] = 
+				opv_desc_vector[k] =
 					opv_desc_vector[VOFFSET(vop_default)];
 	}
 }
@@ -3977,7 +4047,9 @@ vfs_opv_init()
  * Initialize known vnode operations vectors.
  */
 /* 中文：初始化 vnode 操作描述符：清空各操作向量指针，统计系统支持的操作总数并为每个描述符分配偏移 */
-/* EN: Initialize vnode operation descriptors: clear vector pointers, count the total supported operations and assign each descriptor an offset */
+/* EN: Initialize vnode operation descriptors: clear vector pointers, count the total supported
+ * operations and assign each descriptor an offset
+ */
 void
 vfs_op_init()
 {
@@ -4011,7 +4083,9 @@ struct vattr va_null;
  * Initialize the vnode structures and initialize each file system type.
  */
 /* 中文：初始化 vnode 子系统：初始化 vnode 表与名字缓存、构建操作向量，再逐一调用各已配置文件系统的初始化例程 */
-/* EN: Initialize the vnode subsystem: set up the vnode table and name cache, build operation vectors, then call each configured filesystem's init routine */
+/* EN: Initialize the vnode subsystem: set up the vnode table and name cache, build operation
+ * vectors, then call each configured filesystem's init routine
+ */
 vfsinit()
 {
 	struct vfsconf *vfsp;
@@ -4370,7 +4444,9 @@ static void checkdirs __P((struct vnode *olddp));
  */
 /* ARGSUSED */
 /* 中文：挂载文件系统：解析路径取得被覆盖的 vnode，分配并初始化 mount 结构，检查权限后调用 VFS_MOUNT 完成挂载 */
-/* EN: Mount a file system: resolve the path to the covered vnode, allocate and init a mount structure, check permissions and call VFS_MOUNT */
+/* EN: Mount a file system: resolve the path to the covered vnode, allocate and init a mount
+ * structure, check permissions and call VFS_MOUNT
+ */
 int
 mount(p, uap, retval)
 	struct process *p;
@@ -4578,7 +4654,9 @@ update:
  * mounted. If so, replace them with the new mount point.
  */
 /* 中文：扫描所有活动进程，把当前目录或根目录指向刚被挂载的旧 vnode 替换为新挂载点 */
-/* EN: Scan all processes and replace their current/root directory that points at the just-mounted vnode with the new mount point */
+/* EN: Scan all processes and replace their current/root directory that points at the
+ * just-mounted vnode with the new mount point
+ */
 static void
 checkdirs(olddp)
 	struct vnode *olddp;
@@ -4620,7 +4698,9 @@ checkdirs(olddp)
  */
 /* ARGSUSED */
 /* 中文：卸载文件系统：校验调用者权限与挂载点合法性后，调用 dounmount 执行实际卸载 */
-/* EN: Unmount a file system: verify caller privileges and mount point validity, then call dounmount to do the real work */
+/* EN: Unmount a file system: verify caller privileges and mount point validity, then call
+ * dounmount to do the real work
+ */
 int
 unmount(p, uap, retval)
 	struct process *p;
@@ -4675,7 +4755,9 @@ unmount(p, uap, retval)
  * Do the actual file system unmount.
  */
 /* 中文：执行实际的文件系统卸载：排空挂载锁、同步并调用 VFS_UNMOUNT，清理缓存并从挂载链表移除 */
-/* EN: Perform the actual unmount: drain the mount lock, sync, call VFS_UNMOUNT, purge caches and remove the mount from the list */
+/* EN: Perform the actual unmount: drain the mount lock, sync, call VFS_UNMOUNT, purge caches
+ * and remove the mount from the list
+ */
 int
 dounmount(mp, flags, p)
 	register struct mount *mp;
@@ -4829,7 +4911,9 @@ statfs(p, uap, retval)
  */
 /* ARGSUSED */
 /* 中文：按文件描述符获取文件系统统计信息，经 vnode 找到挂载点后调用 VFS_STATFS */
-/* EN: Get file system statistics by file descriptor, locate the mount via the vnode and call VFS_STATFS */
+/* EN: Get file system statistics by file descriptor, locate the mount via the vnode and call
+ * VFS_STATFS
+ */
 int
 fstatfs(p, uap, retval)
 	struct process *p;
@@ -4858,7 +4942,9 @@ fstatfs(p, uap, retval)
  * Get statistics on all filesystems.
  */
 /* 中文：遍历挂载链表获取所有文件系统的统计信息并写入用户缓冲区 */
-/* EN: Get statistics on all mounted file systems by walking the mount list and writing into the user buffer */
+/* EN: Get statistics on all mounted file systems by walking the mount list and writing into
+ * the user buffer
+ */
 int
 getfsstat(p, uap, retval)
 	struct process *p;
@@ -4920,7 +5006,9 @@ getfsstat(p, uap, retval)
  */
 /* ARGSUSED */
 /* 中文：将当前工作目录改为给定文件描述符所指的目录，并跟随其上的挂载点 */
-/* EN: Change the current working directory to the one referenced by a file descriptor, following any mount points */
+/* EN: Change the current working directory to the one referenced by a file descriptor,
+ * following any mount points
+ */
 int
 fchdir(p, uap, retval)
 	struct process *p;
@@ -5025,7 +5113,9 @@ chroot(p, uap, retval)
  * Common routine for chroot and chdir.
  */
 /* 中文：chroot 与 chdir 的公共例程：解析路径并校验目标确为可执行的目录 */
-/* EN: Common routine for chroot and chdir: resolve the path and verify the target is an executable directory */
+/* EN: Common routine for chroot and chdir: resolve the path and verify the target is an
+ * executable directory
+ */
 static int
 change_dir(ndp, p)
 	register struct nameidata *ndp;
@@ -5053,7 +5143,9 @@ change_dir(ndp, p)
  * and call the device open routine if any.
  */
 /* 中文：打开文件或设备：检查权限、分配文件描述符、调用 vn_open 并根据加锁标志设置记录锁 */
-/* EN: Open a file or device: check permissions, allocate a descriptor, call vn_open and apply advisory locks when requested */
+/* EN: Open a file or device: check permissions, allocate a descriptor, call vn_open and apply
+ * advisory locks when requested
+ */
 int
 open(p, uap, retval)
 	struct process *p;
@@ -5132,7 +5224,9 @@ open(p, uap, retval)
  * Create a file.
  */
 /* 中文：4.3BSD 兼容的 creat 系统调用，以 O_WRONLY|O_CREAT|O_TRUNC 方式调用 open */
-/* EN: 4.3BSD compatibility creat system call, implemented by calling open with O_WRONLY|O_CREAT|O_TRUNC */
+/* EN: 4.3BSD compatibility creat system call, implemented by calling open with
+ * O_WRONLY|O_CREAT|O_TRUNC
+ */
 int
 compat_43_creat(p, uap, retval)
 	struct process *p;
@@ -5160,7 +5254,9 @@ compat_43_creat(p, uap, retval)
  */
 /* ARGSUSED */
 /* 中文：创建特殊文件：按 mode 建立字符/块设备、whiteout 或坏扇区节点，仅超级用户可用 */
-/* EN: Create a special file: make a character/block device, whiteout or bad-sector node according to mode; superuser only */
+/* EN: Create a special file: make a character/block device, whiteout or bad-sector node
+ * according to mode; superuser only
+ */
 int
 mknod(p, uap, retval)
 	struct process *p;
@@ -5279,7 +5375,9 @@ mkfifo(p, uap, retval)
  */
 /* ARGSUSED */
 /* 中文：创建硬链接：解析源与目标路径，校验权限后调用 VOP_LINK */
-/* EN: Create a hard file link: resolve source and target paths, check permissions and call VOP_LINK */
+/* EN: Create a hard file link: resolve source and target paths, check permissions and call
+ * VOP_LINK
+ */
 int
 link(p, uap, retval)
 	struct process *p;
@@ -5466,7 +5564,9 @@ unlink(p, uap, retval)
  * Reposition read/write file offset.
  */
 /* 中文：重新定位文件描述符的读写偏移，支持相对、绝对和基于文件末尾三种 whence */
-/* EN: Reposition the read/write offset of a descriptor, supporting relative, absolute and end-of-file whence values */
+/* EN: Reposition the read/write offset of a descriptor, supporting relative, absolute and
+ * end-of-file whence values
+ */
 int
 lseek(p, uap, retval)
 	struct process *p;
@@ -5514,7 +5614,9 @@ lseek(p, uap, retval)
  * Reposition read/write file offset.
  */
 /* 中文：4.3BSD 兼容的 lseek 系统调用，转换参数后调用新的 lseek 并返回 long 结果 */
-/* EN: 4.3BSD compatibility lseek system call: translate arguments, call the new lseek and return a long result */
+/* EN: 4.3BSD compatibility lseek system call: translate arguments, call the new lseek and
+ * return a long result
+ */
 int
 compat_43_lseek(p, uap, retval)
 	struct process *p;
@@ -5547,7 +5649,9 @@ compat_43_lseek(p, uap, retval)
  * Check access permissions.
  */
 /* 中文：检查用户对文件的访问权限，使用真实 uid/gid 并按 R_OK/W_OK/X_OK 映射到 VNODE 权限 */
-/* EN: Check a user's access permissions on a file using the real uid/gid, mapping R_OK/W_OK/X_OK to vnode permissions */
+/* EN: Check a user's access permissions on a file using the real uid/gid, mapping
+ * R_OK/W_OK/X_OK to vnode permissions
+ */
 int
 access(p, uap, retval)
 	struct process *p;
@@ -5597,7 +5701,9 @@ out1:
  */
 /* ARGSUSED */
 /* 中文：4.3BSD 兼容的 stat 系统调用（跟随符号链接），转换结构后拷贝回用户空间 */
-/* EN: 4.3BSD compatibility stat system call (follows links), converting the stat structure before copying out */
+/* EN: 4.3BSD compatibility stat system call (follows links), converting the stat structure
+ * before copying out
+ */
 int
 compat_43_stat(p, uap, retval)
 	struct process *p;
@@ -5630,7 +5736,9 @@ compat_43_stat(p, uap, retval)
  */
 /* ARGSUSED */
 /* 中文：4.3BSD 兼容的 lstat 系统调用（不跟随符号链接），对链接返回其包含目录的属性 */
-/* EN: 4.3BSD compatibility lstat system call (does not follow links), returning containing-directory attributes for links */
+/* EN: 4.3BSD compatibility lstat system call (does not follow links), returning
+ * containing-directory attributes for links
+ */
 int
 compat_43_lstat(p, uap, retval)
 	struct process *p;
@@ -5724,7 +5832,9 @@ cvtstat(st, ost)
  */
 /* ARGSUSED */
 /* 中文：获取文件状态（跟随符号链接），经 vn_stat 取得属性后拷贝回用户空间 */
-/* EN: Get file status following symbolic links, obtain attributes via vn_stat and copy them to user space */
+/* EN: Get file status following symbolic links, obtain attributes via vn_stat and copy them to
+ * user space
+ */
 int
 stat(p, uap, retval)
 	struct process *p;
@@ -5755,7 +5865,9 @@ stat(p, uap, retval)
  */
 /* ARGSUSED */
 /* 中文：获取文件状态（不跟随符号链接），对链接返回包含目录的属性但保留链接自身的模式与大小 */
-/* EN: Get file status without following symbolic links, using containing-directory attributes for links but keeping link mode/size */
+/* EN: Get file status without following symbolic links, using containing-directory attributes
+ * for links but keeping link mode/size
+ */
 int
 lstat(p, uap, retval)
 	struct process *p;
@@ -6088,7 +6200,9 @@ fchown(p, uap, retval)
  */
 /* ARGSUSED */
 /* 中文：设置文件的访问与修改时间（utimes），参数为 NULL 时使用当前时间 */
-/* EN: Set a file's access and modification times (utimes), using the current time when the pointer is NULL */
+/* EN: Set a file's access and modification times (utimes), using the current time when the
+ * pointer is NULL
+ */
 int
 utimes(p, uap, retval)
 	struct process *p;
@@ -6171,7 +6285,9 @@ truncate(p, uap, retval)
  */
 /* ARGSUSED */
 /* 中文：按文件描述符把文件截断到指定长度（ftruncate），要求描述符可写 */
-/* EN: Truncate a file to the given length by file descriptor (ftruncate), requiring a writable descriptor */
+/* EN: Truncate a file to the given length by file descriptor (ftruncate), requiring a writable
+ * descriptor
+ */
 int
 ftruncate(p, uap, retval)
 	struct process *p;
@@ -6211,7 +6327,9 @@ ftruncate(p, uap, retval)
  */
 /* ARGSUSED */
 /* 中文：4.3BSD 兼容的 truncate 系统调用，转换参数后调用新的 truncate */
-/* EN: 4.3BSD compatibility truncate system call that translates arguments and calls the new truncate */
+/* EN: 4.3BSD compatibility truncate system call that translates arguments and calls the new
+ * truncate
+ */
 int
 compat_43_truncate(p, uap, retval)
 	struct process *p;
@@ -6237,7 +6355,9 @@ compat_43_truncate(p, uap, retval)
  */
 /* ARGSUSED */
 /* 中文：4.3BSD 兼容的 ftruncate 系统调用，转换参数后调用新的 ftruncate */
-/* EN: 4.3BSD compatibility ftruncate system call that translates arguments and calls the new ftruncate */
+/* EN: 4.3BSD compatibility ftruncate system call that translates arguments and calls the new
+ * ftruncate
+ */
 int
 compat_43_ftruncate(p, uap, retval)
 	struct process *p;
@@ -6292,7 +6412,9 @@ fsync(p, uap, retval)
  */
 /* ARGSUSED */
 /* 中文：重命名文件或目录，校验源与目标类型一致及非同目录同名等情况后调用 VOP_RENAME */
-/* EN: Rename a file or directory, validating type consistency and same-name cases before calling VOP_RENAME */
+/* EN: Rename a file or directory, validating type consistency and same-name cases before
+ * calling VOP_RENAME
+ */
 int
 rename(p, uap, retval)
 	struct process *p;
@@ -6379,7 +6501,9 @@ out1:
  */
 /* ARGSUSED */
 /* 中文：创建目录：在父目录中建立 VDIR 类型 vnode 并应用创建模式掩码 */
-/* EN: Create a directory by making a VDIR-type vnode in the parent directory with the creation mode mask applied */
+/* EN: Create a directory by making a VDIR-type vnode in the parent directory with the creation
+ * mode mask applied
+ */
 int
 mkdir(p, uap, retval)
 	struct process *p;
@@ -6477,7 +6601,9 @@ out:
  * Read a block of directory entries in a file system independent format.
  */
 /* 中文：4.3BSD 兼容的 getdirentries：以文件系统无关格式读取目录项并兼容 union 挂载与字节序转换 */
-/* EN: 4.3BSD compatibility getdirentries: read directory entries in an FS-independent format with union-mount and endianness handling */
+/* EN: 4.3BSD compatibility getdirentries: read directory entries in an FS-independent format
+ * with union-mount and endianness handling
+ */
 int
 compat_43_getdirentries(p, uap, retval)
 	struct process *p;
@@ -6594,7 +6720,7 @@ unionread:
 				lvp = NULL;
 			}
 		}
-		
+
 		if (lvp != NULLVP) {
 			error = VOP_OPEN(lvp, FREAD, fp->f_cred, p);
 			if (error) {
@@ -6636,7 +6762,9 @@ unionread:
  * Read a block of directory entries in a file system independent format.
  */
 /* 中文：以文件系统无关格式从目录文件描述符读取一块目录项（getdirentries），支持 union 挂载回退 */
-/* EN: Read a block of directory entries in an FS-independent format (getdirentries), with union-mount fallback */
+/* EN: Read a block of directory entries in an FS-independent format (getdirentries), with
+ * union-mount fallback
+ */
 int
 getdirentries(p, uap, retval)
 	struct process *p;
@@ -6767,7 +6895,9 @@ umask(p, uap, retval)
  */
 /* ARGSUSED */
 /* 中文：撤销对文件的所有引用：调用 VOP_REVOKE 使该 vnode 上的所有打开实例失效 */
-/* EN: Revoke all references to a file by calling VOP_REVOKE to invalidate all open instances of the vnode */
+/* EN: Revoke all references to a file by calling VOP_REVOKE to invalidate all open instances
+ * of the vnode
+ */
 int
 revoke(p, uap, retval)
 	struct process *p;
@@ -6818,4 +6948,3 @@ getvnode(fdp, fd, fpp)
 	*fpp = fp;
 	return (0);
 }
-

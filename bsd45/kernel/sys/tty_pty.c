@@ -66,11 +66,13 @@ struct	tty pt_tty[NPTY];	/* XXX */
 struct	pt_ioctl {
 	/* pt_flags：pt：标志位集合 */
 	int	pt_flags;
-	/* selinfo/pt_selr/pt_selw：系统接口定义字段 selinfo（类型 struct）；系统接口定义字段 pt_selr（类型 struct）；系统接口定义字段 pt_selw（类型 struct） */
+	/* selinfo/pt_selr/pt_selw：系统接口定义字段 selinfo（类型 struct）；系统接口定义字段
+	 * pt_selr（类型 struct）；系统接口定义字段 pt_selw（类型 struct）
+	 */
 	struct	selinfo pt_selr, pt_selw;
-	/* u_char/pt_send：系统接口定义字段 u_char（类型 u_char）；系统接口定义字段 pt_send（类型 u_char） */
+	/* pt_send：系统接口定义字段 u_char（类型 u_char）；系统接口定义字段 pt_send（类型 u_char） */
 	u_char	pt_send;
-	/* u_char/pt_ucntl：系统接口定义字段 u_char（类型 u_char）；系统接口定义字段 pt_ucntl（类型 u_char） */
+	/* pt_ucntl：系统接口定义字段 u_char（类型 u_char）；系统接口定义字段 pt_ucntl（类型 u_char） */
 	u_char	pt_ucntl;
 } pt_ioctl[NPTY];		/* XXX */
 int	npty = NPTY;		/* for pstat -t */
@@ -190,7 +192,7 @@ again:
 			    p->p_flag & P_PPWAIT)
 				return (EIO);
 			pgsignal(p->p_pgrp, SIGTTIN, 1);
-			if (error = ttysleep(tp, (caddr_t)&lbolt, 
+			if (error = ttysleep(tp, (caddr_t)&lbolt,
 			    TTIPRI | PCATCH, ttybg, 0))
 				return (error);
 		}
@@ -224,7 +226,9 @@ again:
  * indirectly, when tty driver calls ptsstart.
  */
 /* 中文：向伪终端从设备侧写入数据，唤醒控制终端的相关处理。 */
-/* EN: Write to the slave side of a pseudo-terminal, triggering wakeups on the controlling terminal. */
+/* EN: Write to the slave side of a pseudo-terminal, triggering wakeups on the controlling
+ * terminal.
+ */
 ptswrite(dev, uio, flag)
 	dev_t dev;
 	struct uio *uio;
@@ -243,7 +247,9 @@ ptswrite(dev, uio, flag)
  * Wake up process selecting or sleeping for input from controlling tty.
  */
 /* 中文：启动伪终端从设备侧的输出，唤醒在主设备侧等待输入的进程。 */
-/* EN: Start output on the slave side of a pty, waking processes waiting for input on the master side. */
+/* EN: Start output on the slave side of a pty, waking processes waiting for input on the
+ * master side.
+ */
 void
 ptsstart(tp)
 	struct tty *tp;
@@ -643,7 +649,7 @@ ptyioctl(dev, cmd, data, flag, p)
 			return (0);
 
 #ifdef COMPAT_43
-		case TIOCSETP:		
+		case TIOCSETP:
 		case TIOCSETN:
 #endif
 		case TIOCSETD:
@@ -703,7 +709,7 @@ ptyioctl(dev, cmd, data, flag, p)
 			break;
 		}
 	}
-	stop = (tp->t_iflag & IXON) && CCEQ(cc[VSTOP], CTRL('s')) 
+	stop = (tp->t_iflag & IXON) && CCEQ(cc[VSTOP], CTRL('s'))
 		&& CCEQ(cc[VSTART], CTRL('q'));
 	if (pti->pt_flags & PF_NOSTOP) {
 		if (stop) {

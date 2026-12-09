@@ -51,13 +51,15 @@ struct ptrace_args {
 	int	req;
 	/* pid_t/pid：进程 ID：t；进程 ID */
 	pid_t	pid;
-	/* caddr_t/addr：系统调用参数字段 caddr_t（类型 caddr_t）；地址 */
+	/* addr：系统调用参数字段 caddr_t（类型 caddr_t）；地址 */
 	caddr_t	addr;
 	/* data：数据区 */
 	int	data;
 };
 /* 中文：进程调试系统调用入口：函数体已删除，直接返回 ENOSYS 表示 ptrace 未实现 */
-/* EN: Process-tracing system call entry: body removed, returns ENOSYS to indicate ptrace is not implemented */
+/* EN: Process-tracing system call entry: body removed, returns ENOSYS to indicate ptrace is
+ * not implemented
+ */
 ptrace(a1, a2, a3)
 	struct process *a1;
 	struct ptrace_args *a2;

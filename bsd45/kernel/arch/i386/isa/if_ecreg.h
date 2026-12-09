@@ -10,11 +10,11 @@
  */
 /* 作用：体系结构相关代码中使用的 ec_iscp 结构，字段含义见各成员注释 */
 struct	ec_iscp {
-	/* u_short/busy：体系结构相关代码字段 u_short（类型 u_short）；忙标记 */
+	/* busy：体系结构相关代码字段 u_short（类型 u_short）；忙标记 */
 	u_short	busy;
-	/* u_short/scb_off：体系结构相关代码字段 u_short（类型 u_short）；scb：偏移量 */
+	/* scb_off：体系结构相关代码字段 u_short（类型 u_short）；scb：偏移量 */
 	u_short	scb_off;
-	/* caddr_t/scb_base：体系结构相关代码字段 caddr_t（类型 caddr_t）；scb：基址 */
+	/* scb_base：体系结构相关代码字段 caddr_t（类型 caddr_t）；scb：基址 */
 	caddr_t	scb_base;
 };
 /*
@@ -22,7 +22,7 @@ struct	ec_iscp {
  */
 /* 作用：体系结构相关代码中使用的 ec_scb 结构，字段含义见各成员注释 */
 struct	ec_scb {
-	/* u_short/status：体系结构相关代码字段 u_short（类型 u_short）；状态 */
+	/* status：体系结构相关代码字段 u_short（类型 u_short）；状态 */
 	u_short status;
 #define CX		0x8000
 #define FR		0x4000
@@ -48,17 +48,23 @@ struct	ec_scb {
 #define ACK_CNA		0x2000
 #define ACK_RNR		0x1000
 	u_short	cbl_off;
-	/* u_short/rfa_off：体系结构相关代码字段 u_short（类型 u_short）；rfa：偏移量 */
+	/* rfa_off：体系结构相关代码字段 u_short（类型 u_short）；rfa：偏移量 */
 	u_short	rfa_off;
 	/* 作用：体系结构相关代码中使用的 errors 结构，字段含义见各成员注释 */
 	struct	errors {
-		/* u_short/crc：体系结构相关代码字段 u_short（类型 u_short）；体系结构相关代码字段 crc（类型 u_short） */
+		/* crc：体系结构相关代码字段 u_short（类型 u_short）；体系结构相关代码字段 crc（类型 u_short） */
 		u_short crc;
-		/* u_short/alignment：体系结构相关代码字段 u_short（类型 u_short）；体系结构相关代码字段 alignment（类型 u_short） */
+		/* alignment：体系结构相关代码字段 u_short（类型 u_short）；体系结构相关代码字段
+		 * alignment（类型 u_short）
+		 */
 		u_short alignment;
-		/* u_short/resource：体系结构相关代码字段 u_short（类型 u_short）；体系结构相关代码字段 resource（类型 u_short） */
+		/* resource：体系结构相关代码字段 u_short（类型 u_short）；体系结构相关代码字段 resource（类型
+		 * u_short）
+		 */
 		u_short resource;
-		/* u_short/overrun：体系结构相关代码字段 u_short（类型 u_short）；体系结构相关代码字段 overrun（类型 u_short） */
+		/* overrun：体系结构相关代码字段 u_short（类型 u_short）；体系结构相关代码字段 overrun（类型
+		 * u_short）
+		 */
 		u_short overrun;
 	} scb_errs;
 };
@@ -68,7 +74,7 @@ struct	ec_scb {
  */
 /* 作用：体系结构相关代码中使用的 ec_iasetup 结构，字段含义见各成员注释 */
 struct ec_iasetup {
-	/* u_short/com0：体系结构相关代码字段 u_short（类型 u_short）；体系结构相关代码字段 com0（类型 u_short） */
+	/* com0：体系结构相关代码字段 u_short（类型 u_short）；体系结构相关代码字段 com0（类型 u_short） */
 	u_short	com0;
 #define	COM0_A	0x1000
 #define	COM0_OK	0x2000
@@ -80,23 +86,23 @@ struct ec_iasetup {
 #define	COM1_S	0x4000
 #define	COM1_EL	0x8000
 	u_short	next_off;
-	/* u_char/srcaddr：体系结构相关代码字段 u_char（类型 u_char）；源地址 */
+	/* srcaddr：体系结构相关代码字段 u_char（类型 u_char）；源地址 */
 	u_char	srcaddr[6];
 };
-	
+
 /*
  * Load Multicast Addresses
  */
 
 /* 作用：体系结构相关代码中使用的 ec_mcsetup 结构，字段含义见各成员注释 */
 struct ec_mcsetup {
-	/* u_short/com0：体系结构相关代码字段 u_short（类型 u_short）；体系结构相关代码字段 com0（类型 u_short） */
+	/* com0：体系结构相关代码字段 u_short（类型 u_short）；体系结构相关代码字段 com0（类型 u_short） */
 	u_short	com0;
-	/* u_short/com1：体系结构相关代码字段 u_short（类型 u_short）；体系结构相关代码字段 com1（类型 u_short） */
+	/* com1：体系结构相关代码字段 u_short（类型 u_short）；体系结构相关代码字段 com1（类型 u_short） */
 	u_short	com1;
 #define COM1_MCSETUP	0x3
 	u_short	next_off;
-	/* u_short/count：体系结构相关代码字段 u_short（类型 u_short）；计数 */
+	/* count：体系结构相关代码字段 u_short（类型 u_short）；计数 */
 	u_short	count;		/* number of bytes, 14 bits only */
 	/* char	mcaddrs[6];	/* white lie, data goes here */
 };
@@ -106,7 +112,7 @@ struct ec_mcsetup {
  */
 /* 作用：体系结构相关代码中使用的 ec_transmit 结构，字段含义见各成员注释 */
 struct	ec_transmit {
-	/* u_short/com0：体系结构相关代码字段 u_short（类型 u_short）；体系结构相关代码字段 com0（类型 u_short） */
+	/* com0：体系结构相关代码字段 u_short（类型 u_short）；体系结构相关代码字段 com0（类型 u_short） */
 	u_short com0;
 #define COLLISIONS(p) (p->com0 & 0xf)
 #define EXCOL		0x10	/* Excessive Collisions, Aborted */
@@ -120,11 +126,11 @@ struct	ec_transmit {
 	u_short	com1;
 #define COM1_TRANSMIT	0x4
 	u_short	next_off;
-	/* u_short/tbd_off：体系结构相关代码字段 u_short（类型 u_short）；tbd：偏移量 */
+	/* tbd_off：体系结构相关代码字段 u_short（类型 u_short）；tbd：偏移量 */
 	u_short tbd_off;
-	/* u_char/dstaddr：体系结构相关代码字段 u_char（类型 u_char）；目的地址 */
+	/* dstaddr：体系结构相关代码字段 u_char（类型 u_char）；目的地址 */
 	u_char	dstaddr[6];
-	/* u_short/proto：体系结构相关代码字段 u_short（类型 u_short）；协议号 */
+	/* proto：体系结构相关代码字段 u_short（类型 u_short）；协议号 */
 	u_short	proto;		/* Length for 802.3 */
 /*
  * };	 struct	ec_tba {
@@ -133,11 +139,11 @@ struct	ec_transmit {
  * This really should be a separate structure,
  * but it will be convenient to lump them together.
  */
-	/* u_short/count：体系结构相关代码字段 u_short（类型 u_short）；计数 */
+	/* count：体系结构相关代码字段 u_short（类型 u_short）；计数 */
 	u_short	count;
-	/* u_short/next_tbd_off：体系结构相关代码字段 u_short（类型 u_short）；指向下一个节点：tbd：偏移量 */
+	/* next_tbd_off：体系结构相关代码字段 u_short（类型 u_short）；指向下一个节点：tbd：偏移量 */
 	u_short next_tbd_off;
-	/* caddr_t/buffer：体系结构相关代码字段 caddr_t（类型 caddr_t）；数据缓冲区 */
+	/* buffer：体系结构相关代码字段 caddr_t（类型 caddr_t）；数据缓冲区 */
 	caddr_t	buffer;
 };
 
@@ -146,33 +152,33 @@ struct	ec_transmit {
  */
 /* 作用：体系结构相关代码中使用的 ec_rfd 结构，字段含义见各成员注释 */
 struct	ec_rfd {
-	/* u_short/rfd0：体系结构相关代码字段 u_short（类型 u_short）；体系结构相关代码字段 rfd0（类型 u_short） */
+	/* rfd0：体系结构相关代码字段 u_short（类型 u_short）；体系结构相关代码字段 rfd0（类型 u_short） */
 	u_short	rfd0;
-	/* u_short/rfd1：体系结构相关代码字段 u_short（类型 u_short）；体系结构相关代码字段 rfd1（类型 u_short） */
+	/* rfd1：体系结构相关代码字段 u_short（类型 u_short）；体系结构相关代码字段 rfd1（类型 u_short） */
 	u_short rfd1;
-	/* u_short/next_off：体系结构相关代码字段 u_short（类型 u_short）；指向下一个节点：偏移量 */
+	/* next_off：体系结构相关代码字段 u_short（类型 u_short）；指向下一个节点：偏移量 */
 	u_short	next_off;
-	/* u_short/rbd_off：体系结构相关代码字段 u_short（类型 u_short）；rbd：偏移量 */
+	/* rbd_off：体系结构相关代码字段 u_short（类型 u_short）；rbd：偏移量 */
 	u_short rbd_off;
 	/* ether_header/eh：体系结构相关代码字段 ether_header（类型 struct）；体系结构相关代码字段 eh（类型 struct） */
 	struct	ether_header eh;
-	/* u_short/mbz：体系结构相关代码字段 u_short（类型 u_short）；体系结构相关代码字段 mbz（类型 u_short） */
+	/* mbz：体系结构相关代码字段 u_short（类型 u_short）；体系结构相关代码字段 mbz（类型 u_short） */
 	u_short	mbz;
 /*
  * };	struct	ec_rbd {
  *
  * Receive Buffer Descriptor
  */
-	/* u_short/count：体系结构相关代码字段 u_short（类型 u_short）；计数 */
+	/* count：体系结构相关代码字段 u_short（类型 u_short）；计数 */
 	u_short	count;
 #define RBD_EOF	0x8000
 #define RBD_F	0x4000
 	u_short	next_rbd_off;
-	/* caddr_t/buffer：体系结构相关代码字段 caddr_t（类型 caddr_t）；数据缓冲区 */
+	/* buffer：体系结构相关代码字段 caddr_t（类型 caddr_t）；数据缓冲区 */
 	caddr_t	buffer;
-	/* u_short/size：体系结构相关代码字段 u_short（类型 u_short）；对象/缓冲区大小 */
+	/* size：体系结构相关代码字段 u_short（类型 u_short）；对象/缓冲区大小 */
 	u_short	size;
-	/* u_short/mbz2：体系结构相关代码字段 u_short（类型 u_short）；体系结构相关代码字段 mbz2（类型 u_short） */
+	/* mbz2：体系结构相关代码字段 u_short（类型 u_short）；体系结构相关代码字段 mbz2（类型 u_short） */
 	u_short	mbz2;
 };
 
@@ -181,38 +187,46 @@ struct	ec_rfd {
  */
 /* 作用：体系结构相关代码中使用的 ec_82586params 结构，字段含义见各成员注释 */
 struct	ec_82586params {
-	/* u_char/count：体系结构相关代码字段 u_char（类型 u_char）；计数 */
+	/* count：体系结构相关代码字段 u_char（类型 u_char）；计数 */
 	u_char	count;
-	/* u_char/fifolimit：体系结构相关代码字段 u_char（类型 u_char）；体系结构相关代码字段 fifolimit（类型 u_char） */
+	/* fifolimit：体系结构相关代码字段 u_char（类型 u_char）；体系结构相关代码字段 fifolimit（类型
+	 * u_char）
+	 */
 	u_char	fifolimit;
-	/* u_char/save_bad_frames：体系结构相关代码字段 u_char（类型 u_char）；体系结构相关代码字段 save_bad_frames（类型 u_char） */
+	/* save_bad_frames：体系结构相关代码字段 u_char（类型 u_char）；体系结构相关代码字段
+	 * save_bad_frames（类型 u_char）
+	 */
 	u_char	save_bad_frames;
-	/* u_char/data1：体系结构相关代码字段 u_char（类型 u_char）；体系结构相关代码字段 data1（类型 u_char） */
+	/* data1：体系结构相关代码字段 u_char（类型 u_char）；体系结构相关代码字段 data1（类型 u_char） */
 	u_char	data1;		/* addr len, no src ins, lpbk, prmble */
-	/* u_char/priority：体系结构相关代码字段 u_char（类型 u_char）；优先级 */
+	/* priority：体系结构相关代码字段 u_char（类型 u_char）；优先级 */
 	u_char	priority;
-	/* u_char/ifspacing：体系结构相关代码字段 u_char（类型 u_char）；体系结构相关代码字段 ifspacing（类型 u_char） */
+	/* ifspacing：体系结构相关代码字段 u_char（类型 u_char）；体系结构相关代码字段 ifspacing（类型
+	 * u_char）
+	 */
 	u_char	ifspacing;
-	/* u_char/mbz1：体系结构相关代码字段 u_char（类型 u_char）；体系结构相关代码字段 mbz1（类型 u_char） */
+	/* mbz1：体系结构相关代码字段 u_char（类型 u_char）；体系结构相关代码字段 mbz1（类型 u_char） */
 	u_char	mbz1;
-	/* u_char/data2：体系结构相关代码字段 u_char（类型 u_char）；体系结构相关代码字段 data2（类型 u_char） */
+	/* data2：体系结构相关代码字段 u_char（类型 u_char）；体系结构相关代码字段 data2（类型 u_char） */
 	u_char	data2;		/* max restries, slot time high */
-	/* u_char/promisc：体系结构相关代码字段 u_char（类型 u_char）；体系结构相关代码字段 promisc（类型 u_char） */
+	/* promisc：体系结构相关代码字段 u_char（类型 u_char）；体系结构相关代码字段 promisc（类型
+	 * u_char）
+	 */
 	u_char	promisc;	/* brddis, mnch/nrz, tnocr, crc16, bstf, pad */
 #define M_PROMISC 1
 #define M_TNOCR 8
 	u_char	cdf_cds;	/* carrier detect/sense filter(length) & src */
-	/* u_char/min_frame_len：体系结构相关代码字段 u_char（类型 u_char）；最小值：frame：数据长度（字节） */
+	/* min_frame_len：体系结构相关代码字段 u_char（类型 u_char）；最小值：frame：数据长度（字节） */
 	u_char	min_frame_len;
-	/* u_char/mbz2：体系结构相关代码字段 u_char（类型 u_char）；体系结构相关代码字段 mbz2（类型 u_char） */
+	/* mbz2：体系结构相关代码字段 u_char（类型 u_char）；体系结构相关代码字段 mbz2（类型 u_char） */
 	u_char	mbz2[3];
 };
 
 /* 作用：体系结构相关代码中使用的 ec_configure 结构，字段含义见各成员注释 */
 struct	ec_configure {
-	/* u_short/com0：体系结构相关代码字段 u_short（类型 u_short）；体系结构相关代码字段 com0（类型 u_short） */
+	/* com0：体系结构相关代码字段 u_short（类型 u_short）；体系结构相关代码字段 com0（类型 u_short） */
 	u_short	com0;
-	/* u_short/com1：体系结构相关代码字段 u_short（类型 u_short）；体系结构相关代码字段 com1（类型 u_short） */
+	/* com1：体系结构相关代码字段 u_short（类型 u_short）；体系结构相关代码字段 com1（类型 u_short） */
 	u_short com1;
 #define COM1_CONFIGURE	0x2
 	u_short next_off;
@@ -230,7 +244,9 @@ struct	ec_mem {
 	struct	ec_iscp iscp;
 	/* ec_scb/scb：以太网控制器：scb；体系结构相关代码字段 scb（类型 struct） */
 	struct	ec_scb scb;
-	/* ec_transmit/tcom/NTXBUF：以太网控制器：transmit；体系结构相关代码字段 tcom（类型 struct）；体系结构相关代码字段 NTXBUF（类型 struct） */
+	/* ec_transmit/tcom/NTXBUF：以太网控制器：transmit；体系结构相关代码字段 tcom（类型
+	 * struct）；体系结构相关代码字段 NTXBUF（类型 struct）
+	 */
 	struct	ec_transmit tcom[NTXBUF];
 	/* ec_rfd/rcom/NRXBUF：以太网控制器：rfd；体系结构相关代码字段 rcom（类型 struct）；体系结构相关代码字段 NRXBUF（类型 struct） */
 	struct	ec_rfd rcom[NRXBUF];
@@ -240,17 +256,21 @@ struct	ec_mem {
 	struct	ec_iasetup iasetup;
 	/* ec_mcsetup/mcsetup：以太网控制器：mcsetup；体系结构相关代码字段 mcsetup（类型 struct） */
 	struct	ec_mcsetup mcsetup;
-	/* txbuf/NTXBUF/ECMTU：体系结构相关代码字段 txbuf（类型 char）；体系结构相关代码字段 NTXBUF（类型 char）；体系结构相关代码字段 ECMTU（类型 char） */
+	/* txbuf/NTXBUF/ECMTU：体系结构相关代码字段 txbuf（类型 char）；体系结构相关代码字段
+	 * NTXBUF（类型 char）；体系结构相关代码字段 ECMTU（类型 char）
+	 */
 	char	txbuf[NTXBUF][ECMTU];
-	/* rxbuf/NRXBUF/ECMTU：体系结构相关代码字段 rxbuf（类型 char）；体系结构相关代码字段 NRXBUF（类型 char）；体系结构相关代码字段 ECMTU（类型 char） */
+	/* rxbuf/NRXBUF/ECMTU：体系结构相关代码字段 rxbuf（类型 char）；体系结构相关代码字段
+	 * NRXBUF（类型 char）；体系结构相关代码字段 ECMTU（类型 char）
+	 */
 	char	rxbuf[NRXBUF][ECMTU];
 };
 
 /* 作用：体系结构相关代码中使用的 ec_ports 结构，字段含义见各成员注释 */
 struct ec_ports {
-	/* u_char/data：体系结构相关代码字段 u_char（类型 u_char）；数据区 */
+	/* data：体系结构相关代码字段 u_char（类型 u_char）；数据区 */
 	u_char	data[6];
-	/* u_char/creg：体系结构相关代码字段 u_char（类型 u_char）；体系结构相关代码字段 creg（类型 u_char） */
+	/* creg：体系结构相关代码字段 u_char（类型 u_char）；体系结构相关代码字段 creg（类型 u_char） */
 	u_char	creg;
 #define R_ECID	0x00
 #define R_ETHER	0x01
@@ -262,16 +282,22 @@ struct ec_ports {
 #define R_CA	0x40
 #define R_NORST	0x80
 	u_char	mbz0[3];
-	/* u_char/port_ic：体系结构相关代码字段 u_char（类型 u_char）；端口号：ic */
+	/* port_ic：体系结构相关代码字段 u_char（类型 u_char）；端口号：ic */
 	u_char	port_ic;
-	/* u_char/port_ca：体系结构相关代码字段 u_char（类型 u_char）；端口号：ca */
+	/* port_ca：体系结构相关代码字段 u_char（类型 u_char）；端口号：ca */
 	u_char	port_ca;
-	/* u_char/mbz1：体系结构相关代码字段 u_char（类型 u_char）；体系结构相关代码字段 mbz1（类型 u_char） */
+	/* mbz1：体系结构相关代码字段 u_char（类型 u_char）；体系结构相关代码字段 mbz1（类型 u_char） */
 	u_char	mbz1;
-	/* u_char/rom_conf：体系结构相关代码字段 u_char（类型 u_char）；体系结构相关代码字段 rom_conf（类型 u_char） */
+	/* rom_conf：体系结构相关代码字段 u_char（类型 u_char）；体系结构相关代码字段 rom_conf（类型
+	 * u_char）
+	 */
 	u_char	rom_conf;
-	/* u_char/ram_conf：体系结构相关代码字段 u_char（类型 u_char）；体系结构相关代码字段 ram_conf（类型 u_char） */
+	/* ram_conf：体系结构相关代码字段 u_char（类型 u_char）；体系结构相关代码字段 ram_conf（类型
+	 * u_char）
+	 */
 	u_char	ram_conf;
-	/* u_char/int_conf：体系结构相关代码字段 u_char（类型 u_char）；体系结构相关代码字段 int_conf（类型 u_char） */
+	/* int_conf：体系结构相关代码字段 u_char（类型 u_char）；体系结构相关代码字段 int_conf（类型
+	 * u_char）
+	 */
 	u_char	int_conf;
 };

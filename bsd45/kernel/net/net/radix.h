@@ -19,7 +19,7 @@ struct radix_node {
 	short	rn_b;			/* bit offset; -1-index(netmask) */
 	/* rn_bmask：网络协议栈字段 rn_bmask（类型 char） */
 	char	rn_bmask;		/* node: mask for bit test*/
-	/* u_char/rn_flags：网络协议栈字段 u_char（类型 u_char）；rn：标志位集合 */
+	/* rn_flags：网络协议栈字段 u_char（类型 u_char）；rn：标志位集合 */
 	u_char	rn_flags;		/* enumerated next */
 #define RNF_NORMAL	1		/* leaf contains normal route */
 #define RNF_ROOT	2		/* leaf is root leaf for tree */
@@ -27,9 +27,9 @@ struct radix_node {
 	union {
 		/* 作用：匿名结构体，用于把相关字段组合成一个局部数据单位 */
 		struct {			/* leaf only data: */
-			/* caddr_t/rn_Key：网络协议栈字段 caddr_t（类型 caddr_t）；网络协议栈字段 rn_Key（类型 caddr_t） */
+			/* rn_Key：网络协议栈字段 caddr_t（类型 caddr_t）；网络协议栈字段 rn_Key（类型 caddr_t） */
 			caddr_t	rn_Key;	/* object of search */
-			/* caddr_t/rn_Mask：网络协议栈字段 caddr_t（类型 caddr_t）；网络协议栈字段 rn_Mask（类型 caddr_t） */
+			/* rn_Mask：网络协议栈字段 caddr_t（类型 caddr_t）；网络协议栈字段 rn_Mask（类型 caddr_t） */
 			caddr_t	rn_Mask;	/* netmask, if present */
 			/* radix_node/rn_Dupedkey：网络协议栈字段 radix_node（类型 struct）；网络协议栈字段 rn_Dupedkey（类型 struct） */
 			struct	radix_node *rn_Dupedkey;

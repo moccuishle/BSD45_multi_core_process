@@ -3,7 +3,7 @@
  */
 
 /*
- * The dirent structure defines the format of directory entries returned by 
+ * The dirent structure defines the format of directory entries returned by
  * the getdirentries(2) system call.
  *
  * A directory entry has a struct dirent at the front of it, containing its
@@ -15,13 +15,19 @@
 
 /* 作用：系统接口定义中使用的 dirent 结构，字段含义见各成员注释 */
 struct dirent {
-	/* u_int32_t/d_fileno：系统接口定义字段 u_int32_t（类型 u_int32_t）；系统接口定义字段 d_fileno（类型 u_int32_t） */
+	/* d_fileno：系统接口定义字段 u_int32_t（类型 u_int32_t）；系统接口定义字段 d_fileno（类型
+	 * u_int32_t）
+	 */
 	u_int32_t d_fileno;		/* file number of entry */
-	/* u_int16_t/d_reclen：系统接口定义字段 u_int16_t（类型 u_int16_t）；系统接口定义字段 d_reclen（类型 u_int16_t） */
+	/* d_reclen：系统接口定义字段 u_int16_t（类型 u_int16_t）；系统接口定义字段 d_reclen（类型
+	 * u_int16_t）
+	 */
 	u_int16_t d_reclen;		/* length of this record */
-	/* u_int8_t/d_type：系统接口定义字段 u_int8_t（类型 u_int8_t）；d：类型 */
+	/* d_type：系统接口定义字段 u_int8_t（类型 u_int8_t）；d：类型 */
 	u_int8_t  d_type; 		/* file type, see below */
-	/* u_int8_t/d_namlen：系统接口定义字段 u_int8_t（类型 u_int8_t）；系统接口定义字段 d_namlen（类型 u_int8_t） */
+	/* d_namlen：系统接口定义字段 u_int8_t（类型 u_int8_t）；系统接口定义字段 d_namlen（类型
+	 * u_int8_t）
+	 */
 	u_int8_t  d_namlen;		/* length of string in d_name */
 #ifdef _POSIX_SOURCE
 	char	d_name[255 + 1];	/* name must be no longer than this */

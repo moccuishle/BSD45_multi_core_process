@@ -17,7 +17,7 @@
  * that will fit in a power-of-two sized piece of memory.
  */
 #define NDFILE		20
-#define NDEXTENT	50		/* 250 bytes in 256-byte alloc. */ 
+#define NDEXTENT	50		/* 250 bytes in 256-byte alloc. */
 
 /* 作用：进程文件描述符表 */
 struct filedesc {
@@ -31,13 +31,13 @@ struct filedesc {
 	struct	vnode *fd_rdir;		/* root directory */
 	/* fd_nfiles：文件描述符：nfiles */
 	int	fd_nfiles;		/* number of open files allocated */
-	/* u_short/fd_lastfile：系统接口定义字段 u_short（类型 u_short）；文件描述符：lastfile */
+	/* fd_lastfile：系统接口定义字段 u_short（类型 u_short）；文件描述符：lastfile */
 	u_short	fd_lastfile;		/* high-water mark of fd_ofiles */
-	/* u_short/fd_freefile：系统接口定义字段 u_short（类型 u_short）；文件描述符：freefile */
+	/* fd_freefile：系统接口定义字段 u_short（类型 u_short）；文件描述符：freefile */
 	u_short	fd_freefile;		/* approx. next free file */
-	/* u_short/fd_cmask：系统接口定义字段 u_short（类型 u_short）；文件描述符：cmask */
+	/* fd_cmask：系统接口定义字段 u_short（类型 u_short）；文件描述符：cmask */
 	u_short	fd_cmask;		/* mask for file creation */
-	/* u_short/fd_refcnt：系统接口定义字段 u_short（类型 u_short）；文件描述符：引用计数 */
+	/* fd_refcnt：系统接口定义字段 u_short（类型 u_short）；文件描述符：引用计数 */
 	u_short	fd_refcnt;		/* reference count */
 };
 

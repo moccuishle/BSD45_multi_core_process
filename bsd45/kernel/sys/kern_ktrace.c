@@ -49,7 +49,9 @@
 #include <sys/syscallargs.h>
 
 /* 中文：为一条内核跟踪记录分配并初始化 ktr_header：写入跟踪类型、当前时间、进程 PID 与命令名 */
-/* EN: Allocate and initialize a ktr_header for a kernel trace record: fill in the trace type, current time, process PID and command name */
+/* EN: Allocate and initialize a ktr_header for a kernel trace record: fill in the trace type,
+ * current time, process PID and command name
+ */
 struct ktr_header *
 ktrgetheader(type)
 	int type;
@@ -57,7 +59,7 @@ ktrgetheader(type)
 	register struct ktr_header *kth;
 	struct process *p = curproc;	/* XXX */
 
-	MALLOC(kth, struct ktr_header *, sizeof (struct ktr_header), 
+	MALLOC(kth, struct ktr_header *, sizeof (struct ktr_header),
 		M_TEMP, M_WAITOK);
 	kth->ktr_type = type;
 	microtime(&kth->ktr_time);
@@ -67,7 +69,9 @@ ktrgetheader(type)
 }
 
 /* 中文：记录一次系统调用事件：分配 ktr_syscall，写入调用号、参数字节数与参数数组后写出到跟踪文件 */
-/* EN: Record a system call event: allocate a ktr_syscall, store the call code, argument size and argument array, then write it to the trace file */
+/* EN: Record a system call event: allocate a ktr_syscall, store the call code, argument size
+ * and argument array, then write it to the trace file
+ */
 void
 ktrsyscall(vp, code, argsize, args)
 	struct vnode *vp;
@@ -98,7 +102,9 @@ ktrsyscall(vp, code, argsize, args)
 }
 
 /* 中文：记录系统调用返回事件：构造 ktr_sysret，写入调用号、错误码与返回值并输出 */
-/* EN: Record a system call return event: build a ktr_sysret with the call code, error code and return value and write it out */
+/* EN: Record a system call return event: build a ktr_sysret with the call code, error code and
+ * return value and write it out
+ */
 void
 ktrsysret(vp, code, error, retval)
 	struct vnode *vp;
@@ -123,7 +129,9 @@ ktrsysret(vp, code, error, retval)
 }
 
 /* 中文：记录路径名解析事件：把路径字符串作为 ktr_namei 记录写出到跟踪文件 */
-/* EN: Record a pathname-resolution event: write the path string as a ktr_namei record to the trace file */
+/* EN: Record a pathname-resolution event: write the path string as a ktr_namei record to the
+ * trace file
+ */
 void
 ktrnamei(vp, path)
 	struct vnode *vp;
@@ -143,7 +151,9 @@ ktrnamei(vp, path)
 }
 
 /* 中文：记录通用 I/O 事件：仅在无错误时分配 ktr_genio，把 iovec 中的数据写入跟踪记录 */
-/* EN: Record a generic I/O event: on success allocate a ktr_genio and copy the iovec data into the trace record */
+/* EN: Record a generic I/O event: on success allocate a ktr_genio and copy the iovec data into
+ * the trace record
+ */
 void
 ktrgenio(vp, fd, rw, iov, len, error)
 	struct vnode *vp;
@@ -157,7 +167,7 @@ ktrgenio(vp, fd, rw, iov, len, error)
 	register caddr_t cp;
 	register int resid = len, cnt;
 	struct process *p = curproc;	/* XXX */
-	
+
 	if (error)
 		return;
 	p->p_traceflag |= KTRFAC_ACTIVE;
@@ -187,7 +197,9 @@ done:
 }
 
 /* 中文：记录进程信号事件：把信号编号、处理动作、信号掩码与代码填入 ktr_psig 记录并写出 */
-/* EN: Record a process signal event: fill a ktr_psig record with the signal number, action, mask and code, then write it out */
+/* EN: Record a process signal event: fill a ktr_psig record with the signal number, action,
+ * mask and code, then write it out
+ */
 void
 ktrpsig(vp, sig, action, mask, code)
 	struct vnode *vp;
@@ -214,7 +226,9 @@ ktrpsig(vp, sig, action, mask, code)
 }
 
 /* 中文：记录一次上下文切换事件：把切换方向（进/出）与用户态标志填入 ktr_csw 记录并写出 */
-/* EN: Record a context switch event: fill a ktr_csw record with the out/user flags and write it out */
+/* EN: Record a context switch event: fill a ktr_csw record with the out/user flags and write
+ * it out
+ */
 void
 ktrcsw(vp, out, user)
 	struct vnode *vp;
@@ -243,7 +257,9 @@ ktrcsw(vp, out, user)
  */
 /* ARGSUSED */
 /* 中文：实现 ktrace 系统调用：解析 ops/facs/pid，打开跟踪文件并对目标进程设置或清除内核跟踪，必要时向子进程传播 */
-/* EN: Implement the ktrace system call: parse ops/facs/pid, open the trace file, set or clear kernel tracing on the target process and optionally propagate to descendants */
+/* EN: Implement the ktrace system call: parse ops/facs/pid, open the trace file, set or clear
+ * kernel tracing on the target process and optionally propagate to descendants
+ */
 int
 ktrace(curp, uap, retval)
 	struct process *curp;
@@ -308,7 +324,7 @@ ktrace(curp, uap, retval)
 		error = EINVAL;
 		goto done;
 	}
-	/* 
+	/*
 	 * do it
 	 */
 	if (SCARG(uap, pid) < 0) {
@@ -323,9 +339,9 @@ ktrace(curp, uap, retval)
 		for (p = pg->pg_members.lh_first; p != 0; p = p->p_pglist.le_next)
 			if (descend)
 				ret |= ktrsetchildren(curp, p, ops, facs, vp);
-			else 
+			else
 				ret |= ktrops(curp, p, ops, facs, vp);
-					
+
 	} else {
 		/*
 		 * by pid
@@ -350,7 +366,9 @@ done:
 }
 
 /* 中文：对单个进程设置或清除内核跟踪状态：检查权限后更新 p_traceflag 与跟踪 vnode 引用 */
-/* EN: Set or clear kernel tracing state on a single process: after permission checks, update p_traceflag and the trace vnode reference */
+/* EN: Set or clear kernel tracing state on a single process: after permission checks, update
+ * p_traceflag and the trace vnode reference
+ */
 int
 ktrops(curp, p, ops, facs, vp)
 	struct process *p, *curp;
@@ -361,7 +379,7 @@ ktrops(curp, p, ops, facs, vp)
 	if (!ktrcanset(curp, p))
 		return (0);
 	if (ops == KTROP_SET) {
-		if (p->p_tracep != vp) { 
+		if (p->p_tracep != vp) {
 			/*
 			 * if trace file already in use, relinquish
 			 */
@@ -373,7 +391,7 @@ ktrops(curp, p, ops, facs, vp)
 		p->p_traceflag |= facs;
 		if (curp->p_ucred->cr_uid == 0)
 			p->p_traceflag |= KTRFAC_ROOT;
-	} else {	
+	} else {
 		/* KTROP_CLEAR */
 		if (((p->p_traceflag &= ~facs) & KTRFAC_MASK) == 0) {
 			/* no more tracing */
@@ -389,7 +407,9 @@ ktrops(curp, p, ops, facs, vp)
 }
 
 /* 中文：遍历进程树：从 top 开始对其自身、子孙及兄弟进程逐一调用 ktrops 应用跟踪设置 */
-/* EN: Walk the process tree: starting at top, apply the trace settings via ktrops to it and all descendants and siblings */
+/* EN: Walk the process tree: starting at top, apply the trace settings via ktrops to it and
+ * all descendants and siblings
+ */
 ktrsetchildren(curp, top, ops, facs, vp)
 	struct process *curp, *top;
 	int ops, facs;
@@ -422,7 +442,9 @@ ktrsetchildren(curp, top, ops, facs, vp)
 }
 
 /* 中文：把一条 ktr_header 记录（跟踪头加后续数据）通过 uio 写入指定的跟踪 vnode */
-/* EN: Write a ktr_header record (trace header plus trailing data) to the given trace vnode via uio */
+/* EN: Write a ktr_header record (trace header plus trailing data) to the given trace vnode via
+ * uio
+ */
 ktrwrite(vp, kth)
 	struct vnode *vp;
 	register struct ktr_header *kth;
@@ -472,13 +494,15 @@ ktrwrite(vp, kth)
  * Return true if caller has permission to set the ktracing state
  * of target.  Essentially, the target can't possess any
  * more permissions than the caller.  KTRFAC_ROOT signifies that
- * root previously set the tracing status on the target process, and 
+ * root previously set the tracing status on the target process, and
  * so, only root may further change it.
  *
  * TODO: check groups.  use caller effective gid.
  */
 /* 中文：检查调用者是否有权限修改目标进程的内核跟踪状态：目标权限不得高于调用者，KTRFAC_ROOT 标记仅允许 root 更改 */
-/* EN: Check whether the caller may change the target's kernel trace state: the target must not hold more privileges than the caller, and KTRFAC_ROOT may only be changed by root */
+/* EN: Check whether the caller may change the target's kernel trace state: the target must not
+ * hold more privileges than the caller, and KTRFAC_ROOT may only be changed by root
+ */
 ktrcanset(callp, targetp)
 	struct process *callp, *targetp;
 {

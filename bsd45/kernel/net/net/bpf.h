@@ -3,8 +3,8 @@
  */
 
 /*
- * Alignment macros.  BPF_WORDALIGN rounds up to the next 
- * even multiple of BPF_ALIGNMENT. 
+ * Alignment macros.  BPF_WORDALIGN rounds up to the next
+ * even multiple of BPF_ALIGNMENT.
  */
 #define BPF_ALIGNMENT sizeof(long)
 #define BPF_WORDALIGN(x) (((x)+(BPF_ALIGNMENT-1))&~(BPF_ALIGNMENT-1))
@@ -18,25 +18,25 @@
  */
 /* 作用：BPF 过滤程序（指令序列） */
 struct bpf_program {
-	/* u_int/bf_len：网络协议栈字段 u_int（类型 u_int）；bf：数据长度（字节） */
+	/* bf_len：网络协议栈字段 u_int（类型 u_int）；bf：数据长度（字节） */
 	u_int bf_len;
 	/* bpf_insn/bf_insns：网络协议栈字段 bpf_insn（类型 struct）；网络协议栈字段 bf_insns（类型 struct） */
 	struct bpf_insn *bf_insns;
 };
- 
+
 /*
  * Struct returned by BIOCGSTATS.
  */
 /* 作用：BPF 抓包统计 */
 struct bpf_stat {
-	/* u_int/bs_recv：网络协议栈字段 u_int（类型 u_int）；网络协议栈字段 bs_recv（类型 u_int） */
+	/* bs_recv：网络协议栈字段 u_int（类型 u_int）；网络协议栈字段 bs_recv（类型 u_int） */
 	u_int bs_recv;		/* number of packets received */
-	/* u_int/bs_drop：网络协议栈字段 u_int（类型 u_int）；网络协议栈字段 bs_drop（类型 u_int） */
+	/* bs_drop：网络协议栈字段 u_int（类型 u_int）；网络协议栈字段 bs_drop（类型 u_int） */
 	u_int bs_drop;		/* number of packets dropped */
 };
 
 /*
- * Struct return by BIOCVERSION.  This represents the version number of 
+ * Struct return by BIOCVERSION.  This represents the version number of
  * the filter language described by the instruction encodings below.
  * bpf understands a program iff kernel_major == filter_major &&
  * kernel_minor >= filter_minor, that is, if the value returned by the
@@ -48,9 +48,9 @@ struct bpf_stat {
  */
 /* 作用：网络协议栈中使用的 bpf_version 结构，字段含义见各成员注释 */
 struct bpf_version {
-	/* u_short/bv_major：网络协议栈字段 u_short（类型 u_short）；网络协议栈字段 bv_major（类型 u_short） */
+	/* bv_major：网络协议栈字段 u_short（类型 u_short）；网络协议栈字段 bv_major（类型 u_short） */
 	u_short bv_major;
-	/* u_short/bv_minor：网络协议栈字段 u_short（类型 u_short）；网络协议栈字段 bv_minor（类型 u_short） */
+	/* bv_minor：网络协议栈字段 u_short（类型 u_short）；网络协议栈字段 bv_minor（类型 u_short） */
 	u_short bv_minor;
 };
 /* Current version number. */
@@ -81,11 +81,11 @@ struct bpf_version {
 struct bpf_hdr {
 	/* timeval/bh_tstamp：网络协议栈字段 timeval（类型 struct）；网络协议栈字段 bh_tstamp（类型 struct） */
 	struct timeval	bh_tstamp;	/* time stamp */
-	/* u_long/bh_caplen：u：超长名称计数；网络协议栈字段 bh_caplen（类型 u_long） */
+	/* bh_caplen：u：超长名称计数；网络协议栈字段 bh_caplen（类型 u_long） */
 	u_long		bh_caplen;	/* length of captured portion */
-	/* u_long/bh_datalen：u：超长名称计数；网络协议栈字段 bh_datalen（类型 u_long） */
+	/* bh_datalen：u：超长名称计数；网络协议栈字段 bh_datalen（类型 u_long） */
 	u_long		bh_datalen;	/* original length of packet */
-	/* u_short/bh_hdrlen：网络协议栈字段 u_short（类型 u_short）；网络协议栈字段 bh_hdrlen（类型 u_short） */
+	/* bh_hdrlen：网络协议栈字段 u_short（类型 u_short）；网络协议栈字段 bh_hdrlen（类型 u_short） */
 	u_short		bh_hdrlen;	/* length of bpf header (this struct
 					   plus alignment padding) */
 };
@@ -175,11 +175,11 @@ struct bpf_hdr {
  */
 /* 作用：BPF 过滤指令 */
 struct bpf_insn {
-	/* u_short/code：网络协议栈字段 u_short（类型 u_short）；网络协议栈字段 code（类型 u_short） */
+	/* code：网络协议栈字段 u_short（类型 u_short）；网络协议栈字段 code（类型 u_short） */
 	u_short	code;
-	/* u_char/jt：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 jt（类型 u_char） */
+	/* jt：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 jt（类型 u_char） */
 	u_char 	jt;
-	/* u_char/jf：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 jf（类型 u_char） */
+	/* jf：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 jf（类型 u_char） */
 	u_char 	jf;
 	/* k：网络协议栈字段 k（类型 long） */
 	long	k;
@@ -210,4 +210,3 @@ u_int	 bpf_filter __P((struct bpf_insn *, u_char *, u_int, u_int));
  * Number of scratch memory words (for BPF_LD|BPF_MEM and BPF_ST).
  */
 #define BPF_MEMWORDS 16
-

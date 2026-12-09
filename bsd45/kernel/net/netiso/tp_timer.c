@@ -38,13 +38,13 @@
 
                       All Rights Reserved
 
-Permission to use, copy, modify, and distribute this software and its 
-documentation for any purpose and without fee is hereby granted, 
+Permission to use, copy, modify, and distribute this software and its
+documentation for any purpose and without fee is hereby granted,
 provided that the above copyright notice appear in all copies and that
-both that copyright notice and this permission notice appear in 
+both that copyright notice and this permission notice appear in
 supporting documentation, and that the name of IBM not be
 used in advertising or publicity pertaining to distribution of the
-software without specific, written prior permission.  
+software without specific, written prior permission.
 
 IBM DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE, INCLUDING
 ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS, IN NO EVENT SHALL
@@ -59,7 +59,7 @@ SOFTWARE.
 /*
  * ARGO Project, Computer Sciences Dept., University of Wisconsin - Madison
  */
-/* 
+/*
  * ARGO TP
  *
  * $Header: tp_timer.c,v 5.2 88/11/18 17:29:07 nhall Exp $
@@ -91,13 +91,15 @@ struct	tp_pcb *tp_ftimeolist = (struct tp_pcb *)&tp_ftimeolist;
 
 /*
  * CALLED FROM:
- *  at autoconfig time from tp_init() 
+ *  at autoconfig time from tp_init()
  * 	a combo of event, state, predicate
  * FUNCTION and ARGUMENTS:
  *  initialize data structures for the timers
  */
 /* 中文：初始化定时器数据结构：分配并清零 tp_ref 表，设置 RTT 换算的除数与加数 */
-/* EN: Initialize timer data structures: allocate and zero the tp_ref table and set the RTT conversion divisor and addend */
+/* EN: Initialize timer data structures: allocate and zero the tp_ref table and set the RTT
+ * conversion divisor and addend
+ */
 void
 tp_timerinit()
 {
@@ -190,7 +192,9 @@ tp_euntimeout(tpcb, fun)
  *  the timers and possibly generate events.
  */
 /* 中文：每 500ms 由时钟调用：遍历打开的引用，递减各定时器，到期则经 tp_driver 产生事件并清理已关闭连接 */
-/* EN: Called every 500ms by the clock: walk open references, decrement timers, fire events via tp_driver on expiry and clean up closed connections */
+/* EN: Called every 500ms by the clock: walk open references, decrement timers, fire events via
+ * tp_driver on expiry and clean up closed connections
+ */
 ProtoHook
 tp_slowtimo()
 {
@@ -204,7 +208,7 @@ tp_slowtimo()
 	IncStat(ts_Cticks);
 	/* tp_ref[0] is never used */
 	for (rp = tp_ref + tp_refinfo.tpr_maxopen; rp > tp_ref; rp--) {
-		if ((tpcb = rp->tpr_pcb) == 0 || tpcb->tp_refstate < REF_OPEN) 
+		if ((tpcb = rp->tpr_pcb) == 0 || tpcb->tp_refstate < REF_OPEN)
 			continue;
 		/* check the timers */
 		for (t = 0; t < TM_NTIMERS; t++) {
@@ -239,7 +243,9 @@ tp_slowtimo()
  * Called From: tp.trans from tp_slowtimo() -- retransmission timer went off.
  */
 /* 中文：重传定时器到期处理：回退发送序号、按退避重设 RTO 与拥塞窗口、清除 RTT 估计并重新发送 */
-/* EN: Handle retransmission timer expiry: rewind the send sequence, back off the RTO and congestion window, clear the RTT estimate and resend */
+/* EN: Handle retransmission timer expiry: rewind the send sequence, back off the RTO and
+ * congestion window, clear the RTT estimate and resend
+ */
 tp_data_retrans(tpcb)
 register struct tp_pcb *tpcb;
 {
@@ -283,7 +289,9 @@ register struct tp_pcb *tpcb;
 }
 
 /* 中文：快速定时器处理：遍历延迟确认链表，对带 TPF_DELACK 的连接经 tp_driver 发出确认并摘链 */
-/* EN: Fast timer processing: walk the delayed-ACK list, fire the ACK via tp_driver for connections with TPF_DELACK and unlink them */
+/* EN: Fast timer processing: walk the delayed-ACK list, fire the ACK via tp_driver for
+ * connections with TPF_DELACK and unlink them
+ */
 int
 tp_fasttimo()
 {
@@ -322,11 +330,11 @@ tp_fasttimo()
 void
 tp_ctimeout(tpcb, which, ticks)
 	register struct tp_pcb	*tpcb;
-	int 					which, ticks; 
+	int 					which, ticks;
 {
 
 	IFTRACE(D_TIMER)
-		tptrace(TPPTmisc, "tp_ctimeout ref which tpcb active", 
+		tptrace(TPPTmisc, "tp_ctimeout ref which tpcb active",
 			tpcb->tp_lref, which, tpcb, tpcb->tp_timer[which]);
 	ENDTRACE
 	if(tpcb->tp_timer[which])
@@ -339,20 +347,22 @@ tp_ctimeout(tpcb, which, ticks)
 
 /*
  * CALLED FROM:
- *  tp.trans 
+ *  tp.trans
  * FUNCTION and ARGUMENTS:
- * 	Version of tp_ctimeout that resets the C-type time if the 
+ * 	Version of tp_ctimeout that resets the C-type time if the
  * 	parameter (ticks) is > the current value of the timer.
  */
 /* 中文：设置 C 型定时器但取新值与当前值的较小者（若已激活），避免缩短现有超时 */
-/* EN: Set a C-type timer to the smaller of the new ticks and the current value when already active, avoiding shortening an existing timeout */
+/* EN: Set a C-type timer to the smaller of the new ticks and the current value when already
+ * active, avoiding shortening an existing timeout
+ */
 void
 tp_ctimeout_MIN(tpcb, which, ticks)
 	register struct tp_pcb	*tpcb;
-	int						which, ticks; 
+	int						which, ticks;
 {
 	IFTRACE(D_TIMER)
-		tptrace(TPPTmisc, "tp_ctimeout_MIN ref which tpcb active", 
+		tptrace(TPPTmisc, "tp_ctimeout_MIN ref which tpcb active",
 			tpcb->tp_lref, which, tpcb, tpcb->tp_timer[which]);
 	ENDTRACE
 	IncStat(ts_Cset);
@@ -370,7 +380,9 @@ tp_ctimeout_MIN(tpcb, which, ticks)
  *  Cancel the (which) timer in the ref structure indicated by (refp).
  */
 /* 中文：取消指定引用上的 C 型定时器（which），并统计此前是否处于激活状态 */
-/* EN: Cancel the C-type timer (which) on a reference, accounting for whether it was previously active */
+/* EN: Cancel the C-type timer (which) on a reference, accounting for whether it was previously
+ * active
+ */
 void
 tp_cuntimeout(tpcb, which)
 	register struct tp_pcb	*tpcb;
@@ -382,7 +394,7 @@ tp_cuntimeout(tpcb, which)
 	ENDDEBUG
 
 	IFTRACE(D_TIMER)
-		tptrace(TPPTmisc, "tp_cuntimeout ref which, active", refp-tp_ref, 
+		tptrace(TPPTmisc, "tp_cuntimeout ref which, active", refp-tp_ref,
 			which, tpcb->tp_timer[which], 0);
 	ENDTRACE
 

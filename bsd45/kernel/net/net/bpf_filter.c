@@ -85,7 +85,9 @@
 }
 
 /* 中文：从 mbuf 链的字节偏移 k 处提取一个 32 位字，可跨两个 mbuf，失败时经 err 返回错误 */
-/* EN: Extract a 32-bit word at byte offset k in an mbuf chain, possibly spanning two mbufs, reporting failure through err */
+/* EN: Extract a 32-bit word at byte offset k in an mbuf chain, possibly spanning two mbufs,
+ * reporting failure through err
+ */
 static int
 m_xword(m, k, err)
 	register struct mbuf *m;
@@ -119,7 +121,7 @@ m_xword(m, k, err)
 		return (cp[k] << 24) | (np[0] << 16) | (np[1] << 8) | np[2];
 
 	case 2:
-		return (cp[k] << 24) | (cp[k + 1] << 16) | (np[0] << 8) | 
+		return (cp[k] << 24) | (cp[k + 1] << 16) | (np[0] << 8) |
 			np[1];
 
 	default:
@@ -132,7 +134,9 @@ m_xword(m, k, err)
 }
 
 /* 中文：从 mbuf 链的字节偏移 k 处提取一个 16 位半字，可跨两个 mbuf，失败时经 err 返回错误 */
-/* EN: Extract a 16-bit halfword at byte offset k in an mbuf chain, possibly spanning two mbufs, reporting failure through err */
+/* EN: Extract a 16-bit halfword at byte offset k in an mbuf chain, possibly spanning two
+ * mbufs, reporting failure through err
+ */
 static int
 m_xhalf(m, k, err)
 	register struct mbuf *m;
@@ -173,7 +177,9 @@ m_xhalf(m, k, err)
  * buflen is the amount of data present
  */
 /* 中文：在数据包上执行 BPF 过滤程序：逐条解释加载/算术/跳转/返回指令，返回匹配长度（接受）或 0（丢弃） */
-/* EN: Execute a BPF filter program on a packet: interpret load/ALU/jump/return instructions and return the match length (accept) or 0 (reject) */
+/* EN: Execute a BPF filter program on a packet: interpret load/ALU/jump/return instructions
+ * and return the match length (accept) or 0 (reject)
+ */
 u_int
 bpf_filter(pc, p, wirelen, buflen)
 	register struct bpf_insn *pc;
@@ -204,7 +210,7 @@ bpf_filter(pc, p, wirelen, buflen)
 			return 0;
 #else
 			abort();
-#endif			
+#endif
 		case BPF_RET|BPF_K:
 			return (u_int)pc->k;
 
@@ -371,7 +377,7 @@ bpf_filter(pc, p, wirelen, buflen)
 		case BPF_LD|BPF_MEM:
 			A = mem[pc->k];
 			continue;
-			
+
 		case BPF_LDX|BPF_MEM:
 			X = mem[pc->k];
 			continue;
@@ -423,25 +429,25 @@ bpf_filter(pc, p, wirelen, buflen)
 		case BPF_ALU|BPF_ADD|BPF_X:
 			A += X;
 			continue;
-			
+
 		case BPF_ALU|BPF_SUB|BPF_X:
 			A -= X;
 			continue;
-			
+
 		case BPF_ALU|BPF_MUL|BPF_X:
 			A *= X;
 			continue;
-			
+
 		case BPF_ALU|BPF_DIV|BPF_X:
 			if (X == 0)
 				return 0;
 			A /= X;
 			continue;
-			
+
 		case BPF_ALU|BPF_AND|BPF_X:
 			A &= X;
 			continue;
-			
+
 		case BPF_ALU|BPF_OR|BPF_X:
 			A |= X;
 			continue;
@@ -457,23 +463,23 @@ bpf_filter(pc, p, wirelen, buflen)
 		case BPF_ALU|BPF_ADD|BPF_K:
 			A += pc->k;
 			continue;
-			
+
 		case BPF_ALU|BPF_SUB|BPF_K:
 			A -= pc->k;
 			continue;
-			
+
 		case BPF_ALU|BPF_MUL|BPF_K:
 			A *= pc->k;
 			continue;
-			
+
 		case BPF_ALU|BPF_DIV|BPF_K:
 			A /= pc->k;
 			continue;
-			
+
 		case BPF_ALU|BPF_AND|BPF_K:
 			A &= pc->k;
 			continue;
-			
+
 		case BPF_ALU|BPF_OR|BPF_K:
 			A |= pc->k;
 			continue;
@@ -505,15 +511,17 @@ bpf_filter(pc, p, wirelen, buflen)
 /*
  * Return true if the 'fcode' is a valid filter program.
  * The constraints are that each jump be forward and to a valid
- * code.  The code must terminate with either an accept or reject. 
+ * code.  The code must terminate with either an accept or reject.
  * 'valid' is an array for use by the routine (it must be at least
- * 'len' bytes long).  
+ * 'len' bytes long).
  *
  * The kernel needs to be able to verify an application's filter code.
  * Otherwise, a bogus program could easily crash the system.
  */
 /* 中文：校验 BPF 过滤程序是否合法：检查跳转只向前且落在有效指令、内存访问地址合法、无常量除零、并以 RET 结束 */
-/* EN: Validate a BPF filter program: ensure jumps are forward to valid instructions, memory accesses are in range, no division by a constant zero, and it ends with RET */
+/* EN: Validate a BPF filter program: ensure jumps are forward to valid instructions, memory
+ * accesses are in range, no division by a constant zero, and it ends with RET
+ */
 int
 bpf_validate(f, len)
 	struct bpf_insn *f;
@@ -524,7 +532,7 @@ bpf_validate(f, len)
 
 	for (i = 0; i < len; ++i) {
 		/*
-		 * Check that that jumps are forward, and within 
+		 * Check that that jumps are forward, and within
 		 * the code block.
 		 */
 		p = &f[i];
@@ -542,7 +550,7 @@ bpf_validate(f, len)
 		 * Check that memory operations use valid addresses.
 		 */
 		if ((BPF_CLASS(p->code) == BPF_ST ||
-		     (BPF_CLASS(p->code) == BPF_LD && 
+		     (BPF_CLASS(p->code) == BPF_LD &&
 		      (p->code & 0xe0) == BPF_MEM)) &&
 		    (p->k >= BPF_MEMWORDS || p->k < 0))
 			return 0;

@@ -33,7 +33,7 @@
  *	@(#)tty_compat.c	8.2 (Berkeley) 1/9/95
  */
 
-/* 
+/*
  * mapping routines for old line discipline (yuck)
  */
 #if defined(COMPAT_43) || defined(COMPAT_SUNOS)
@@ -70,14 +70,16 @@ static struct speedtab compatspeeds[] = {
 	{ 0,	0 },
 	{ -1,	-1 },
 };
-static int compatspcodes[16] = { 
+static int compatspcodes[16] = {
 	0, 50, 75, 110, 134, 150, 200, 300, 600, 1200,
 	1800, 2400, 4800, 9600, 19200, 38400,
 };
 
 /*ARGSUSED*/
 /* 中文：旧行规程兼容 ioctl 主入口：在旧 sgttyb/tchars/ltchars 结构与新 termios 之间转换各种 TIOC* 命令 */
-/* EN: main compat ioctl entry: translates legacy TIOC* commands between old sgttyb/tchars/ltchars structures and the new termios */
+/* EN: main compat ioctl entry: translates legacy TIOC* commands between old
+ * sgttyb/tchars/ltchars structures and the new termios
+ */
 ttcompat(tp, com, data, flag)
 	register struct tty *tp;
 	u_long com;
@@ -124,7 +126,7 @@ ttcompat(tp, com, data, flag)
 		term.c_cc[VKILL] = sg->sg_kill;
 		tp->t_flags = tp->t_flags&0xffff0000 | sg->sg_flags&0xffff;
 		ttcompatsetflags(tp, &term);
-		return (ttioctl(tp, com == TIOCSETP ? TIOCSETAF : TIOCSETA, 
+		return (ttioctl(tp, com == TIOCSETP ? TIOCSETAF : TIOCSETA,
 			&term, flag));
 	}
 
@@ -187,7 +189,7 @@ ttcompat(tp, com, data, flag)
 		if (com == TIOCLSET)
 			tp->t_flags = (tp->t_flags&0xffff) | *(int *)data<<16;
 		else {
-			tp->t_flags = 
+			tp->t_flags =
 			 (ttcompatgetflags(tp)&0xffff0000)|(tp->t_flags&0xffff);
 			if (com == TIOCLBIS)
 				tp->t_flags |= *(int *)data<<16;
@@ -210,7 +212,7 @@ ttcompat(tp, com, data, flag)
 	case OTIOCSETD: {
 		int ldisczero = 0;
 
-		return (ttioctl(tp, TIOCSETD, 
+		return (ttioctl(tp, TIOCSETD,
 			*(int *)data == 2 ? (caddr_t)&ldisczero : data, flag));
 	    }
 
@@ -253,8 +255,8 @@ ttcompatgetflags(tp)
 		if (tp->t_flags&PASS8)
 			flags |= PASS8;
 	}
-	
-	if ((lflag&ICANON) == 0) {	
+
+	if ((lflag&ICANON) == 0) {
 		/* fudge */
 		if (iflag&IXON || lflag&ISIG || lflag&IEXTEN || cflag&PARENB)
 			flags |= CBREAK;
@@ -323,7 +325,7 @@ ttcompatsetflags(tp, t)
 		lflag |= ECHO;
 	else
 		lflag &= ~ECHO;
-		
+
 	if (flags&(RAW|LITOUT|PASS8)) {
 		cflag &= ~(CSIZE|PARENB);
 		cflag |= CS8;
@@ -342,7 +344,7 @@ ttcompatsetflags(tp, t)
 	} else if ((flags&(EVENP|ODDP)) == ODDP) {
 		iflag |= INPCK;
 		cflag |= PARODD;
-	} else 
+	} else
 		iflag &= ~INPCK;
 	if (flags&LITOUT)
 		oflag &= ~OPOST;	/* move earlier ? */

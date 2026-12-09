@@ -39,4 +39,3 @@ page_ref_init(void)
 	printf("usermode: COW refcount %d pages (%d KB, 16-bit) at %x\n",
 	    pages, bytes / 1024, PAGE_REF_VA);
 }
-

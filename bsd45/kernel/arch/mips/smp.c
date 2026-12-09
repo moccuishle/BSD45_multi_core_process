@@ -1160,7 +1160,6 @@ ipi_tsc_per_ms(void)
 }
 
 
-
 /* EN: Program the timer for a short delay used between IPIs. */
 static void
 ap_delay(void)

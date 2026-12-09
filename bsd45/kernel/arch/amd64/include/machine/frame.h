@@ -18,7 +18,9 @@ struct trapframe {
 	unsigned long	tf_r15, tf_r14, tf_r13, tf_r12;
 	/* tf_r11/tf_r10/tf_r9/tf_r8：陷阱帧：r11；陷阱帧：r10；陷阱帧：r9；陷阱帧：r8 */
 	unsigned long	tf_r11, tf_r10, tf_r9, tf_r8;
-	/* tf_rdi/tf_rsi/tf_rbp/tf_rbx：陷阱帧：x86 目的变址寄存器 RDI；陷阱帧：x86 源变址寄存器 RSI；陷阱帧：x86 基址指针寄存器 RBP；陷阱帧：rbx */
+	/* tf_rdi/tf_rsi/tf_rbp/tf_rbx：陷阱帧：x86 目的变址寄存器 RDI；陷阱帧：x86 源变址寄存器
+	 * RSI；陷阱帧：x86 基址指针寄存器 RBP；陷阱帧：rbx
+	 */
 	unsigned long	tf_rdi, tf_rsi, tf_rbp, tf_rbx;
 	/* tf_rdx/tf_rcx/tf_rax：陷阱帧：x86 数据寄存器 RDX；陷阱帧：x86 计数寄存器 RCX；陷阱帧：x86 累加器寄存器 RAX */
 	unsigned long	tf_rdx, tf_rcx, tf_rax;

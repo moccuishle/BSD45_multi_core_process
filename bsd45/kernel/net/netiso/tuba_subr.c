@@ -78,7 +78,9 @@ struct	isopcb	tuba_isopcb;
  * Tuba initialization
  */
 /* 中文：初始化 tuba：初始化 inpcb/isopcb 链、地址指针，并确保协议头空间足够容纳 TUBA 头 */
-/* EN: initialize tuba: set up the inpcb/isopcb chains and address pointers, ensuring header space for the TUBA header */
+/* EN: initialize tuba: set up the inpcb/isopcb chains and address pointers, ensuring header
+ * space for the TUBA header
+ */
 tuba_init()
 {
 #define TUBAHDRSIZE (3 /*LLC*/ + 9 /*CLNP Fixed*/ + 42 /*Addresses*/ \
@@ -100,7 +102,7 @@ struct addr_arg {
 	int	error;
 	/* offset：对象内偏移 */
 	int	offset;
-	/* u_long/sum：u：超长名称计数；网络协议栈字段 sum（类型 u_long） */
+	/* sum：u：超长名称计数；网络协议栈字段 sum（类型 u_long） */
 	u_long	sum;
 };
 
@@ -110,7 +112,9 @@ struct addr_arg {
  * if we are are responding when there is no isopcb around.
  */
 /* 中文：按 tuba 表索引查找 ISO 地址并累加其对 TCP 校验和的贡献，供 clnp_output 使用 */
-/* EN: look up an ISO address by tuba-table index and accumulate its contribution to the TCP checksum for clnp_output */
+/* EN: look up an ISO address by tuba-table index and accumulate its contribution to the TCP
+ * checksum for clnp_output
+ */
 static void
 tuba_getaddr(arg, siso, index)
 	register struct addr_arg *arg;
@@ -138,7 +142,7 @@ tuba_output(m, tp)
 	struct	isopcb *isop;
 	struct	addr_arg arg;
 
-	if (tp == 0 || (n = tp->t_template) == 0 || 
+	if (tp == 0 || (n = tp->t_template) == 0 ||
 	    (isop = (struct isopcb *)tp->t_tuba_pcb) == 0) {
 		isop = &tuba_isopcb;
 		n = mtod(m, struct tcpiphdr *);
@@ -169,7 +173,9 @@ tuba_output(m, tp)
 }
 
 /* 中文：增减 isopcb 本地/远端地址对应 tuba 表项的引用计数 */
-/* EN: increment or decrement the refcount of tuba-table entries for an isopcb's local/remote addresses */
+/* EN: increment or decrement the refcount of tuba-table entries for an isopcb's local/remote
+ * addresses
+ */
 tuba_refcnt(isop, delta)
 	struct isopcb *isop;
 {
@@ -207,7 +213,9 @@ tuba_pcbdetach(isop)
  * Avoid  in_pcbconnect in faked out tcp_input()
  */
 /* 中文：为伪 tcp_input 连接 tuba pcb：硬编码本地 ISO 地址绑定与连接，然后增加引用计数 */
-/* EN: connect a tuba pcb for the faked tcp_input: hardwire local ISO bind/connect without a route, then bump the refcount */
+/* EN: connect a tuba pcb for the faked tcp_input: hardwire local ISO bind/connect without a
+ * route, then bump the refcount
+ */
 tuba_pcbconnect(inp, nam)
 	register struct inpcb *inp;
 	struct mbuf *nam;
@@ -246,10 +254,12 @@ tuba_pcbconnect(inp, nam)
  * FUNCTION and ARGUMENTS:
  * Take a packet (m) from clnp, strip off the clnp header
  * and do tcp input processing.
- * No return value.  
+ * No return value.
  */
 /* 中文：从 clnp 接收报文：查找 tuba 地址、重建 tcpiphdr 并计算校验和后进入 TCP 输入处理 */
-/* EN: receive a packet from clnp: look up tuba addresses, rebuild the tcpiphdr, verify checksum and run TCP input processing */
+/* EN: receive a packet from clnp: look up tuba addresses, rebuild the tcpiphdr, verify
+ * checksum and run TCP input processing
+ */
 tuba_tcpinput(m, src, dst)
 	register struct mbuf *m;
 	struct sockaddr_iso *src, *dst;
@@ -306,7 +316,7 @@ tuba_tcpinput(m, src, dst)
 		struct mbuf *m0 = m;
 
 		MGETHDR(m, M_DONTWAIT, MT_DATA);
-		if (m == 0) { 
+		if (m == 0) {
 			m = m0;
 			goto drop;
 		}

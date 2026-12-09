@@ -7,13 +7,13 @@
 
                       All Rights Reserved
 
-Permission to use, copy, modify, and distribute this software and its 
-documentation for any purpose and without fee is hereby granted, 
+Permission to use, copy, modify, and distribute this software and its
+documentation for any purpose and without fee is hereby granted,
 provided that the above copyright notice appear in all copies and that
-both that copyright notice and this permission notice appear in 
+both that copyright notice and this permission notice appear in
 supporting documentation, and that the name of IBM not be
 used in advertising or publicity pertaining to distribution of the
-software without specific, written prior permission.  
+software without specific, written prior permission.
 
 IBM DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE, INCLUDING
 ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS, IN NO EVENT SHALL
@@ -36,14 +36,14 @@ SOFTWARE.
 
 /*
  *	Return true if this is a multicast address
- *	This assumes that the bit transmission is lsb first. This 
+ *	This assumes that the bit transmission is lsb first. This
  *	assumption is valid for 802.3 but not 802.5. There is a
  *	kludge to get around this for 802.5 -- see if_lan.c
  *	where subnetwork header is setup.
  */
 #define	IS_MULTICAST(snpa)\
 	((snpa)[0] & 0x01)
-	
+
 /*
  * Protocols
  */
@@ -102,12 +102,11 @@ SOFTWARE.
 #endif /* IN_CLASSA_NET */
 
 
-
 /* The following looks like a sockaddr
  * to facilitate using tree lookup routines */
 /* 作用：OSI 网络层地址 */
 struct iso_addr {
-	/* u_char/isoa_len：网络协议栈字段 u_char（类型 u_char）；isoa：数据长度（字节） */
+	/* isoa_len：网络协议栈字段 u_char（类型 u_char）；isoa：数据长度（字节） */
 	u_char	isoa_len;						/* length (in bytes) */
 	/* isoa_genaddr：网络协议栈字段 isoa_genaddr（类型 char） */
 	char	isoa_genaddr[20];				/* general opaque address */
@@ -115,19 +114,19 @@ struct iso_addr {
 
 /* 作用：ISO/OSI 协议簇套接字地址 */
 struct sockaddr_iso {
-	/* u_char/siso_len：网络协议栈字段 u_char（类型 u_char）；siso：数据长度（字节） */
+	/* siso_len：网络协议栈字段 u_char（类型 u_char）；siso：数据长度（字节） */
 	u_char	 			siso_len;			/* length */
-	/* u_char/siso_family：网络协议栈字段 u_char（类型 u_char）；siso：地址族 */
+	/* siso_family：网络协议栈字段 u_char（类型 u_char）；siso：地址族 */
 	u_char	 			siso_family;		/* family */
-	/* u_char/siso_plen：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 siso_plen（类型 u_char） */
+	/* siso_plen：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 siso_plen（类型 u_char） */
 	u_char				siso_plen;			/* presentation selector length */
-	/* u_char/siso_slen：网络协议栈字段 u_char（类型 u_char）；siso：长度 */
+	/* siso_slen：网络协议栈字段 u_char（类型 u_char）；siso：长度 */
 	u_char				siso_slen;			/* session selector length */
-	/* u_char/siso_tlen：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 siso_tlen（类型 u_char） */
+	/* siso_tlen：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 siso_tlen（类型 u_char） */
 	u_char				siso_tlen;			/* transport selector length */
 	/* iso_addr/siso_addr：iso：地址；siso：地址 */
 	struct 	iso_addr	siso_addr;			/* network address */
-	/* u_char/siso_pad：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 siso_pad（类型 u_char） */
+	/* siso_pad：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 siso_pad（类型 u_char） */
 	u_char				siso_pad[6];		/* space for gosip v2 sels */
 											/* makes struct 32 bytes long */
 };
@@ -152,7 +151,7 @@ struct sockaddr_iso {
 #ifdef KERNEL
 
 extern int iso_netmatch();
-extern int iso_hash(); 
+extern int iso_hash();
 extern int iso_addrmatch();
 extern struct iso_ifaddr *iso_iaonnetof();
 extern	struct domain isodomain;

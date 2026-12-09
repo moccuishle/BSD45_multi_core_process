@@ -17,7 +17,7 @@ struct cddevice {
 	int	cd_flags;		/* misc. information */
 	/* cd_dk：CD-ROM：磁盘 */
 	int	cd_dk;			/* disk number */
-	/* dev_t/cd_dev/NCDISKS：设备号：t；CD-ROM：设备号；内核字段 NCDISKS（类型 dev_t） */
+	/* cd_dev/NCDISKS：设备号：t；CD-ROM：设备号；内核字段 NCDISKS（类型 dev_t） */
 	dev_t	cd_dev[NCDISKS];	/* component devices */
 };
 
@@ -31,9 +31,9 @@ struct cddevice {
  */
 /* 作用：内核中使用的 cdcinfo 结构，字段含义见各成员注释 */
 struct cdcinfo {
-	/* dev_t/ci_dev：设备号：t；ci：设备号 */
+	/* ci_dev：设备号：t；ci：设备号 */
 	dev_t		ci_dev;	 /* devno */
-	/* size_t/ci_size：对象/缓冲区大小：t；ci：对象/缓冲区大小 */
+	/* ci_size：对象/缓冲区大小：t；ci：对象/缓冲区大小 */
 	size_t		ci_size; /* size */
 };
 

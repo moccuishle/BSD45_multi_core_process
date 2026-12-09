@@ -18,7 +18,9 @@ struct file ramfs[] = {
 
 
 /* 中文：在只读 ramfs 表中按名字查找文件，找到返回 struct file 指针，否则 0 */
-/* EN: Look up a file by name in the read-only ramfs table, returning its struct file pointer or 0 */
+/* EN: Look up a file by name in the read-only ramfs table, returning its struct file pointer
+ * or 0
+ */
 static struct file *
 fs_lookup(const char *name)
 {
@@ -32,7 +34,9 @@ fs_lookup(const char *name)
 
 
 /* 中文：判断 ISO9660 上是否存在给定路径的文件：已挂载且 iso_lookup 成功返回 1 */
-/* EN: Check whether a path exists on the ISO9660 image: returns 1 if mounted and iso_lookup succeeds */
+/* EN: Check whether a path exists on the ISO9660 image: returns 1 if mounted and iso_lookup
+ * succeeds
+ */
 static int
 isofile_exists(const char *path)
 {
@@ -92,4 +96,3 @@ open_resolve(const char *path, int flags, struct vnode **vpp)
 	*vpp = vp;
 	return (0);
 }
-

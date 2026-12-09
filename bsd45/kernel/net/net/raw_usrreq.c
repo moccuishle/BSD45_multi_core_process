@@ -68,7 +68,9 @@ raw_init()
  * Raw protocol interface.
  */
 /* 中文：原始协议的通用输入接口：把收到的报文分发给所有匹配的原始套接口。 */
-/* EN: Generic raw protocol input interface: dispatch received packets to all matching raw sockets. */
+/* EN: Generic raw protocol input interface: dispatch received packets to all matching raw
+ * sockets.
+ */
 void
 raw_input(m0, proto, src, dst)
 	struct mbuf *m0;
@@ -144,7 +146,9 @@ raw_ctlinput(cmd, arg)
 
 /*ARGSUSED*/
 /* 中文：处理原始套接口的用户请求（PRU_* 操作，如附着、绑定、断开与控制）。 */
-/* EN: Handle raw socket user requests (PRU_* operations such as attach, bind, disconnect and control). */
+/* EN: Handle raw socket user requests (PRU_* operations such as attach, bind, disconnect and
+ * control).
+ */
 int
 raw_usrreq(so, req, m, nam, control)
 	struct socket *so;
@@ -197,7 +201,7 @@ raw_usrreq(so, req, m, nam, control)
 	 * If a socket isn't bound to a single address,
 	 * the raw input routine will hand it anything
 	 * within that protocol family (assuming there's
-	 * nothing else around it should go to). 
+	 * nothing else around it should go to).
 	 */
 	case PRU_CONNECT:
 		if (rp->rcb_faddr) {

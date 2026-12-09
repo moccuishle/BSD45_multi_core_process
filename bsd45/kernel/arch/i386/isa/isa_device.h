@@ -19,7 +19,7 @@ struct isa_device {
 	short	id_irq;		/* interrupt request */
 	/* id_drq：标识符：drq */
 	short	id_drq;		/* DMA request */
-	/* caddr_t/id_maddr：体系结构相关代码字段 caddr_t（类型 caddr_t）；标识符：maddr */
+	/* id_maddr：体系结构相关代码字段 caddr_t（类型 caddr_t）；标识符：maddr */
 	caddr_t id_maddr;	/* physical i/o memory address on bus (if any)*/
 	/* id_msize：标识符：msize */
 	int	id_msize;	/* size of i/o memory */

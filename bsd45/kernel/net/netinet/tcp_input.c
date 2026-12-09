@@ -104,7 +104,9 @@ extern u_long sb_max;
 #ifndef TUBA_INCLUDE
 
 /* 中文：把一个 TCP 报文段插入控制块的重组装队列，裁掉与前序/后续报文重叠的数据，并把已连续的字节提交给 socket */
-/* EN: Insert a segment into the TCP reassembly queue, trim data overlapping preceding/subsequent segments and present contiguous bytes to the socket */
+/* EN: Insert a segment into the TCP reassembly queue, trim data overlapping
+ * preceding/subsequent segments and present contiguous bytes to the socket
+ */
 int
 tcp_reass(tp, ti, m)
 	register struct tcpcb *tp;
@@ -214,7 +216,10 @@ present:
  * protocol specification dated September, 1981 very closely.
  */
 /* 中文：TCP 主输入例程：校验头部与校验和、查找 PCB、解析选项、头部预测并按状态机处理 ACK/FIN/RST/URG，最后按需产生输出 */
-/* EN: Main TCP input routine: validate header and checksum, look up the PCB, parse options, perform header prediction, process ACK/FIN/RST/URG per state machine and generate output as needed */
+/* EN: Main TCP input routine: validate header and checksum, look up the PCB, parse options,
+ * perform header prediction, process ACK/FIN/RST/URG per state machine and generate output as
+ * needed
+ */
 void
 tcp_input(m, iphlen)
 	register struct mbuf *m;
@@ -288,7 +293,7 @@ tcp_input(m, iphlen)
 		}
 		optlen = off - sizeof (struct tcphdr);
 		optp = mtod(m, u_char *) + sizeof (struct tcpiphdr);
-		/* 
+		/*
 		 * Do quick retrieval of timestamp options ("options
 		 * prediction?").  If timestamp is the only option and it's
 		 * formatted as recommended in RFC 1323 appendix A, we
@@ -345,7 +350,7 @@ findpcb:
 		goto dropwithreset;
 	if (tp->t_state == TCPS_CLOSED)
 		goto drop;
-	
+
 	/* Unscale the window into a 32-bit value. */
 	if ((tiflags & TH_SYN) == 0)
 		tiwin = ti->ti_win << tp->snd_scale;
@@ -417,7 +422,7 @@ findpcb:
 		tcp_dooptions(tp, optp, optlen, ti,
 			&ts_present, &ts_val, &ts_ecr);
 
-	/* 
+	/*
 	 * Header prediction: check for the two common cases
 	 * of a uni-directional data xfer.  If the packet has
 	 * no control flags, is in-sequence, the window didn't
@@ -438,7 +443,7 @@ findpcb:
 	    tiwin && tiwin == tp->snd_wnd &&
 	    tp->snd_nxt == tp->snd_max) {
 
-		/* 
+		/*
 		 * If last ACK falls within this segment's sequence numbers,
 		 *  record the timestamp.
 		 */
@@ -689,10 +694,10 @@ trimthenstep6:
 	/*
 	 * States other than LISTEN or SYN_SENT.
 	 * First check timestamp, if present.
-	 * Then check that at least some bytes of segment are within 
+	 * Then check that at least some bytes of segment are within
 	 * receive window.  If segment begins before rcv_nxt,
 	 * drop leading data (and SYN); if nothing left, just ack.
-	 * 
+	 *
 	 * RFC 1323 PAWS: If we have a timestamp reply on this segment
 	 * and it's less than ts_recent, drop it.
 	 */
@@ -726,7 +731,7 @@ trimthenstep6:
 		if (tiflags & TH_SYN) {
 			tiflags &= ~TH_SYN;
 			ti->ti_seq++;
-			if (ti->ti_urp > 1) 
+			if (ti->ti_urp > 1)
 				ti->ti_urp--;
 			else
 				tiflags &= ~TH_URG;
@@ -888,7 +893,7 @@ trimthenstep6:
 	 */
 	if ((tiflags & TH_ACK) == 0)
 		goto drop;
-	
+
 	/*
 	 * Ack processing.
 	 */
@@ -954,7 +959,7 @@ trimthenstep6:
 				 * the new ssthresh).
 				 *
 				 * Dup acks mean that packets have left the
-				 * network (they're now cached at the receiver) 
+				 * network (they're now cached at the receiver)
 				 * so bump cwnd by the amount in the receiver
 				 * to keep a constant cwnd packets in the
 				 * network.
@@ -1165,14 +1170,14 @@ step6:
 		 * If this segment advances the known urgent pointer,
 		 * then mark the data stream.  This should not happen
 		 * in CLOSE_WAIT, CLOSING, LAST_ACK or TIME_WAIT STATES since
-		 * a FIN has been received from the remote side. 
+		 * a FIN has been received from the remote side.
 		 * In these states we ignore the URG.
 		 *
 		 * According to RFC961 (Assigned Protocols),
 		 * the urgent pointer points to the last octet
 		 * of urgent data.  We continue, however,
 		 * to consider it to indicate the first octet
-		 * of data past the urgent section as the original 
+		 * of data past the urgent section as the original
 		 * spec states (in one of two places).
 		 */
 		if (SEQ_GT(ti->ti_seq+ti->ti_urp, tp->rcv_up)) {
@@ -1259,7 +1264,7 @@ dodata:							/* XXX */
 
 	 	/*
 		 * In FIN_WAIT_2 state enter the TIME_WAIT state,
-		 * starting the time-wait timer, turning off the other 
+		 * starting the time-wait timer, turning off the other
 		 * standard timers.
 		 */
 		case TCPS_FIN_WAIT_2:
@@ -1336,7 +1341,9 @@ drop:
 }
 
 /* 中文：解析 TCP 选项（MSS、窗口缩放、时间戳），据此更新控制块的 MSS、缩放因子和时间戳状态 */
-/* EN: Parse TCP options (MSS, window scale, timestamp) and update the control block's MSS, scale factors and timestamp state */
+/* EN: Parse TCP options (MSS, window scale, timestamp) and update the control block's MSS,
+ * scale factors and timestamp state
+ */
 void
 tcp_dooptions(tp, cp, cnt, ti, ts_present, ts_val, ts_ecr)
 	struct tcpcb *tp;
@@ -1393,7 +1400,7 @@ tcp_dooptions(tp, cp, cnt, ti, ts_present, ts_val, ts_ecr)
 			bcopy((char *)cp + 6, (char *) ts_ecr, sizeof(*ts_ecr));
 			NTOHL(*ts_ecr);
 
-			/* 
+			/*
 			 * A timestamp received in a SYN makes
 			 * it ok to send timestamp requests and replies.
 			 */
@@ -1414,7 +1421,9 @@ tcp_dooptions(tp, cp, cnt, ti, ts_present, ts_val, ts_ecr)
  * sequencing purposes.
  */
 /* 中文：从报文中取出带外字节存入控制块，使其不出现在用户数据队列中，同时在序号空间仍计入该字节 */
-/* EN: Pull an out-of-band byte out of a segment into the control block so it does not appear in the user data queue, while still counting it in sequence space */
+/* EN: Pull an out-of-band byte out of a segment into the control block so it does not appear
+ * in the user data queue, while still counting it in sequence space
+ */
 void
 tcp_pulloutofband(so, ti, m)
 	struct socket *so;
@@ -1422,7 +1431,7 @@ tcp_pulloutofband(so, ti, m)
 	register struct mbuf *m;
 {
 	int cnt = ti->ti_urp - 1;
-	
+
 	while (cnt >= 0) {
 		if (m->m_len > cnt) {
 			char *cp = mtod(m, caddr_t) + cnt;
@@ -1447,7 +1456,9 @@ tcp_pulloutofband(so, ti, m)
  * and update averages and current timeout.
  */
 /* 中文：采集一次新的往返时延样本，更新平滑 RTT 及其方差，并据此设置重传定时器 */
-/* EN: Collect a new round-trip time sample, update the smoothed RTT and its variance, and set the retransmit timer accordingly */
+/* EN: Collect a new round-trip time sample, update the smoothed RTT and its variance, and set
+ * the retransmit timer accordingly
+ */
 void
 tcp_xmit_timer(tp, rtt)
 	register struct tcpcb *tp;
@@ -1483,7 +1494,7 @@ tcp_xmit_timer(tp, rtt)
 		if ((tp->t_rttvar += delta) <= 0)
 			tp->t_rttvar = 1;
 	} else {
-		/* 
+		/*
 		 * No rtt measurement yet - use the unsmoothed rtt.
 		 * Set the variance to half the rtt (so our first
 		 * retransmit happens at 3*rtt).
@@ -1507,7 +1518,7 @@ tcp_xmit_timer(tp, rtt)
 	 */
 	TCPT_RANGESET(tp->t_rxtcur, TCP_REXMTVAL(tp),
 	    tp->t_rttmin, TCPTV_REXMTMAX);
-	
+
 	/*
 	 * We received an ack for a packet that wasn't retransmitted;
 	 * it is probably safe to discard any error indications we've
@@ -1534,7 +1545,9 @@ tcp_xmit_timer(tp, rtt)
  * parameters from pre-set or cached values in the routing entry.
  */
 /* 中文：依据路由 MTU 和外出接口特性计算合适的 MSS，处理对端 offer，并用路由缓存参数初始化 RTT 与拥塞窗口 */
-/* EN: Compute a reasonable MSS from route MTU and outgoing interface properties, honor the peer's offer, and initialize RTT and congestion window from cached route parameters */
+/* EN: Compute a reasonable MSS from route MTU and outgoing interface properties, honor the
+ * peer's offer, and initialize RTT and congestion window from cached route parameters
+ */
 int
 tcp_mss(tp, offer)
 	register struct tcpcb *tp;

@@ -14,9 +14,14 @@ TAILQ_HEAD(pagerlst, pager_struct);
 
 /* 作用：分页器对象，描述一个后备存储来源 */
 struct	pager_struct {
-	/* TAILQ_ENTRY/pager_struct/pg_list：虚拟内存子系统字段 TAILQ_ENTRY（类型 TAILQ_ENTRY(pager_struct)）；虚拟内存子系统字段 pager_struct（类型 TAILQ_ENTRY(pager_struct)）；pg：链表 */
+	/* TAILQ_ENTRY/pager_struct/pg_list：虚拟内存子系统字段 TAILQ_ENTRY（类型
+	 * TAILQ_ENTRY(pager_struct)）；虚拟内存子系统字段 pager_struct（类型
+	 * TAILQ_ENTRY(pager_struct)）；pg：链表
+	 */
 	TAILQ_ENTRY(pager_struct) pg_list;	/* links for list management */
-	/* caddr_t/pg_handle：虚拟内存子系统字段 caddr_t（类型 caddr_t）；虚拟内存子系统字段 pg_handle（类型 caddr_t） */
+	/* pg_handle：虚拟内存子系统字段 caddr_t（类型 caddr_t）；虚拟内存子系统字段 pg_handle（类型
+	 * caddr_t）
+	 */
 	caddr_t			  pg_handle;	/* ext. handle (vp, dev, fp) */
 	/* pg_type：pg：类型 */
 	int			  pg_type;	/* type of pager */

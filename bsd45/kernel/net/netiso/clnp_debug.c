@@ -38,13 +38,13 @@
 
                       All Rights Reserved
 
-Permission to use, copy, modify, and distribute this software and its 
-documentation for any purpose and without fee is hereby granted, 
+Permission to use, copy, modify, and distribute this software and its
+documentation for any purpose and without fee is hereby granted,
 provided that the above copyright notice appear in all copies and that
-both that copyright notice and this permission notice appear in 
+both that copyright notice and this permission notice appear in
 supporting documentation, and that the name of IBM not be
 used in advertising or publicity pertaining to distribution of the
-software without specific, written prior permission.  
+software without specific, written prior permission.
 
 IBM DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE, INCLUDING
 ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS, IN NO EVENT SHALL
@@ -83,7 +83,7 @@ SOFTWARE.
 #ifdef	TESTDEBUG
 #ifdef notdef
 struct addr_37 u_37 = {
-	{0x00, 0x02, 0x00, 0x10, 0x20, 0x30, 0x35}, 
+	{0x00, 0x02, 0x00, 0x10, 0x20, 0x30, 0x35},
 	{0x01, 0x02, 0x03, 0x04, 0x50, 0x60, 0x70, 0x80, 0x90}
 };
 struct addr_osinet u_osinet = {
@@ -101,7 +101,9 @@ struct addr_rfc986 u_bad = {
 };
 #include <stdio.h>
 /* 中文：测试主程序（仅 TESTDEBUG 编译）：用几组 sample ISO 地址调用 clnp_iso_addrp 并打印结果 */
-/* EN: Test main program (TESTDEBUG only): call clnp_iso_addrp on sample ISO addresses and print the results */
+/* EN: Test main program (TESTDEBUG only): call clnp_iso_addrp on sample ISO addresses and
+ * print the results
+ */
 main()
 {
 	struct iso_addr	a;
@@ -141,7 +143,9 @@ static char letters[] = "0123456789abcdef";
  *	Do not null terminate.
  */
 /* 中文：把 len 字节的缓冲区按十六进制写入 where 并返回结束位置，不补 NUL 结尾 */
-/* EN: Write len bytes of a buffer as hexadecimal into where and return the end position, without NUL termination */
+/* EN: Write len bytes of a buffer as hexadecimal into where and return the end position,
+ * without NUL termination
+ */
 char *
 clnp_hexp(src, len, where)
 char	*src;		/* src of data to print */
@@ -159,13 +163,15 @@ char	*where;		/* where to put data */
 }
 
 /*
- *	Return a ptr to a human readable form of an iso addr 
+ *	Return a ptr to a human readable form of an iso addr
  */
 static char iso_addr_b[50];
 #define	DELIM	'.';
 
 /* 中文：把 iso_addr 转换成可读的字符串形式（长度加地址的十六进制）返回静态缓冲区 */
-/* EN: Convert an iso_addr into a human-readable string (length plus hex address) in a static buffer */
+/* EN: Convert an iso_addr into a human-readable string (length plus hex address) in a static
+ * buffer
+ */
 char *
 clnp_iso_addrp(isoa)
 struct iso_addr *isoa;
@@ -192,7 +198,7 @@ struct iso_addr *isoa;
 			*cp++ = DELIM;
 			cp = clnp_hexp(isoa->t37_dsp, ADDR37_DSP_LEN, cp);
 			break;
-		
+
 /* 		case AFI_OSINET:*/
 		case AFI_RFC986: {
 			u_short	idi;
@@ -226,7 +232,7 @@ struct iso_addr *isoa;
 				*cp++ = DELIM;
 				cp = clnp_hexp(&o986->o986_upid, 1, cp);
 			}
-			
+
 		} break;
 
 		default:
@@ -235,12 +241,14 @@ struct iso_addr *isoa;
 	}
 #endif /* notdef */
 	*cp = (char)0;
-	
+
 	return(iso_addr_b);
 }
 
 /* 中文：把 sockaddr_iso 的地址与 TSEL 一起格式化为可读字符串返回静态缓冲区 */
-/* EN: Format a sockaddr_iso's address together with its TSEL into a readable string in a static buffer */
+/* EN: Format a sockaddr_iso's address together with its TSEL into a readable string in a
+ * static buffer
+ */
 char *
 clnp_saddr_isop(s)
 register struct sockaddr_iso *s;

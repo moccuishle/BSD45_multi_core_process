@@ -33,7 +33,13 @@ unsigned umask_val = 022;
  *   - the read(2) path below is the first user of it, together with the
  *     first BKL-dropped syscall path.
  */
-/* 中文：P2 fd 表锁：fd 表在 struct process 内、由同进程所有线程共享；BKL 一旦不再覆盖整条系统调用，pthread 就会在不同核上并发读写它。规则：只做 fd 数组扫描/校验/偏移更新，绝不跨后端调用；锁内可递增 vnode 引用，锁序 fd_lock -> vfs_lock，反向不存在。§7.2.1 第 7 条起，所有槽位认领与"把一个描述符拷成另一个"时的引用递增都必须在本锁内：close(2) 交还槽位时已不持 BKL（§6.2.16），只靠 BKL 不再能串行化这张表。 */
+/* 中文：P2 fd 表锁：fd 表在 struct process 内、由同进程所有线程共享；BKL
+ * 一旦不再覆盖整条系统调用，pthread 就会在不同核上并发读写它。规则：只做 fd
+ * 数组扫描/校验/偏移更新，绝不跨后端调用；锁内可递增 vnode 引用，锁序 fd_lock ->
+ * vfs_lock，反向不存在。§7.2.1 第 7
+ * 条起，所有槽位认领与"把一个描述符拷成另一个"时的引用递增都必须在本锁内：close(2)
+ * 交还槽位时已不持 BKL（§6.2.16），只靠 BKL 不再能串行化这张表。
+ */
 
 /*
  * S439: one lock per process slot, not one for the kernel.
@@ -109,7 +115,9 @@ fd_slot_lock(struct process *p, int fd)
 
 
 /* 中文：为 ramfs 文件 f 在当前进程分配一个 FD_FILE 描述符并初始化其数据/长度/偏移，返回 fd 号或 -1 */
-/* EN: Allocate an FD_FILE descriptor for ramfs file f in the current process and init its data/len/offset, returning the fd or -1 */
+/* EN: Allocate an FD_FILE descriptor for ramfs file f in the current process and init its
+ * data/len/offset, returning the fd or -1
+ */
 int
 fd_alloc(struct file *f)
 {
@@ -158,7 +166,9 @@ fd_alloc(struct file *f)
 
 
 /* 中文：为 vnode vp 分配一个文件描述符（FD_FILE 或 FD_DIR），设置 rw 与偏移并增加引用，返回 fd 号或 -1 */
-/* EN: Allocate a file descriptor for vnode vp (FD_FILE or FD_DIR), set rw and offset and take a reference, returning the fd or -1 */
+/* EN: Allocate a file descriptor for vnode vp (FD_FILE or FD_DIR), set rw and offset and take
+ * a reference, returning the fd or -1
+ */
 int
 fd_alloc_vnode(struct vnode *vp, int rw, unsigned off)
 {
@@ -190,7 +200,9 @@ fd_alloc_vnode(struct vnode *vp, int rw, unsigned off)
 
 
 /* 中文：为 ISO9660 目录分配 FD_DIR 描述符，记录其起始 lba 与大小，返回 fd 号或 -1 */
-/* EN: Allocate an FD_DIR descriptor for an ISO9660 directory, recording its start lba and size, returning the fd or -1 */
+/* EN: Allocate an FD_DIR descriptor for an ISO9660 directory, recording its start lba and
+ * size, returning the fd or -1
+ */
 static int
 fd_alloc_dir(unsigned lba, unsigned size)
 {
@@ -331,7 +343,9 @@ fd_close_common(int fd, int bklfree)
 
 
 /* 中文：关闭文件描述符：管道端减少读/写者计数并按需唤醒对端，释放 vnode 引用，最后标记 fd 空闲 */
-/* EN: Close a file descriptor: decrement pipe reader/writer counts and wake peers as needed, drop the vnode reference and mark the fd free */
+/* EN: Close a file descriptor: decrement pipe reader/writer counts and wake peers as needed,
+ * drop the vnode reference and mark the fd free
+ */
 void
 fd_close(int fd)
 {
@@ -349,4 +363,3 @@ fd_ref(struct kfd *fp)
 	if (fp->vp != 0)
 		vn_ref(fp->vp);
 }
-

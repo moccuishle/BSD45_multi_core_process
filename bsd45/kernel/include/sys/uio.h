@@ -13,7 +13,7 @@
 struct iovec {
 	/* iov_base：iov：基址 */
 	char	*iov_base;	/* Base address. */
-	/* size_t/iov_len：对象/缓冲区大小：t；iov：数据长度（字节） */
+	/* iov_len：对象/缓冲区大小：t；iov：数据长度（字节） */
 	size_t	 iov_len;	/* Length. */
 };
 

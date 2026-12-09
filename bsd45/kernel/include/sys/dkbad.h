@@ -23,17 +23,17 @@
  */
 /* 作用：系统接口定义中使用的 dkbad 结构，字段含义见各成员注释 */
 struct dkbad {
-	/* int32_t/bt_csn：系统接口定义字段 int32_t（类型 int32_t）；坏扇区表：csn */
+	/* bt_csn：系统接口定义字段 int32_t（类型 int32_t）；坏扇区表：csn */
 	int32_t   bt_csn;		/* cartridge serial number */
-	/* u_int16_t/bt_mbz：系统接口定义字段 u_int16_t（类型 u_int16_t）；坏扇区表：mbz */
+	/* bt_mbz：系统接口定义字段 u_int16_t（类型 u_int16_t）；坏扇区表：mbz */
 	u_int16_t bt_mbz;		/* unused; should be 0 */
-	/* u_int16_t/bt_flag：系统接口定义字段 u_int16_t（类型 u_int16_t）；坏扇区表：标志位 */
+	/* bt_flag：系统接口定义字段 u_int16_t（类型 u_int16_t）；坏扇区表：标志位 */
 	u_int16_t bt_flag;		/* -1 => alignment cartridge */
 	/* 作用：磁盘坏扇区表条目，记录一个坏扇区的柱面与磁道扇区号 */
 	struct bt_bad {
-		/* u_int16_t/bt_cyl：系统接口定义字段 u_int16_t（类型 u_int16_t）；坏扇区表：柱面号 */
+		/* bt_cyl：系统接口定义字段 u_int16_t（类型 u_int16_t）；坏扇区表：柱面号 */
 		u_int16_t bt_cyl;	/* cylinder number of bad sector */
-		/* u_int16_t/bt_trksec：系统接口定义字段 u_int16_t（类型 u_int16_t）；坏扇区表：磁道/扇区号 */
+		/* bt_trksec：系统接口定义字段 u_int16_t（类型 u_int16_t）；坏扇区表：磁道/扇区号 */
 		u_int16_t bt_trksec;	/* track and sector number */
 	} bt_bad[126];
 };

@@ -71,7 +71,9 @@ void	user_fault(int sig, unsigned pc, unsigned va, unsigned usp, unsigned err);
  * Called from pmap/machdep before page-size dependent code runs.
  */
 /* 中文：在页面相关代码运行前设置系统页大小：校验并固定为 DEFAULT_PAGE_SIZE，计算页移位与页掩码 */
-/* EN: Set the system page size before page-dependent code runs: validate and fix it to DEFAULT_PAGE_SIZE, compute page shift and mask */
+/* EN: Set the system page size before page-dependent code runs: validate and fix it to
+ * DEFAULT_PAGE_SIZE, compute page shift and mask
+ */
 void
 vm_set_page_size(void)
 {
@@ -127,7 +129,9 @@ con_putc(int c)
  * Formatting output.  Deliberately small: %c %s %d %u %x %o %p %b.
  */
 /* 中文：按给定进制、宽度和填充字符把一个无符号长整型格式化输出到控制台 */
-/* EN: Format and output an unsigned long to the console in the given base, width and pad character */
+/* EN: Format and output an unsigned long to the console in the given base, width and pad
+ * character
+ */
 static void
 putnum(unsigned long v, int base, int width, int pad)
 {
@@ -149,7 +153,9 @@ putnum(unsigned long v, int base, int width, int pad)
 }
 
 /* 中文：精简格式化输出核心：解析 %c/%s/%d/%u/%x/%o/%p/%b 等转换并逐字符经 cnputc 输出 */
-/* EN: Minimal formatted-output core: parse conversions like %c/%s/%d/%u/%x/%o/%p/%b and emit characters via cnputc */
+/* EN: Minimal formatted-output core: parse conversions like %c/%s/%d/%u/%x/%o/%p/%b and emit
+ * characters via cnputc
+ */
 static void
 vprintf(const char *fmt, va_list ap)
 {
@@ -360,7 +366,9 @@ static void
 static volatile int console_emerg;	/* 1 = the dying CPU owns the console */
 static volatile int console_owner = -1;	/* which CPU took it */
 
-/* EN: Switch the console to lock-free output owned by this CPU; called by panic() and the kernel-trap dump. */
+/* EN: Switch the console to lock-free output owned by this CPU; called by panic() and the
+ * kernel-trap dump.
+ */
 /* 中文：把控制台切到无锁输出，并记下归哪个核所有；由 panic() 与内核 trap 转储调用。 */
 /* S506/P2: non-static because arch/<port>/trap.c calls it after trap() moved
  * out of this file. */
@@ -538,7 +546,9 @@ kprintf(const char *fmt, ...)
 }
 
 /* 中文：内核致命错误处理：打印 panic 前缀与消息后进入无限循环停机 */
-/* EN: Kernel fatal-error handler: print a panic prefix and message, then halt in an infinite loop */
+/* EN: Kernel fatal-error handler: print a panic prefix and message, then halt in an infinite
+ * loop
+ */
 void
 panic(const char *fmt, ...)
 {
@@ -661,7 +671,10 @@ syscall(void)
  * hand control to the on-board monitor instead.
  */
 /* 中文：内核主入口：打印系统信息，探测并挂载根文件系统（ISO/FFS/tmpfs），初始化压缩池、子系统、线程、软中断与时钟，最后交控制权给 monitor */
-/* EN: Kernel main entry: print system info, probe and mount the root filesystem (ISO/FFS/tmpfs), init zcomp pool, subsystems, threads, softirqs and clock, then hand control to monitor */
+/* EN: Kernel main entry: print system info, probe and mount the root filesystem
+ * (ISO/FFS/tmpfs), init zcomp pool, subsystems, threads, softirqs and clock, then hand control
+ * to monitor
+ */
 void
 main(vm_offset_t firstaddr)
 {
@@ -849,4 +862,3 @@ main(vm_offset_t firstaddr)
 
 	monitor();
 }
-

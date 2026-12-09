@@ -80,7 +80,9 @@ udp_init()
 }
 
 /* 中文：处理收到的 UDP 数据报：去 IP 选项、校验长度与校验和、按目的地址查找 PCB，并把数据投递给匹配的 socket */
-/* EN: Process an incoming UDP datagram: strip IP options, verify length and checksum, find the PCB by destination and deliver the data to the matching socket */
+/* EN: Process an incoming UDP datagram: strip IP options, verify length and checksum, find the
+ * PCB by destination and deliver the data to the matching socket
+ */
 void
 udp_input(m, iphlen)
 	register struct mbuf *m;
@@ -322,7 +324,9 @@ bad:
  * with the specified type for presentation with a datagram.
  */
 /* 中文：构造一个含指定数据的控制 mbuf 并标注 cmsg 类型，以便随数据报一起呈现给用户 */
-/* EN: Build a control mbuf containing the given data with a cmsg type, to be presented to the user along with a datagram */
+/* EN: Build a control mbuf containing the given data with a cmsg type, to be presented to the
+ * user along with a datagram
+ */
 struct mbuf *
 udp_saveopt(p, size, type)
 	caddr_t p;
@@ -349,7 +353,9 @@ udp_saveopt(p, size, type)
  * just wake up so that he can collect error status.
  */
 /* 中文：向 UDP 用户通知异步错误：设置 socket 的 so_error 并唤醒读写等待者 */
-/* EN: Notify a UDP user of an asynchronous error by setting the socket's so_error and waking read/write waiters */
+/* EN: Notify a UDP user of an asynchronous error by setting the socket's so_error and waking
+ * read/write waiters
+ */
 static void
 udp_notify(inp, errno)
 	register struct inpcb *inp;
@@ -361,7 +367,9 @@ udp_notify(inp, errno)
 }
 
 /* 中文：处理底层 ICMP 控制输入，取出 UDP 端口后用 in_pcbnotify 通知相关 PCB */
-/* EN: Handle ICMP control input from the network layer, extract the UDP ports and notify affected PCBs via in_pcbnotify */
+/* EN: Handle ICMP control input from the network layer, extract the UDP ports and notify
+ * affected PCBs via in_pcbnotify
+ */
 void
 udp_ctlinput(cmd, sa, ip)
 	int cmd;
@@ -384,7 +392,9 @@ udp_ctlinput(cmd, sa, ip)
 }
 
 /* 中文：构造并发送 UDP 数据报：填写 UDP/IP 头、计算校验和并通过 ip_output 发出，临时连接时发送后断开 */
-/* EN: Build and send a UDP datagram: fill in UDP/IP headers, compute the checksum and hand it to ip_output, disconnecting afterwards for temporary connections */
+/* EN: Build and send a UDP datagram: fill in UDP/IP headers, compute the checksum and hand it
+ * to ip_output, disconnecting afterwards for temporary connections
+ */
 int
 udp_output(inp, m, addr, control)
 	register struct inpcb *inp;
@@ -479,7 +489,9 @@ u_long	udp_recvspace = 40 * (1024 + sizeof(struct sockaddr_in));
 
 /*ARGSUSED*/
 /* 中文：UDP 协议的用户请求入口：把 PRU_ATTACH/BIND/CONNECT/SEND 等操作分派到相应处理 */
-/* EN: UDP user-request entry point: dispatch PRU_ATTACH/BIND/CONNECT/SEND and other operations to their handlers */
+/* EN: UDP user-request entry point: dispatch PRU_ATTACH/BIND/CONNECT/SEND and other operations
+ * to their handlers
+ */
 int
 udp_usrreq(so, req, m, addr, control)
 	struct socket *so;

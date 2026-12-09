@@ -1088,7 +1088,9 @@ tcb_in_range(struct kthread *t)
 }
 
 
-/* EN: Process scheduler: loop running kernel threads and runnable user threads (deliver signals then resume_user), halting when idle; never returns */
+/* EN: Process scheduler: loop running kernel threads and runnable user threads (deliver
+ * signals then resume_user), halting when idle; never returns
+ */
 void
 proc_sched(void)
 {
@@ -1931,7 +1933,9 @@ fair_pick_next(struct kthread *me)
 
 
 /* 中文：时钟中断抢占处理：保存被中断用户线程的上下文，按进程公平选中下一线程并改写中断帧，iret 直接进入新线程 */
-/* EN: Clock-tick preemption: save context, pick the next thread with process-level fairness and rewrite the frame so iret enters it */
+/* EN: Clock-tick preemption: save context, pick the next thread with process-level fairness
+ * and rewrite the frame so iret enters it
+ */
 void
 sched_tick(struct sysregs *r)
 {
@@ -2124,4 +2128,3 @@ sched_join_spurious(void)
 
 	return (join_spurious);
 }
-

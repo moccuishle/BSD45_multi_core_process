@@ -33,7 +33,7 @@ struct	unpcb {
 	struct	socket *unp_socket;	/* pointer back to socket */
 	/* vnode/unp_vnode：系统接口定义字段 vnode（类型 struct）；系统接口定义字段 unp_vnode（类型 struct） */
 	struct	vnode *unp_vnode;	/* if associated with file */
-	/* ino_t/unp_ino：inode 号：t；unp：inode 号 */
+	/* unp_ino：inode 号：t；unp：inode 号 */
 	ino_t	unp_ino;		/* fake inode number */
 	/* unpcb/unp_conn：系统接口定义字段 unpcb（类型 struct）；系统接口定义字段 unp_conn（类型 struct） */
 	struct	unpcb *unp_conn;	/* control block of connected socket */

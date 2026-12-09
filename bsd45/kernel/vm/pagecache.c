@@ -162,7 +162,9 @@ static struct pc_lastget	pc_lastget[16];
 static struct qspinlock pc_lock;
 
 /* A read-only backend with a stable identity may use its v_key. */
-/* EN: Returns 0 for a null vnode, else the vnode's stable v_key when set (immutable extents) or its v_id for tmpfs, the key used by the hash and the clock. */
+/* EN: Returns 0 for a null vnode, else the vnode's stable v_key when set (immutable extents)
+ * or its v_id for tmpfs, the key used by the hash and the clock.
+ */
 /* 中文：空 vnode 返回 0；否则优先返回已设置的稳定 v_key（不可变数据区），tmpfs 则返回 v_id，作为哈希与淘汰时钟使用的键。 */
 unsigned
 pagecache_key(struct vnode *vp)
@@ -236,7 +238,9 @@ pc_bucket_lock(unsigned key, unsigned pindex)
 
 /* ---------------------------------------------------------------- hash */
 
-/* EN: Walks the hash bucket chain for (key, pindex) and returns the index of the first used entry whose key and page index match, or -1 when absent. */
+/* EN: Walks the hash bucket chain for (key, pindex) and returns the index of the first used
+ * entry whose key and page index match, or -1 when absent.
+ */
 /* 中文：沿 (key, pindex) 对应的哈希桶链查找，返回首个 used 且 key 与页索引均匹配的条目下标，未命中返回 -1。 */
 static int
 pc_find(unsigned key, unsigned pindex)
@@ -260,7 +264,9 @@ pc_find(unsigned key, unsigned pindex)
  * 条目对查找不可见、由最后一次 unref 回收，填充中的条目不会被别的调用者碰。
  */
 
-/* EN: Unlinks entry i from its hash bucket by chasing the chain pointers, so later pc_find() calls for that key and pindex no longer see it. */
+/* EN: Unlinks entry i from its hash bucket by chasing the chain pointers, so later pc_find()
+ * calls for that key and pindex no longer see it.
+ */
 /* 中文：沿桶链指针把条目 i 从其哈希桶中摘除，使后续对该 key 与页索引的 pc_find() 不再命中。 */
 static void
 pc_hash_remove(int i)
@@ -278,7 +284,9 @@ pc_hash_remove(int i)
 	}
 }
 
-/* EN: Pushes entry i onto the head of the bucket selected by pc_hashfn() from its key and pindex, making it visible to pc_find(). */
+/* EN: Pushes entry i onto the head of the bucket selected by pc_hashfn() from its key and
+ * pindex, making it visible to pc_find().
+ */
 /* 中文：按条目的 key 与 pindex 经 pc_hashfn() 定位桶，把条目 i 头插入该桶，使其可被 pc_find() 查到。 */
 static void
 pc_hash_insert(int i)
@@ -289,7 +297,9 @@ pc_hash_insert(int i)
 	pc_hash[b] = i;
 }
 
-/* EN: If entry i is used, unhooks it from the hash and clears used/refs/recent/stale/key/pindex; the page frame itself is kept for reuse. */
+/* EN: If entry i is used, unhooks it from the hash and clears
+ * used/refs/recent/stale/key/pindex; the page frame itself is kept for reuse.
+ */
 /* 中文：若条目 i 正在使用，则将其从哈希表摘除并清空 used/refs/recent/stale/key/pindex；页帧本身保留以便复用。 */
 static void
 pc_release(int i)
@@ -315,7 +325,9 @@ pc_release(int i)
  * copied), so returning -1 still means "cache full".  Stale entries with
  * refs == 0 are released by pagecache_purge_vp() and cannot linger here.
  */
-/* EN: Returns a free or unreferenced, non-recent entry index, clearing recent bits as the hand advances; -1 when nothing is evictable. */
+/* EN: Returns a free or unreferenced, non-recent entry index, clearing recent bits as the hand
+ * advances; -1 when nothing is evictable.
+ */
 /* 中文：返回空闲、或"无引用且 recent 已被清过"的条目下标，随指针前进清 recent 位；没有可淘汰条目时返回 -1。 */
 static int
 pc_take(void)
@@ -371,7 +383,9 @@ pc_take(void)
 
 /* ---------------------------------------------------------------- init */
 
-/* EN: Idempotent setup: clears the hash buckets and resets the clock hand, allocates and kernel-maps one page per NPCACHE entry at PCACHE_VA, and zeroes all counters. */
+/* EN: Idempotent setup: clears the hash buckets and resets the clock hand, allocates and
+ * kernel-maps one page per NPCACHE entry at PCACHE_VA, and zeroes all counters.
+ */
 /* 中文：幂等的一次性初始化：清空哈希桶并复位淘汰时钟指针，为 NPCACHE 个条目各分配一个物理页并映射到 PCACHE_VA，并将各计数清零。 */
 void
 pagecache_init(void)
@@ -412,8 +426,14 @@ pagecache_init(void)
  * Returns its physical address and stores the kernel VA in *vap; the page
  * comes back referenced, so the caller must pagecache_unref() it.
  */
-/* EN: Fetches page pindex of vp: hit marks it recent and bumps pc_hits/refs; miss recycles a clock victim, fills it via ops->readraw and hashes it; returns pa and *vap, 0 when full (schedules SOFT_RECLAIM). */
-/* 中文：查找 vp 的页 pindex：命中则置 recent 位并累加 pc_hits、增加引用；未命中则按时钟取一个牺牲者清零、经 ops->readraw 填充、插入哈希并累加 misses/fills；返回物理地址并置 *vap，缓存满时调度 SOFT_RECLAIM 并返回 0。 */
+/* EN: Fetches page pindex of vp: hit marks it recent and bumps pc_hits/refs; miss recycles a
+ * clock victim, fills it via ops->readraw and hashes it; returns pa and *vap, 0 when full
+ * (schedules SOFT_RECLAIM).
+ */
+/* 中文：查找 vp 的页 pindex：命中则置 recent 位并累加
+ * pc_hits、增加引用；未命中则按时钟取一个牺牲者清零、经 ops->readraw 填充、插入哈希并累加
+ * misses/fills；返回物理地址并置 *vap，缓存满时调度 SOFT_RECLAIM 并返回 0。
+ */
 static unsigned
 pagecache_get_idx(struct vnode *vp, unsigned pindex, unsigned char **vap,
     int *idxp)
@@ -605,7 +625,9 @@ pc_unref_idx(int idx, unsigned key, unsigned pindex)
  */
 /* 作用：每CPU页面缓存读槽 */
 struct pc_readslot {
-	/* key/pindex/pa：虚拟内存子系统字段 key（类型 unsigned）；虚拟内存子系统字段 pindex（类型 unsigned）；虚拟内存子系统字段 pa（类型 unsigned） */
+	/* key/pindex/pa：虚拟内存子系统字段 key（类型 unsigned）；虚拟内存子系统字段 pindex（类型
+	 * unsigned）；虚拟内存子系统字段 pa（类型 unsigned）
+	 */
 	unsigned	key, pindex, pa;
 	/* va：虚拟内存子系统字段 va（类型 unsigned） */
 	unsigned char	*va;
@@ -656,8 +678,14 @@ pc_read_pin(struct vnode *vp, unsigned key, unsigned pindex,
  * Copy len bytes at file offset off through the page cache.  Returns the
  * number of bytes copied, or -ENOMEM if the cache has no unreferenced page.
  */
-/* EN: Copies len bytes at offset off through the page cache, clamped to st_size, calling pagecache_get() and pagecache_unref_key(); returns bytes copied, or -ENOMEM if no page is free. */
-/* 中文：把 vp 在偏移 off 处的 len 字节经页缓存复制到 buf，先用 ops->getattr 按 st_size 截断，逐页调用 pagecache_get() 与 pagecache_unref_key()；返回复制字节数，首片页即不可得时返回 -ENOMEM。 */
+/* EN: Copies len bytes at offset off through the page cache, clamped to st_size, calling
+ * pagecache_get() and pagecache_unref_key(); returns bytes copied, or -ENOMEM if no page is
+ * free.
+ */
+/* 中文：把 vp 在偏移 off 处的 len 字节经页缓存复制到 buf，先用 ops->getattr 按 st_size
+ * 截断，逐页调用 pagecache_get() 与
+ * pagecache_unref_key()；返回复制字节数，首片页即不可得时返回 -ENOMEM。
+ */
 int
 pagecache_read(struct vnode *vp, unsigned off, void *buf, unsigned len)
 {
@@ -730,7 +758,9 @@ pagecache_read(struct vnode *vp, unsigned off, void *buf, unsigned len)
 	return ((int)done);
 }
 
-/* EN: Drops one reference on the (key, pindex) entry, releasing it when that was the last one and it was marked stale; returns 1 if found, 0 if uninitialised, key 0 or not cached. */
+/* EN: Drops one reference on the (key, pindex) entry, releasing it when that was the last one
+ * and it was marked stale; returns 1 if found, 0 if uninitialised, key 0 or not cached.
+ */
 /* 中文：释放 (key, pindex) 条目的一次引用；归零且已被标记 stale 时直接回收，否则留在缓存里等时钟扫到；找到返回 1，未初始化、key 为 0 或未缓存则返回 0。 */
 unsigned
 pagecache_unref_key(unsigned key, unsigned pindex)
@@ -793,7 +823,9 @@ pagecache_unref_key(unsigned key, unsigned pindex)
 	return (0);
 }
 
-/* EN: Thin wrapper over pagecache_unref_key() that derives the key from vp with pagecache_key() and returns 0 for a null vnode. */
+/* EN: Thin wrapper over pagecache_unref_key() that derives the key from vp with
+ * pagecache_key() and returns 0 for a null vnode.
+ */
 /* 中文：对 pagecache_unref_key() 的简单封装：用 pagecache_key() 从 vp 求出键，vp 为空时返回 0。 */
 unsigned
 pagecache_unref(struct vnode *vp, unsigned pindex)
@@ -831,7 +863,10 @@ pagecache_unref(struct vnode *vp, unsigned pindex)
  * 现在 purge 一律作废：无引用者立即回收；有引用者摘链并标记 stale（查找已不再
  * 命中），由最后一次 unref 回收；正在填充的条目看到标记就不入链。
  */
-/* EN: Invalidates every page of a mutable vnode: unreferenced entries are released now, referenced ones are unhashed and marked stale for the last unref, and off-hash fills are flagged so they do not cache pre-write data. */
+/* EN: Invalidates every page of a mutable vnode: unreferenced entries are released now,
+ * referenced ones are unhashed and marked stale for the last unref, and off-hash fills are
+ * flagged so they do not cache pre-write data.
+ */
 /* 中文：作废可变 vnode 的全部页：无引用条目立即回收，有引用的摘链标记 stale 交给最后一次 unref，填充中的条目只作标记以免缓存写前数据。 */
 void
 pagecache_purge_vp(struct vnode *vp)
@@ -876,7 +911,9 @@ pagecache_purge_vp(struct vnode *vp)
 	qspin_unlock(&pc_lock);
 }
 
-/* EN: Counts used entries and reports NPCACHE as total plus the accumulated hit, miss, fill and evict counters through the six output pointers. */
+/* EN: Counts used entries and reports NPCACHE as total plus the accumulated hit, miss, fill
+ * and evict counters through the six output pointers.
+ */
 /* 中文：统计 used 条目数，并通过六个输出指针返回总条目数 NPCACHE 以及累计的命中、缺失、填充、淘汰计数。 */
 void
 pagecache_stats(unsigned *total, unsigned *used, unsigned *hits,
@@ -900,7 +937,9 @@ pagecache_stats(unsigned *total, unsigned *used, unsigned *hits,
  * S21: drop up to n unreferenced cached pages.  Called by the softirq
  * thread's reclaim handler, not by the allocating thread.
  */
-/* EN: Evicts up to n unreferenced cached pages by repeatedly calling pc_take() and returns how many were evicted; the eviction count is already booked in pc_evicts by pc_take(). */
+/* EN: Evicts up to n unreferenced cached pages by repeatedly calling pc_take() and returns how
+ * many were evicted; the eviction count is already booked in pc_evicts by pc_take().
+ */
 /* 中文：反复调用 pc_take() 最多淘汰 n 个未被引用的缓存页并返回实际淘汰数；淘汰计数已由 pc_take() 记入 pc_evicts。 */
 int
 pagecache_reclaim(unsigned n)

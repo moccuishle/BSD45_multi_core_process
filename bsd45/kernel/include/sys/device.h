@@ -93,7 +93,7 @@ struct cfdriver {
 	void	(*cd_attach) __P((struct device *, struct device *, void *));
 	/* devclass/cd_class：系统接口定义字段 devclass（类型 enum）；CD-ROM：class */
 	enum	devclass cd_class;	/* device classification */
-	/* size_t/cd_devsize：对象/缓冲区大小：t；CD-ROM：devsize */
+	/* cd_devsize：对象/缓冲区大小：t；CD-ROM：devsize */
 	size_t	cd_devsize;		/* size of dev data (for malloc) */
 	/* cd_aux：CD-ROM：aux */
 	void	*cd_aux;		/* additional driver, if any */

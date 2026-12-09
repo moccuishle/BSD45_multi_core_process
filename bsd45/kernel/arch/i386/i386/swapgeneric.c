@@ -62,18 +62,22 @@ extern	struct driver wddriver;
 
 /* 作用：通用配置参数 */
 struct	genericconf {
-	/* caddr_t/gc_driver：体系结构相关代码字段 caddr_t（类型 caddr_t）；体系结构相关代码字段 gc_driver（类型 caddr_t） */
+	/* gc_driver：体系结构相关代码字段 caddr_t（类型 caddr_t）；体系结构相关代码字段
+	 * gc_driver（类型 caddr_t）
+	 */
 	caddr_t	gc_driver;
 	/* gc_name：gc：名称字符串 */
 	char	*gc_name;
-	/* dev_t/gc_root：设备号：t；体系结构相关代码字段 gc_root（类型 dev_t） */
+	/* gc_root：设备号：t；体系结构相关代码字段 gc_root（类型 dev_t） */
 	dev_t	gc_root;
 } genericconf[] = {
 	{ (caddr_t)&wddriver,	"wd",	makedev(0, 0),	},
 	{ 0 },
 };
 
-/* EN: Its entire body sits inside #ifdef notdef, so this build yields an empty function: it never prompts for a root device and never sets rootdev, dumpdev or swap devices. */
+/* EN: Its entire body sits inside #ifdef notdef, so this build yields an empty function: it
+ * never prompts for a root device and never sets rootdev, dumpdev or swap devices.
+ */
 /* 中文：整个函数体位于 #ifdef notdef 内，因此本次构建得到空函数：既不询问根设备，也不设置 rootdev、dumpdev 或交换设备。 */
 setconf()
 {
@@ -134,7 +138,10 @@ doswap:
 #endif
 }
 
-/* EN: Reads a console line character by character with cngetc(), echoing as it goes and handling CR/LF, backspace/DEL, '#' as delete, '@' or ^U as line kill, then NUL-terminates cp. */
+/* EN: Reads a console line character by character with cngetc(), echoing as it goes and
+ * handling CR/LF, backspace/DEL, '#' as delete, '@' or ^U as line kill, then NUL-terminates
+ * cp.
+ */
 /* 中文：通过 cngetc() 逐字符读取控制台输入并回显，处理回车换行、退格/DEL、'#' 删除一字符、'@' 或 ^U 整行删除，最后在 cp 末尾写入 NUL。 */
 gets(cp)
 	char *cp;

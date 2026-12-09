@@ -32,9 +32,14 @@ struct	session {
  */
 /* 作用：进程组，管理同组进程及所属会话关系 */
 struct	pgrp {
-	/* LIST_ENTRY/pgrp/pg_hash：进程机器相关状态字段 LIST_ENTRY（类型 LIST_ENTRY(pgrp)）；进程机器相关状态字段 pgrp（类型 LIST_ENTRY(pgrp)）；进程机器相关状态字段 pg_hash（类型 LIST_ENTRY(pgrp)） */
+	/* LIST_ENTRY/pgrp/pg_hash：进程机器相关状态字段 LIST_ENTRY（类型
+	 * LIST_ENTRY(pgrp)）；进程机器相关状态字段 pgrp（类型 LIST_ENTRY(pgrp)）；进程机器相关状态字段
+	 * pg_hash（类型 LIST_ENTRY(pgrp)）
+	 */
 	LIST_ENTRY(pgrp) pg_hash;	/* Hash chain. */
-	/* LIST_HEAD/proc/pg_members：进程机器相关状态字段 LIST_HEAD（类型 LIST_HEAD(,）；进程指针；进程机器相关状态字段 pg_members（类型 LIST_HEAD(,） */
+	/* LIST_HEAD/proc/pg_members：进程机器相关状态字段 LIST_HEAD（类型
+	 * LIST_HEAD(,）；进程指针；进程机器相关状态字段 pg_members（类型 LIST_HEAD(,）
+	 */
 	LIST_HEAD(, proc) pg_members;	/* Pointer to pgrp members. */
 	/* session/pg_session：进程机器相关状态字段 session（类型 struct）；进程机器相关状态字段 pg_session（类型 struct） */
 	struct	session *pg_session;	/* Pointer to session. */
@@ -106,7 +111,7 @@ struct	process {
 	int	p_dupfd;	 /* Sideways return value from fdopen. XXX */
 
 	/* scheduling */
-	/* u_int/p_estcpu：进程机器相关状态字段 u_int（类型 u_int）；指针：estcpu */
+	/* p_estcpu：进程机器相关状态字段 u_int（类型 u_int）；指针：estcpu */
 	u_int	p_estcpu;	 /* Time averaged value of p_cpticks. */
 	/* p_cpticks：指针：cpticks */
 	int	p_cpticks;	 /* Ticks of cpu time. */
@@ -116,9 +121,9 @@ struct	process {
 	void	*p_wchan;	 /* Sleep address. */
 	/* p_wmesg：指针：wmesg */
 	char	*p_wmesg;	 /* Reason for sleep. */
-	/* u_int/p_swtime：进程机器相关状态字段 u_int（类型 u_int）；指针：swtime */
+	/* p_swtime：进程机器相关状态字段 u_int（类型 u_int）；指针：swtime */
 	u_int	p_swtime;	 /* Time swapped in or out. */
-	/* u_int/p_slptime：进程机器相关状态字段 u_int（类型 u_int）；指针：slptime */
+	/* p_slptime：进程机器相关状态字段 u_int（类型 u_int）；指针：slptime */
 	u_int	p_slptime;	 /* Time since last blocked. */
 
 	/* itimerval/p_realtimer：进程机器相关状态字段 itimerval（类型 struct）；指针：realtimer */
@@ -168,9 +173,9 @@ struct	process {
 	/* sigset_t/p_sigcatch：进程机器相关状态字段 sigset_t（类型 sigset_t）；指针：sigcatch */
 	sigset_t p_sigcatch;	/* Signals being caught by user. */
 
-	/* u_char/p_priority：进程机器相关状态字段 u_char（类型 u_char）；指针：优先级 */
+	/* p_priority：进程机器相关状态字段 u_char（类型 u_char）；指针：优先级 */
 	u_char	p_priority;	/* Process priority. */
-	/* u_char/p_usrpri：进程机器相关状态字段 u_char（类型 u_char）；指针：usrpri */
+	/* p_usrpri：进程机器相关状态字段 u_char（类型 u_char）；指针：usrpri */
 	u_char	p_usrpri;	/* User-priority based on p_cpu and p_nice. */
 	/* p_nice：指针：nice 值 */
 	char	p_nice;		/* Process "nice" value. */
@@ -189,9 +194,9 @@ struct	process {
 	/* mdproc/p_md：进程机器相关状态字段 mdproc（类型 struct）；指针：md */
 	struct	mdproc p_md;	/* Any machine-dependent fields. */
 
-	/* u_short/p_xstat：进程机器相关状态字段 u_short（类型 u_short）；指针：xstat */
+	/* p_xstat：进程机器相关状态字段 u_short（类型 u_short）；指针：xstat */
 	u_short	p_xstat;	/* Exit status for wait; also stop signal. */
-	/* u_short/p_acflag：进程机器相关状态字段 u_short（类型 u_short）；指针：acflag */
+	/* p_acflag：进程机器相关状态字段 u_short（类型 u_short）；指针：acflag */
 	u_short	p_acflag;	/* Accounting flags. */
 	/* rusage/p_ru：进程机器相关状态字段 rusage（类型 struct）；指针：ru */
 	struct	rusage *p_ru;	/* Exit information. XXX */
@@ -221,7 +226,9 @@ struct	process {
 	unsigned	uk_pd;			/* page directory = address space */
 	/* uk_brk_mapped：进程机器相关状态字段 uk_brk_mapped（类型 unsigned） */
 	unsigned	uk_brk_mapped;
-	/* kfd/uk_fds/KPROC_NFD：进程机器相关状态字段 kfd（类型 struct）；进程机器相关状态字段 uk_fds（类型 struct）；进程机器相关状态字段 KPROC_NFD（类型 struct） */
+	/* kfd/uk_fds/KPROC_NFD：进程机器相关状态字段 kfd（类型 struct）；进程机器相关状态字段
+	 * uk_fds（类型 struct）；进程机器相关状态字段 KPROC_NFD（类型 struct）
+	 */
 	struct kfd	uk_fds[KPROC_NFD];
 	/* sysregs/uk_regs：进程机器相关状态字段 sysregs（类型 struct）；进程机器相关状态字段 uk_regs（类型 struct） */
 	struct sysregs	uk_regs;	/* main thread's resume context */
@@ -261,7 +268,9 @@ struct	process {
 	unsigned	uk_wait_options;
 	/* uk_p_mmap_base：uk：指针：内存映射：基址 */
 	unsigned	uk_p_mmap_base;
-	/* kvma/uk_p_vma/KPROC_NMAP：进程机器相关状态字段 kvma（类型 struct）；uk：指针：vma；进程机器相关状态字段 KPROC_NMAP（类型 struct） */
+	/* kvma/uk_p_vma/KPROC_NMAP：进程机器相关状态字段 kvma（类型
+	 * struct）；uk：指针：vma；进程机器相关状态字段 KPROC_NMAP（类型 struct）
+	 */
 	struct kvma	uk_p_vma[KPROC_NMAP];
 	/* kthread/uk_p_thread：进程机器相关状态字段 kthread（类型 struct）；uk：指针：线程指针 */
 	struct kthread	*uk_p_thread;	/* running thread of this process */
@@ -353,13 +362,13 @@ struct	process {
 struct	pcred {
 	/* ucred/pc_ucred：进程机器相关状态字段 ucred（类型 struct）；程序计数器：ucred */
 	struct	ucred *pc_ucred;	/* Current credentials. */
-	/* uid_t/p_ruid：用户 ID：t；指针：ruid */
+	/* p_ruid：用户 ID：t；指针：ruid */
 	uid_t	p_ruid;			/* Real user id. */
-	/* uid_t/p_svuid：用户 ID：t；指针：svuid */
+	/* p_svuid：用户 ID：t；指针：svuid */
 	uid_t	p_svuid;		/* Saved effective user id. */
-	/* gid_t/p_rgid：组 ID：t；指针：rgid */
+	/* p_rgid：组 ID：t；指针：rgid */
 	gid_t	p_rgid;			/* Real group id. */
-	/* gid_t/p_svgid：组 ID：t；指针：svgid */
+	/* p_svgid：组 ID：t；指针：svgid */
 	gid_t	p_svgid;		/* Saved effective group id. */
 	/* p_refcnt：指针：引用计数 */
 	int	p_refcnt;		/* Number of references. */

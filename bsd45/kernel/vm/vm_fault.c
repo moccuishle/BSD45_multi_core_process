@@ -45,7 +45,9 @@ int in_fault_cpu[MAXCPU];
 
 
 /* 中文：按需填充 mmap 映射页：匿名映射分配零页，共享文件映射页缓存页本身，私有映射拷贝一份并解除页缓存引用 */
-/* EN: Demand-fill an mmap page: anonymous mappings get a zeroed page, shared file mappings map the cache page itself, private mappings copy it and drop the cache reference */
+/* EN: Demand-fill an mmap page: anonymous mappings get a zeroed page, shared file mappings map
+ * the cache page itself, private mappings copy it and drop the cache reference
+ */
 int
 mmap_fault(unsigned va)
 {
@@ -91,7 +93,9 @@ mmap_fault(unsigned va)
 
 
 /* 中文：压缩页缺页重填：把 PG_ZCOMP 压缩槽的页解压回物理页，重装 PTE 并激活地址空间；失败返回 0 */
-/* EN: Refill a compressed-page fault: decompress a PG_ZCOMP slot back into a physical page, reinstall the PTE and activate the address space; returns 0 on failure */
+/* EN: Refill a compressed-page fault: decompress a PG_ZCOMP slot back into a physical page,
+ * reinstall the PTE and activate the address space; returns 0 on failure
+ */
 int
 zcomp_refault(unsigned va)
 {
@@ -196,7 +200,9 @@ demand_zero_addr(unsigned va)
 
 
 /* 中文：按需零页缺页处理：堆或栈范围内的未映射访问分配一个零页映射并激活地址空间，范围外返回 0 */
-/* EN: Handle demand-zero faults: map a fresh zeroed page for unmapped heap/stack accesses and activate the address space, returning 0 outside those ranges */
+/* EN: Handle demand-zero faults: map a fresh zeroed page for unmapped heap/stack accesses and
+ * activate the address space, returning 0 outside those ranges
+ */
 int
 demand_page(unsigned va)
 {
@@ -298,7 +304,9 @@ cow_fault(unsigned va)
 
 
 /* 中文：用户态缺页入口：非 present 页交给压缩重填/按需零页/mmap 缺页处理，COW 写故障则独占或复制页，返回是否处理成功 */
-/* EN: User page-fault entry: route not-present faults to zcomp/demand-zero/mmap handlers and handle COW write faults by taking ownership or copying, returning whether handled */
+/* EN: User page-fault entry: route not-present faults to zcomp/demand-zero/mmap handlers and
+ * handle COW write faults by taking ownership or copying, returning whether handled
+ */
 static int user_page_fault_locked(unsigned, unsigned);
 
 
@@ -435,7 +443,9 @@ user_page_fault_locked(unsigned va, unsigned err)
  * WIFSIGNALED; the scheduler then runs another thread.
  */
 /* 中文：用户态异常（SIGSEGV 等）处理：记录 p_termsig、终止该进程所有线程并调用 proc_exit，保证应用死而内核存活 */
-/* EN: Handle a user-mode exception: record p_termsig, terminate all threads and call proc_exit so the app dies but the kernel survives */
+/* EN: Handle a user-mode exception: record p_termsig, terminate all threads and call proc_exit
+ * so the app dies but the kernel survives
+ */
 /*
  * S7.8.5: defined with the user_ok() walkers further down; the fault dump
  * below needs it and sits above them in the file.
@@ -623,8 +633,6 @@ user_fault(int sig, unsigned pc, unsigned va, unsigned usp, unsigned err)
 }
 
 
-
-
 /*
  * S7.8.5: read ONE user PTE and return its translated value, never a window
  * pointer.
@@ -655,4 +663,3 @@ user_pte_val(unsigned pdpa, unsigned va, struct pmap_pte *p, const char *who)
 	(void)who;
 	return (pmap_as_lookup(pdpa, va, p));
 }
-

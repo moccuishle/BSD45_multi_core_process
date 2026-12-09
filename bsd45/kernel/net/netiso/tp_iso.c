@@ -38,13 +38,13 @@
 
                       All Rights Reserved
 
-Permission to use, copy, modify, and distribute this software and its 
-documentation for any purpose and without fee is hereby granted, 
+Permission to use, copy, modify, and distribute this software and its
+documentation for any purpose and without fee is hereby granted,
 provided that the above copyright notice appear in all copies and that
-both that copyright notice and this permission notice appear in 
+both that copyright notice and this permission notice appear in
 supporting documentation, and that the name of IBM not be
 used in advertising or publicity pertaining to distribution of the
-software without specific, written prior permission.  
+software without specific, written prior permission.
 
 IBM DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE, INCLUDING
 ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS, IN NO EVENT SHALL
@@ -59,7 +59,7 @@ SOFTWARE.
 /*
  * ARGO Project, Computer Sciences Dept., University of Wisconsin - Madison
  */
-/* 
+/*
  * ARGO TP
  * $Header: /var/src/sys/netiso/RCS/tp_iso.c,v 5.1 89/02/09 16:20:51 hagens Exp $
  * $Source: /var/src/sys/netiso/RCS/tp_iso.c,v $
@@ -67,8 +67,8 @@ SOFTWARE.
  * Here is where you find the iso-dependent code.  We've tried
  * keep all net-level and (primarily) address-family-dependent stuff
  * out of the tp source, and everthing here is reached indirectly
- * through a switch table (struct nl_protosw *) tpcb->tp_nlproto 
- * (see tp_pcb.c). 
+ * through a switch table (struct nl_protosw *) tpcb->tp_nlproto
+ * (see tp_pcb.c).
  * The routines here are:
  * 		iso_getsufx: gets transport suffix out of an isopcb structure.
  * 		iso_putsufx: put transport suffix into an isopcb structure.
@@ -78,7 +78,7 @@ SOFTWARE.
  *		iso_recycle_suffix: clear suffix for reuse in isopcb
  * 		tpclnp_ctlinput: handle ER CNLPdu : icmp-like stuff
  * 		tpclnp_mtu: figure out what size tpdu to use
- *		tpclnp_input: take a pkt from clnp, strip off its clnp header, 
+ *		tpclnp_input: take a pkt from clnp, strip off its clnp header,
  *				give to tp
  *		tpclnp_output_dg: package a pkt for clnp given 2 addresses & some data
  *		tpclnp_output: package a pkt for clnp given an isopcb & some data
@@ -118,7 +118,9 @@ SOFTWARE.
  */
 
 /* 中文：从 isopcb 取出本地或远端的传输后缀（TSEL），写入 data_out 并返回其长度 */
-/* EN: Extract the local or foreign transport suffix (TSEL) from an isopcb into data_out and return its length */
+/* EN: Extract the local or foreign transport suffix (TSEL) from an isopcb into data_out and
+ * return its length
+ */
 iso_getsufx(isop, lenp, data_out, which)
 	struct isopcb *isop;
 	u_short *lenp;
@@ -148,7 +150,9 @@ iso_getsufx(isop, lenp, data_out, which)
  * 	The argument (which) takes the value TP_LOCAL or TP_FOREIGN.
  */
 /* 中文：把传输后缀写入 isopcb 的本地或远端地址，必要时扩展地址缓冲区 */
-/* EN: Put a transport suffix into an isopcb's local or foreign address, growing the buffer if needed */
+/* EN: Put a transport suffix into an isopcb's local or foreign address, growing the buffer if
+ * needed
+ */
 void
 iso_putsufx(isop, sufxloc, sufxlen, which)
 	struct isopcb *isop;
@@ -201,7 +205,7 @@ iso_putsufx(isop, sufxloc, sufxlen, which)
  * CALLED FROM:
  * 	tp.trans whenever we go into REFWAIT state.
  * FUNCTION and ARGUMENT:
- *	 Called when a ref is frozen, to allow the suffix to be reused. 
+ *	 Called when a ref is frozen, to allow the suffix to be reused.
  * 	(isop) is the net level pcb.  This really shouldn't have to be
  * 	done in a NET level pcb but... for the internet world that just
  * 	the way it is done in BSD...
@@ -226,7 +230,7 @@ iso_recycle_tsuffix(isop)
  * 	Copy a whole net addr from a struct sockaddr (name).
  * 	into an isopcb (isop).
  * 	The argument (which) takes values TP_LOCAL or TP_FOREIGN
- */ 
+ */
 /* 中文：把完整的网络地址从 sockaddr 拷贝到 isopcb 的本地或远端地址 */
 /* EN: Copy a whole network address from a sockaddr into an isopcb's local or foreign address */
 void
@@ -267,7 +271,7 @@ iso_putnetaddr(isop, name, which)
  * 	compare a whole net addr from a struct sockaddr (name),
  * 	with that implicitly stored in an isopcb (isop).
  * 	The argument (which) takes values TP_LOCAL or TP_FOREIGN.
- */ 
+ */
 /* 中文：比较给定网络地址与 isopcb 中保存的本地或远端地址是否相同 */
 /* EN: Compare a given network address with the one stored in an isopcb (local or foreign) */
 iso_cmpnetaddr(isop, name, which)
@@ -308,7 +312,7 @@ iso_cmpnetaddr(isop, name, which)
  * 	Copy a whole net addr from an isopcb (isop) into
  * 	a struct sockaddr (name).
  * 	The argument (which) takes values TP_LOCAL or TP_FOREIGN.
- */ 
+ */
 
 /* 中文：把 isopcb 中的完整网络地址拷贝到 mbuf name 中 */
 /* EN: Copy a whole network address from an isopcb into the mbuf name */
@@ -338,14 +342,16 @@ iso_getnetaddr( isop, name, which)
  * It appears that setting a double pointer to the rtentry associated with
  * the destination, and returning the header size for the network protocol
  * suffices.
- * 
+ *
  * SIDE EFFECTS:
  * Sets tp_routep pointer in pcb.
  *
  * NOTES:
  */
 /* 中文：确定 CLNP 子网相关的 MTU：设置路由指针并返回 clnp 头部开销（CONS 返回 0） */
-/* EN: Determine CLNP subnet-dependent MTU: set the route pointer and return the clnp header size (0 for CONS) */
+/* EN: Determine CLNP subnet-dependent MTU: set the route pointer and return the clnp header
+ * size (0 for CONS)
+ */
 tpclnp_mtu(tpcb)
 register struct tp_pcb *tpcb;
 {
@@ -401,7 +407,7 @@ tpclnp_output(isop, m0, datalen, nochksum)
 		dump_mbuf(m0, "at tpclnp_output");
 	ENDDEBUG
 
-	return 
+	return
 		clnp_output(m0, isop, datalen,  /* flags */nochksum ? CLNP_NO_CKSUM : 0);
 }
 
@@ -418,7 +424,9 @@ tpclnp_output(isop, m0, datalen, nochksum)
  */
 
 /* 中文：用给定的本地/远端地址（而非 pcb）封装并发送单个 CLNP 包，用于错误报文 */
-/* EN: Package and send a single CLNP packet using explicit local/foreign addresses (for error packets) */
+/* EN: Package and send a single CLNP packet using explicit local/foreign addresses (for error
+ * packets)
+ */
 int
 tpclnp_output_dg(laddr, faddr, m0, datalen, ro, nochksum)
 	struct iso_addr		*laddr, *faddr;
@@ -462,13 +470,13 @@ tpclnp_output_dg(laddr, faddr, m0, datalen, ro, nochksum)
 	IncStat(ts_tpdu_sent);
 
 	err = clnp_output(m0, &tmppcb, datalen,  flags);
-	
+
 	/*
 	 *	Free route allocated by clnp (if the route was indeed allocated)
 	 */
 	if (tmppcb.isop_route.ro_rt)
 		RTFREE(tmppcb.isop_route.ro_rt);
-	
+
 	return(err);
 }
 /*
@@ -476,10 +484,12 @@ tpclnp_output_dg(laddr, faddr, m0, datalen, ro, nochksum)
  * 	clnp's input routine, indirectly through the protosw.
  * FUNCTION and ARGUMENTS:
  * Take a packet (m) from clnp, strip off the clnp header and give it to tp
- * No return value.  
+ * No return value.
  */
 /* 中文：CLNP 输入处理：剥离 clnp 头部并预处理后交给 tp_input 或 cltp_input */
-/* EN: CLNP input handler: strip the clnp header, preprocess, then deliver to tp_input or cltp_input */
+/* EN: CLNP input handler: strip the clnp header, preprocess, then deliver to tp_input or
+ * cltp_input
+ */
 ProtoHook
 tpclnp_input(m, src, dst, clnp_len, ce_bit)
 	register struct mbuf *m;
@@ -527,7 +537,7 @@ tpclnp_input(m, src, dst, clnp_len, ce_bit)
 	ENDDEBUG
 
 	IFDEBUG(D_TPISO)
-		printf("calling %sinput : src 0x%x, dst 0x%x, src addr:\n", 
+		printf("calling %sinput : src 0x%x, dst 0x%x, src addr:\n",
 			(input == tp_input ? "tp_" : "clts_"), src, dst);
 		dump_isoaddr(src);
 		printf(" dst addr:\n");
@@ -538,9 +548,9 @@ tpclnp_input(m, src, dst, clnp_len, ce_bit)
 				0, tpclnp_output_dg, ce_bit);
 
 	IFDEBUG(D_QUENCH)
-		{ 
+		{
 			if(time.tv_usec & 0x4 && time.tv_usec & 0x40) {
-				printf("tpclnp_input: FAKING %s\n", 
+				printf("tpclnp_input: FAKING %s\n",
 					tp_stat.ts_pkt_rcvd & 0x1?"QUENCH":"QUENCH2");
 				if(tp_stat.ts_pkt_rcvd & 0x1) {
 					tpclnp_ctlinput(PRC_QUENCH, &src);
@@ -599,11 +609,13 @@ tpiso_quench(isop)
  *	It either returns an error status to the user or
  *	it causes all connections on this address to be aborted
  *	by calling the appropriate xx_notify() routine.
- *	(cmd) is the type of ICMP error.   
+ *	(cmd) is the type of ICMP error.
  * 	(siso) is the address of the guy who sent the ER CLNPDU
  */
 /* 中文：CLNP 控制输入（类 ICMP 错误）：按 cmd 通知相关连接进行拥塞处理、复位或中止 */
-/* EN: CLNP control input (ICMP-like): notify affected connections for quench, reset or abort based on cmd */
+/* EN: CLNP control input (ICMP-like): notify affected connections for quench, reset or abort
+ * based on cmd
+ */
 ProtoHook
 tpclnp_ctlinput(cmd, siso)
 	int cmd;
@@ -674,7 +686,9 @@ tpclnp_ctlinput(cmd, siso)
 
 static struct sockaddr_iso siso = {sizeof(siso), AF_ISO};
 /* 中文：tpclnp_ctlinput 的变体：把 iso_addr 包装成 sockaddr_iso 后调用 tpclnp_ctlinput */
-/* EN: Variant of tpclnp_ctlinput that wraps an iso_addr into a sockaddr_iso before calling tpclnp_ctlinput */
+/* EN: Variant of tpclnp_ctlinput that wraps an iso_addr into a sockaddr_iso before calling
+ * tpclnp_ctlinput
+ */
 tpclnp_ctlinput1(cmd, isoa)
 	int cmd;
 	struct iso_addr *isoa;

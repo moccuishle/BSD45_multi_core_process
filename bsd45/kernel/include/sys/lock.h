@@ -14,7 +14,7 @@
 struct lock {
 	/* simplelock/lk_interlock：系统接口定义字段 simplelock（类型 struct）；系统接口定义字段 lk_interlock（类型 struct） */
 	struct	simplelock lk_interlock; /* lock on remaining fields */
-	/* u_int/lk_flags：系统接口定义字段 u_int（类型 u_int）；lk：标志位集合 */
+	/* lk_flags：系统接口定义字段 u_int（类型 u_int）；lk：标志位集合 */
 	u_int	lk_flags;		/* see below */
 	/* lk_sharecount：系统接口定义字段 lk_sharecount（类型 int） */
 	int	lk_sharecount;		/* # of accepted shared locks */

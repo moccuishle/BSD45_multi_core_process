@@ -50,9 +50,11 @@ typedef u_short vifi_t;		/* type of a vif index */
 struct vifctl {
 	/* vifi_t/vifc_vifi：网络协议栈字段 vifi_t（类型 vifi_t）；网络协议栈字段 vifc_vifi（类型 vifi_t） */
 	vifi_t	    vifc_vifi;	    	/* the index of the vif to be added */
-	/* u_char/vifc_flags：网络协议栈字段 u_char（类型 u_char）；vifc：标志位集合 */
+	/* vifc_flags：网络协议栈字段 u_char（类型 u_char）；vifc：标志位集合 */
 	u_char	    vifc_flags;     	/* VIFF_ flags defined below */
-	/* u_char/vifc_threshold：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 vifc_threshold（类型 u_char） */
+	/* vifc_threshold：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 vifc_threshold（类型
+	 * u_char）
+	 */
 	u_char	    vifc_threshold; 	/* min ttl required to forward on vif */
 	/* in_addr/vifc_lcl_addr：in：地址；vifc：lcl：地址 */
 	struct	in_addr vifc_lcl_addr;	/* local interface address */
@@ -89,7 +91,9 @@ struct mrtctl {
 	vifi_t	mrtc_parent;    	/* incoming vif */
 	/* vifbitmap_t/mrtc_children：网络协议栈字段 vifbitmap_t（类型 vifbitmap_t）；mrtc：子节点链表 */
 	vifbitmap_t mrtc_children;	/* outgoing children vifs */
-	/* vifbitmap_t/mrtc_leaves：网络协议栈字段 vifbitmap_t（类型 vifbitmap_t）；网络协议栈字段 mrtc_leaves（类型 vifbitmap_t） */
+	/* vifbitmap_t/mrtc_leaves：网络协议栈字段 vifbitmap_t（类型 vifbitmap_t）；网络协议栈字段
+	 * mrtc_leaves（类型 vifbitmap_t）
+	 */
 	vifbitmap_t mrtc_leaves;	/* subset of outgoing children vifs */
 };
 
@@ -101,9 +105,9 @@ struct mrtctl {
  */
 /* 作用：组播虚拟接口状态 */
 struct vif {
-	/* u_char/v_flags：网络协议栈字段 u_char（类型 u_char）；vnode：标志位集合 */
+	/* v_flags：网络协议栈字段 u_char（类型 u_char）；vnode：标志位集合 */
 	u_char	v_flags;		/* VIFF_ flags defined above */
-	/* u_char/v_threshold：网络协议栈字段 u_char（类型 u_char）；vnode：threshold */
+	/* v_threshold：网络协议栈字段 u_char（类型 u_char）；vnode：threshold */
 	u_char	v_threshold;		/* min ttl required to forward on vif */
 	/* in_addr/v_lcl_addr：in：地址；vnode：lcl：地址 */
 	struct	in_addr v_lcl_addr;	/* local interface address */
@@ -117,7 +121,7 @@ struct vif {
 	int	v_lcl_grps_max;		/* malloc'ed number of v_lcl_grps */
 	/* v_lcl_grps_n：vnode：lcl：grps：n */
 	int	v_lcl_grps_n;		/* used number of v_lcl_grps */
-	/* u_long/v_cached_group：u：超长名称计数；vnode：cached：group */
+	/* v_cached_group：u：超长名称计数；vnode：cached：group */
 	u_long	v_cached_group;		/* last grp looked-up (phyints only) */
 	/* v_cached_result：vnode：cached：结果 */
 	int	v_cached_result;	/* last look-up result (phyints only) */
@@ -155,21 +159,21 @@ struct mrt {
  */
 /* 作用：组播路由统计 */
 struct mrtstat {
-	/* u_long/mrts_mrt_lookups：u：超长名称计数；网络协议栈字段 mrts_mrt_lookups（类型 u_long） */
+	/* mrts_mrt_lookups：u：超长名称计数；网络协议栈字段 mrts_mrt_lookups（类型 u_long） */
 	u_long	mrts_mrt_lookups;	/* # multicast route lookups */
-	/* u_long/mrts_mrt_misses：u：超长名称计数；网络协议栈字段 mrts_mrt_misses（类型 u_long） */
+	/* mrts_mrt_misses：u：超长名称计数；网络协议栈字段 mrts_mrt_misses（类型 u_long） */
 	u_long	mrts_mrt_misses;	/* # multicast route cache misses */
-	/* u_long/mrts_grp_lookups：u：超长名称计数；网络协议栈字段 mrts_grp_lookups（类型 u_long） */
+	/* mrts_grp_lookups：u：超长名称计数；网络协议栈字段 mrts_grp_lookups（类型 u_long） */
 	u_long	mrts_grp_lookups;	/* # group address lookups */
-	/* u_long/mrts_grp_misses：u：超长名称计数；网络协议栈字段 mrts_grp_misses（类型 u_long） */
+	/* mrts_grp_misses：u：超长名称计数；网络协议栈字段 mrts_grp_misses（类型 u_long） */
 	u_long	mrts_grp_misses;	/* # group address cache misses */
-	/* u_long/mrts_no_route：u：超长名称计数；网络协议栈字段 mrts_no_route（类型 u_long） */
+	/* mrts_no_route：u：超长名称计数；网络协议栈字段 mrts_no_route（类型 u_long） */
 	u_long	mrts_no_route;		/* no route for packet's origin */
-	/* u_long/mrts_bad_tunnel：u：超长名称计数；网络协议栈字段 mrts_bad_tunnel（类型 u_long） */
+	/* mrts_bad_tunnel：u：超长名称计数；网络协议栈字段 mrts_bad_tunnel（类型 u_long） */
 	u_long	mrts_bad_tunnel;	/* malformed tunnel options */
-	/* u_long/mrts_cant_tunnel：u：超长名称计数；网络协议栈字段 mrts_cant_tunnel（类型 u_long） */
+	/* mrts_cant_tunnel：u：超长名称计数；网络协议栈字段 mrts_cant_tunnel（类型 u_long） */
 	u_long	mrts_cant_tunnel;	/* no room for tunnel options */
-	/* u_long/mrts_wrong_if：u：超长名称计数；mrts：wrong：网络接口 */
+	/* mrts_wrong_if：u：超长名称计数；mrts：wrong：网络接口 */
 	u_long	mrts_wrong_if;		/* arrived on the wrong interface */
 };
 

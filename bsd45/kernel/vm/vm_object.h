@@ -22,11 +22,15 @@
 struct vm_object {
 	/* pglist/memq：虚拟内存管理字段 pglist（类型 struct）；虚拟内存管理字段 memq（类型 struct） */
 	struct pglist		memq;		/* Resident memory */
-	/* TAILQ_ENTRY/vm_object/object_list：虚拟内存管理字段 TAILQ_ENTRY（类型 TAILQ_ENTRY(vm_object)）；虚拟内存：虚拟内存对象；虚拟内存对象：链表 */
+	/* TAILQ_ENTRY/vm_object/object_list：虚拟内存管理字段 TAILQ_ENTRY（类型
+	 * TAILQ_ENTRY(vm_object)）；虚拟内存：虚拟内存对象；虚拟内存对象：链表
+	 */
 	TAILQ_ENTRY(vm_object)	object_list;	/* list of all objects */
-	/* u_short/flags：虚拟内存管理字段 u_short（类型 u_short）；标志位集合 */
+	/* flags：虚拟内存管理字段 u_short（类型 u_short）；标志位集合 */
 	u_short			flags;		/* see below */
-	/* u_short/paging_in_progress：虚拟内存管理字段 u_short（类型 u_short）；虚拟内存管理字段 paging_in_progress（类型 u_short） */
+	/* u_short/paging_in_progress：虚拟内存管理字段 u_short（类型 u_short）；虚拟内存管理字段
+	 * paging_in_progress（类型 u_short）
+	 */
 	u_short			paging_in_progress; /* Paging (in or out) so
 						    don't collapse or destroy */
 	/* simple_lock_data_t/Lock：simple：锁：数据区：t；虚拟内存管理字段 Lock（类型 simple_lock_data_t） */
@@ -49,7 +53,9 @@ struct vm_object {
 	struct vm_object	*shadow;	/* My shadow */
 	/* vm_offset_t/shadow_offset：虚拟内存：对象内偏移：t；影子对象：对象内偏移 */
 	vm_offset_t		shadow_offset;	/* Offset in shadow */
-	/* TAILQ_ENTRY/vm_object/cached_list：虚拟内存管理字段 TAILQ_ENTRY（类型 TAILQ_ENTRY(vm_object)）；虚拟内存：虚拟内存对象；cached：链表 */
+	/* TAILQ_ENTRY/vm_object/cached_list：虚拟内存管理字段 TAILQ_ENTRY（类型
+	 * TAILQ_ENTRY(vm_object)）；虚拟内存：虚拟内存对象；cached：链表
+	 */
 	TAILQ_ENTRY(vm_object)	cached_list;	/* for persistence */
 };
 /*
@@ -63,7 +69,10 @@ TAILQ_HEAD(vm_object_hash_head, vm_object_hash_entry);
 
 /* 作用：虚拟内存对象哈希表中的条目 */
 struct vm_object_hash_entry {
-	/* TAILQ_ENTRY/vm_object_hash_entry/hash_links：虚拟内存子系统字段 TAILQ_ENTRY（类型 TAILQ_ENTRY(vm_object_hash_entry)）；虚拟内存：虚拟内存对象：hash：链表条目；虚拟内存子系统字段 hash_links（类型 TAILQ_ENTRY(vm_object_hash_entry)） */
+	/* TAILQ_ENTRY/vm_object_hash_entry/hash_links：虚拟内存子系统字段 TAILQ_ENTRY（类型
+	 * TAILQ_ENTRY(vm_object_hash_entry)）；虚拟内存：虚拟内存对象：hash：链表条目；虚拟内存子系统
+	 * 字段 hash_links（类型 TAILQ_ENTRY(vm_object_hash_entry)）
+	 */
 	TAILQ_ENTRY(vm_object_hash_entry)  hash_links;	/* hash chain links */
 	/* vm_object_t/object：虚拟内存：虚拟内存对象：t；虚拟内存对象 */
 	vm_object_t			   object;	/* object represented */

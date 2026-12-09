@@ -42,7 +42,7 @@
  */
 /* 作用：IPv4 地址 */
 struct in_addr {
-	/* u_long/s_addr：u：超长名称计数；套接字/文件描述符参数：地址 */
+	/* s_addr：u：超长名称计数；套接字/文件描述符参数：地址 */
 	u_long s_addr;
 };
 
@@ -94,11 +94,11 @@ struct in_addr {
  */
 /* 作用：IPv4 套接字地址 */
 struct sockaddr_in {
-	/* u_char/sin_len：网络协议栈字段 u_char（类型 u_char）；sin：数据长度（字节） */
+	/* sin_len：网络协议栈字段 u_char（类型 u_char）；sin：数据长度（字节） */
 	u_char	sin_len;
-	/* u_char/sin_family：网络协议栈字段 u_char（类型 u_char）；sin：地址族 */
+	/* sin_family：网络协议栈字段 u_char（类型 u_char）；sin：地址族 */
 	u_char	sin_family;
-	/* u_short/sin_port：网络协议栈字段 u_short（类型 u_short）；sin：端口号 */
+	/* sin_port：网络协议栈字段 u_short（类型 u_short）；sin：端口号 */
 	u_short	sin_port;
 	/* in_addr/sin_addr：in：地址；sin：地址 */
 	struct	in_addr sin_addr;

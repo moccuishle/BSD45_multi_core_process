@@ -44,11 +44,15 @@ static unsigned f_ipg, f_inopb, f_nindir;
 static unsigned f_fsbtodb;
 static int f_mounted;
 
-/* EN: The statically allocated FFS root vnode (inode 2).  vfs.c mounts it on "/" when booted from disk. */
+/* EN: The statically allocated FFS root vnode (inode 2). vfs.c mounts it on "/" when booted
+ * from disk.
+ */
 static struct vnode ffs_rootv;
 
 /* 中文：返回静态分配的 FFS 根 vnode（inode 2），从磁盘启动时由 vfs.c 挂载到根目录 */
-/* EN: Return the statically allocated FFS root vnode (inode 2), mounted on "/" by vfs.c when booting from disk */
+/* EN: Return the statically allocated FFS root vnode (inode 2), mounted on "/" by vfs.c when
+ * booting from disk
+ */
 struct vnode *
 ffs_root(void)
 {
@@ -101,7 +105,9 @@ frag_to_sec(unsigned frag)
 }
 
 /* 中文：从 ATA 磁盘挂载 FFS：读取字节 8192 处的超级块、校验魔数并解析本镜像使用的几何参数，成功返回 0 */
-/* EN: Mount the FFS from the ATA disk: read the superblock at byte 8192, validate the magic and decode the geometry this image uses. Returns 0 on success. */
+/* EN: Mount the FFS from the ATA disk: read the superblock at byte 8192, validate the magic
+ * and decode the geometry this image uses. Returns 0 on success.
+ */
 int
 ffs_mount(void)
 {
@@ -152,8 +158,12 @@ ffs_mounted(void)
 	return (f_mounted);
 }
 
-/* 中文：把磁盘上编号为 ino 的 inode 读入 128 字节的 dinode 缓冲区；inode 1 是 f_iblkno 处 inode 表的首项，每个 inode 占 INOSIZE 字节 */
-/* EN: Read the on-disk inode `ino` into the 128-byte dinode buffer. inode 1 is the first entry in the inode table at fragment f_iblkno; each inode is INOSIZE bytes. */
+/* 中文：把磁盘上编号为 ino 的 inode 读入 128 字节的 dinode 缓冲区；inode 1 是 f_iblkno 处
+ * inode 表的首项，每个 inode 占 INOSIZE 字节
+ */
+/* EN: Read the on-disk inode `ino` into the 128-byte dinode buffer. inode 1 is the first entry
+ * in the inode table at fragment f_iblkno; each inode is INOSIZE bytes.
+ */
 static int
 ffs_inode(unsigned ino, unsigned char din[INOSIZE])
 {
@@ -173,7 +183,9 @@ ffs_inode(unsigned ino, unsigned char din[INOSIZE])
 }
 
 /* 中文：用 di_db[0..11] 直接块、再用单级间接块 di_ib[0]，把逻辑 4096 字节块号映射到其磁盘 fragment；失败返回 0 */
-/* EN: Map a logical 4096-byte block number to its disk fragment using di_db[0..11] then the single-indirect di_ib[0]. Returns 0 on failure. */
+/* EN: Map a logical 4096-byte block number to its disk fragment using di_db[0..11] then the
+ * single-indirect di_ib[0]. Returns 0 on failure.
+ */
 static unsigned
 ffs_lbn_to_frag(const unsigned char din[INOSIZE], unsigned lbn)
 {
@@ -197,7 +209,9 @@ ffs_lbn_to_frag(const unsigned char din[INOSIZE], unsigned lbn)
 }
 
 /* 中文：用直接块加单级间接块读取普通 inode 的字节区间 [off,off+len) 到 buf；返回实际拷贝字节数，失败返回 -1 */
-/* EN: Read byte range [off,off+len) of a regular inode using direct + single-indirect blocks. Returns bytes copied or -1. */
+/* EN: Read byte range [off,off+len) of a regular inode using direct + single-indirect blocks.
+ * Returns bytes copied or -1.
+ */
 static int
 ffs_readfile(const unsigned char din[INOSIZE], unsigned off, void *buf,
     unsigned len)
@@ -241,7 +255,9 @@ ffs_readfile(const unsigned char din[INOSIZE], unsigned off, void *buf,
 }
 
 /* 中文：在目录 inode 中查找名字 name，把匹配项的子 inode 号写入 *inop；返回 0、-ENOENT 或 -EIO */
-/* EN: Scan a directory inode for `name`, filling *inop with the child inode number. Returns 0, -ENOENT or -EIO. */
+/* EN: Scan a directory inode for `name`, filling *inop with the child inode number. Returns 0,
+ * -ENOENT or -EIO.
+ */
 static int
 ffs_dirlookup(const unsigned char din[INOSIZE], const char *name,
     unsigned *inop)
@@ -289,7 +305,9 @@ ffs_statino(unsigned ino, int *type, unsigned *size)
 }
 
 /* 中文：vnodeops.lookup：父 vnode 的 lba 保存其 inode 号，在该目录中查找 name 并分配一个以子 inode 为键的子 vnode */
-/* EN: vnodeops.lookup: the parent vnode's lba holds its inode number; find `name` in that directory and allocate a child vnode keyed by the child inode. */
+/* EN: vnodeops.lookup: the parent vnode's lba holds its inode number; find `name` in that
+ * directory and allocate a child vnode keyed by the child inode.
+ */
 static int
 ffs_lookup_op(struct vnode *dv, const char *name, struct vnode **vpp)
 {

@@ -38,13 +38,13 @@
 
                       All Rights Reserved
 
-Permission to use, copy, modify, and distribute this software and its 
-documentation for any purpose and without fee is hereby granted, 
+Permission to use, copy, modify, and distribute this software and its
+documentation for any purpose and without fee is hereby granted,
 provided that the above copyright notice appear in all copies and that
-both that copyright notice and this permission notice appear in 
+both that copyright notice and this permission notice appear in
 supporting documentation, and that the name of IBM not be
 used in advertising or publicity pertaining to distribution of the
-software without specific, written prior permission.  
+software without specific, written prior permission.
 
 IBM DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE, INCLUDING
 ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS, IN NO EVENT SHALL
@@ -87,13 +87,15 @@ extern struct clnp_fragl *clnp_frags;
  *
  * RETURNS:			pointer to next fragment in list of fragments
  *
- * SIDE EFFECTS:	
+ * SIDE EFFECTS:
  *
- * NOTES:			
+ * NOTES:
  *			TODO: send ER back to source
  */
 /* 中文：释放一个 CLNP 分片头及其挂载的所有分片与原始头副本，从全局分片链摘除后返回链中下一个分片 */
-/* EN: Free a CLNP fragment header along with its attached fragments and original-header copy, unlink it from the global list and return the next fragment */
+/* EN: Free a CLNP fragment header along with its attached fragments and original-header copy,
+ * unlink it from the global list and return the next fragment
+ */
 struct clnp_fragl *
 clnp_freefrags(cfh)
 register struct clnp_fragl	*cfh;	/* fragment header to delete */
@@ -136,17 +138,19 @@ register struct clnp_fragl	*cfh;	/* fragment header to delete */
 /*
  * FUNCTION:		clnp_slowtimo
  *
- * PURPOSE:			clnp timer processing; if the ttl expires on a 
+ * PURPOSE:			clnp timer processing; if the ttl expires on a
  *					packet on the reassembly queue, discard it.
  *
  * RETURNS:			none
  *
- * SIDE EFFECTS:	
+ * SIDE EFFECTS:
  *
- * NOTES:			
+ * NOTES:
  */
 /* 中文：CLNP 慢超时处理：在 splnet 下递减重组队列中每个分片头的 TTL，TTL 归零则释放该分片 */
-/* EN: CLNP slow timeout: under splnet decrement the TTL of each fragment header in the reassembly queue, freeing those whose TTL hits zero */
+/* EN: CLNP slow timeout: under splnet decrement the TTL of each fragment header in the
+ * reassembly queue, freeing those whose TTL hits zero
+ */
 clnp_slowtimo()
 {
 	register struct clnp_fragl	*cfh = clnp_frags;
@@ -170,9 +174,9 @@ clnp_slowtimo()
  *
  * RETURNS:			none
  *
- * SIDE EFFECTS:	
+ * SIDE EFFECTS:
  *
- * NOTES:			
+ * NOTES:
  *	TODO: should send back ER
  */
 /* 中文：清空所有重组数据报分片：遍历全局分片链并逐个释放 */

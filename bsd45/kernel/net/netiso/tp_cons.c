@@ -38,13 +38,13 @@
 
                       All Rights Reserved
 
-Permission to use, copy, modify, and distribute this software and its 
-documentation for any purpose and without fee is hereby granted, 
+Permission to use, copy, modify, and distribute this software and its
+documentation for any purpose and without fee is hereby granted,
 provided that the above copyright notice appear in all copies and that
-both that copyright notice and this permission notice appear in 
+both that copyright notice and this permission notice appear in
 supporting documentation, and that the name of IBM not be
 used in advertising or publicity pertaining to distribution of the
-software without specific, written prior permission.  
+software without specific, written prior permission.
 
 IBM DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE, INCLUDING
 ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS, IN NO EVENT SHALL
@@ -59,7 +59,7 @@ SOFTWARE.
 /*
  * ARGO Project, Computer Sciences Dept., University of Wisconsin - Madison
  */
-/* 
+/*
  * ARGO TP
  * $Header: tp_cons.c,v 5.6 88/11/18 17:27:13 nhall Exp $
  * $Source: /usr/argo/sys/netiso/RCS/tp_cons.c,v $
@@ -67,8 +67,8 @@ SOFTWARE.
  * Here is where you find the iso- and cons-dependent code.  We've tried
  * keep all net-level and (primarily) address-family-dependent stuff
  * out of the tp source, and everthing here is reached indirectly
- * through a switch table (struct nl_protosw *) tpcb->tp_nlproto 
- * (see tp_pcb.c). 
+ * through a switch table (struct nl_protosw *) tpcb->tp_nlproto
+ * (see tp_pcb.c).
  * The routines here are:
  *	tpcons_input: pullup and call tp_input w/ correct arguments
  *	tpcons_output: package a pkt for cons given an isopcb & some data
@@ -118,7 +118,9 @@ int tpcons_output();
  */
 
 /* 中文：为 X.25/cons 连接 TP 控制块，附加 pklcd 通道并调用 cons_connect 建立连接 */
-/* EN: Connect a TP control block over X.25/cons by attaching a pklcd channel and calling cons_connect */
+/* EN: Connect a TP control block over X.25/cons by attaching a pklcd channel and calling
+ * cons_connect
+ */
 tpcons_pcbconnect(isop, nam)
 struct isopcb *isop;
 register struct mbuf *nam;
@@ -136,7 +138,7 @@ register struct mbuf *nam;
 		/* oh, dear, throw packet away */
 		pk_disconnect((struct pklcd *)isop->isop_chan);
 		isop->isop_chan = 0;
-	} else 
+	} else
 		isop->isop_refcnt = 1;
 	return error;
 }
@@ -149,10 +151,12 @@ register struct mbuf *nam;
  * THIS MAYBE BELONGS IN SOME OTHER PLACE??? but i think not -
  */
 /* 中文：处理 cons 协议控制输入：发送完成时为 class 0 伪造 ACK，路由失效时复位，其余交 tpclnp_ctlinput */
-/* EN: Handle cons protocol control input: fake an ACK on send-done for class 0, reset on route-dead, else delegate to tpclnp_ctlinput */
+/* EN: Handle cons protocol control input: fake an ACK on send-done for class 0, reset on
+ * route-dead, else delegate to tpclnp_ctlinput
+ */
 ProtoHook
 tpcons_ctlinput(cmd, siso, isop)
-	int cmd; 
+	int cmd;
 	struct sockaddr_iso *siso;
 	struct isopcb *isop;
 {
@@ -175,7 +179,7 @@ tpcons_ctlinput(cmd, siso, isop)
 				register SeqNum	seq =  SEQ_ADD(tpcb, tpcb->tp_snduna, 1);
 
 				IFTRACE(D_DATA)
-					tptrace(TPPTmisc, "FAKE ACK seq cdt 1", 
+					tptrace(TPPTmisc, "FAKE ACK seq cdt 1",
 						seq, 0,0,0);
 				ENDTRACE
 				IFDEBUG(D_DATA)
@@ -209,8 +213,8 @@ tpcons_ctlinput(cmd, siso, isop)
  * 	cons's intr routine
  * FUNCTION and ARGUMENTS:
  * Take a packet (m) from cons, pullup m as required by tp,
- *  ignore the socket argument, and call tp_input. 
- * No return value.  
+ *  ignore the socket argument, and call tp_input.
+ * No return value.
  */
 /* 中文：cons 中断入口：对收到的 mbuf 做 pullup 预处理后交给 tp_input 处理 */
 /* EN: cons interrupt entry: pre-pullup the received mbuf and pass it to tp_input */
@@ -247,7 +251,9 @@ tpcons_input(m, faddr, laddr, channel)
  */
 
 /* 中文：把 TP 发出的 mbuf 封装成 cons 可接受的包，按需补 PKTHDR、重连通道后发送 */
-/* EN: Package a TP mbuf for cons: add a PKTHDR if needed, reconnect the channel if necessary, then send */
+/* EN: Package a TP mbuf for cons: add a PKTHDR if needed, reconnect the channel if necessary,
+ * then send
+ */
 int
 tpcons_output(isop, m0, datalen, nochksum)
 	struct isopcb		*isop;

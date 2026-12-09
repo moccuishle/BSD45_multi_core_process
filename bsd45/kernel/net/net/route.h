@@ -4,7 +4,7 @@
 
 /*
  * Kernel resident routing tables.
- * 
+ *
  * The routing tables are initialized when interface addresses
  * are set by making entries for all directly connected interfaces.
  */
@@ -28,25 +28,25 @@ struct route {
  */
 /* 作用：路由度量值（RTT、窗口、MTU 等） */
 struct rt_metrics {
-	/* u_long/rmx_locks：u：超长名称计数；网络协议栈字段 rmx_locks（类型 u_long） */
+	/* rmx_locks：u：超长名称计数；网络协议栈字段 rmx_locks（类型 u_long） */
 	u_long	rmx_locks;	/* Kernel must leave these values alone */
-	/* u_long/rmx_mtu：u：超长名称计数；网络协议栈字段 rmx_mtu（类型 u_long） */
+	/* rmx_mtu：u：超长名称计数；网络协议栈字段 rmx_mtu（类型 u_long） */
 	u_long	rmx_mtu;	/* MTU for this path */
-	/* u_long/rmx_hopcount：u：超长名称计数；网络协议栈字段 rmx_hopcount（类型 u_long） */
+	/* rmx_hopcount：u：超长名称计数；网络协议栈字段 rmx_hopcount（类型 u_long） */
 	u_long	rmx_hopcount;	/* max hops expected */
-	/* u_long/rmx_expire：u：超长名称计数；网络协议栈字段 rmx_expire（类型 u_long） */
+	/* rmx_expire：u：超长名称计数；网络协议栈字段 rmx_expire（类型 u_long） */
 	u_long	rmx_expire;	/* lifetime for route, e.g. redirect */
-	/* u_long/rmx_recvpipe：u：超长名称计数；网络协议栈字段 rmx_recvpipe（类型 u_long） */
+	/* rmx_recvpipe：u：超长名称计数；网络协议栈字段 rmx_recvpipe（类型 u_long） */
 	u_long	rmx_recvpipe;	/* inbound delay-bandwith product */
-	/* u_long/rmx_sendpipe：u：超长名称计数；网络协议栈字段 rmx_sendpipe（类型 u_long） */
+	/* rmx_sendpipe：u：超长名称计数；网络协议栈字段 rmx_sendpipe（类型 u_long） */
 	u_long	rmx_sendpipe;	/* outbound delay-bandwith product */
-	/* u_long/rmx_ssthresh：u：超长名称计数；网络协议栈字段 rmx_ssthresh（类型 u_long） */
+	/* rmx_ssthresh：u：超长名称计数；网络协议栈字段 rmx_ssthresh（类型 u_long） */
 	u_long	rmx_ssthresh;	/* outbound gateway buffer limit */
-	/* u_long/rmx_rtt：u：超长名称计数；网络协议栈字段 rmx_rtt（类型 u_long） */
+	/* rmx_rtt：u：超长名称计数；网络协议栈字段 rmx_rtt（类型 u_long） */
 	u_long	rmx_rtt;	/* estimated round trip time */
-	/* u_long/rmx_rttvar：u：超长名称计数；网络协议栈字段 rmx_rttvar（类型 u_long） */
+	/* rmx_rttvar：u：超长名称计数；网络协议栈字段 rmx_rttvar（类型 u_long） */
 	u_long	rmx_rttvar;	/* estimated rtt variance */
-	/* u_long/rmx_pksent：u：超长名称计数；网络协议栈字段 rmx_pksent（类型 u_long） */
+	/* rmx_pksent：u：超长名称计数；网络协议栈字段 rmx_pksent（类型 u_long） */
 	u_long	rmx_pksent;	/* packets sent using this route */
 };
 
@@ -80,7 +80,7 @@ struct rtentry {
 	short	rt_flags;		/* up/down?, host/net */
 	/* rt_refcnt：rt：引用计数 */
 	short	rt_refcnt;		/* # held references */
-	/* u_long/rt_use：u：超长名称计数；网络协议栈字段 rt_use（类型 u_long） */
+	/* rt_use：u：超长名称计数；网络协议栈字段 rt_use（类型 u_long） */
 	u_long	rt_use;			/* raw # packets forwarded */
 	/* ifnet/rt_ifp：网络协议栈字段 ifnet（类型 struct）；rt：网络接口指针 */
 	struct	ifnet *rt_ifp;		/* the answer: interface to use */
@@ -88,7 +88,7 @@ struct rtentry {
 	struct	ifaddr *rt_ifa;		/* the answer: interface to use */
 	/* sockaddr/rt_genmask：网络协议栈字段 sockaddr（类型 struct）；网络协议栈字段 rt_genmask（类型 struct） */
 	struct	sockaddr *rt_genmask;	/* for generation of cloned routes */
-	/* caddr_t/rt_llinfo：网络协议栈字段 caddr_t（类型 caddr_t）；网络协议栈字段 rt_llinfo（类型 caddr_t） */
+	/* rt_llinfo：网络协议栈字段 caddr_t（类型 caddr_t）；网络协议栈字段 rt_llinfo（类型 caddr_t） */
 	caddr_t	rt_llinfo;		/* pointer to link level info cache */
 	/* rt_metrics/rt_rmx：网络协议栈字段 rt_metrics（类型 struct）；网络协议栈字段 rt_rmx（类型 struct） */
 	struct	rt_metrics rt_rmx;	/* metrics used by rx'ing protocols */
@@ -102,7 +102,7 @@ struct rtentry {
  */
 /* 作用：网络协议栈中使用的 ortentry 结构，字段含义见各成员注释 */
 struct ortentry {
-	/* u_long/rt_hash：u：超长名称计数；网络协议栈字段 rt_hash（类型 u_long） */
+	/* rt_hash：u：超长名称计数；网络协议栈字段 rt_hash（类型 u_long） */
 	u_long	rt_hash;		/* to speed lookups */
 	/* sockaddr/rt_dst：网络协议栈字段 sockaddr（类型 struct）；rt：目的地址 */
 	struct	sockaddr rt_dst;	/* key */
@@ -112,7 +112,7 @@ struct ortentry {
 	short	rt_flags;		/* up/down?, host/net */
 	/* rt_refcnt：rt：引用计数 */
 	short	rt_refcnt;		/* # held references */
-	/* u_long/rt_use：u：超长名称计数；网络协议栈字段 rt_use（类型 u_long） */
+	/* rt_use：u：超长名称计数；网络协议栈字段 rt_use（类型 u_long） */
 	u_long	rt_use;			/* raw # packets forwarded */
 	/* ifnet/rt_ifp：网络协议栈字段 ifnet（类型 struct）；rt：网络接口指针 */
 	struct	ifnet *rt_ifp;		/* the answer: interface to use */
@@ -156,13 +156,13 @@ struct	rtstat {
  */
 /* 作用：路由消息头，用于内核与用户态交换路由信息 */
 struct rt_msghdr {
-	/* u_short/rtm_msglen：网络协议栈字段 u_short（类型 u_short）；网络协议栈字段 rtm_msglen（类型 u_short） */
+	/* rtm_msglen：网络协议栈字段 u_short（类型 u_short）；网络协议栈字段 rtm_msglen（类型 u_short） */
 	u_short	rtm_msglen;	/* to skip over non-understood messages */
-	/* u_char/rtm_version：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 rtm_version（类型 u_char） */
+	/* rtm_version：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 rtm_version（类型 u_char） */
 	u_char	rtm_version;	/* future binary compatibility */
-	/* u_char/rtm_type：网络协议栈字段 u_char（类型 u_char）；rtm：类型 */
+	/* rtm_type：网络协议栈字段 u_char（类型 u_char）；rtm：类型 */
 	u_char	rtm_type;	/* message type */
-	/* u_short/rtm_index：网络协议栈字段 u_short（类型 u_short）；rtm：索引 */
+	/* rtm_index：网络协议栈字段 u_short（类型 u_short）；rtm：索引 */
 	u_short	rtm_index;	/* index for associated ifp */
 	/* rtm_flags：rtm：标志位集合 */
 	int	rtm_flags;	/* flags, incl. kern & message, e.g. DONE */
@@ -176,7 +176,7 @@ struct rt_msghdr {
 	int	rtm_errno;	/* why failed */
 	/* rtm_use：网络协议栈字段 rtm_use（类型 int） */
 	int	rtm_use;	/* from rtentry */
-	/* u_long/rtm_inits：u：超长名称计数；网络协议栈字段 rtm_inits（类型 u_long） */
+	/* rtm_inits：u：超长名称计数；网络协议栈字段 rtm_inits（类型 u_long） */
 	u_long	rtm_inits;	/* which metrics we are initializing */
 	/* rt_metrics/rtm_rmx：网络协议栈字段 rt_metrics（类型 struct）；网络协议栈字段 rtm_rmx（类型 struct） */
 	struct	rt_metrics rtm_rmx; /* metrics themselves */
@@ -237,7 +237,9 @@ struct rt_msghdr {
 struct rt_addrinfo {
 	/* rti_addrs：网络协议栈字段 rti_addrs（类型 int） */
 	int	rti_addrs;
-	/* sockaddr/rti_info/RTAX_MAX：网络协议栈字段 sockaddr（类型 struct）；网络协议栈字段 rti_info（类型 struct）；网络协议栈字段 RTAX_MAX（类型 struct） */
+	/* sockaddr/rti_info/RTAX_MAX：网络协议栈字段 sockaddr（类型 struct）；网络协议栈字段
+	 * rti_info（类型 struct）；网络协议栈字段 RTAX_MAX（类型 struct）
+	 */
 	struct	sockaddr *rti_info[RTAX_MAX];
 };
 

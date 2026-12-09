@@ -111,7 +111,9 @@ proc_wake(struct process *p)
  * their context in kthread.t_regs and are scheduled by the thread table.
  */
 /* 中文：创建用户级线程：分配 tid 与用户栈（或采用指定栈顶）、生成 kthread、设置入口/参数/上下文并置为可运行，返回 tid */
-/* EN: Create a user thread: allocate a tid and user stack (or use a given top), spawn a kthread, set entry/arg/context and mark runnable, returning the tid */
+/* EN: Create a user thread: allocate a tid and user stack (or use a given top), spawn a
+ * kthread, set entry/arg/context and mark runnable, returning the tid
+ */
 int
 thread_create(struct sysregs *r)
 {
@@ -161,7 +163,9 @@ thread_create(struct sysregs *r)
 
 
 /* 中文：终止当前线程：主线程走 proc_exit，其余线程置僵尸、减少计数、唤醒 join 者，分离线程则释放，最后调度 */
-/* EN: Exit the current thread: main thread calls proc_exit; others become zombie, decrement count, wake joiners, free if detached, then schedule */
+/* EN: Exit the current thread: main thread calls proc_exit; others become zombie, decrement
+ * count, wake joiners, free if detached, then schedule
+ */
 void
 thread_exit_current(int code)
 {
@@ -256,7 +260,9 @@ thread_exit_current(int code)
 
 
 /* 中文：分离线程 tid：找不到返回 ESRCH，已被 join 返回 EINVAL，否则置分离标志 */
-/* EN: Detach thread tid: ESRCH if not found, EINVAL if already joined, else set the detached flag */
+/* EN: Detach thread tid: ESRCH if not found, EINVAL if already joined, else set the detached
+ * flag
+ */
 int
 thread_detach(int tid)
 {
@@ -273,7 +279,9 @@ thread_detach(int tid)
 
 
 /* 中文：等待线程 tid：已僵尸则取退出码并释放，否则当前线程记录 join_tid、保存上下文、阻塞并调度 */
-/* EN: Join thread tid: if zombie take its exit code and free it, else record join_tid, save context, block and schedule */
+/* EN: Join thread tid: if zombie take its exit code and free it, else record join_tid, save
+ * context, block and schedule
+ */
 int
 thread_join(int tid, struct sysregs *r)
 {
@@ -382,4 +390,3 @@ thread_yield(struct sysregs *r)
 	}
 	proc_sched();
 }
-

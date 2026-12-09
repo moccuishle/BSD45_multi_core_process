@@ -407,7 +407,9 @@ m_cat(m, n)
 }
 
 /* 中文：调整 mbuf 链长度：req_len 为正时从头部裁剪，为负时从尾部裁剪 */
-/* EN: Adjust an mbuf chain's length: trim from the head if req_len is positive, from the tail if negative */
+/* EN: Adjust an mbuf chain's length: trim from the head if req_len is positive, from the tail
+ * if negative
+ */
 void
 m_adj(mp, req_len)
 	struct mbuf *mp;
@@ -493,7 +495,9 @@ m_adj(mp, req_len)
 int MPFail;
 
 /* 中文：重排 mbuf 链使前 len 字节连续存放于一个 mbuf 数据区，成功返回新链，失败释放并返回 NULL */
-/* EN: Rearrange the chain so the first len bytes are contiguous; returns the new chain, or frees and returns NULL on failure */
+/* EN: Rearrange the chain so the first len bytes are contiguous; returns the new chain, or
+ * frees and returns NULL on failure
+ */
 struct mbuf *
 m_pullup(n, len)
 	register struct mbuf *n;
@@ -559,7 +563,9 @@ bad:
  * attempts to restore the chain to its original state.
  */
 /* 中文：在 len0 字节处把 mbuf 链一分为二，返回尾部链（失败返回 NULL 并尽量恢复原链） */
-/* EN: Split an mbuf chain at len0 bytes and return the tail (NULL on failure, restoring the chain if possible) */
+/* EN: Split an mbuf chain at len0 bytes and return the tail (NULL on failure, restoring the
+ * chain if possible)
+ */
 struct mbuf *
 m_split(m0, len0, wait)
 	register struct mbuf *m0;

@@ -110,7 +110,9 @@ eopnotsupp()
  * on a specific object or file type.
  */
 /* 中文：对特定对象或文件类型的无效操作，返回 EINVAL（无效参数）错误 */
-/* EN: Stub for an invalid operation on a given object/file type, returning EINVAL (invalid argument) */
+/* EN: Stub for an invalid operation on a given object/file type, returning EINVAL (invalid
+ * argument)
+ */
 int
 einval()
 {

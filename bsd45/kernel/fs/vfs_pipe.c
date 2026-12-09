@@ -60,8 +60,13 @@ pipe_addref(struct pipe *pp, int rw)
 }
 
 
-/* 中文：在指定进程页目录下在内核缓冲与用户地址 va 之间拷贝 n 字节。S7.8.2 起先走不切 CR3 的 SCRATCH 直写；仅当目标页是 COW（需要为属主私有化）时才回退到临时切 CR3 的老路径。 */
-/* EN: Copy n bytes between a kernel buffer and user address va under a given page directory.  Since S7.8.2 this goes through the CR3-free SCRATCH path first and only falls back to the old temporary-CR3 switch when a target page is COW (it must be privatised for its owner). */
+/* 中文：在指定进程页目录下在内核缓冲与用户地址 va 之间拷贝 n 字节。S7.8.2 起先走不切 CR3 的
+ * SCRATCH 直写；仅当目标页是 COW（需要为属主私有化）时才回退到临时切 CR3 的老路径。
+ */
+/* EN: Copy n bytes between a kernel buffer and user address va under a given page directory.
+ * Since S7.8.2 this goes through the CR3-free SCRATCH path first and only falls back to the
+ * old temporary-CR3 switch when a target page is COW (it must be privatised for its owner).
+ */
 static void
 pipe_copy(unsigned pd, unsigned va, const void *kbuf, unsigned n, int touser)
 {
@@ -140,14 +145,15 @@ ipc_fail_waiters(unsigned port)
 }
 
 
-
 /*
  * Hand pending data to a reader blocked inside read().  The copy happens in
  * the writer's context, so the reader's page directory is installed for the
  * duration; the kernel is mapped in both.
  */
 /* 中文：把管道中待读数据交给阻塞的读者：在读者页目录上下文把数据拷入其缓冲，处理环形回绕，置结果并唤醒；eof 时返回 0 */
-/* EN: Hand pending pipe data to a blocked reader: copy into its buffer under its page directory handling ring wrap, set result and wake; EOF yields 0 */
+/* EN: Hand pending pipe data to a blocked reader: copy into its buffer under its page
+ * directory handling ring wrap, set result and wake; EOF yields 0
+ */
 void
 pipe_wake_reader_locked(struct pipe *pp, int eof)
 {
@@ -182,7 +188,9 @@ pipe_wake_reader_locked(struct pipe *pp, int eof)
 
 
 /* 中文：把管道数据在写者上下文拷入阻塞读者缓冲，处理环形回绕并置结果唤醒；epipe 时返回 -EPIPE */
-/* EN: Copy pipe data into a blocked writer's buffer in the writer's context handling ring wrap, set result and wake; epipe yields -EPIPE */
+/* EN: Copy pipe data into a blocked writer's buffer in the writer's context handling ring
+ * wrap, set result and wake; epipe yields -EPIPE
+ */
 void
 pipe_wake_writer_locked(struct pipe *pp, int epipe)
 {
@@ -215,4 +223,3 @@ pipe_wake_writer_locked(struct pipe *pp, int epipe)
 	tf_ret(&p->uk_regs) = n;
 	proc_wake(p);
 }
-

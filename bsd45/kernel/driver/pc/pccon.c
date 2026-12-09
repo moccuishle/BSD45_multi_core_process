@@ -169,8 +169,13 @@ extern void	console_pte_check(void);
  * return 0xff, which would otherwise look like "LSR: data ready" and make
  * cngetc() return 0xff forever, so the keyboard was never polled.
  */
-/* EN: Probes COM1: rejects 0xff (unmapped port), then uses the 16550A scratch register (0x3f8+7) write/read-back test, falling back to the canonical LSR THRE|TEMT pattern. Returns 1 when a UART answers. */
-/* 中文：探测 COM1：读到 0xff（端口未映射）直接判无；再用 16550A 的 scratch 寄存器（0x3f8+7）写读比对，退路是 LSR 的 THRE|TEMT 位型。有 UART 应答返回 1。 */
+/* EN: Probes COM1: rejects 0xff (unmapped port), then uses the 16550A scratch register
+ * (0x3f8+7) write/read-back test, falling back to the canonical LSR THRE|TEMT pattern. Returns
+ * 1 when a UART answers.
+ */
+/* 中文：探测 COM1：读到 0xff（端口未映射）直接判无；再用 16550A 的 scratch
+ * 寄存器（0x3f8+7）写读比对，退路是 LSR 的 THRE|TEMT 位型。有 UART 应答返回 1。
+ */
 static int
 com_probe(void)
 {
@@ -209,7 +214,9 @@ com_probe(void)
 #endif
 }
 
-/* EN: Returns the cached com_present flag that pccninit() stored from com_probe(); it performs no COM1 access itself. */
+/* EN: Returns the cached com_present flag that pccninit() stored from com_probe(); it performs
+ * no COM1 access itself.
+ */
 /* 中文：返回 pccninit() 用 com_probe() 探测后缓存的 com_present 标志，本身不访问 COM1 硬件。 */
 int
 pccom_present(void)
@@ -218,7 +225,9 @@ pccom_present(void)
 	return (com_present);
 }
 
-/* EN: Drains up to 32 stale bytes from the 8042 output buffer (ports 0x64/0x60), waits for the input buffer to clear, then writes 0xae to enable the keyboard. */
+/* EN: Drains up to 32 stale bytes from the 8042 output buffer (ports 0x64/0x60), waits for the
+ * input buffer to clear, then writes 0xae to enable the keyboard.
+ */
 /* 中文：先最多读 32 次清掉 8042 输出缓冲区（端口 0x64/0x60）中 BIOS 遗留的数据，等待输入缓冲区变空，再向 0x64 写 0xae 使能键盘。 */
 static void
 kbd_init(void)
@@ -234,7 +243,9 @@ kbd_init(void)
 	hal_outb(0x64, 0xae);
 }
 
-/* EN: Returns 0 at once if com_present is clear; otherwise polls COM1's LSR up to 100000 times for THRE (0x20), returning 1 when set and 0 on timeout. */
+/* EN: Returns 0 at once if com_present is clear; otherwise polls COM1's LSR up to 100000 times
+ * for THRE (0x20), returning 1 when set and 0 on timeout.
+ */
 /* 中文：若 com_present 为 0 立即返回 0；否则最多轮询 COM1 的 LSR 100000 次等 THRE(0x20) 置位，置位返回 1，超时返回 0。 */
 static int
 com_ready(void)
@@ -249,7 +260,9 @@ com_ready(void)
 	return (0);
 }
 
-/* EN: Waits for com_ready() and only then writes character c to COM1's data register; the byte is dropped silently if the UART is absent or never becomes ready. */
+/* EN: Waits for com_ready() and only then writes character c to COM1's data register; the byte
+ * is dropped silently if the UART is absent or never becomes ready.
+ */
 /* 中文：先调 com_ready() 等待发送就绪，就绪后才把字符 c 写入 COM1 数据寄存器；串口不存在或始终不就绪时该字符被静默丢弃。 */
 static void
 com_putc(int c)
@@ -264,7 +277,9 @@ com_putc(int c)
 #endif
 }
 
-/* EN: Programs COM1 for polled output: interrupts off, divisor 1 (115200 baud), 8N1 framing, FIFO enabled (0xc7), and asserts DTR|RTS (0x03). */
+/* EN: Programs COM1 for polled output: interrupts off, divisor 1 (115200 baud), 8N1 framing,
+ * FIFO enabled (0xc7), and asserts DTR|RTS (0x03).
+ */
 /* 中文：把 COM1 配置为轮询输出：关中断，分频值 1（115200 波特），8N1 帧格，使能 FIFO（0xc7），并置位 DTR|RTS（0x03）。 */
 static void
 com_init(void)
@@ -278,8 +293,12 @@ com_init(void)
 	hal_outb(COM1 + 4, 0x03);	/* DTR|RTS */
 }
 
-/* EN: Console probe: points crt_base at the locore-relocated Crtat buffer rather than the raw 0xFE0B8000 constant, sets cp->cn_pri = CN_INTERNAL, and returns 0. */
-/* 中文：控制台探测：把 crt_base 指向已由 locore 重定位的 Crtat 缓冲区而非裸地址 0xFE0B8000，设 cp->cn_pri = CN_INTERNAL，返回 0。 */
+/* EN: Console probe: points crt_base at the locore-relocated Crtat buffer rather than the raw
+ * 0xFE0B8000 constant, sets cp->cn_pri = CN_INTERNAL, and returns 0.
+ */
+/* 中文：控制台探测：把 crt_base 指向已由 locore 重定位的 Crtat 缓冲区而非裸地址 0xFE0B8000，设
+ * cp->cn_pri = CN_INTERNAL，返回 0。
+ */
 int
 pccnprobe(struct consdev *cp)
 {
@@ -295,7 +314,9 @@ pccnprobe(struct consdev *cp)
 	return (0);
 }
 
-/* EN: Console init: fills all 80x25 cells of Crtat with ATTR spaces, homes the cursor, probes and initializes COM1 if present, enables the keyboard, and returns 0. */
+/* EN: Console init: fills all 80x25 cells of Crtat with ATTR spaces, homes the cursor, probes
+ * and initializes COM1 if present, enables the keyboard, and returns 0.
+ */
 /* 中文：控制台初始化：把 Crtat 的 80x25 单元格全填为 ATTR 空白，光标归位，若探到 COM1 则初始化之，使能键盘，最后返回 0。 */
 int
 pccninit(struct consdev *cp)
@@ -332,7 +353,9 @@ pccninit(struct consdev *cp)
 	return (0);
 }
 
-/* EN: Writes c to the COM1 mirror and to VGA text memory; handles CR, LF, backspace and tab, wraps at column 80, scrolls up past row 25, refreshes the cursor, returns 0. */
+/* EN: Writes c to the COM1 mirror and to VGA text memory; handles CR, LF, backspace and tab,
+ * wraps at column 80, scrolls up past row 25, refreshes the cursor, returns 0.
+ */
 /* 中文：把字符 c 同时输出到 COM1 和 VGA 文本显存；处理回车、换行、退格与制表符，满 80 列换行，超过第 25 行整屏上滚，刷新硬件光标，返回 0。 */
 static int	pccnputc_locked(dev_t dev, int c);
 
@@ -418,7 +441,9 @@ pccnputc_locked(dev_t dev, int c)
 	return (0);
 }
 
-/* EN: Programs the VGA CRTC cursor registers 0x0f/0x0e through ports 0x3d4/0x3d5 with crt_row * COL + crt_col, writing the low byte first. */
+/* EN: Programs the VGA CRTC cursor registers 0x0f/0x0e through ports 0x3d4/0x3d5 with crt_row
+ * * COL + crt_col, writing the low byte first.
+ */
 /* 中文：通过 0x3d4/0x3d5 端口把光标位置 crt_row * COL + crt_col 写入 VGA CRTC 光标寄存器 0x0f/0x0e，先写低字节。 */
 static void
 vga_cursor(void)
@@ -461,7 +486,9 @@ static const char scancode_shift[128] = {
 static int shift_down;
 static int ext_pending;
 
-/* EN: Polled input: returns a pending COM1 byte, else reads one 8042 scancode (0 if none), tracks Shift/E0 prefix, skips releases, maps set-1 codes to ASCII, 0 for modifier keys. */
+/* EN: Polled input: returns a pending COM1 byte, else reads one 8042 scancode (0 if none),
+ * tracks Shift/E0 prefix, skips releases, maps set-1 codes to ASCII, 0 for modifier keys.
+ */
 /* 中文：轮询式输入：有 COM1 数据就返回该字节，否则读一个 8042 扫描码（无则返 0），跟踪 Shift 与 E0 前缀，忽略松键，用 set-1 码表转 ASCII；修饰键返 0。 */
 int
 pccngetc(dev_t dev)

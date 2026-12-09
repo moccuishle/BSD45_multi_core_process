@@ -13,11 +13,17 @@
  */
 /* 作用：块I/O缓冲区头，描述磁盘块与内存页的映射 */
 struct buf {
-	/* LIST_ENTRY/buf/b_hash：系统接口定义字段 LIST_ENTRY（类型 LIST_ENTRY(buf)）；数据缓冲区；系统接口定义字段 b_hash（类型 LIST_ENTRY(buf)） */
+	/* LIST_ENTRY/buf/b_hash：系统接口定义字段 LIST_ENTRY（类型
+	 * LIST_ENTRY(buf)）；数据缓冲区；系统接口定义字段 b_hash（类型 LIST_ENTRY(buf)）
+	 */
 	LIST_ENTRY(buf) b_hash;		/* Hash chain. */
-	/* LIST_ENTRY/buf/b_vnbufs：系统接口定义字段 LIST_ENTRY（类型 LIST_ENTRY(buf)）；数据缓冲区；系统接口定义字段 b_vnbufs（类型 LIST_ENTRY(buf)） */
+	/* LIST_ENTRY/buf/b_vnbufs：系统接口定义字段 LIST_ENTRY（类型
+	 * LIST_ENTRY(buf)）；数据缓冲区；系统接口定义字段 b_vnbufs（类型 LIST_ENTRY(buf)）
+	 */
 	LIST_ENTRY(buf) b_vnbufs;	/* Buffer's associated vnode. */
-	/* TAILQ_ENTRY/buf/b_freelist：系统接口定义字段 TAILQ_ENTRY（类型 TAILQ_ENTRY(buf)）；数据缓冲区；系统接口定义字段 b_freelist（类型 TAILQ_ENTRY(buf)） */
+	/* TAILQ_ENTRY/buf/b_freelist：系统接口定义字段 TAILQ_ENTRY（类型
+	 * TAILQ_ENTRY(buf)）；数据缓冲区；系统接口定义字段 b_freelist（类型 TAILQ_ENTRY(buf)）
+	 */
 	TAILQ_ENTRY(buf) b_freelist;	/* Free list position if not active. */
 	/* buf/b_actf/b_actb：数据缓冲区；系统接口定义字段 b_actf（类型 struct）；系统接口定义字段 b_actb（类型 struct） */
 	struct	buf *b_actf, **b_actb;	/* Device driver queue when active. */
@@ -33,11 +39,11 @@ struct buf {
 	long	b_bcount;		/* Valid bytes in buffer. */
 	/* b_resid：系统接口定义字段 b_resid（类型 long） */
 	long	b_resid;		/* Remaining I/O. */
-	/* dev_t/b_dev：设备号：t；b：设备号 */
+	/* b_dev：设备号：t；b：设备号 */
 	dev_t	b_dev;			/* Device associated with buffer. */
 	/* 作用：匿名结构体，用于把相关字段组合成一个局部数据单位 */
 	struct {
-		/* caddr_t/b_addr：系统接口定义字段 caddr_t（类型 caddr_t）；b：地址 */
+		/* b_addr：系统接口定义字段 caddr_t（类型 caddr_t）；b：地址 */
 		caddr_t	b_addr;		/* Memory, superblocks, indirect etc. */
 	} b_un;
 	/* b_saveaddr：系统接口定义字段 b_saveaddr（类型 void） */

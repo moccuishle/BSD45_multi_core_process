@@ -10,21 +10,21 @@
 #ifndef _POSIX_SOURCE
 /* 作用：4.3BSD 兼容的旧版文件状态信息 */
 struct ostat {
-	/* u_int16_t/st_dev：系统接口定义字段 u_int16_t（类型 u_int16_t）；文件状态：设备号 */
+	/* st_dev：系统接口定义字段 u_int16_t（类型 u_int16_t）；文件状态：设备号 */
 	u_int16_t st_dev;		/* inode's device */
-	/* ino_t/st_ino：inode 号：t；文件状态：inode 号 */
+	/* st_ino：inode 号：t；文件状态：inode 号 */
 	ino_t	  st_ino;		/* inode's number */
-	/* mode_t/st_mode：权限模式；文件状态：模式/访问权限 */
+	/* st_mode：权限模式；文件状态：模式/访问权限 */
 	mode_t	  st_mode;		/* inode protection mode */
 	/* nlink_t/st_nlink：硬链接数：t；文件状态：硬链接数 */
 	nlink_t	  st_nlink;		/* number of hard links */
-	/* u_int16_t/st_uid：系统接口定义字段 u_int16_t（类型 u_int16_t）；文件状态：用户 ID */
+	/* st_uid：系统接口定义字段 u_int16_t（类型 u_int16_t）；文件状态：用户 ID */
 	u_int16_t st_uid;		/* user ID of the file's owner */
-	/* u_int16_t/st_gid：系统接口定义字段 u_int16_t（类型 u_int16_t）；文件状态：组 ID */
+	/* st_gid：系统接口定义字段 u_int16_t（类型 u_int16_t）；文件状态：组 ID */
 	u_int16_t st_gid;		/* group ID of the file's group */
-	/* u_int16_t/st_rdev：系统接口定义字段 u_int16_t（类型 u_int16_t）；文件状态：设备号（rdev） */
+	/* st_rdev：系统接口定义字段 u_int16_t（类型 u_int16_t）；文件状态：设备号（rdev） */
 	u_int16_t st_rdev;		/* device type */
-	/* int32_t/st_size：系统接口定义字段 int32_t（类型 int32_t）；文件状态：对象/缓冲区大小 */
+	/* st_size：系统接口定义字段 int32_t（类型 int32_t）；文件状态：对象/缓冲区大小 */
 	int32_t	  st_size;		/* file size, in bytes */
 	/* timespec/st_atimespec：系统接口定义字段 timespec（类型 struct）；文件状态：访问时间（timespec） */
 	struct	timespec st_atimespec;	/* time of last access */
@@ -32,32 +32,32 @@ struct ostat {
 	struct	timespec st_mtimespec;	/* time of last data modification */
 	/* timespec/st_ctimespec：系统接口定义字段 timespec（类型 struct）；文件状态：状态改变时间（timespec） */
 	struct	timespec st_ctimespec;	/* time of last file status change */
-	/* int32_t/st_blksize：系统接口定义字段 int32_t（类型 int32_t）；文件状态：块大小 */
+	/* st_blksize：系统接口定义字段 int32_t（类型 int32_t）；文件状态：块大小 */
 	int32_t	  st_blksize;		/* optimal blocksize for I/O */
-	/* int32_t/st_blocks：系统接口定义字段 int32_t（类型 int32_t）；文件状态：占用块数 */
+	/* st_blocks：系统接口定义字段 int32_t（类型 int32_t）；文件状态：占用块数 */
 	int32_t	  st_blocks;		/* blocks allocated for file */
-	/* u_int32_t/st_flags：系统接口定义字段 u_int32_t（类型 u_int32_t）；文件状态：标志位集合 */
+	/* st_flags：系统接口定义字段 u_int32_t（类型 u_int32_t）；文件状态：标志位集合 */
 	u_int32_t st_flags;		/* user defined flags for file */
-	/* u_int32_t/st_gen：系统接口定义字段 u_int32_t（类型 u_int32_t）；文件状态：文件代际号 */
+	/* st_gen：系统接口定义字段 u_int32_t（类型 u_int32_t）；文件状态：文件代际号 */
 	u_int32_t st_gen;		/* file generation number */
 };
 #endif /* !_POSIX_SOURCE */
 
 /* 作用：文件状态信息（POSIX stat） */
 struct stat {
-	/* dev_t/st_dev：设备号：t；文件状态：设备号 */
+	/* st_dev：设备号：t；文件状态：设备号 */
 	dev_t	  st_dev;		/* inode's device */
-	/* ino_t/st_ino：inode 号：t；文件状态：inode 号 */
+	/* st_ino：inode 号：t；文件状态：inode 号 */
 	ino_t	  st_ino;		/* inode's number */
-	/* mode_t/st_mode：权限模式；文件状态：模式/访问权限 */
+	/* st_mode：权限模式；文件状态：模式/访问权限 */
 	mode_t	  st_mode;		/* inode protection mode */
 	/* nlink_t/st_nlink：硬链接数：t；文件状态：硬链接数 */
 	nlink_t	  st_nlink;		/* number of hard links */
-	/* uid_t/st_uid：用户 ID：t；文件状态：用户 ID */
+	/* st_uid：用户 ID：t；文件状态：用户 ID */
 	uid_t	  st_uid;		/* user ID of the file's owner */
-	/* gid_t/st_gid：组 ID：t；文件状态：组 ID */
+	/* st_gid：组 ID：t；文件状态：组 ID */
 	gid_t	  st_gid;		/* group ID of the file's group */
-	/* dev_t/st_rdev：设备号：t；文件状态：设备号（rdev） */
+	/* st_rdev：设备号：t；文件状态：设备号（rdev） */
 	dev_t	  st_rdev;		/* device type */
 #ifndef _POSIX_SOURCE
 	struct	timespec st_atimespec;	/* time of last access */
@@ -69,27 +69,27 @@ struct stat {
 	time_t	  st_atime;		/* time of last access */
 	/* st_atimensec：文件状态：atimensec */
 	long	  st_atimensec;		/* nsec of last access */
-	/* time_t/st_mtime：时间戳：t；文件状态：修改时间 */
+	/* st_mtime：时间戳：t；文件状态：修改时间 */
 	time_t	  st_mtime;		/* time of last data modification */
 	/* st_mtimensec：文件状态：mtimensec */
 	long	  st_mtimensec;		/* nsec of last data modification */
-	/* time_t/st_ctime：时间戳：t；文件状态：状态改变时间 */
+	/* st_ctime：时间戳：t；文件状态：状态改变时间 */
 	time_t	  st_ctime;		/* time of last file status change */
 	/* st_ctimensec：文件状态：ctimensec */
 	long	  st_ctimensec;		/* nsec of last file status change */
 #endif
 	off_t	  st_size;		/* file size, in bytes */
-	/* int64_t/st_blocks：系统接口定义字段 int64_t（类型 int64_t）；文件状态：占用块数 */
+	/* st_blocks：系统接口定义字段 int64_t（类型 int64_t）；文件状态：占用块数 */
 	int64_t	  st_blocks;		/* blocks allocated for file */
-	/* u_int32_t/st_blksize：系统接口定义字段 u_int32_t（类型 u_int32_t）；文件状态：块大小 */
+	/* st_blksize：系统接口定义字段 u_int32_t（类型 u_int32_t）；文件状态：块大小 */
 	u_int32_t st_blksize;		/* optimal blocksize for I/O */
-	/* u_int32_t/st_flags：系统接口定义字段 u_int32_t（类型 u_int32_t）；文件状态：标志位集合 */
+	/* st_flags：系统接口定义字段 u_int32_t（类型 u_int32_t）；文件状态：标志位集合 */
 	u_int32_t st_flags;		/* user defined flags for file */
-	/* u_int32_t/st_gen：系统接口定义字段 u_int32_t（类型 u_int32_t）；文件状态：文件代际号 */
+	/* st_gen：系统接口定义字段 u_int32_t（类型 u_int32_t）；文件状态：文件代际号 */
 	u_int32_t st_gen;		/* file generation number */
-	/* int32_t/st_lspare：系统接口定义字段 int32_t（类型 int32_t）；文件状态：lspare */
+	/* st_lspare：系统接口定义字段 int32_t（类型 int32_t）；文件状态：lspare */
 	int32_t	  st_lspare;
-	/* int64_t/st_qspare：系统接口定义字段 int64_t（类型 int64_t）；文件状态：qspare */
+	/* st_qspare：系统接口定义字段 int64_t（类型 int64_t）；文件状态：qspare */
 	int64_t	  st_qspare[2];
 };
 #ifndef _POSIX_SOURCE

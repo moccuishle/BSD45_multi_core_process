@@ -16,7 +16,9 @@ void sig_deliver(struct process *, struct sysregs *);
 
 /* 0 = ignore, 1 = terminate, 2 = stop */
 /* 中文：返回信号的默认动作：忽略、终止(1)或停止(2)，SIGCHLD/SIGCONT 等忽略，停止类信号返回 2 */
-/* EN: Return a signal's default action: ignore, terminate (1) or stop (2); SIGCHLD/SIGCONT are ignored, stop signals return 2 */
+/* EN: Return a signal's default action: ignore, terminate (1) or stop (2); SIGCHLD/SIGCONT are
+ * ignored, stop signals return 2
+ */
 static int
 sig_default(int sig)
 {
@@ -33,7 +35,9 @@ sig_default(int sig)
 
 
 /* 中文：向进程 p 发送信号：SIGCONT 恢复停止进程，否则置挂起位；阻塞进程被置可运行并收到 -EINTR */
-/* EN: Send a signal to process p: SIGCONT resumes a stopped process, else set the pending bit; a blocked process becomes runnable with -EINTR */
+/* EN: Send a signal to process p: SIGCONT resumes a stopped process, else set the pending bit;
+ * a blocked process becomes runnable with -EINTR
+ */
 void
 sig_send(struct process *p, int sig)
 {
@@ -96,7 +100,9 @@ sig_send_pid(int pid, int sig)
 
 /* push a sigframe + trampoline on the user stack and point the frame at it */
 /* 中文：在用户栈上压入 sigframe 与返回跳板（sigreturn 系统调用），把上下文改为信号处理入口；栈无效返回 -1 */
-/* EN: Push a sigframe and sigreturn trampoline on the user stack and redirect context to the handler; returns -1 for a bad stack */
+/* EN: Push a sigframe and sigreturn trampoline on the user stack and redirect context to the
+ * handler; returns -1 for a bad stack
+ */
 static int
 sig_setup(struct process *p, struct sysregs *r, int sig)
 {
@@ -165,7 +171,9 @@ sig_setup(struct process *p, struct sysregs *r, int sig)
 
 
 /* 中文：停止进程：置 P_STOPPED 与停止信号，并唤醒带 WUNTRACED 等待的父进程写入停止状态 */
-/* EN: Stop a process: set P_STOPPED and the stop signal, then wake a WUNTRACED-waiting parent with the stop status */
+/* EN: Stop a process: set P_STOPPED and the stop signal, then wake a WUNTRACED-waiting parent
+ * with the stop status
+ */
 static void
 sig_stop(struct process *p, int sig)
 {
@@ -203,7 +211,10 @@ sig_stop(struct process *p, int sig)
  * with the target process's page directory loaded.
  */
 /* 中文：返回用户态前投递至多一个信号：处理 SIGCONT/忽略/捕获/默认动作，默认终止则退出或置僵尸；调用前须已加载目标页目录 */
-/* EN: Deliver at most one pending signal before returning to user mode: handle SIGCONT/ignore/catch/default, terminating or zombifying as needed; caller must have the target PD loaded */
+/* EN: Deliver at most one pending signal before returning to user mode: handle
+ * SIGCONT/ignore/catch/default, terminating or zombifying as needed; caller must have the
+ * target PD loaded
+ */
 void
 sig_deliver(struct process *p, struct sysregs *r)
 {
@@ -268,4 +279,3 @@ sig_deliver(struct process *p, struct sysregs *r)
 		proc_exit(sig);		/* never returns */
 	}
 }
-

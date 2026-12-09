@@ -36,7 +36,7 @@ struct pcb {
 #define	FP_USESEMC	0x08	/* process uses EMC memory-mapped mode */
 #define	FM_TRAP		0x10	/* process entered kernel on a trap frame */
 	short	pcb_iml;	/* interrupt mask level */
-	/* caddr_t/pcb_onfault：进程/信号上下文字段 caddr_t（类型 caddr_t）；进程控制块：onfault */
+	/* pcb_onfault：进程/信号上下文字段 caddr_t（类型 caddr_t）；进程控制块：onfault */
 	caddr_t	pcb_onfault;	/* copyin/out fault recovery */
 	/* pcb_sigc：进程控制块：sigc */
 	long	pcb_sigc[8];	/* XXX signal code trampoline */

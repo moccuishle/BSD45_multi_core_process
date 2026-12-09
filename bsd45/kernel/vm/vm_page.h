@@ -38,12 +38,21 @@ TAILQ_HEAD(pglist, vm_page);
 
 /* 作用：物理页帧描述符，记录页状态、队列与引用信息 */
 struct vm_page {
-	/* TAILQ_ENTRY/vm_page/pageq：虚拟内存管理字段 TAILQ_ENTRY（类型 TAILQ_ENTRY(vm_page)）；虚拟内存：页指针；虚拟内存管理字段 pageq（类型 TAILQ_ENTRY(vm_page)） */
+	/* TAILQ_ENTRY/vm_page/pageq：虚拟内存管理字段 TAILQ_ENTRY（类型
+	 * TAILQ_ENTRY(vm_page)）；虚拟内存：页指针；虚拟内存管理字段 pageq（类型
+	 * TAILQ_ENTRY(vm_page)）
+	 */
 	TAILQ_ENTRY(vm_page)	pageq;		/* queue info for FIFO
 						 * queue or free list (P) */
-	/* TAILQ_ENTRY/vm_page/hashq：虚拟内存管理字段 TAILQ_ENTRY（类型 TAILQ_ENTRY(vm_page)）；虚拟内存：页指针；虚拟内存管理字段 hashq（类型 TAILQ_ENTRY(vm_page)） */
+	/* TAILQ_ENTRY/vm_page/hashq：虚拟内存管理字段 TAILQ_ENTRY（类型
+	 * TAILQ_ENTRY(vm_page)）；虚拟内存：页指针；虚拟内存管理字段 hashq（类型
+	 * TAILQ_ENTRY(vm_page)）
+	 */
 	TAILQ_ENTRY(vm_page)	hashq;		/* hash table links (O)*/
-	/* TAILQ_ENTRY/vm_page/listq：虚拟内存管理字段 TAILQ_ENTRY（类型 TAILQ_ENTRY(vm_page)）；虚拟内存：页指针；虚拟内存管理字段 listq（类型 TAILQ_ENTRY(vm_page)） */
+	/* TAILQ_ENTRY/vm_page/listq：虚拟内存管理字段 TAILQ_ENTRY（类型
+	 * TAILQ_ENTRY(vm_page)）；虚拟内存：页指针；虚拟内存管理字段 listq（类型
+	 * TAILQ_ENTRY(vm_page)）
+	 */
 	TAILQ_ENTRY(vm_page)	listq;		/* pages in same object (O)*/
 
 	/* vm_object_t/object：虚拟内存：虚拟内存对象：t；虚拟内存对象 */
@@ -51,9 +60,9 @@ struct vm_page {
 	/* vm_offset_t/offset：虚拟内存：对象内偏移：t；对象内偏移 */
 	vm_offset_t		offset;		/* offset into object (O,P) */
 
-	/* u_short/wire_count：虚拟内存管理字段 u_short（类型 u_short）；wire：计数 */
+	/* wire_count：虚拟内存管理字段 u_short（类型 u_short）；wire：计数 */
 	u_short			wire_count;	/* wired down maps refs (P) */
-	/* u_short/flags：虚拟内存管理字段 u_short（类型 u_short）；标志位集合 */
+	/* flags：虚拟内存管理字段 u_short（类型 u_short）；标志位集合 */
 	u_short			flags;		/* see below */
 
 	/* vm_offset_t/phys_addr：虚拟内存：对象内偏移：t；phys：地址 */
@@ -97,7 +106,7 @@ struct vm_page {
 /*
  *	Each pageable resident page falls into one of three lists:
  *
- *	free	
+ *	free
  *		Available for allocation now.
  *	inactive
  *		Not referenced in any map, but still has an

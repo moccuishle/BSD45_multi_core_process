@@ -83,7 +83,9 @@ struct	sockaddr_in ripsrc = { sizeof(ripsrc), AF_INET };
  * mbuf chain.
  */
 /* 中文：为 raw_input 准备通用地址和协议结构，连同 mbuf 链一起交给原始套接口处理。 */
-/* EN: Set up generic address and protocol structures for raw_input and pass them along with the mbuf chain. */
+/* EN: Set up generic address and protocol structures for raw_input and pass them along with
+ * the mbuf chain.
+ */
 void
 rip_input(m)
 	struct mbuf *m;
@@ -262,7 +264,9 @@ u_long	rip_recvspace = RIPRCVQ;
 
 /*ARGSUSED*/
 /* 中文：处理原始 IP 套接口的用户请求（PRU_* 操作，如绑定、连接、发送与接收）。 */
-/* EN: Handle raw IP socket user requests (PRU_* operations such as bind, connect, send and receive). */
+/* EN: Handle raw IP socket user requests (PRU_* operations such as bind, connect, send and
+ * receive).
+ */
 int
 rip_usrreq(so, req, m, nam, control)
 	register struct socket *so;

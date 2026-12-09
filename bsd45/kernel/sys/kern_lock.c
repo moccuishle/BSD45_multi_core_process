@@ -677,4 +677,3 @@ smp_bkl_try_drop(void)
 	smp_bkl_drop();
 	return (1);
 }
-

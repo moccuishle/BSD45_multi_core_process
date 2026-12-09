@@ -85,7 +85,9 @@ ata_select(void)
 }
 
 /* 中文：通过 IDENTIFY DEVICE 命令检测主通道主盘上是否存在普通 ATA 硬盘；存在则缓存容量并返回 0，否则返回 -1。 */
-/* EN: Detect a plain ATA hard disk on primary master via IDENTIFY DEVICE. Returns 0 and caches capacity if present, else -1. */
+/* EN: Detect a plain ATA hard disk on primary master via IDENTIFY DEVICE. Returns 0 and caches
+ * capacity if present, else -1.
+ */
 int
 ata_probe(void)
 {
@@ -134,7 +136,9 @@ ata_probe(void)
 	return (0);
 }
 
-/* 中文：对 ATA 通道执行软件复位（SRST），清除 ATAPI IDENTIFY PACKET 遗留的 ERR/ABRT 与 DRQ 状态，避免后续 PIO 写被 QEMU 以 ERR=0x04 中止。 */
+/* 中文：对 ATA 通道执行软件复位（SRST），清除 ATAPI IDENTIFY PACKET 遗留的 ERR/ABRT 与 DRQ
+ * 状态，避免后续 PIO 写被 QEMU 以 ERR=0x04 中止。
+ */
 /* EN: Software-reset the ATA channel (SRST).  atapi_probe() sends IDENTIFY
  * PACKET (0xa1) to the primary master ATA disk, which ABORTs and leaves
  * ERR/ABRT + DRQ residue; QEMU then aborts our WRITE with ERR=0x04.  A
@@ -171,7 +175,9 @@ ata_capacity(void)
 	return (ata_nsectors);
 }
 
-/* 中文：一次性选择主盘并设置单扇区 LBA28 任务文件：DRIVE 寄存器只写一次且最后写，避免 QEMU 因重复写 DRIVE 而将后续 WRITE 以 ERR=0x04 中止；设备空闲就绪时返回 0。 */
+/* 中文：一次性选择主盘并设置单扇区 LBA28 任务文件：DRIVE 寄存器只写一次且最后写，避免 QEMU
+ * 因重复写 DRIVE 而将后续 WRITE 以 ERR=0x04 中止；设备空闲就绪时返回 0。
+ */
 /* EN: Select master and program a 1-sector LBA28 task file in ONE pass.
  * Writing ATA_DRIVE twice (once here, once in a separate select) makes
  * QEMU abort the following WRITE with ERR=0x04, so DRIVE is written once,
@@ -203,7 +209,9 @@ ata_setup_lba(unsigned lba, int nsec)
 }
 
 /* 中文：从 lba 开始的扇区读取 nsec 个 512 字节扇区到 buf；每次只发一个命令以简化 PIO 循环，成功返回 0，出错返回 -1。 */
-/* EN: Read nsec 512-byte sectors starting at lba into buf; 0 on success, -1 on error. One sector per command keeps the PIO loop simple. */
+/* EN: Read nsec 512-byte sectors starting at lba into buf; 0 on success, -1 on error. One
+ * sector per command keeps the PIO loop simple.
+ */
 int
 ata_read(unsigned lba, unsigned nsec, void *buf)
 {
@@ -253,7 +261,9 @@ ata_read(unsigned lba, unsigned nsec, void *buf)
 }
 
 /* 中文：轮询状态寄存器，等待 BSY 清零且 DRQ 置位（或出现 ERR）；数据就绪返回 0，出错返回 -1。 */
-/* EN: Wait until BSY clears and DRQ sets (or ERR), polling STATUS. Returns 0 ready-for-data, -1 error. */
+/* EN: Wait until BSY clears and DRQ sets (or ERR), polling STATUS. Returns 0 ready-for-data,
+ * -1 error.
+ */
 static int
 ata_wait_drq(void)
 {
@@ -270,7 +280,9 @@ ata_wait_drq(void)
 }
 
 /* 中文：等待驱动器完成数据传输（BSY 清零）；返回最终状态值，超时返回 -1。 */
-/* EN: Wait for the drive to finish a data-in flight (BSY clear). Returns final STATUS or -1 on timeout. */
+/* EN: Wait for the drive to finish a data-in flight (BSY clear). Returns final STATUS or -1 on
+ * timeout.
+ */
 static int
 ata_wait_complete(void)
 {

@@ -68,7 +68,9 @@ extern long npx0mask;
  * Probe routine - look device, otherwise set emulator bit
  */
 /* 中文：探测数值协处理器：清 EM 位并初始化设备，读状态与控制字确认 387/287 存在则关 EM 返回 1，否则开 EM 返回 0 */
-/* EN: Probe for a numeric coprocessor: clear EM, init the device, and if status is zero and the control word matches, return 1 with EM clear; otherwise set EM and return 0 */
+/* EN: Probe for a numeric coprocessor: clear EM, init the device, and if status is zero and
+ * the control word matches, return 1 with EM clear; otherwise set EM and return 0
+ */
 npxprobe(dvp)
 	struct isa_device *dvp;
 {	static status, control;
@@ -83,13 +85,13 @@ npxprobe(dvp)
 	npx_init();	/* put device in known state */
 
 	/* check for a proper status of zero */
-	status = 0xa5a5;	
+	status = 0xa5a5;
 	status = npx_get_status();
 
 	if (status == 0) {
 
 		/* good, now check for a proper control word */
-		control = 0xa5a5;	
+		control = 0xa5a5;
 		control = npx_get_control();
 
 		if ((control&0x103f) == 0x3f) {
@@ -107,7 +109,9 @@ npxprobe(dvp)
 /*
  * Attach routine - announce which it is, and wire into system
  */
-/* EN: Attaches the numeric coprocessor: calls npxinit(0x262), increments npxexists and records the device interrupt mask in npx0mask. */
+/* EN: Attaches the numeric coprocessor: calls npxinit(0x262), increments npxexists and records
+ * the device interrupt mask in npx0mask.
+ */
 /* 中文：挂接数值协处理器：调用 npxinit(0x262) 初始化，递增 npxexists 并把设备中断屏蔽位记入 npx0mask。 */
 npxattach(dvp)
 	struct isa_device *dvp;
@@ -123,7 +127,9 @@ npxattach(dvp)
  * Initialize floating point unit, usually after an error
  */
 /* 中文：初始化浮点单元（通常在出错后）：关 EM、复位 NPX、设置控制字并保存当前进程的 FPU 状态，再开 EM */
-/* EN: Initialize the floating-point unit (usually after an error): clear EM, reset the NPX, set the control word, save the current process's FPU state, then set EM */
+/* EN: Initialize the floating-point unit (usually after an error): clear EM, reset the NPX,
+ * set the control word, save the current process's FPU state, then set EM
+ */
 npxinit(control) {
 
 	if (npxexists == 0) return;
@@ -144,7 +150,9 @@ npxinit(control) {
 /*
  * Record information needed in processing an exception and clear status word
  */
-/* EN: NPX exception interrupt: npxexists==0 reports a stray intr; else resets the coprocessor via outb(0xf0,0), saves state to npxproc's pcb, sends SIGFPE and clears the exception. */
+/* EN: NPX exception interrupt: npxexists==0 reports a stray intr; else resets the coprocessor
+ * via outb(0xf0,0), saves state to npxproc's pcb, sends SIGFPE and clears the exception.
+ */
 /* 中文：协处理器异常中断：npxexists==0 时报杂散中断；否则经 outb(0xf0,0) 复位，保存状态到 npxproc 的 pcb，发送 SIGFPE 并清除异常。 */
 npxintr(frame)
 	struct intrframe frame;
@@ -162,7 +170,7 @@ npxintr(frame)
 	 */
 	if (npxproc) {
 		/*
-		 * sync state in process context structure, in advance 
+		 * sync state in process context structure, in advance
 		 * of debugger/process looking for it.
 		 */
 		npx_save(npxproc->p_addr->u_pcb.pcb_savefpu);
@@ -176,8 +184,12 @@ npxintr(frame)
 /*
  * Implement device not available (DNA) exception
  */
-/* EN: Device-not-available handler: returns 0 when no NPX exists, else clears CR0_EM, saves the old npxproc's FP state, restores curpcb's, sets npxproc=curproc and returns 1. */
-/* 中文：设备不可用(DNA)异常处理：无 NPX 返回 0，否则清 CR0_EM、保存旧 npxproc 的 FP 状态并恢复 curpcb 的，置 npxproc=curproc 后返回 1。 */
+/* EN: Device-not-available handler: returns 0 when no NPX exists, else clears CR0_EM, saves
+ * the old npxproc's FP state, restores curpcb's, sets npxproc=curproc and returns 1.
+ */
+/* 中文：设备不可用(DNA)异常处理：无 NPX 返回 0，否则清 CR0_EM、保存旧 npxproc 的 FP 状态并恢复
+ * curpcb 的，置 npxproc=curproc 后返回 1。
+ */
 npxdna()
 {
 	if (npxexists == 0)

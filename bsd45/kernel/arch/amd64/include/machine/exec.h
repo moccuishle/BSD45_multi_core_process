@@ -43,18 +43,18 @@ struct exec {
 #define	ZMAGIC	0413		/* demand load format */
 	long	a_magic;	/* magic number */
 
-	/* u_long/a_text：u：超长名称计数；a.out 头：代码段大小 */
+	/* a_text：u：超长名称计数；a.out 头：代码段大小 */
 	u_long	a_text;		/* text segment size */
-	/* u_long/a_data：u：超长名称计数；a.out 头：数据区 */
+	/* a_data：u：超长名称计数；a.out 头：数据区 */
 	u_long	a_data;		/* initialized data size */
-	/* u_long/a_bss：u：超长名称计数；a.out 头：未初始化数据段大小 */
+	/* a_bss：u：超长名称计数；a.out 头：未初始化数据段大小 */
 	u_long	a_bss;		/* uninitialized data size */
-	/* u_long/a_syms：u：超长名称计数；a.out 头：符号表大小 */
+	/* a_syms：u：超长名称计数；a.out 头：符号表大小 */
 	u_long	a_syms;		/* symbol table size */
-	/* u_long/a_entry：u：超长名称计数；a.out 头：链表条目 */
+	/* a_entry：u：超长名称计数；a.out 头：链表条目 */
 	u_long	a_entry;	/* entry point */
-	/* u_long/a_trsize：u：超长名称计数；a.out 头：正文重定位大小 */
+	/* a_trsize：u：超长名称计数；a.out 头：正文重定位大小 */
 	u_long	a_trsize;	/* text relocation size */
-	/* u_long/a_drsize：u：超长名称计数；a.out 头：数据重定位大小 */
+	/* a_drsize：u：超长名称计数；a.out 头：数据重定位大小 */
 	u_long	a_drsize;	/* data relocation size */
 };

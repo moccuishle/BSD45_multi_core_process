@@ -11,7 +11,9 @@ static int path_arg(unsigned uptr, char *buf, unsigned len);
 /* --------------------------------------------------------------- syscalls */
 /* Absolutize a path argument once, here in the syscall layer. */
 /* 中文：在系统调用层把用户路径参数 uptr 读入 rel 并用当前 cwd 绝对化到 buf，读取失败返回 -EFAULT */
-/* EN: Read a user path argument at uptr into rel and absolutize it against the current cwd into buf; returns -EFAULT on read failure */
+/* EN: Read a user path argument at uptr into rel and absolutize it against the current cwd
+ * into buf; returns -EFAULT on read failure
+ */
 static int
 path_arg(unsigned uptr, char *buf, unsigned len)
 {
@@ -24,7 +26,9 @@ path_arg(unsigned uptr, char *buf, unsigned len)
 
 
 /* 中文：原生 4.5BSD 系统调用分发器：按 eax 调用号分派到各系统调用实现，结果写回 r->eax */
-/* EN: Native 4.5BSD system-call dispatcher: dispatch on the eax call number to the various syscall implementations, writing the result back to r->eax */
+/* EN: Native 4.5BSD system-call dispatcher: dispatch on the eax call number to the various
+ * syscall implementations, writing the result back to r->eax
+ */
 int
 bsd45_syscall(struct sysregs *r)
 {
@@ -367,7 +371,10 @@ bsd45_syscall(struct sysregs *r)
 			 * nc_lock).  The offset is committed back only if the
 			 * descriptor still names the same vnode.
 			 */
-			/* 中文：§7.2 第一条摘掉 BKL 的路径：普通文件 read(2)。锁内校验 fd、固定 vnode（fd_lock -> vfs_lock）并取偏移快照，页缓存读在放掉 BKL 后执行；它触及的结构都已加锁（pc_lock、vfs_lock -> nc_lock）。只有在 fd 仍指向同一 vnode 时才回写偏移。 */
+			/* 中文：§7.2 第一条摘掉 BKL 的路径：普通文件 read(2)。锁内校验 fd、固定 vnode（fd_lock ->
+			 * vfs_lock）并取偏移快照，页缓存读在放掉 BKL 后执行；它触及的结构都已加锁（pc_lock、vfs_lock
+			 * -> nc_lock）。只有在 fd 仍指向同一 vnode 时才回写偏移。
+			 */
 			qspin_lock(fd_slot_lock(cur, fd));
 			vp2 = cur->uk_fds[fd].vp;
 			if (vp2 == 0) {
@@ -544,7 +551,9 @@ bsd45_syscall(struct sysregs *r)
 		 * reports ENOENT, exactly as before -- the backend's -EIO or
 		 * -ENOMEM was never visible to open(2) here.
 		 */
-		/* 中文：§7.2.1 第 7 条：遍历本身不持 BKL（见 open_resolve()）。未带 O_CREAT 的查找失败仍报 ENOENT，与旧行为一致——后端的 -EIO/-ENOMEM 从来不会从这里漏给 open(2)。 */
+		/* 中文：§7.2.1 第 7 条：遍历本身不持 BKL（见 open_resolve()）。未带 O_CREAT 的查找失败仍报
+		 * ENOENT，与旧行为一致——后端的 -EIO/-ENOMEM 从来不会从这里漏给 open(2)。
+		 */
 		rv = open_resolve(path, flags, &vp);
 		if (rv < 0) {
 			tf_ret(r) = (flags & O_CREAT) ? (unsigned)rv :
@@ -917,7 +926,9 @@ bsd45_syscall(struct sysregs *r)
 		 * Non-vnode fd types only read kernel-side fields, so they stay
 		 * under the BKL (tmpfs has no node lock yet).
 		 */
-		/* 中文：§7.2.1 第 2 条：fstat 只读元数据。锁内固定 vnode，getattr 在放掉 BKL 后调用；stat 缓冲在重新进入 BKL 后才写，且不在持 fd_lock 时写用户内存。非 vnode 类型仍留在 BKL 内。 */
+		/* 中文：§7.2.1 第 2 条：fstat 只读元数据。锁内固定 vnode，getattr 在放掉 BKL 后调用；stat
+		 * 缓冲在重新进入 BKL 后才写，且不在持 fd_lock 时写用户内存。非 vnode 类型仍留在 BKL 内。
+		 */
 		qspin_lock(fd_slot_lock(cur, (int)tf_arg1(r)));
 		if (tf_arg1(r) >= NFD || !cur->uk_fds[tf_arg1(r)].used) {
 			qspin_unlock(fd_slot_lock(cur, (int)tf_arg1(r)));
@@ -1045,7 +1056,10 @@ bsd45_syscall(struct sysregs *r)
 		 * fields and stay under the BKL: tmpfs has no node lock yet
 		 * (§7.2.1 item 4), and the BKL still serialises those paths.
 		 */
-		/* 中文：§7.2.1 第 1 条摘 BKL 的路径：lseek 纯 fd 表操作。锁内校验 fd 并固定 vnode，getattr（仅 SEEK_END 需要）在放掉 BKL 后调用（它会走 ISO/缓冲缓存）；只有 fd 仍指向同一 vnode 才回写偏移。tmpfs/目录/设备等非 vnode 类型只读内核字段，仍留在 BKL 内（tmpfs 尚无节点锁）。 */
+		/* 中文：§7.2.1 第 1 条摘 BKL 的路径：lseek 纯 fd 表操作。锁内校验 fd 并固定 vnode，getattr（仅
+		 * SEEK_END 需要）在放掉 BKL 后调用（它会走 ISO/缓冲缓存）；只有 fd 仍指向同一 vnode
+		 * 才回写偏移。tmpfs/目录/设备等非 vnode 类型只读内核字段，仍留在 BKL 内（tmpfs 尚无节点锁）。
+		 */
 		qspin_lock(fd_slot_lock(cur, fd));
 		if (fd >= NFD || !cur->uk_fds[fd].used) {
 			qspin_unlock(fd_slot_lock(cur, fd));
@@ -1829,4 +1843,3 @@ syscall_gate_init(void)
 
 	hal_syscall_gate_init();
 }
-

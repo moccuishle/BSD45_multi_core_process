@@ -28,7 +28,7 @@
 
 /*
  * Each subsystem defined by sysctl defines a list of variables
- * for that subsystem. Each name is either a node with further 
+ * for that subsystem. Each name is either a node with further
  * levels defined below it, or it is a leaf of some particular
  * type given below. Each sysctl level defines a set of name/type
  * pairs to be used by sysctl(1) in manipulating the subsystem.
@@ -123,7 +123,7 @@ struct ctlname {
 	{ "boottime", CTLTYPE_STRUCT }, \
 }
 
-/* 
+/*
  * KERN_PROC subtypes
  */
 #define KERN_PROC_ALL		0	/* everything */
@@ -134,7 +134,7 @@ struct ctlname {
 #define	KERN_PROC_UID		5	/* by effective uid */
 #define	KERN_PROC_RUID		6	/* by real uid */
 
-/* 
+/*
  * KERN_PROC subtype ops return arrays of augmented proc structures:
  */
 /* 作用：用户态可见的进程信息（sysctl 返回） */
@@ -159,7 +159,7 @@ struct kinfo_proc {
 		pid_t	e_pgid;			/* process group id */
 		/* e_jobc：a.out 头：jobc */
 		short	e_jobc;			/* job control counter */
-		/* dev_t/e_tdev：设备号：t；a.out 头：tdev */
+		/* e_tdev：设备号：t；a.out 头：tdev */
 		dev_t	e_tdev;			/* controlling tty dev */
 		/* pid_t/e_tpgid：进程 ID：t；a.out 头：tpgid */
 		pid_t	e_tpgid;		/* tty process group id */
