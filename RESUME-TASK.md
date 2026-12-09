@@ -41,7 +41,10 @@
 
 ### 一、当前状态
 
-- 最新提交：S535（头文件版权统一：`bsd45/` 内 667 个 `.h` 的 BSD/Mach 长版权
+- 最新提交：S536（`kernel/sys/vfs_*` 7 个 4.5BSD 参考实现移入 `kernel/fs/`；
+  其中 `vfs_lookup.c` 因 fs 已有活跃实现而重命名为 `vfs_lookup_bsd45.c`；
+  7 个文件均未参与编译，见下方 S536 小节）。
+  上一提交 S535（头文件版权统一：`bsd45/` 内 667 个 `.h` 的 BSD/Mach 长版权
   块替换为 `Copyright (c) 2026 jialiang.`，见下方 S535 小节）。
   上一提交 S534（`kernel/sys/usermode.c` 11005 行按 4.5BSD 模块全量拆分：
   vm 系列 → `kernel/vm/vm_?.c|h`，kern 系列 → `kernel/sys/kern_?.c|h`，
@@ -583,9 +586,23 @@
   - 验证：`build_kernel.ps1` 全量构建链接通过（仅注释变更，产物尺寸与结构
     不变）；`tools/check-x86-coupling.sh` 9 项 PASS。
 
-### 二、下一步（S535 已完成）
+- **S536（sys/vfs_* 归并到 fs/，2026-12-10）**：
+  - `git mv` 7 个文件：`kernel/sys/vfs_{cluster,conf,init,subr,syscalls,
+    vnops}.c` → `kernel/fs/`；`kernel/sys/vfs_lookup.c` → 
+    `kernel/fs/vfs_lookup_bsd45.c`（fs 下已有 S534 的活跃
+    `vfs_lookup.c`，不能同名覆盖）。
+  - 编译状态：**这 7 个文件都不参与内核编译**。构建脚本与 `fs/config.mk`
+    只选 `vfs.c`、`vfs_bio.c`、`vfs_cache.c`、`vfs_fd.c`、`vfs_pipe.c`、
+    `vfs_aio.c`、`vfs_lookup.c`、`vfs_page.c`、`vfs_stat.c`。
+  - 未合并原因：legacy 文件是 4.5BSD 的 namei/vnode/mount 参考实现，与
+    `fs/vfs.c` 的活跃 vnode 层功能重复且使用旧 API，直接并入会产生重复
+    符号和失效依赖，故保留为独立参考文件（不编译）。
+  - 验证：`build_kernel.ps1` 全量构建链接通过（源清单未变）；
+    `tools/check-x86-coupling.sh` 9 项 PASS。
 
-S535（头文件版权统一）完成，暂无阻塞项。可选的后续项：
+### 二、下一步（S536 已完成）
+
+S536（sys/vfs_* 归并到 fs/）完成，暂无阻塞项。可选的后续项：
 
 1. amd64 的 `hal_pmap_bootstrap_alloc()` 仍返回 0，monitor `map` 命令在
    amd64 不可用（`pte`/`pte_frame` 已可用）；需要时用 `pmap_as_kern_map`
