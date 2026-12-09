@@ -41,7 +41,10 @@
 
 ### 一、当前状态
 
-- 最新提交：S536（`kernel/sys/vfs_*` 7 个 4.5BSD 参考实现移入 `kernel/fs/`；
+- 最新提交：S537（7 个 4.5BSD VFS 参考实现合并为
+  `kernel/fs/vfs_bsd45_reference.c`，内容原样保留、不参与编译，见下方
+  S537 小节）。
+  上一提交 S536（`kernel/sys/vfs_*` 7 个 4.5BSD 参考实现移入 `kernel/fs/`；
   其中 `vfs_lookup.c` 因 fs 已有活跃实现而重命名为 `vfs_lookup_bsd45.c`；
   7 个文件均未参与编译，见下方 S536 小节）。
   上一提交 S535（头文件版权统一：`bsd45/` 内 667 个 `.h` 的 BSD/Mach 长版权
@@ -600,9 +603,22 @@
   - 验证：`build_kernel.ps1` 全量构建链接通过（源清单未变）；
     `tools/check-x86-coupling.sh` 9 项 PASS。
 
-### 二、下一步（S536 已完成）
+- **S537（4.5BSD VFS 参考实现合并，2026-12-10）**：
+  - 按用户要求不删除内容：把 S536 移入 fs/ 的 7 个参考实现
+    （`vfs_lookup_bsd45.c`、`vfs_vnops.c`、`vfs_subr.c`、`vfs_cluster.c`、
+    `vfs_init.c`、`vfs_conf.c`、`vfs_syscalls.c`）逐字节合并为
+    `kernel/fs/vfs_bsd45_reference.c`（6821 行，约 189 KB），每个来源文件
+    前保留 `/* ==== 文件名 ==== */` 分区标记，内容未改写。
+  - 该文件不加入任何构建清单，保持“仅供参考、不编译”。
+  - 没有并入活跃 `vfs.c`/`vfs_bio.c`/`vfs_fd.c`：`<sys/vnode.h>`（legacy）
+    与 `kernel/fs/vfs.h` 各有一套 `struct vnode/mount` 定义，同 TU 会
+    重复定义；活跃文件只保留现有 API。
+  - 验证：`build_kernel.ps1` 全量构建链接通过（源清单未变）；
+    `tools/check-x86-coupling.sh` 9 项 PASS。
 
-S536（sys/vfs_* 归并到 fs/）完成，暂无阻塞项。可选的后续项：
+### 二、下一步（S537 已完成）
+
+S537（4.5BSD VFS 参考实现合并）完成，暂无阻塞项。可选的后续项：
 
 1. amd64 的 `hal_pmap_bootstrap_alloc()` 仍返回 0，monitor `map` 命令在
    amd64 不可用（`pte`/`pte_frame` 已可用）；需要时用 `pmap_as_kern_map`
