@@ -558,7 +558,7 @@ pmap_as_copy_cow(pmap_as_t src, unsigned *sharedp)
  * 在当前根的固定内核 VA 映射一段连续物理内存，必要时拆恒等大页。
  */
 void
-pmap_as_kern_map(unsigned va, unsigned size, unsigned pa0)
+pmap_as_kern_map(unsigned long va, unsigned size, unsigned pa0)
 {
 	unsigned root = cpu_read_cr3() & 0x3fffff;
 	unsigned off;
@@ -578,7 +578,7 @@ pmap_as_kern_map(unsigned va, unsigned size, unsigned pa0)
 }
 
 void
-pmap_as_kern_clear(unsigned va)
+pmap_as_kern_clear(unsigned long va)
 {
 	unsigned root = cpu_read_cr3() & 0x3fffff;
 	volatile unsigned *pt;

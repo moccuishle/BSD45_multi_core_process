@@ -31,8 +31,8 @@
  * (TSS esp0, kswitch, CR3, IF flag, IDT gate) live here.
  */
 struct sysregs;
-void	hal_kernel_stack_set(unsigned top);
-void	hal_switch_stack(unsigned *old_sp, unsigned new_sp);
+void	hal_kernel_stack_set(unsigned long top);
+void	hal_switch_stack(unsigned long *old_sp, unsigned long new_sp);
 int	hal_intr_from_user(const struct sysregs *r);
 void	hal_intr_user_resume(struct sysregs *r);
 unsigned hal_user_stack_top(void);
@@ -50,7 +50,7 @@ extern void syscall_entry(void);
  * EN: Set this CPU's ring-0 stack top.  Since S413 every CPU owns a TSS; the
  * old single proc0 TSS meant an AP's syscall would land on the BSP's stack. */
 void
-hal_kernel_stack_set(unsigned top)
+hal_kernel_stack_set(unsigned long top)
 {
 	struct i386tss *t = cpu_tss(cpu_id());
 
@@ -71,7 +71,7 @@ hal_kernel_stack_set(unsigned top)
 /* 中文：通过 kswitch 汇编例程把当前栈指针切换到给定的新栈，old_sp 用于保存原栈指针 */
 /* EN: Switch the current stack pointer to a new stack via the kswitch assembly routine, with old_sp saving the previous pointer */
 void
-hal_switch_stack(unsigned *old_sp, unsigned new_sp)
+hal_switch_stack(unsigned long *old_sp, unsigned long new_sp)
 {
 
 	kswitch(old_sp, new_sp);
@@ -84,16 +84,16 @@ hal_switch_stack(unsigned *old_sp, unsigned new_sp)
  * 中文：为新内核线程构造首个 kswitch 帧。kswitch 依次弹出 edi/esi/ebx/ebp
  * 后返回到栈顶地址，因此帧为 [edi,esi,ebx,ebp,ret]，四个被调用者保存槽置零。
  */
-unsigned
-hal_kthread_stack_init(unsigned *sp, void (*entry)(void))
+unsigned long
+hal_kthread_stack_init(unsigned long *sp, void (*entry)(void))
 {
 
-	*--sp = (unsigned)entry;	/* kswitch ret target */
+	*--sp = (unsigned long)entry;	/* kswitch ret target */
 	*--sp = 0;			/* ebp */
 	*--sp = 0;			/* ebx */
 	*--sp = 0;			/* esi */
 	*--sp = 0;			/* edi */
-	return ((unsigned)sp);
+	return ((unsigned long)sp);
 }
 
 /* 中文：判断一次中断是否来自用户态：检查保存的 CS 寄存器低两位是否为 3（ring 3） */

@@ -33,7 +33,7 @@
    # 期望：install: SUCCESS + *** DISK BOOT OK ***
    bash tools/all_tests.sh    # 26 套；固定 24 PASS + 2 个已知失效
    ```
-5. **从哪继续**：直接看下面“二、下一步”（当前是 S532）。历史细节在归档里查，
+5. **从哪继续**：直接看下面“二、下一步”（当前是 S533）。历史细节在归档里查，
    不要把任何“历史参考 / 开工清单”当作入口。
 
 > 生成物 `bsd45/build/`、`bsd45/out/`、`bsd45/hdd/BSD45.JLFS`、`BSD45.FFS`、
@@ -41,9 +41,9 @@
 
 ### 一、当前状态
 
-- 最新提交：S531（JLFS 安装镜像扩到 64 MiB、CG 位图与 ipg 动态化、内核
-  LBA 后移到镜像之后、mkfs 递归打包项目树；顺带修掉 inode 表寻址漏乘
-  frag 的老 bug。S529 的 amd64 首次启动仍停在 monitor 暂停，见 S529 小节）。
+- 最新提交：S532（四端口 Windows 回归 + amd64 的 ATAPI/isofs 修复：内核窗口
+  与栈指针 64 位化；`build_iso.ps1 -Arch amd64`。S529 的 2048 B PIO 读回
+  全 0 已定位为 `pmap_as_kern_map` 截断 64 位 VA，见 S532 小节）。
   推送用 `origin main` + `alloc main`（镜像仓是独立远端），见“四、仓库与提交签名”。
 - 统一构建入口：`make arch=x86|arm|amd64|mips`（Windows 走 PowerShell，
   Ubuntu 走 bash），每个端口使用独立对象目录 `build/obj-<arch>`。
@@ -310,13 +310,49 @@
     输出 `mips monitor: PASSED`（banner/help/mem/physmem/avail 五项）。
   - 耦合门禁 `tools/check-x86-coupling.sh`：9 项 PASS + `coupling gate: OK`。
   - 结论：S531 的镜像布局与 LBA 改动未影响其他端口构建与 MIPS 启动。
+- **S532 续（amd64 ATAPI 2048 B PIO 全 0 根因修复）**：
+  - 现象（先复现，不猜）：amd64 ISO 启动到 `BSD/386 monitor`，
+    `atapi: capacity 8311 sectors` 正常，但 READ(12) 读 PVD 全 0，
+    `isofs: not a primary volume descriptor`，根回退空 tmpfs。
+  - 插桩证据：`atapi_packet` 读 2048 B 后状态 `st=58`（DRDY|DSC|DRQ，
+    数据阶段已就绪），缓冲区前 16 字节全 `00`；同一批 `hal_insw` 读
+    INQUIRY(36 B)/READ CAPACITY(8 B) 正常，说明不是 CDB 或 DRQ 时序。
+  - 根因 1：`pmap_as_kern_map(unsigned va, ...)` 把 64 位内核窗口地址截成
+    32 位。`vfs_bio.c` 的 `bp->b_data` 是 `KVA_BUF`
+    （`0xFFFFFFFF88000000`），PTE 却装在 `0x88000000`；而
+    `0xFFFFFFFF88000000` 已被引导页表（PML4[511]→PDPT_HI[510]→PD_LO）
+    直接映射到物理 `0x08000000`（128 MiB 机器上正好越过 RAM 末尾），
+    PIO 写入被静默丢弃，于是读回全 0。同类截断还影响
+    tmpfs/pagecache/zcomp/kthread 栈与 `kern_table_alloc` 的调用者。
+  - 根因 2（修完根因 1 后暴露）：栈指针类型是 `unsigned`——
+    `t_stack_top`、`t_ksp`、`sched_esp`、`hal_switch_stack`/
+    `hal_kthread_stack_init`/`hal_kernel_stack_set`、
+    `kthread_prime_stacks` 的 `va/end`。amd64 的栈在 KERNBASE 以上，
+    截断后首次 kswitch 落到未映射低地址。实测第二次启动停在
+    `kstack 0 ... mapped` 之后，`kthread: spawn` 不再出现。
+  - 修复：`pmap_as_kern_map/clear`、`kern_table_alloc` 的 `va` 改
+    `unsigned long`；窗口调用点统一 `(unsigned long)`；栈指针 API 与
+    TCB 字段改 `unsigned long`；8 个端口 `ctx.c` 的签名同步（32 位端口
+    `unsigned long` 仍是 32 位，行为不变）。
+  - 顺带：`build_iso.ps1` 支持 `-Arch amd64`（stage1 仍用 mingw32 gcc，
+    stage2 用 ucrt64 `clang --target=x86_64-linux-gnu` + `ld.lld`
+    `--image-base=0x0 -Ttext=0x90000` + objcopy 取 `.text`；amd64 ISO
+    不打包 JLFS/userland，内核 LBA 8192）。
+  - 验证：amd64 ISO 启动后 `root: ISO9660 on ATAPI CD, lba 24, 2048 bytes`，
+    串口实测 PVD 前 7 字节 `01 43 44 30 30 31`，进入 monitor 且 `help`
+    正常；i386 `test_cow`（`shared=60 faults=12 copies=8`）、
+    `test_pthread`、`test_mmap`、`test_proc` 全 PASS；ARM 链接、MIPS
+    `mips monitor: PASSED`；耦合门禁 9 项 PASS。
+  - 备注：`test_proc` 第一次失败只是 `out/userland/test.elf` 未生成，
+    `build_sh.ps1 -Target test` 后通过，不是回归。
 
-### 二、下一步（S532 续：回到 amd64）
+### 二、下一步（S533）
 
-1. ~~四端口回归~~（已完成，见上）。
-2. 回到 amd64：先把 amd64 的 ISO 构建纳入 Windows 脚本（`build_iso.ps1`
-   目前显式拒绝非 i386），再用 QEMU 复现 S529 的 ATAPI 2048 B PIO 读回
-   全 0 / isofs 根回退空 tmpfs。找到 bug 要有日志证据，不靠猜。
+1. amd64 用户态：当前 amd64 只能到 monitor，ISO 根虽是 isofs，但 i386 的
+   ELF32 用户态不能在长模式跑；下一步做 amd64 ELF64 用户态入口（sysregs/
+   syscall 门、用户页表激活）或明确标注为构建端口。
+2. amd64 的 `pmap` 自省仍是占位（`walker not implemented`），可补四级
+   页表 walker 供 `pte`/故障转储使用。
 3. 遗留：`mkjlfs` 三实现仍限单文件 4 MiB，项目含大文件时需给 mkfs 补二级
    间接；`mkdisk.*`（FFS 3 MiB 路径）仍用 LBA 8192，未随 JLFS 安装路径改动。
 
@@ -376,6 +412,10 @@ bash tools/check-x86-coupling.sh
   （补 `_name`/`name` 别名后调用 `ld.lld`）驱动。
 - amd64 工具链：主机没有 `x86_64-linux-gnu-gcc`，用 `tools/amd64-clang`
   包装 MSYS2 ucrt64 `clang --target=x86_64-linux-gnu`。
+- Windows 交叉前置包（S532 补齐）：`mingw-w64-ucrt-x86_64-clang` 与
+  `mingw-w64-ucrt-x86_64-lld`（缺任一则 amd64/mips 报 `exec: clang: not
+  found` 或没有 `ld.lld`）；`build_iso.ps1 -Arch amd64` 的 64 位 stage2
+  也依赖这两个包。
 - 对象目录：`BSD45_OBJDIR`，默认 i386 仍是 `build/obj`，交叉端口是
   `build/obj-<arch>`，切换 arch 不会串用旧对象。
 

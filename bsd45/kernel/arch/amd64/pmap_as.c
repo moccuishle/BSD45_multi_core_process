@@ -77,10 +77,10 @@ kva(unsigned pa)
 }
 
 static void
-invlpg(unsigned va)
+invlpg(unsigned long va)
 {
 
-	__asm __volatile("invlpg (%0)" :: "r" ((unsigned long)va) : "memory");
+	__asm __volatile("invlpg (%0)" :: "r" (va) : "memory");
 }
 
 static void
@@ -573,7 +573,7 @@ pmap_as_copy_cow(pmap_as_t src, unsigned *sharedp)
  * 1GB，因此落在其中的 4KB 映射要先把大页拆成小页表。
  */
 void
-pmap_as_kern_map(unsigned va, unsigned size, unsigned pa0)
+pmap_as_kern_map(unsigned long va, unsigned size, unsigned pa0)
 {
 	unsigned long cr3 = cpu_read_cr3() & PG_FRAME;
 	volatile unsigned long *l4;
@@ -583,7 +583,7 @@ pmap_as_kern_map(unsigned va, unsigned size, unsigned pa0)
 		return;
 	l4 = kva((unsigned)cr3);
 	for (off = 0; off < size; off += PAGE_SIZE) {
-		unsigned a = va + off;
+		unsigned long a = va + off;
 		unsigned pa = pa0 + off;
 		unsigned pdi = pd_index(a);
 		volatile unsigned long *pdpt, *pd, *pt;
@@ -624,7 +624,7 @@ pmap_as_kern_map(unsigned va, unsigned size, unsigned pa0)
 }
 
 void
-pmap_as_kern_clear(unsigned va)
+pmap_as_kern_clear(unsigned long va)
 {
 	unsigned long cr3 = cpu_read_cr3() & PG_FRAME;
 	volatile unsigned long *l4, *pdpt, *pd, *pt;

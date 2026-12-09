@@ -382,7 +382,7 @@ pagecache_init(void)
 		bzero(e, sizeof(*e));
 		e->pa = vfs_page_alloc();
 		e->va = (unsigned char *)(PCACHE_VA + i * PAGE_SIZE);
-		pmap_as_kern_map((unsigned)e->va, PAGE_SIZE, e->pa);
+		pmap_as_kern_map((unsigned long)e->va, PAGE_SIZE, e->pa);
 		e->hnext = -1;
 	}
 	pc_hits = pc_misses = pc_fills = pc_evicts = 0;

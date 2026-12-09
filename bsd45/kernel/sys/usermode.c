@@ -1566,7 +1566,7 @@ page_alloc_set_floor(unsigned pa)
  * pmap_as_kern_map()；分配策略留在这里。
  */
 void *
-kern_table_alloc(unsigned va, unsigned size)
+kern_table_alloc(unsigned long va, unsigned size)
 {
 	unsigned n = (size + PAGE_SIZE - 1) / PAGE_SIZE;
 	unsigned pa0, pa;
@@ -1780,9 +1780,9 @@ page_ref_init(void)
 		pages = PAGE_REF_MAX;
 	bytes = pages * (unsigned)sizeof(unsigned short);
 	bytes = (bytes + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
-	(void)kern_table_alloc((unsigned)PAGE_REF_VA, bytes);
+	(void)kern_table_alloc(PAGE_REF_VA, bytes);
 	page_ref_pages = pages;
-	page_ref = (unsigned short *)(unsigned)PAGE_REF_VA;
+	page_ref = (unsigned short *)(unsigned long)PAGE_REF_VA;
 	printf("usermode: COW refcount %d pages (%d KB, 16-bit) at %x\n",
 	    pages, bytes / 1024, PAGE_REF_VA);
 }
@@ -4947,7 +4947,7 @@ proc_table_init(void)
 			qspin_init(&fd_tab_locks[i]);
 	}
 	qspin_init(&devbuf_lock);
-	procs = (struct process *)kern_table_alloc((unsigned)KVA_PROC_TABLE,
+	procs = (struct process *)kern_table_alloc(KVA_PROC_TABLE,
 	    (unsigned)NPROC * (unsigned)sizeof(struct process));
 	printf("usermode: %d proc slots at %x (%d KB)\n", NPROC,
 	    (unsigned)KVA_PROC_TABLE, (NPROC * sizeof(struct process)) / 1024);
@@ -4956,7 +4956,7 @@ proc_table_init(void)
 	 * the image and atdevbase stay small; see KVA_FD_SLOT above.
 	 */
 	fd_slot_locks = (struct qspinlock *)kern_table_alloc(
-	    (unsigned)KVA_FD_SLOT,
+	    KVA_FD_SLOT,
 	    (unsigned)NPROC * FD_SLOT_LANES * (unsigned)sizeof(struct qspinlock));
 	{
 		int i, s;

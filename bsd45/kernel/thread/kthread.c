@@ -49,7 +49,7 @@ extern void bzero(void *, unsigned);
 /* KTHREAD_TABLE_VA lives in kthread.h so ctx.c can sanity-check esp0. */
 struct kthread	*kthreads;
 
-extern void *kern_table_alloc(unsigned va, unsigned size);
+extern void *kern_table_alloc(unsigned long va, unsigned size);
 
 void
 kthread_table_init(void)
@@ -57,7 +57,7 @@ kthread_table_init(void)
 
 	if (kthreads != 0)
 		return;
-	kthreads = (struct kthread *)kern_table_alloc((unsigned)KTHREAD_TABLE_VA,
+	kthreads = (struct kthread *)kern_table_alloc(KTHREAD_TABLE_VA,
 	    (unsigned)nkthread * (unsigned)sizeof(struct kthread));
 }
 
@@ -80,7 +80,7 @@ kthread_table_init(void)
 void
 kthread_prime_stacks(void)
 {
-	unsigned va, end = (unsigned)KSTACK_VA + (unsigned)nkthread * KSTACK_SIZE;
+	unsigned long va, end = KSTACK_VA + (unsigned long)nkthread * KSTACK_SIZE;
 
 	/*
 	 * kern_table_alloc() opens the 4 MB window for the address it is
@@ -89,7 +89,7 @@ kthread_prime_stacks(void)
 	 * kern_table_alloc 会为传入地址建 4MB 窗口页表，这正是本函数的目的：
 	 * 用户页目录拷贝内核 PDE 之前，它必须已经存在于 kernel_pmap 里。
 	 */
-	for (va = (unsigned)KSTACK_VA; va < end; va += 4 * 1024 * 1024)
+	for (va = KSTACK_VA; va < end; va += 4 * 1024 * 1024)
 		(void)kern_table_alloc(va, PAGE_SIZE);
 }
 /*
@@ -107,7 +107,7 @@ kthread_prime_stacks(void)
  * 第一个核再“返回”时就用上了别人的栈——这正是 BSP 在 proc_sched 里
  * esp 落到 TCB 数组、触发 #SS(err=0) 的原因。现在两者都按 CPU 分开。
  */
-static unsigned	sched_esp[MAXCPU];
+static unsigned long	sched_esp[MAXCPU];
 int	smpdbg = 0;	/* S413: temporary slot-recycle tracing */
 struct kthread *curk_percpu[MAXCPU];	/* curk is a macro over this */
 unsigned	kthread_switches;
@@ -431,7 +431,7 @@ kstack_alloc(int i)
 	}
 	for (j = 0; j < KSTACK_SIZE; j += PAGE_SIZE) {
 		pa = vfs_page_alloc();
-		pmap_as_kern_map((unsigned)(va + j), PAGE_SIZE, pa);
+		pmap_as_kern_map((unsigned long)(va + j), PAGE_SIZE, pa);
 	}
 	*(unsigned *)va = KSTACK_CANARY;	/* S413: overflow guard at the base */
 	kstack_mapped[i] = 1;
@@ -511,7 +511,7 @@ struct kthread *
 kthread_spawn(const char *name, void (*entry)(void *), void *arg)
 {
 	struct kthread *t;
-	unsigned *sp;
+	unsigned long *sp;
 	int i;
 
 	if ((t = tcb_reserve(&i)) == 0)
@@ -533,10 +533,10 @@ kthread_spawn(const char *name, void (*entry)(void *), void *arg)
 	t->t_preemptable = 1;
 	kstack_alloc(i);
 	t->t_stack_va = (void *)(KSTACK_VA + i * KSTACK_SIZE);
-	t->t_stack_top = (unsigned)t->t_stack_va + KSTACK_SIZE;
-	t->t_stack_top &= ~15u;
+	t->t_stack_top = (unsigned long)t->t_stack_va + KSTACK_SIZE;
+	t->t_stack_top &= ~15ul;
 
-	sp = (unsigned *)t->t_stack_top;
+	sp = (unsigned long *)t->t_stack_top;
 	t->t_ksp = hal_kthread_stack_init(sp, kthread_trampoline);
 	t->t_lastcpu = 0;		/* no affinity yet */
 	sched_prio_init(t, PRI_NORMAL);
@@ -602,8 +602,8 @@ kthread_user_spawn(struct process *p, int tid)
 	 */
 	kstack_alloc(i);
 	t->t_stack_va = (void *)(KSTACK_VA + i * KSTACK_SIZE);
-	t->t_stack_top = (unsigned)t->t_stack_va + KSTACK_SIZE;
-	t->t_stack_top &= ~15u;
+	t->t_stack_top = (unsigned long)t->t_stack_va + KSTACK_SIZE;
+	t->t_stack_top &= ~15ul;
 	qspin_unlock(&kthread_alloc_lock);	/* S413: slot is complete now */
 	return (t);
 }
@@ -962,8 +962,8 @@ kthread_poll(void)
 	 */
 	if (t->t_ksp < KSTACK_VA ||
 	    t->t_ksp > KSTACK_VA + (unsigned)NKTHREAD_MAX * KSTACK_SIZE) {
-		printf("smp: cpu%d poll tid %d bad ksp %x state %d\n",
-		    cpu_id(), t->t_tid, t->t_ksp, t->t_state);
+		printf("smp: cpu%d poll tid %d bad ksp %lx state %d\n",
+		    cpu_id(), t->t_tid, (unsigned long)t->t_ksp, t->t_state);
 		return;
 	}
 	curk = t;
@@ -1072,10 +1072,10 @@ kthread_print(void)
 
 		if (!t->t_used)
 			continue;
-		printf("kthread: tid %d %s %s state %d ksp %x sc %u\n", t->t_tid,
+		printf("kthread: tid %d %s %s state %d ksp %lx sc %u\n", t->t_tid,
 		    t->t_proc ? "user" : "kern",
-		    t->t_name ? t->t_name : "?", t->t_state, t->t_ksp,
-		    t->t_syscalls);
+		    t->t_name ? t->t_name : "?", t->t_state,
+		    (unsigned long)t->t_ksp, t->t_syscalls);
 	}
 }
 

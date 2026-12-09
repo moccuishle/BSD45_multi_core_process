@@ -158,14 +158,14 @@ pmap_as_kmap_alt(unsigned pa)
 }
 
 void
-pmap_as_kern_map(unsigned va, unsigned size, unsigned pa0)
+pmap_as_kern_map(unsigned long va, unsigned size, unsigned pa0)
 {
 
 	(void)va; (void)size; (void)pa0;
 }
 
 void
-pmap_as_kern_clear(unsigned va)
+pmap_as_kern_clear(unsigned long va)
 {
 
 	(void)va;

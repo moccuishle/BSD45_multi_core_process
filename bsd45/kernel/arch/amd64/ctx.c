@@ -95,8 +95,8 @@ bcopy(const void *src, void *dst, unsigned n)
  * (TSS esp0, kswitch, CR3, IF flag, IDT gate) live here.
  */
 struct sysregs;
-void	hal_kernel_stack_set(unsigned top);
-void	hal_switch_stack(unsigned *old_sp, unsigned new_sp);
+void	hal_kernel_stack_set(unsigned long top);
+void	hal_switch_stack(unsigned long *old_sp, unsigned long new_sp);
 int	hal_intr_from_user(const struct sysregs *r);
 void	hal_intr_user_resume(struct sysregs *r);
 unsigned hal_user_stack_top(void);
@@ -114,7 +114,7 @@ extern void syscall_entry(void);
  * EN: Set this CPU's ring-0 stack top.  Since S413 every CPU owns a TSS; the
  * old single proc0 TSS meant an AP's syscall would land on the BSP's stack. */
 void
-hal_kernel_stack_set(unsigned top)
+hal_kernel_stack_set(unsigned long top)
 {
 	struct i386tss *t = cpu_tss(cpu_id());
 
@@ -125,17 +125,17 @@ hal_kernel_stack_set(unsigned top)
 	 * kthread instead of a stack - which is how the BSP ended up
 	 * executing with esp=0xFEF001E0 and dying on #SS.
 	 */
-	if (top >= KTHREAD_TABLE_VA && top < KTHREAD_TABLE_VA + 0x100000u)
-		printf("smp: cpu%d esp0 %x is inside the TCB pool\n",
+	if (top >= KTHREAD_TABLE_VA && top < KTHREAD_TABLE_VA + 0x100000ul)
+		printf("smp: cpu%d esp0 %lx is inside the TCB pool\n",
 		    cpu_id(), top);
 	if (t != 0)
-		t->tss_esp0 = (int)top;
+		t->tss_esp0 = top;
 }
 
 /* 中文：通过 kswitch 汇编例程把当前栈指针切换到给定的新栈，old_sp 用于保存原栈指针 */
 /* EN: Switch the current stack pointer to a new stack via the kswitch assembly routine, with old_sp saving the previous pointer */
 void
-hal_switch_stack(unsigned *old_sp, unsigned new_sp)
+hal_switch_stack(unsigned long *old_sp, unsigned long new_sp)
 {
 
 	kswitch(old_sp, new_sp);
@@ -269,8 +269,8 @@ hal_machine_reset(void)
  * 中文：S513/S514 钩子——通用层不再直呼 x86 寄存器。
  *========================================================================*/
 
-unsigned
-hal_kthread_stack_init(unsigned *top, void (*entry)(void))
+unsigned long
+hal_kthread_stack_init(unsigned long *top, void (*entry)(void))
 {
 	unsigned long *sp = (unsigned long *)top;
 
@@ -281,7 +281,7 @@ hal_kthread_stack_init(unsigned *top, void (*entry)(void))
 	*--sp = 0;			/* r13 */
 	*--sp = 0;			/* r14 */
 	*--sp = 0;			/* r15 */
-	return ((unsigned)(unsigned long)sp);
+	return ((unsigned long)sp);
 }
 
 /* pmap introspection: the four-level walker is not implemented yet. */

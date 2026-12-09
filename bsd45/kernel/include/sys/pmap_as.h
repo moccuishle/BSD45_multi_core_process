@@ -86,8 +86,15 @@ void   *pmap_as_kmap(unsigned pa);
 void   *pmap_as_kmap_alt(unsigned pa);
 
 /* ---- kernel window mappings ---- */
-void	pmap_as_kern_map(unsigned va, unsigned size, unsigned pa0);
-void	pmap_as_kern_clear(unsigned va);
+/*
+ * `va' is unsigned long because kernel windows live above 4 GiB on amd64
+ * (KERNBASE 0xFFFFFFFF80000000); truncating to unsigned mapped the window
+ * page at the low 2 GiB alias instead of inside the kernel half.
+ * 中文：va 用 unsigned long：amd64 的内核窗口在 4GiB 以上，截断成 unsigned
+ * 会把窗口页映射到低 2GiB 别名而不是内核高半区。
+ */
+void	pmap_as_kern_map(unsigned long va, unsigned size, unsigned pa0);
+void	pmap_as_kern_clear(unsigned long va);
 
 /* ---- diagnostics ---- */
 unsigned pmap_as_debug_pde(pmap_as_t as, unsigned idx, unsigned *presentp);

@@ -30,8 +30,15 @@ unsigned clock_get_ticks(void);
 unsigned clock_quantum_get(void);
 
 /* ---- context switch hooks (the port's ctx.c) ---- */
-void	hal_kernel_stack_set(unsigned top);
-void	hal_switch_stack(unsigned *old_sp, unsigned new_sp);
+/*
+ * Stack pointers use unsigned long: on amd64 they are 64-bit kernel VAs
+ * above KERNBASE, and truncating them to unsigned made the first kswitch
+ * land on an unmapped low address.
+ * 中文：栈指针用 unsigned long：amd64 的栈在 KERNBASE 以上的 64 位内核地址，
+ * 截断成 unsigned 会让首次 kswitch 跳到未映射的低地址。
+ */
+void	hal_kernel_stack_set(unsigned long top);
+void	hal_switch_stack(unsigned long *old_sp, unsigned long new_sp);
 int	hal_intr_from_user(const struct sysregs *r);
 void	hal_intr_user_resume(struct sysregs *r);
 unsigned hal_user_stack_top(void);
@@ -101,7 +108,7 @@ void	hal_backtrace(struct process *p);
  * 中文：kthread_spawn() 原先手写 i386 的 kswitch 帧（返回地址 + 四个被调用者
  * 保存寄存器）。帧布局属于端口，因此由端口构造并返回初始 ksp。
  */
-unsigned hal_kthread_stack_init(unsigned *top, void (*entry)(void));
+unsigned long hal_kthread_stack_init(unsigned long *top, void (*entry)(void));
 
 /*
  * ---- clockframe accessors (S513) ----

@@ -120,7 +120,7 @@ bio_init(void)
 		bzero(bp, sizeof(*bp));
 		bp->b_pa = vfs_page_alloc();
 		bp->b_data = (unsigned char *)(BUF_VA + i * BUF_PAGE);
-		pmap_as_kern_map((unsigned)bp->b_data, BUF_PAGE, bp->b_pa);
+		pmap_as_kern_map((unsigned long)bp->b_data, BUF_PAGE, bp->b_pa);
 		bp->b_hnext = -1;
 		bp->b_lprev = i - 1;
 		bp->b_lnext = (i + 1 < NBUF) ? i + 1 : -1;

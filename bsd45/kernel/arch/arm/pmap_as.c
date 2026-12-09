@@ -541,7 +541,7 @@ pmap_as_copy_cow(pmap_as_t src, unsigned *sharedp)
 }
 
 void
-pmap_as_kern_map(unsigned va, unsigned size, unsigned pa0)
+pmap_as_kern_map(unsigned long va, unsigned size, unsigned pa0)
 {
 	unsigned off;
 
@@ -570,7 +570,7 @@ pmap_as_kern_map(unsigned va, unsigned size, unsigned pa0)
 }
 
 void
-pmap_as_kern_clear(unsigned va)
+pmap_as_kern_clear(unsigned long va)
 {
 	unsigned root = ttbr0_read() & L1_PT_MASK;
 	unsigned *l1, *l2;

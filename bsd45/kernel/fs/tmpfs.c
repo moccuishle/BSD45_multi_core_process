@@ -183,7 +183,7 @@ tmpfs_getdata_locked(struct tmpfs_node *n, int create)
 		return (0);
 	n->pa = vfs_page_alloc();
 	n->data = (unsigned char *)(TMPFS_VA + i * PAGE_SIZE);
-	pmap_as_kern_map((unsigned)n->data, PAGE_SIZE, n->pa);
+	pmap_as_kern_map((unsigned long)n->data, PAGE_SIZE, n->pa);
 	bzero(n->data, TMPFS_DATASZ);
 	return (n->data);
 }

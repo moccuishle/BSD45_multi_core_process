@@ -26,8 +26,8 @@
 #include <machine/sigframe.h>
 
 struct sysregs;
-void	hal_kernel_stack_set(unsigned top);
-void	hal_switch_stack(unsigned *old_sp, unsigned new_sp);
+void	hal_kernel_stack_set(unsigned long top);
+void	hal_switch_stack(unsigned long *old_sp, unsigned long new_sp);
 int	hal_intr_from_user(const struct sysregs *r);
 void	hal_intr_user_resume(struct sysregs *r);
 unsigned hal_user_stack_top(void);
@@ -44,20 +44,20 @@ extern void cpu_load_cr3(unsigned pd);
 extern unsigned cpu_read_cr3(void);
 extern void cpu_halt(void);
 extern void cpu_idle(void);
-extern void kswitch(unsigned *old_sp, unsigned new_sp);
+extern void kswitch(unsigned long *old_sp, unsigned long new_sp);
 
 /* Per-CPU kernel stack tops. */
 static unsigned cur_stack_top[MAXCPU];
 
 void
-hal_kernel_stack_set(unsigned top)
+hal_kernel_stack_set(unsigned long top)
 {
 	cur_stack_top[cpu_id() & (MAXCPU - 1)] = top;
 }
 
 /* Switch stacks through the assembly kswitch routine. */
 void
-hal_switch_stack(unsigned *old_sp, unsigned new_sp)
+hal_switch_stack(unsigned long *old_sp, unsigned long new_sp)
 {
 	kswitch(old_sp, new_sp);
 }
@@ -169,13 +169,13 @@ hal_machine_reset(void)
  * 中文：VAX 家族 Tahoe 端口的 S513/S514 钩子。
  *========================================================================*/
 
-unsigned
-hal_kthread_stack_init(unsigned *top, void (*entry)(void))
+unsigned long
+hal_kthread_stack_init(unsigned long *top, void (*entry)(void))
 {
-	unsigned *sp = top;
+	unsigned long *sp = top;
 
-	*--sp = (unsigned)entry;	/* rsb pops the entry PC */
-	return ((unsigned)sp);
+	*--sp = (unsigned long)entry;	/* rsb pops the entry PC */
+	return ((unsigned long)sp);
 }
 
 void

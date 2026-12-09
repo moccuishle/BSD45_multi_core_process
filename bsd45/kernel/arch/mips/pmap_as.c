@@ -605,7 +605,7 @@ pmap_as_copy_cow(pmap_as_t src, unsigned *sharedp)
 }
 
 void
-pmap_as_kern_map(unsigned va, unsigned size, unsigned pa0)
+pmap_as_kern_map(unsigned long va, unsigned size, unsigned pa0)
 {
 	unsigned root = kern_root();
 	unsigned off;
@@ -722,7 +722,7 @@ mips_trap(unsigned epc, unsigned cause)
 }
 
 void
-pmap_as_kern_clear(unsigned va)
+pmap_as_kern_clear(unsigned long va)
 {
 	unsigned root = kern_root();
 	unsigned *rootp;

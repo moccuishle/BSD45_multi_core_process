@@ -2,15 +2,18 @@
 param(
     [string]$Kernel = "",
     [string]$OutIso = "",
-    [int]$KernelLba = 65536,
-    # S483: only i386 is bootable from Windows (mingw ld emits PE; amd64's
-    # stage2 is 64-bit and needs elf_x86_64, the blob ports have no El Torito).
+    # 0 = arch default: i386 65536 (after the 64 MiB JLFS image on the ISO),
+    # amd64 8192 (the ISO carries no JLFS/userland yet).
+    [int]$KernelLba = 0,
+    # S532: amd64 is bootable from Windows too.  Its stage2 is ELF64 and is
+    # assembled/ linked with the MSYS2 clang + lld instead of mingw ld.
+    [ValidateSet("i386", "amd64")]
     [string]$Arch = "i386"
 )
 
 $ErrorActionPreference = "Continue"
-if ($Arch -ne "i386") {
-    throw "build_iso.ps1 is i386 only (got ARCH=$Arch); use build_iso.sh on Ubuntu for amd64 and the flat-blob ports"
+if ($KernelLba -eq 0) {
+    if ($Arch -eq "amd64") { $KernelLba = 8192 } else { $KernelLba = 65536 }
 }
 $ws  = Split-Path -Parent $MyInvocation.MyCommand.Path
 $bld = Join-Path $ws "build"
@@ -20,10 +23,21 @@ $out = Join-Path $ws "out"
 $bin = Get-MingwBin
 $ccb  = Get-CcBinArg $bin
 $GCC = "$bin\gcc.exe"; $LD = "$bin\ld.exe"; $OC = "$bin\objcopy.exe"
+# 64-bit helpers for the amd64 stage 2 (mingw32 binutils here is elf32-only).
+$UCBIN = "C:\msys64\ucrt64\bin"
+$CLANG = Join-Path $UCBIN "clang.exe"
+$LLD   = Join-Path $UCBIN "ld.lld.exe"
+$OC64  = Join-Path $UCBIN "objcopy.exe"
 $MKISO = Get-Mkisofs
 $isodir = Join-Path $bld "isodir"
-if (!$Kernel) { $Kernel = Join-Path $bld "bsd45.elf" }
-if (!$OutIso) { $OutIso = Join-Path $out "BSD45-ELF-x86.iso" }
+if (!$Kernel) {
+    if ($Arch -eq "amd64") { $Kernel = Join-Path $bld "bsd45-amd64.elf" }
+    else { $Kernel = Join-Path $bld "bsd45.elf" }
+}
+if (!$OutIso) {
+    if ($Arch -eq "amd64") { $OutIso = Join-Path $out "BSD45-ELF-amd64.iso" }
+    else { $OutIso = Join-Path $out "BSD45-ELF-x86.iso" }
+}
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 # Move the stale staging tree aside instead of deleting it.  This is
 # equivalent for a fresh build and also works in sandboxes that restrict
@@ -57,8 +71,28 @@ function Build-Stage([string]$src, [string]$text, [string]$name, [string]$entry 
     return $raw
 }
 
-$s1 = Build-Stage "$boot\i386\stage1.s" "0x7C00" "stage1"
-$s2 = Build-Stage "$boot\i386\stage2.s" "0x90000" "stage2" "_start32"
+# amd64 stage 2 is ELF64 (.code64); the mingw32 binutils above cannot emit it.
+function Build-Stage64([string]$src, [string]$text, [string]$name, [string]$entry) {
+    $o = "$bld\$name.o"
+    $elf = "$bld\$name.elf"
+    $raw = "$bld\$name.bin"
+    & $CLANG --target=x86_64-linux-gnu -c -x assembler-with-cpp -o $o $src
+    if ($LASTEXITCODE) { throw "assemble $name failed" }
+    # ld.lld on this host defaults to the COFF flavor; -m selects ELF64 and
+    # --image-base keeps its PE default (0x200000) from rejecting 0x90000.
+    & $LLD -m elf_x86_64 --image-base=0x0 "-Ttext=$text" -e $entry -o $elf $o
+    if ($LASTEXITCODE) { throw "link $name failed" }
+    & $OC64 -O binary --only-section=.text $elf $raw
+    if ($LASTEXITCODE) { throw "objcopy $name failed" }
+    return $raw
+}
+
+$s1 = Build-Stage "$boot\$Arch\stage1.s" "0x7C00" "stage1-$Arch"
+if ($Arch -eq "amd64") {
+    $s2 = Build-Stage64 "$boot\amd64\stage2.s" "0x90000" "stage2-amd64" "_start64"
+} else {
+    $s2 = Build-Stage "$boot\i386\stage2.s" "0x90000" "stage2-i386" "_start32"
+}
 
 $b1 = [IO.File]::ReadAllBytes($s1)
 $b2 = [IO.File]::ReadAllBytes($s2)
@@ -167,12 +201,15 @@ foreach ($pair in @(
 # S-install: build the native-JLFS image that the in-guest `install` command
 # writes to the VMware virtual disk.  It is shipped on the ISO as BSD45.JLFS.
 # Pure-PowerShell port (hdd/make_install_jlfs.ps1 -> mkjlfs.ps1); no python.
-& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $ws "hdd\make_install_jlfs.ps1") (Join-Path $ws "hdd\BSD45.JLFS")
-if ($LASTEXITCODE -ne 0) { throw "make_install_jlfs.ps1 failed" }
-$jlfsImg = Join-Path $ws "hdd\BSD45.JLFS"
-if (Test-Path $jlfsImg) {
-    Copy-Item $jlfsImg "$isodir\BSD45.JLFS" -Force
-    Write-Host ("BSD45.JLFS: {0:N0} bytes" -f (Get-Item $jlfsImg).Length)
+# amd64 currently boots the same ISO root without the installer image.
+if ($Arch -eq "i386") {
+    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $ws "hdd\make_install_jlfs.ps1") (Join-Path $ws "hdd\BSD45.JLFS")
+    if ($LASTEXITCODE -ne 0) { throw "make_install_jlfs.ps1 failed" }
+    $jlfsImg = Join-Path $ws "hdd\BSD45.JLFS"
+    if (Test-Path $jlfsImg) {
+        Copy-Item $jlfsImg "$isodir\BSD45.JLFS" -Force
+        Write-Host ("BSD45.JLFS: {0:N0} bytes" -f (Get-Item $jlfsImg).Length)
+    }
 }
 
 Copy-Item "$bld\boot.img" "$isodir\boot.img" -Force
@@ -214,7 +251,7 @@ if ([IO.Path]::GetFileNameWithoutExtension($MKISO) -eq "xorriso") {
         if ($mkOut -match '^([A-Za-z]):(.*)$') { $mkOut = '/' + $Matches[1].ToLower() + $Matches[2] }
     }
 }
-& $MKISO @mkArgs -quiet -iso-level 1 -V "BSD45_ELF_X86" -b boot.img -c boot.cat `
+& $MKISO @mkArgs -quiet -iso-level 1 -V ("BSD45_ELF_" + $Arch.ToUpper()) -b boot.img -c boot.cat `
     -no-emul-boot -boot-load-size 8 -o $mkOut $mkDir
 if ($LASTEXITCODE) { throw "mkisofs failed" }
 

@@ -75,8 +75,8 @@ bcopy(const void *src, void *dst, unsigned n)
 }
 
 struct sysregs;
-void	hal_kernel_stack_set(unsigned top);
-void	hal_switch_stack(unsigned *old_sp, unsigned new_sp);
+void	hal_kernel_stack_set(unsigned long top);
+void	hal_switch_stack(unsigned long *old_sp, unsigned long new_sp);
 int	hal_intr_from_user(const struct sysregs *r);
 void	hal_intr_user_resume(struct sysregs *r);
 unsigned hal_user_stack_top(void);
@@ -92,14 +92,14 @@ extern void cpu_load_cr3(unsigned pd);
 extern unsigned cpu_read_cr3(void);
 extern void cpu_halt(void);
 extern void cpu_idle(void);
-extern void kswitch(unsigned *old_sp, unsigned new_sp);
+extern void kswitch(unsigned long *old_sp, unsigned long new_sp);
 
 /* Per-CPU kernel stack tops (replaces the i386 TSS esp0 slot). */
 static unsigned cur_stack_top[MAXCPU];
 
 /* Set this CPU's kernel stack top.  ARM uses a per-CPU banked SVC stack; no TSS. */
 void
-hal_kernel_stack_set(unsigned top)
+hal_kernel_stack_set(unsigned long top)
 {
 	/* banked SVC mode sp */
 	cur_stack_top[cpu_id() & (MAXCPU - 1)] = top;
@@ -107,7 +107,7 @@ hal_kernel_stack_set(unsigned top)
 
 /* Switch stacks through the assembly kswitch routine. */
 void
-hal_switch_stack(unsigned *old_sp, unsigned new_sp)
+hal_switch_stack(unsigned long *old_sp, unsigned long new_sp)
 {
 	kswitch(old_sp, new_sp);
 }
@@ -120,15 +120,15 @@ hal_switch_stack(unsigned *old_sp, unsigned new_sp)
  * 中文：为新内核线程构造首个 kswitch 帧。ARM 的 kswitch 用 ldmia 恢复
  * r4-r11 与 lr，因此帧是八个零字，最后（最高地址）是入口地址所在的 lr 槽。
  */
-unsigned
-hal_kthread_stack_init(unsigned *sp, void (*entry)(void))
+unsigned long
+hal_kthread_stack_init(unsigned long *sp, void (*entry)(void))
 {
 	int i;
 
-	*--sp = (unsigned)entry;	/* lr: kswitch returns here */
+	*--sp = (unsigned long)entry;	/* lr: kswitch returns here */
 	for (i = 0; i < 8; i++)		/* r11..r4, r4 lowest */
 		*--sp = 0;
-	return ((unsigned)sp);
+	return ((unsigned long)sp);
 }
 
 /* User mode is CPSR mode 0x10. */

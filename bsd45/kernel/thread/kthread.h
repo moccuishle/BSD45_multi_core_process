@@ -159,8 +159,8 @@ struct kthread {
 	const char	*t_name;
 	void		(*t_entry)(void *);	/* kernel threads only */
 	void		*t_arg;
-	unsigned	t_ksp;		/* saved kernel esp while switched out */
-	unsigned	t_stack_top;
+	unsigned long	t_ksp;		/* saved kernel esp while switched out */
+	unsigned long	t_stack_top;
 	void		*t_stack_va;
 	int		t_used;
 	/* KLT: threads belonging to a process form a list via t_next;
@@ -311,7 +311,7 @@ unsigned kthread_selftest(void);
 extern unsigned kthread_switches;
 
 /* context switch: save current esp in *old, continue on new stack */
-void	kswitch(unsigned *old, unsigned new);
+void	kswitch(unsigned long *old, unsigned long new);
 
 /* interaction scoring hook provided by the process layer (usermode.c):
  * returns a penalty 0..N derived from BSD estcpu + p_nice. */

@@ -125,7 +125,7 @@ zcomp_init(void)
 	zpool_va = (unsigned char *)ZCOMP_VA;
 	for (i = 0; i < ZCOMP_POOL_PAGES; i++) {
 		pa = vfs_page_alloc();
-		pmap_as_kern_map((unsigned)(zpool_va + i * PAGE_SIZE), PAGE_SIZE,
+		pmap_as_kern_map((unsigned long)(zpool_va + i * PAGE_SIZE), PAGE_SIZE,
 		    pa);
 		p = zpool_va + i * PAGE_SIZE;
 		zslots[i * 2].z_data = p;

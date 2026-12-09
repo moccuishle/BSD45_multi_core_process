@@ -588,7 +588,7 @@ pmap_as_copy_cow(pmap_as_t src, unsigned *sharedp)
  * 这里）。
  */
 void
-pmap_as_kern_map(unsigned va, unsigned size, unsigned pa0)
+pmap_as_kern_map(unsigned long va, unsigned size, unsigned pa0)
 {
 	unsigned i, pdi;
 	unsigned *pd;
@@ -626,7 +626,7 @@ pmap_as_kern_map(unsigned va, unsigned size, unsigned pa0)
  * 试过并撤回（aiotest 失败率 17-30% -> 69%），没有测量前不要再"顺手修"。
  */
 void
-pmap_as_kern_clear(unsigned va)
+pmap_as_kern_clear(unsigned long va)
 {
 	struct pte *pte;
 
