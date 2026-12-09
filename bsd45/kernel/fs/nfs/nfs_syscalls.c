@@ -105,8 +105,11 @@ static int nfs_asyncdaemon[NFS_MAXASYNCDAEMON];
 /*
  * Get file handle system call
  */
+/* 作用：getfh(2) 系统调用的参数结构，供内核从用户态取参并校验 */
 struct getfh_args {
+	/* fname：系统调用参数字段 fname（类型 char） */
 	char	*fname;
+	/* fhandle_t/fhp：系统调用参数字段 fhandle_t（类型 fhandle_t）；系统调用参数字段 fhp（类型 fhandle_t） */
 	fhandle_t *fhp;
 };
 /* EN: Root-only getfh(2): namei's uap->fname with FOLLOW|LOCKLEAF, sets fh_fsid from the mount stat fsid, gets fh_fid via VFS_VPTOFH, vput's the vnode, copyout's the handle to uap->fhp. */
@@ -150,8 +153,11 @@ getfh(p, uap, retval)
  * - remains in the kernel as an nfsd
  * - remains in the kernel as an nfsiod
  */
+/* 作用：nfssvc(2) 系统调用的参数结构，供内核从用户态取参并校验 */
 struct nfssvc_args {
+	/* flag：标志位 */
 	int flag;
+	/* caddr_t/argp：系统调用参数字段 caddr_t（类型 caddr_t）；系统调用参数字段 argp（类型 caddr_t） */
 	caddr_t argp;
 };
 /* EN: Root-only nfssvc(2) dispatcher: BIOD runs nfssvc_iod, ADDSOCK registers sockets, MNTD checks a VROOT mount and calls nqnfs_clientd, else caches Kerberos uids then nfssvc_nfsd. */

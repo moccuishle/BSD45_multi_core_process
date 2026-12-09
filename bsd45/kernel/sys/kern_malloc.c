@@ -106,14 +106,21 @@ long addrmask[] = { 0,
  * we use the third and fourth fields, so as to catch modifications
  * in the most commonly trashed first two words.
  */
+/* 作用：malloc 空闲块链表节点 */
 struct freelist {
+	/* spare0：系统接口定义字段 spare0（类型 long） */
 	long	spare0;
+	/* type：类型 */
 	short	type;
+	/* spare1：系统接口定义字段 spare1（类型 long） */
 	long	spare1;
+	/* caddr_t/next：系统接口定义字段 caddr_t（类型 caddr_t）；指向下一个节点 */
 	caddr_t	next;
 };
 #else /* !DIAGNOSTIC */
+/* 作用：malloc 空闲块链表节点 */
 struct freelist {
+	/* caddr_t/next：系统接口定义字段 caddr_t（类型 caddr_t）；指向下一个节点 */
 	caddr_t	next;
 };
 #endif /* DIAGNOSTIC */

@@ -150,22 +150,34 @@
 	"temp",		/* 74 M_TEMP */ \
 }
 
+/* 作用：按分配类型统计的 malloc 内存使用情况 */
 struct kmemstats {
+	/* ks_inuse：系统接口定义字段 ks_inuse（类型 long） */
 	long	ks_inuse;	/* # of packets of this type currently in use */
+	/* ks_calls：系统接口定义字段 ks_calls（类型 long） */
 	long	ks_calls;	/* total packets of this type ever allocated */
+	/* ks_memuse：系统接口定义字段 ks_memuse（类型 long） */
 	long 	ks_memuse;	/* total memory held in bytes */
+	/* u_short/ks_limblocks：系统接口定义字段 u_short（类型 u_short）；系统接口定义字段 ks_limblocks（类型 u_short） */
 	u_short	ks_limblocks;	/* number of times blocked for hitting limit */
+	/* u_short/ks_mapblocks：系统接口定义字段 u_short（类型 u_short）；系统接口定义字段 ks_mapblocks（类型 u_short） */
 	u_short	ks_mapblocks;	/* number of times blocked for kernel map */
+	/* ks_maxused：系统接口定义字段 ks_maxused（类型 long） */
 	long	ks_maxused;	/* maximum number ever used */
+	/* ks_limit：ks：界限/上限 */
 	long	ks_limit;	/* most that are allowed to exist */
+	/* ks_size：ks：对象/缓冲区大小 */
 	long	ks_size;	/* sizes of this thing that are allocated */
+	/* ks_spare：系统接口定义字段 ks_spare（类型 long） */
 	long	ks_spare;
 };
 
 /*
  * Array of descriptors that describe the contents of each page
  */
+/* 作用：malloc 每页使用信息 */
 struct kmemusage {
+	/* ku_indx：系统接口定义字段 ku_indx（类型 short） */
 	short ku_indx;		/* bucket index */
 	union {
 		u_short freecnt;/* for small allocations, free pieces in page */
@@ -178,14 +190,23 @@ struct kmemusage {
 /*
  * Set of buckets for each size of memory block that is retained
  */
+/* 作用：malloc 尺寸桶的空闲链与分配统计 */
 struct kmembuckets {
+	/* caddr_t/kb_next：系统接口定义字段 caddr_t（类型 caddr_t）；kb：指向下一个节点 */
 	caddr_t kb_next;	/* list of free blocks */
+	/* caddr_t/kb_last：系统接口定义字段 caddr_t（类型 caddr_t）；kb：末项 */
 	caddr_t kb_last;	/* last free block */
+	/* kb_calls：系统接口定义字段 kb_calls（类型 long） */
 	long	kb_calls;	/* total calls to allocate this size */
+	/* kb_total：系统接口定义字段 kb_total（类型 long） */
 	long	kb_total;	/* total number of blocks allocated */
+	/* kb_totalfree：系统接口定义字段 kb_totalfree（类型 long） */
 	long	kb_totalfree;	/* # of free elements in this bucket */
+	/* kb_elmpercl：系统接口定义字段 kb_elmpercl（类型 long） */
 	long	kb_elmpercl;	/* # of elements in this sized allocation */
+	/* kb_highwat：系统接口定义字段 kb_highwat（类型 long） */
 	long	kb_highwat;	/* high water mark */
+	/* kb_couldfree：系统接口定义字段 kb_couldfree（类型 long） */
 	long	kb_couldfree;	/* over high water mark and could free */
 };
 

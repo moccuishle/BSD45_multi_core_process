@@ -24,17 +24,23 @@
  * in all processes.
  */
  
+/* 作用：用户态进程的用户区上下文，包含PCB副本、信号动作与统计信息 */
 struct	user {
+	/* pcb/u_pcb：进程控制块；u：进程控制块 */
 	struct	pcb u_pcb;
 
+	/* sigacts/u_sigacts：系统接口定义字段 sigacts（类型 struct）；系统接口定义字段 u_sigacts（类型 struct） */
 	struct	sigacts u_sigacts;	/* p_sigacts points here (use it!) */
+	/* pstats/u_stats：系统接口定义字段 pstats（类型 struct）；u：统计信息 */
 	struct	pstats u_stats;		/* p_stats points here (use it!) */
 
 	/*
 	 * Remaining fields only for core dump and/or ptrace--
 	 * not valid at other times!
 	 */
+	/* kinfo_proc/u_kproc：kinfo：进程指针；系统接口定义字段 u_kproc（类型 struct） */
 	struct	kinfo_proc u_kproc;	/* proc + eproc */
+	/* md_coredump/u_md：系统接口定义字段 md_coredump（类型 struct）；系统接口定义字段 u_md（类型 struct） */
 	struct	md_coredump u_md;	/* machine dependent glop */
 };
 

@@ -77,10 +77,15 @@
  * we saw from the conversation together with a small identifier
  * the transmit & receive ends of the line use to locate saved header.
  */
+/* 作用：网络协议栈中使用的 cstate 结构，字段含义见各成员注释 */
 struct cstate {
+	/* cstate/cs_next：网络协议栈字段 cstate（类型 struct）；代码段寄存器：指向下一个节点 */
 	struct cstate *cs_next;	/* next most recently used cstate (xmit only) */
+	/* u_short/cs_hlen：网络协议栈字段 u_short（类型 u_short）；代码段寄存器：hlen */
 	u_short cs_hlen;	/* size of hdr (receive only) */
+	/* u_char/cs_id：网络协议栈字段 u_char（类型 u_char）；代码段寄存器：标识符 */
 	u_char cs_id;		/* connection # associated with this state */
+	/* u_char/cs_filler：网络协议栈字段 u_char（类型 u_char）；代码段寄存器：filler */
 	u_char cs_filler;
 	union {
 		char csu_hdr[MAX_HDR];
@@ -94,22 +99,35 @@ struct cstate {
  * all the state data for one serial line (we need one of these
  * per line).
  */
+/* 作用：网络协议栈中使用的 slcompress 结构，字段含义见各成员注释 */
 struct slcompress {
+	/* cstate/last_cs：网络协议栈字段 cstate（类型 struct）；末项：代码段寄存器 */
 	struct cstate *last_cs;	/* most recently used tstate */
+	/* u_char/last_recv：网络协议栈字段 u_char（类型 u_char）；末项：recv */
 	u_char last_recv;	/* last rcvd conn. id */
+	/* u_char/last_xmit：网络协议栈字段 u_char（类型 u_char）；末项：xmit */
 	u_char last_xmit;	/* last sent conn. id */
+	/* u_short/flags：网络协议栈字段 u_short（类型 u_short）；标志位集合 */
 	u_short flags;
 #ifndef SL_NO_STATS
 	int sls_packets;	/* outbound packets */
+	/* sls_compressed：网络协议栈字段 sls_compressed（类型 int） */
 	int sls_compressed;	/* outbound compressed packets */
+	/* sls_searches：网络协议栈字段 sls_searches（类型 int） */
 	int sls_searches;	/* searches for connection state */
+	/* sls_misses：网络协议栈字段 sls_misses（类型 int） */
 	int sls_misses;		/* times couldn't find conn. state */
+	/* sls_uncompressedin：网络协议栈字段 sls_uncompressedin（类型 int） */
 	int sls_uncompressedin;	/* inbound uncompressed packets */
+	/* sls_compressedin：网络协议栈字段 sls_compressedin（类型 int） */
 	int sls_compressedin;	/* inbound compressed packets */
+	/* sls_errorin：网络协议栈字段 sls_errorin（类型 int） */
 	int sls_errorin;	/* inbound unknown type packets */
+	/* sls_tossed：网络协议栈字段 sls_tossed（类型 int） */
 	int sls_tossed;		/* inbound packets tossed because of error */
 #endif
 	struct cstate tstate[MAX_STATES];	/* xmit connection states */
+	/* cstate/rstate/MAX_STATES：网络协议栈字段 cstate（类型 struct）；网络协议栈字段 rstate（类型 struct）；网络协议栈字段 MAX_STATES（类型 struct） */
 	struct cstate rstate[MAX_STATES];	/* receive connection states */
 };
 /* flag values */

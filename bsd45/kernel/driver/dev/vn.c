@@ -96,12 +96,19 @@ int vndebug = 0x00;
 #define putvnbuf(bp)	\
 	free((caddr_t)(bp), M_DEVBUF)
 
+/* 作用：vn_ 设备驱动的软件状态（softc），保存该设备实例运行期数据 */
 struct vn_softc {
+	/* sc_flags：信号上下文：标志位集合 */
 	int		 sc_flags;	/* flags */
+	/* size_t/sc_size：对象/缓冲区大小：t；信号上下文：对象/缓冲区大小 */
 	size_t		 sc_size;	/* size of vn */
+	/* vnode/sc_vp：设备软状态字段 vnode（类型 struct）；信号上下文：vnode 指针 */
 	struct vnode	*sc_vp;		/* vnode */
+	/* ucred/sc_cred：设备软状态字段 ucred（类型 struct）；信号上下文：cred */
 	struct ucred	*sc_cred;	/* credentials */
+	/* sc_maxactive：信号上下文：maxactive */
 	int		 sc_maxactive;	/* max # of active requests */
+	/* buf/sc_tab：数据缓冲区；信号上下文：tab */
 	struct buf	 sc_tab;	/* transfer queue */
 };
 

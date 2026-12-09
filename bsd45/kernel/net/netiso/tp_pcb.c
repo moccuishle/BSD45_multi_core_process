@@ -897,8 +897,11 @@ tp_detach(tpcb)
 	/* free((caddr_t)tpcb, M_PCB); WHere to put this ? */
 }
 
+/* 作用：网络协议栈中使用的 que 结构，字段含义见各成员注释 */
 struct que {
+	/* tp_pcb/next：终端指针：进程控制块；指向下一个节点 */
 	struct tp_pcb *next;
+	/* tp_pcb/prev：终端指针：进程控制块；指向前一个节点 */
 	struct tp_pcb *prev;
 } tp_bound_pcbs =
 {(struct tp_pcb *)&tp_bound_pcbs, (struct tp_pcb *)&tp_bound_pcbs};

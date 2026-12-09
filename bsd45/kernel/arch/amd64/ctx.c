@@ -202,13 +202,21 @@ amd64_gdt_init(void)
  * int 0x80 系统调用门。其余保持不存在：未预期的向量直接三重故障，如实说明没有
  * 任何东西装过那个门。
  */
+/* 作用：AMD64 中断描述符表门项 */
 struct amd64_idt_gate {
+	/* ig_off_lo：ig：偏移量：lo */
 	unsigned short	ig_off_lo;	/* offset 15:0 */
+	/* ig_sel：上下文切换字段 ig_sel（类型 unsigned） */
 	unsigned short	ig_sel;		/* code selector */
+	/* ig_ist：上下文切换字段 ig_ist（类型 unsigned） */
 	unsigned char	ig_ist;		/* IST index (0 = none) */
+	/* ig_attr：上下文切换字段 ig_attr（类型 unsigned） */
 	unsigned char	ig_attr;	/* P | DPL | gate type */
+	/* ig_off_mid：ig：偏移量：mid */
 	unsigned short	ig_off_mid;	/* offset 31:16 */
+	/* ig_off_hi：ig：偏移量：hi */
 	unsigned int	ig_off_hi;	/* offset 63:32 */
+	/* ig_zero：上下文切换字段 ig_zero（类型 unsigned） */
 	unsigned int	ig_zero;
 } __attribute__((packed));
 

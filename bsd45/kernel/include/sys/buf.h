@@ -11,34 +11,60 @@
 /*
  * The buffer header describes an I/O operation in the kernel.
  */
+/* 作用：块I/O缓冲区头，描述磁盘块与内存页的映射 */
 struct buf {
+	/* LIST_ENTRY/buf/b_hash：系统接口定义字段 LIST_ENTRY（类型 LIST_ENTRY(buf)）；数据缓冲区；系统接口定义字段 b_hash（类型 LIST_ENTRY(buf)） */
 	LIST_ENTRY(buf) b_hash;		/* Hash chain. */
+	/* LIST_ENTRY/buf/b_vnbufs：系统接口定义字段 LIST_ENTRY（类型 LIST_ENTRY(buf)）；数据缓冲区；系统接口定义字段 b_vnbufs（类型 LIST_ENTRY(buf)） */
 	LIST_ENTRY(buf) b_vnbufs;	/* Buffer's associated vnode. */
+	/* TAILQ_ENTRY/buf/b_freelist：系统接口定义字段 TAILQ_ENTRY（类型 TAILQ_ENTRY(buf)）；数据缓冲区；系统接口定义字段 b_freelist（类型 TAILQ_ENTRY(buf)） */
 	TAILQ_ENTRY(buf) b_freelist;	/* Free list position if not active. */
+	/* buf/b_actf/b_actb：数据缓冲区；系统接口定义字段 b_actf（类型 struct）；系统接口定义字段 b_actb（类型 struct） */
 	struct	buf *b_actf, **b_actb;	/* Device driver queue when active. */
+	/* process/b_proc：系统接口定义字段 process（类型 struct）；b：进程指针 */
 	struct  process *b_proc;		/* Associated proc; NULL if kernel. */
+	/* b_flags：b：标志位集合 */
 	volatile long	b_flags;	/* B_* flags. */
+	/* b_error：b：错误码 */
 	int	b_error;		/* Errno value. */
+	/* b_bufsize：系统接口定义字段 b_bufsize（类型 long） */
 	long	b_bufsize;		/* Allocated buffer size. */
+	/* b_bcount：系统接口定义字段 b_bcount（类型 long） */
 	long	b_bcount;		/* Valid bytes in buffer. */
+	/* b_resid：系统接口定义字段 b_resid（类型 long） */
 	long	b_resid;		/* Remaining I/O. */
+	/* dev_t/b_dev：设备号：t；b：设备号 */
 	dev_t	b_dev;			/* Device associated with buffer. */
+	/* 作用：匿名结构体，用于把相关字段组合成一个局部数据单位 */
 	struct {
+		/* caddr_t/b_addr：系统接口定义字段 caddr_t（类型 caddr_t）；b：地址 */
 		caddr_t	b_addr;		/* Memory, superblocks, indirect etc. */
 	} b_un;
+	/* b_saveaddr：系统接口定义字段 b_saveaddr（类型 void） */
 	void	*b_saveaddr;		/* Original b_addr for physio. */
+	/* daddr_t/b_lblkno：系统接口定义字段 daddr_t（类型 daddr_t）；系统接口定义字段 b_lblkno（类型 daddr_t） */
 	daddr_t	b_lblkno;		/* Logical block number. */
+	/* daddr_t/b_blkno：系统接口定义字段 daddr_t（类型 daddr_t）；系统接口定义字段 b_blkno（类型 daddr_t） */
 	daddr_t	b_blkno;		/* Underlying physical block number. */
 					/* Function to call upon completion. */
+	/* b_iodone：函数指针：b_iodone（系统接口定义回调） */
 	void	(*b_iodone) __P((struct buf *));
+	/* vnode/b_vp：系统接口定义字段 vnode（类型 struct）；b：vnode 指针 */
 	struct	vnode *b_vp;		/* Device vnode. */
+	/* b_pfcent：系统接口定义字段 b_pfcent（类型 long） */
 	long	b_pfcent;		/* Center page when swapping cluster. */
 					/* XXX pfcent should be int; overld. */
+	/* b_dirtyoff：系统接口定义字段 b_dirtyoff（类型 int） */
 	int	b_dirtyoff;		/* Offset in buffer of dirty region. */
+	/* b_dirtyend：系统接口定义字段 b_dirtyend（类型 int） */
 	int	b_dirtyend;		/* Offset of end of dirty region. */
+	/* ucred/b_rcred：系统接口定义字段 ucred（类型 struct）；系统接口定义字段 b_rcred（类型 struct） */
 	struct	ucred *b_rcred;		/* Read credentials reference. */
+	/* ucred/b_wcred：系统接口定义字段 ucred（类型 struct）；系统接口定义字段 b_wcred（类型 struct） */
 	struct	ucred *b_wcred;		/* Write credentials reference. */
+	/* b_validoff：系统接口定义字段 b_validoff（类型 int） */
 	int	b_validoff;		/* Offset in buffer of valid region. */
+	/* b_validend：系统接口定义字段 b_validend（类型 int） */
 	int	b_validend;		/* Offset of end of valid region. */
 };
 
@@ -86,11 +112,17 @@ struct buf {
  * callback uses the structure to parcel I/O's to individual buffers, and
  * then free's this structure.
  */
+/* 作用：簇写回时保存的一组缓冲区状态 */
 struct cluster_save {
+	/* bs_bcount：系统接口定义字段 bs_bcount（类型 long） */
 	long	bs_bcount;		/* Saved b_bcount. */
+	/* bs_bufsize：系统接口定义字段 bs_bufsize（类型 long） */
 	long	bs_bufsize;		/* Saved b_bufsize. */
+	/* bs_saveaddr：系统接口定义字段 bs_saveaddr（类型 void） */
 	void	*bs_saveaddr;		/* Saved b_addr. */
+	/* bs_nchildren：系统接口定义字段 bs_nchildren（类型 int） */
 	int	bs_nchildren;		/* Number of associated buffers. */
+	/* buf/bs_children：数据缓冲区；bs：子节点链表 */
 	struct buf **bs_children;	/* List of associated buffers. */
 };
 

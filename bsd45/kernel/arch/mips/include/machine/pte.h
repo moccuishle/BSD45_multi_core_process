@@ -14,8 +14,10 @@
 #ifndef _MACHINE_PTE_H_
 #define _MACHINE_PTE_H_
 
+/* 作用：页表项中使用的 pte 结构，字段含义见各成员注释 */
 struct pte {
 	unsigned int
+		/* pg_v/pg_g/pg_d/pg_n/pg_c/pg_pfn：pg：vnode；页表项字段 pg_g（类型 unsigned）；页表项字段 pg_d（类型 unsigned）；页表项字段 pg_n（类型 unsigned）；页表项字段 pg_c（类型 unsigned）；页表项字段 pg_pfn（类型 unsigned） */
 		pg_v:1,		/* valid translation */
 		pg_g:1,		/* global (ignore ASID) */
 		pg_d:1,		/* dirty */

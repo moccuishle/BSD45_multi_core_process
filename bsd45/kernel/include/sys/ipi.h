@@ -42,11 +42,17 @@ enum ipi_action {
 	NIPI_ACT
 };
 
+/* 作用：处理器间中断（IPI）统计 */
 struct ipi_stat {
+	/* is_sent：系统接口定义字段 is_sent（类型 unsigned） */
 	unsigned is_sent;	/* requests sent to this CPU        */
+	/* is_ack：系统接口定义字段 is_ack（类型 unsigned） */
 	unsigned is_ack;	/* requests this CPU completed      */
+	/* is_stray：系统接口定义字段 is_stray（类型 unsigned） */
 	unsigned is_stray;	/* completion with nothing pending  */
+	/* is_timeout：is：超时时间 */
 	unsigned is_timeout;	/* sender gave up waiting           */
+	/* is_last：is：末项 */
 	unsigned is_last;	/* rdtsc of the last completion     */
 };
 

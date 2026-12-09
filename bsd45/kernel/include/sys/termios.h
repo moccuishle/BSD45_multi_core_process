@@ -144,13 +144,21 @@ typedef unsigned long	tcflag_t;
 typedef unsigned char	cc_t;
 typedef long		speed_t;
 
+/* 作用：终端属性（波特率、控制字符与标志） */
 struct termios {
+	/* tcflag_t/c_iflag：系统接口定义字段 tcflag_t（类型 tcflag_t）；系统接口定义字段 c_iflag（类型 tcflag_t） */
 	tcflag_t	c_iflag;	/* input flags */
+	/* tcflag_t/c_oflag：系统接口定义字段 tcflag_t（类型 tcflag_t）；系统接口定义字段 c_oflag（类型 tcflag_t） */
 	tcflag_t	c_oflag;	/* output flags */
+	/* tcflag_t/c_cflag：系统接口定义字段 tcflag_t（类型 tcflag_t）；系统接口定义字段 c_cflag（类型 tcflag_t） */
 	tcflag_t	c_cflag;	/* control flags */
+	/* tcflag_t/c_lflag：系统接口定义字段 tcflag_t（类型 tcflag_t）；系统接口定义字段 c_lflag（类型 tcflag_t） */
 	tcflag_t	c_lflag;	/* local flags */
+	/* cc_t/c_cc/NCCS：系统接口定义字段 cc_t（类型 cc_t）；系统接口定义字段 c_cc（类型 cc_t）；系统接口定义字段 NCCS（类型 cc_t） */
 	cc_t		c_cc[NCCS];	/* control chars */
+	/* c_ispeed：系统接口定义字段 c_ispeed（类型 long） */
 	long		c_ispeed;	/* input speed */
+	/* c_ospeed：系统接口定义字段 c_ospeed（类型 long） */
 	long		c_ospeed;	/* output speed */
 };
 

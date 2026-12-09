@@ -15,8 +15,10 @@
 #ifndef _MACHINE_PTE_H_
 #define _MACHINE_PTE_H_
 
+/* 作用：页表项中使用的 pte 结构，字段含义见各成员注释 */
 struct pte {
 	unsigned int
+		/* pg_type/pg_b/pg_c/pg_xn/pg_domain/pg_ap2/pg_ap/pg_tex/pg_s/pg_ng/pg_ss/pg_ns/pg_pfn：pg：类型；页表项字段 pg_b（类型 unsigned）；页表项字段 pg_c（类型 unsigned）；页表项字段 pg_xn（类型 unsigned）；pg：协议域；页表项字段 pg_ap2（类型 unsigned）；pg：参数指针；页表项字段 pg_tex（类型 unsigned）；pg：套接字/文件描述符参数；页表项字段 pg_ng（类型 unsigned）；pg：栈段寄存器；pg：名称服务；页表项字段 pg_pfn（类型 unsigned） */
 		pg_type:2,	/* 0 invalid, 1 page table, 2 section, 3 SS */
 		pg_b:1,		/* bufferable */
 		pg_c:1,		/* cacheable */

@@ -312,14 +312,23 @@ vmtime(otime, olbolt, oicr)
 }
 #endif
 
+/* 作用：用户栈上构造的信号处理帧，供信号返回时恢复现场 */
 struct sigframe {
+	/* sf_signum：进程/信号上下文字段 sf_signum（类型 int） */
 	int	sf_signum;
+	/* sf_code：进程/信号上下文字段 sf_code（类型 int） */
 	int	sf_code;
+	/* sigcontext/sf_scp：进程/信号上下文字段 sigcontext（类型 struct）；进程/信号上下文字段 sf_scp（类型 struct） */
 	struct	sigcontext *sf_scp;
+	/* sig_t/sf_handler：信号编号：t；进程/信号上下文字段 sf_handler（类型 sig_t） */
 	sig_t	sf_handler;
+	/* sf_eax：sf：x86 累加器寄存器 EAX */
 	int	sf_eax;	
+	/* sf_edx：sf：x86 数据寄存器 EDX */
 	int	sf_edx;	
+	/* sf_ecx：sf：x86 计数寄存器 ECX */
 	int	sf_ecx;	
+	/* sigcontext/sf_sc：进程/信号上下文字段 sigcontext（类型 struct）；sf：信号上下文 */
 	struct	sigcontext sf_sc;
 } ;
 
@@ -441,7 +450,9 @@ sendsig(catcher, sig, mask, code)
  * psl to gain improper priviledges or to cause
  * a machine fault.
  */
+/* 作用：sigreturn(2) 系统调用的参数结构，供内核从用户态取参并校验 */
 struct sigreturn_args {
+	/* sigcontext/sigcntxp：系统调用参数字段 sigcontext（类型 struct）；系统调用参数字段 sigcntxp（类型 struct） */
 	struct sigcontext *sigcntxp;
 };
 /* EN: Restores scratch regs and sigcontext (sp/fp/pc/ps, signal mask, onstack flag) from the frame left by sendsig after useracc checks, returns EJUSTRETURN to resume user code. */

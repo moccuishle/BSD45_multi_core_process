@@ -44,29 +44,51 @@ struct vnode;
 #define	KFD_PS		9
 #define	KFD_VMSTAT	10
 
+/* 作用：内核文件对象 */
 struct kfd {
+	/* d：系统接口定义字段 d（类型 const） */
 	const unsigned char	*d;
+	/* len：数据长度（字节） */
 	unsigned		len;
+	/* off：偏移量 */
 	unsigned		off;
+	/* used：已使用标记/数量 */
 	int			used;
+	/* type：类型 */
 	int			type;
+	/* lba：系统接口定义字段 lba（类型 unsigned） */
 	unsigned		lba;
+	/* dsize：系统接口定义字段 dsize（类型 unsigned） */
 	unsigned		dsize;
+	/* dpos：系统接口定义字段 dpos（类型 unsigned） */
 	unsigned		dpos;
+	/* pipeidx：系统接口定义字段 pipeidx（类型 int） */
 	int			pipeidx;
+	/* rw：系统接口定义字段 rw（类型 int） */
 	int			rw;
+	/* node：系统接口定义字段 node（类型 int） */
 	int			node;
+	/* vnode/vp：系统接口定义字段 vnode（类型 struct）；vnode 指针 */
 	struct vnode		*vp;
 };
 
+/* 作用：内核虚拟内存区域描述 */
 struct kvma {
+	/* used：已使用标记/数量 */
 	int		used;
+	/* start：起始位置 */
 	unsigned	start;
+	/* len：数据长度（字节） */
 	unsigned	len;
+	/* off：偏移量 */
 	unsigned	off;
+	/* vid：系统接口定义字段 vid（类型 unsigned） */
 	unsigned	vid;
+	/* vnode/vp：系统接口定义字段 vnode（类型 struct）；vnode 指针 */
 	struct vnode	*vp;
+	/* prot：系统接口定义字段 prot（类型 int） */
 	int		prot;
+	/* flags：标志位集合 */
 	int		flags;
 };
 

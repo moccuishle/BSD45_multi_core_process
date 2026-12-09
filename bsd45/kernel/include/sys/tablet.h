@@ -16,26 +16,41 @@
  * in-proximity bit is simulated where the tablet does not directly provide
  * the information.
  */
+/* 作用：系统接口定义中使用的 tbpos 结构，字段含义见各成员注释 */
 struct	tbpos {
+	/* int32_t/xpos/ypos：系统接口定义字段 int32_t（类型 int32_t）；系统接口定义字段 xpos（类型 int32_t）；系统接口定义字段 ypos（类型 int32_t） */
 	int32_t	xpos, ypos;	/* raw x-y coordinates */
+	/* int16_t/status：系统接口定义字段 int16_t（类型 int16_t）；状态 */
 	int16_t	status;		/* buttons/pen down */
 #define	TBINPROX	0100000		/* pen in proximity of tablet */
 	int16_t	scount;		/* sample count */
 };
 
+/* 作用：系统接口定义中使用的 gtcopos 结构，字段含义见各成员注释 */
 struct	gtcopos {
+	/* int32_t/xpos/ypos：系统接口定义字段 int32_t（类型 int32_t）；系统接口定义字段 xpos（类型 int32_t）；系统接口定义字段 ypos（类型 int32_t） */
 	int32_t	xpos, ypos;	/* raw x-y coordinates */
+	/* int16_t/status：系统接口定义字段 int16_t（类型 int16_t）；状态 */
 	int16_t	status;		/* as above */
+	/* int16_t/scount：系统接口定义字段 int16_t（类型 int16_t）；系统接口定义字段 scount（类型 int16_t） */
 	int16_t	scount;		/* sample count */
+	/* int16_t/xtilt/ytilt：系统接口定义字段 int16_t（类型 int16_t）；系统接口定义字段 xtilt（类型 int16_t）；系统接口定义字段 ytilt（类型 int16_t） */
 	int16_t	xtilt, ytilt;	/* raw tilt */
+	/* int16_t/pressure：系统接口定义字段 int16_t（类型 int16_t）；系统接口定义字段 pressure（类型 int16_t） */
 	int16_t	pressure;
+	/* int16_t/pad：系统接口定义字段 int16_t（类型 int16_t）；系统接口定义字段 pad（类型 int16_t） */
 	int16_t	pad;		/* pad to longword boundary */
 };
 
+/* 作用：系统接口定义中使用的 polpos 结构，字段含义见各成员注释 */
 struct	polpos {
+	/* int16_t/p_x/p_y/p_z：系统接口定义字段 int16_t（类型 int16_t）；指针：X 坐标；指针：Y 坐标；指针：压缩槽 */
 	int16_t	p_x, p_y, p_z;	/* raw 3-space coordinates */
+	/* int16_t/p_azi/p_pit/p_rol：系统接口定义字段 int16_t（类型 int16_t）；指针：azi；指针：pit；指针：rol */
 	int16_t	p_azi, p_pit, p_rol;	/* azimuth, pitch, and roll */
+	/* int16_t/p_stat：系统接口定义字段 int16_t（类型 int16_t）；指针：stat */
 	int16_t	p_stat;		/* status, as above */
+	/* p_key：指针：key */
 	char	p_key;		/* calculator input keyboard */
 };
 

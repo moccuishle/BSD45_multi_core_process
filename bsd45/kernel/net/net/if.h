@@ -50,59 +50,101 @@ struct	ether_header;
  * (Would like to call this struct ``if'', but C isn't PL/1.)
  */
 
+/* 作用：网络接口描述符，保存接口名、地址、队列与操作函数 */
 struct ifnet {
+	/* if_name：网络接口：名称字符串 */
 	char	*if_name;		/* name, e.g. ``en'' or ``lo'' */
+	/* ifnet/if_next：网络协议栈字段 ifnet（类型 struct）；网络接口：指向下一个节点 */
 	struct	ifnet *if_next;		/* all struct ifnets are chained */
+	/* ifaddr/if_addrlist：网络协议栈字段 ifaddr（类型 struct）；网络接口：addrlist */
 	struct	ifaddr *if_addrlist;	/* linked list of addresses per if */
+        /* if_pcount：网络接口：pcount */
         int	if_pcount;		/* number of promiscuous listeners */
+	/* caddr_t/if_bpf：网络协议栈字段 caddr_t（类型 caddr_t）；网络接口：bpf */
 	caddr_t	if_bpf;			/* packet filter structure */
+	/* u_short/if_index：网络协议栈字段 u_short（类型 u_short）；网络接口：索引 */
 	u_short	if_index;		/* numeric abbreviation for this if  */
+	/* if_unit：网络接口：设备单元号 */
 	short	if_unit;		/* sub-unit for lower level driver */
+	/* if_timer：网络接口：timer */
 	short	if_timer;		/* time 'til if_watchdog called */
+	/* if_flags：网络接口：标志位集合 */
 	short	if_flags;		/* up/down, broadcast, etc. */
+	/* 作用：网络接口通用信息与统计 */
 	struct	if_data {
 /* generic interface information */
+		/* u_char/ifi_type：网络接口字段 u_char（类型 u_char）；ifi：类型 */
 		u_char	ifi_type;	/* ethernet, tokenring, etc */
+		/* u_char/ifi_addrlen：网络接口字段 u_char（类型 u_char）；网络接口字段 ifi_addrlen（类型 u_char） */
 		u_char	ifi_addrlen;	/* media address length */
+		/* u_char/ifi_hdrlen：网络接口字段 u_char（类型 u_char）；网络接口字段 ifi_hdrlen（类型 u_char） */
 		u_char	ifi_hdrlen;	/* media header length */
+		/* u_long/ifi_mtu：u：超长名称计数；网络接口字段 ifi_mtu（类型 u_long） */
 		u_long	ifi_mtu;	/* maximum transmission unit */
+		/* u_long/ifi_metric：u：超长名称计数；网络接口字段 ifi_metric（类型 u_long） */
 		u_long	ifi_metric;	/* routing metric (external only) */
+		/* u_long/ifi_baudrate：u：超长名称计数；网络接口字段 ifi_baudrate（类型 u_long） */
 		u_long	ifi_baudrate;	/* linespeed */
 /* volatile statistics */
+		/* u_long/ifi_ipackets：u：超长名称计数；网络接口字段 ifi_ipackets（类型 u_long） */
 		u_long	ifi_ipackets;	/* packets received on interface */
+		/* u_long/ifi_ierrors：u：超长名称计数；网络接口字段 ifi_ierrors（类型 u_long） */
 		u_long	ifi_ierrors;	/* input errors on interface */
+		/* u_long/ifi_opackets：u：超长名称计数；网络接口字段 ifi_opackets（类型 u_long） */
 		u_long	ifi_opackets;	/* packets sent on interface */
+		/* u_long/ifi_oerrors：u：超长名称计数；网络接口字段 ifi_oerrors（类型 u_long） */
 		u_long	ifi_oerrors;	/* output errors on interface */
+		/* u_long/ifi_collisions：u：超长名称计数；网络接口字段 ifi_collisions（类型 u_long） */
 		u_long	ifi_collisions;	/* collisions on csma interfaces */
+		/* u_long/ifi_ibytes：u：超长名称计数；网络接口字段 ifi_ibytes（类型 u_long） */
 		u_long	ifi_ibytes;	/* total number of octets received */
+		/* u_long/ifi_obytes：u：超长名称计数；网络接口字段 ifi_obytes（类型 u_long） */
 		u_long	ifi_obytes;	/* total number of octets sent */
+		/* u_long/ifi_imcasts：u：超长名称计数；网络接口字段 ifi_imcasts（类型 u_long） */
 		u_long	ifi_imcasts;	/* packets received via multicast */
+		/* u_long/ifi_omcasts：u：超长名称计数；网络接口字段 ifi_omcasts（类型 u_long） */
 		u_long	ifi_omcasts;	/* packets sent via multicast */
+		/* u_long/ifi_iqdrops：u：超长名称计数；网络接口字段 ifi_iqdrops（类型 u_long） */
 		u_long	ifi_iqdrops;	/* dropped on input, this interface */
+		/* u_long/ifi_noproto：u：超长名称计数；网络接口字段 ifi_noproto（类型 u_long） */
 		u_long	ifi_noproto;	/* destined for unsupported protocol */
+		/* timeval/ifi_lastchange：网络接口字段 timeval（类型 struct）；网络接口字段 ifi_lastchange（类型 struct） */
 		struct	timeval ifi_lastchange;/* last updated */
 	}	if_data;
 /* procedure handles */
+	/* if_init：函数指针：网络接口：初始化（网络协议栈回调） */
 	int	(*if_init)		/* init routine */
 		__P((int));
+	/* if_output：函数指针：网络接口：输出（网络协议栈回调） */
 	int	(*if_output)		/* output routine (enqueue) */
 		__P((struct ifnet *, struct mbuf *, struct sockaddr *,
 		     struct rtentry *));
+	/* if_start：函数指针：网络接口：起始位置（网络协议栈回调） */
 	int	(*if_start)		/* initiate output routine */
 		__P((struct ifnet *));
+	/* if_done：函数指针：网络接口：done（网络协议栈回调） */
 	int	(*if_done)		/* output complete routine */
 		__P((struct ifnet *));	/* (XXX not used; fake prototype) */
+	/* if_ioctl：函数指针：网络接口：控制命令（网络协议栈回调） */
 	int	(*if_ioctl)		/* ioctl routine */
 		__P((struct ifnet *, u_long, caddr_t));
+	/* if_reset：函数指针：网络接口：复位（网络协议栈回调） */
 	int	(*if_reset)	
 		__P((int));		/* new autoconfig will permit removal */
+	/* if_watchdog：函数指针：网络接口：watchdog（网络协议栈回调） */
 	int	(*if_watchdog)		/* timer routine */
 		__P((int));
+	/* 作用：网络接口发送队列 */
 	struct	ifqueue {
+		/* mbuf/ifq_head：网络协议栈字段 mbuf（类型 struct）；ifq：链表头 */
 		struct	mbuf *ifq_head;
+		/* mbuf/ifq_tail：网络协议栈字段 mbuf（类型 struct）；ifq：链表尾 */
 		struct	mbuf *ifq_tail;
+		/* ifq_len：ifq：数据长度（字节） */
 		int	ifq_len;
+		/* ifq_maxlen：网络协议栈字段 ifq_maxlen（类型 int） */
 		int	ifq_maxlen;
+		/* ifq_drops：网络协议栈字段 ifq_drops（类型 int） */
 		int	ifq_drops;
 	} if_snd;			/* output queue */
 };
@@ -190,16 +232,25 @@ struct ifnet {
  * are allocated and attached when an address is set, and are linked
  * together so all addresses for an interface can be located.
  */
+/* 作用：网络接口地址条目 */
 struct ifaddr {
+	/* sockaddr/ifa_addr：网络协议栈字段 sockaddr（类型 struct）；ifa：地址 */
 	struct	sockaddr *ifa_addr;	/* address of interface */
+	/* sockaddr/ifa_dstaddr：网络协议栈字段 sockaddr（类型 struct）；ifa：目的地址 */
 	struct	sockaddr *ifa_dstaddr;	/* other end of p-to-p link */
 #define	ifa_broadaddr	ifa_dstaddr	/* broadcast address interface */
 	struct	sockaddr *ifa_netmask;	/* used to determine subnet */
+	/* ifnet/ifa_ifp：网络协议栈字段 ifnet（类型 struct）；ifa：网络接口指针 */
 	struct	ifnet *ifa_ifp;		/* back-pointer to interface */
+	/* ifaddr/ifa_next：网络协议栈字段 ifaddr（类型 struct）；ifa：指向下一个节点 */
 	struct	ifaddr *ifa_next;	/* next address for interface */
+	/* ifa_rtrequest：函数指针：ifa_rtrequest（网络协议栈回调） */
 	void	(*ifa_rtrequest)();	/* check or clean routes (+ or -)'d */
+	/* u_short/ifa_flags：网络协议栈字段 u_short（类型 u_short）；ifa：标志位集合 */
 	u_short	ifa_flags;		/* mostly rt_flags for cloning */
+	/* ifa_refcnt：ifa：引用计数 */
 	short	ifa_refcnt;		/* extra to malloc for link info */
+	/* ifa_metric：网络协议栈字段 ifa_metric（类型 int） */
 	int	ifa_metric;		/* cost of going out this interface */
 #ifdef notdef
 	struct	rtentry *ifa_rt;	/* XXXX for ROUTETOIF ????? */
@@ -211,13 +262,21 @@ struct ifaddr {
  * Message format for use in obtaining information about interfaces
  * from getkerninfo and the routing socket
  */
+/* 作用：内核向用户态报告接口信息的消息头 */
 struct if_msghdr {
+	/* u_short/ifm_msglen：网络接口字段 u_short（类型 u_short）；网络接口字段 ifm_msglen（类型 u_short） */
 	u_short	ifm_msglen;	/* to skip over non-understood messages */
+	/* u_char/ifm_version：网络接口字段 u_char（类型 u_char）；网络接口字段 ifm_version（类型 u_char） */
 	u_char	ifm_version;	/* future binary compatability */
+	/* u_char/ifm_type：网络接口字段 u_char（类型 u_char）；ifm：类型 */
 	u_char	ifm_type;	/* message type */
+	/* ifm_addrs：网络接口字段 ifm_addrs（类型 int） */
 	int	ifm_addrs;	/* like rtm_addrs */
+	/* ifm_flags：ifm：标志位集合 */
 	int	ifm_flags;	/* value of if_flags */
+	/* u_short/ifm_index：网络接口字段 u_short（类型 u_short）；ifm：索引 */
 	u_short	ifm_index;	/* index for associated ifp */
+	/* if_data/ifm_data：网络接口：数据区；ifm：数据区 */
 	struct	if_data ifm_data;/* statistics and other data about if */
 };
 
@@ -225,13 +284,21 @@ struct if_msghdr {
  * Message format for use in obtaining information about interface addresses
  * from getkerninfo and the routing socket
  */
+/* 作用：内核向用户态报告接口地址信息的消息头 */
 struct ifa_msghdr {
+	/* u_short/ifam_msglen：网络协议栈字段 u_short（类型 u_short）；网络协议栈字段 ifam_msglen（类型 u_short） */
 	u_short	ifam_msglen;	/* to skip over non-understood messages */
+	/* u_char/ifam_version：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 ifam_version（类型 u_char） */
 	u_char	ifam_version;	/* future binary compatability */
+	/* u_char/ifam_type：网络协议栈字段 u_char（类型 u_char）；ifam：类型 */
 	u_char	ifam_type;	/* message type */
+	/* ifam_addrs：网络协议栈字段 ifam_addrs（类型 int） */
 	int	ifam_addrs;	/* like rtm_addrs */
+	/* ifam_flags：ifam：标志位集合 */
 	int	ifam_flags;	/* value of ifa_flags */
+	/* u_short/ifam_index：网络协议栈字段 u_short（类型 u_short）；ifam：索引 */
 	u_short	ifam_index;	/* index for associated ifp */
+	/* ifam_metric：网络协议栈字段 ifam_metric（类型 int） */
 	int	ifam_metric;	/* value of ifa_metric */
 };
 
@@ -241,6 +308,7 @@ struct ifa_msghdr {
  * definitions which begin with ifr_name.  The
  * remainder may be interface specific.
  */
+/* 作用：网络接口配置请求（ioctl 参数） */
 struct	ifreq {
 #define	IFNAMSIZ	16
 	char	ifr_name[IFNAMSIZ];		/* if name, e.g. "en0" */
@@ -260,10 +328,15 @@ struct	ifreq {
 #define	ifr_data	ifr_ifru.ifru_data	/* for use by interface */
 };
 
+/* 作用：网络接口别名/地址配置请求 */
 struct ifaliasreq {
+	/* ifra_name/IFNAMSIZ：ifra：名称字符串；网络协议栈字段 IFNAMSIZ（类型 char） */
 	char	ifra_name[IFNAMSIZ];		/* if name, e.g. "en0" */
+	/* sockaddr/ifra_addr：网络协议栈字段 sockaddr（类型 struct）；ifra：地址 */
 	struct	sockaddr ifra_addr;
+	/* sockaddr/ifra_broadaddr：网络协议栈字段 sockaddr（类型 struct）；网络协议栈字段 ifra_broadaddr（类型 struct） */
 	struct	sockaddr ifra_broadaddr;
+	/* sockaddr/ifra_mask：网络协议栈字段 sockaddr（类型 struct）；ifra：位掩码 */
 	struct	sockaddr ifra_mask;
 };
 
@@ -273,7 +346,9 @@ struct ifaliasreq {
  * for machine (useful for programs which
  * must know all networks accessible).
  */
+/* 作用：网络接口列表查询参数 */
 struct	ifconf {
+	/* ifc_len：ifc：数据长度（字节） */
 	int	ifc_len;		/* size of associated buffer */
 	union {
 		caddr_t	ifcu_buf;

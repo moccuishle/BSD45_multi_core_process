@@ -20,18 +20,26 @@
 #ifdef KERNEL_UNICODE
 
 #define	KSTR_UTF16	1
+/* 作用：内核字符串（长度、容量与字符缓冲区） */
 struct kstr {
+	/* len：数据长度（字节） */
 	unsigned short	len;		/* bytes */
+	/* maxlen：内核字段 maxlen（类型 unsigned） */
 	unsigned short	maxlen;		/* bytes */
+	/* buf：数据缓冲区 */
 	unsigned short	*buf;		/* UTF-16LE units */
 };
 
 #else
 
 #define	KSTR_UTF16	0
+/* 作用：内核字符串（长度、容量与字符缓冲区） */
 struct kstr {
+	/* len：数据长度（字节） */
 	unsigned	len;		/* bytes */
+	/* maxlen：内核字段 maxlen（类型 unsigned） */
 	unsigned	maxlen;		/* bytes */
+	/* buf：数据缓冲区 */
 	char		*buf;
 };
 

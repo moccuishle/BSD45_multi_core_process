@@ -62,7 +62,9 @@ SOFTWARE.
  * DT tpdus in class 0; their exceptions are handled by the data
  * structure below
  */
+/* 作用：网络协议栈中使用的 tpdu_fixed 结构，字段含义见各成员注释 */
 struct tpdu_fixed {
+	/* u_char/_tpduf_li/if/BYTE_ORDER/LITTLE_ENDIAN/_tpduf_cdt/_tpduf_type：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 _tpduf_li（类型 u_char）；网络接口；网络协议栈字段 BYTE_ORDER（类型 u_char）；网络协议栈字段 LITTLE_ENDIAN（类型 u_char）；网络协议栈字段 _tpduf_cdt（类型 u_char）；tpduf：类型 */
 	u_char			_tpduf_li:8,		/* length indicator */
 #if BYTE_ORDER == LITTLE_ENDIAN
 				_tpduf_cdt: 4,		/* credit */
@@ -80,7 +82,9 @@ struct tpdu_fixed {
 #define tpdu_cdt _tpduf._tpduf_cdt
 #define tpdu_dref _tpduf._tpduf_dref
 			
+/* 作用：网络协议栈中使用的 tp0du 结构，字段含义见各成员注释 */
 struct tp0du {
+	/* u_char/_tp0_li/_tp0_cdt_type/if/BYTE_ORDER/BIG_ENDIAN/_tp0_eot/_tp0_mbz/endif/if/BYTE_ORDER/LITTLE_ENDIAN/_tp0_mbz/_tp0_eot/endif/_tp0_notused：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 _tp0_li（类型 u_char）；tp0：cdt：类型；网络接口；网络协议栈字段 BYTE_ORDER（类型 u_char）；网络协议栈字段 BIG_ENDIAN（类型 u_char）；网络协议栈字段 _tp0_eot（类型 u_char）；网络协议栈字段 _tp0_mbz（类型 u_char）；网络协议栈字段 endif（类型 u_char）；网络接口；网络协议栈字段 BYTE_ORDER（类型 u_char）；网络协议栈字段 LITTLE_ENDIAN（类型 u_char）；网络协议栈字段 _tp0_mbz（类型 u_char）；网络协议栈字段 _tp0_eot（类型 u_char）；网络协议栈字段 endif（类型 u_char）；网络协议栈字段 _tp0_notused（类型 u_char） */
 	u_char		_tp0_li,
 				_tp0_cdt_type,		/* same as in tpdu_fixed */
 #if BYTE_ORDER == BIG_ENDIAN
@@ -108,6 +112,7 @@ struct tp0du {
 				 * simplifies the structure definitions.
 				 */
 union seq_type {
+	/* 作用：匿名结构体，用于把相关字段组合成一个局部数据单位 */
 	struct {
 #if BYTE_ORDER == BIG_ENDIAN
 		unsigned int	st_eot:1,		/* end-of-tsdu */
@@ -128,7 +133,9 @@ union seq_type {
  */
 union  tpdu_fixed_rest {
 
+		/* 作用：匿名结构体，用于把相关字段组合成一个局部数据单位 */
 		struct {
+			/* u_short/_tpdufr_sref/if/BYTE_ORDER/BIG_ENDIAN/_tpdufr_class/_tpdufr_opt/endif/if/BYTE_ORDER/LITTLE_ENDIAN/_tpdufr_opt/_tpdufr_class/endif/_tpdufr_xx：网络协议栈字段 u_short（类型 u_short）；网络协议栈字段 _tpdufr_sref（类型 u_short）；网络接口；网络协议栈字段 BYTE_ORDER（类型 u_short）；网络协议栈字段 BIG_ENDIAN（类型 u_short）；网络协议栈字段 _tpdufr_class（类型 u_short）；tpdufr：选项；网络协议栈字段 endif（类型 u_short）；网络接口；网络协议栈字段 BYTE_ORDER（类型 u_short）；网络协议栈字段 LITTLE_ENDIAN（类型 u_short）；tpdufr：选项；网络协议栈字段 _tpdufr_class（类型 u_short）；网络协议栈字段 endif（类型 u_short）；tpdufr：保留位 */
 			u_short		_tpdufr_sref, 		/* source reference */
 #if BYTE_ORDER == BIG_ENDIAN
 						_tpdufr_class: 4,	/* class [ ISO 8073 13.3.3.e ] */
@@ -166,8 +173,11 @@ union  tpdu_fixed_rest {
 #define TPAO_USE_RCC 			0x4
 #define TPAO_USE_NXPD 			0x8
 
+		/* 作用：匿名结构体，用于把相关字段组合成一个局部数据单位 */
 		struct {
+			/* _tpdufr_sref：网络协议栈字段 _tpdufr_sref（类型 unsigned） */
 			unsigned short _tpdufr_sref;	/* source reference */
+			/* _tpdufr_reason：网络协议栈字段 _tpdufr_reason（类型 unsigned） */
 			unsigned char  _tpdufr_reason;	/* [ ISO 8073 13.5.3.d ] */
 		} DR;
 #define tpdu_DRli _tpduf._tpduf_li
@@ -183,6 +193,7 @@ union  tpdu_fixed_rest {
 #define tpdu_DCdref _tpduf._tpduf_dref
 #define tpdu_DCsref _tpdufr._tpdufr_sref
 
+		/* 作用：匿名结构体，用于把相关字段组合成一个局部数据单位 */
 		struct {
 #if BYTE_ORDER == BIG_ENDIAN
 			unsigned char _tpdufr_eot:1,	/* end-of-tsdu */
@@ -193,6 +204,7 @@ union  tpdu_fixed_rest {
 							_tpdufr_eot:1;	/* end-of-tsdu */
 #endif
 		}SEQEOT;
+		/* 作用：匿名结构体，用于把相关字段组合成一个局部数据单位 */
 		struct {
 #if BYTE_ORDER == BIG_ENDIAN
 			unsigned int	_tpdufr_Xeot:1,		/* end-of-tsdu */
@@ -222,6 +234,7 @@ union  tpdu_fixed_rest {
 #define tpdu_XPDseqX _tpdufr.SEQEOT31._tpdufr_Xseq
 #define tpdu_XPDeotX _tpdufr.SEQEOT31._tpdufr_Xeot
 
+		/* 作用：匿名结构体，用于把相关字段组合成一个局部数据单位 */
 		struct {
 #if BYTE_ORDER == BIG_ENDIAN
 			unsigned	_tpdufr_yrseq0:1,	/* always zero */
@@ -258,8 +271,11 @@ union  tpdu_fixed_rest {
 
 };
 
+/* 作用：OSI 传输协议数据单元 */
 struct tpdu {
+	/* tpdu_fixed/_tpduf：网络协议栈字段 tpdu_fixed（类型 struct）；网络协议栈字段 _tpduf（类型 struct） */
 	struct	tpdu_fixed 		_tpduf;
+	/* tpdu_fixed_rest/_tpdufr：网络协议栈字段 tpdu_fixed_rest（类型 union）；网络协议栈字段 _tpdufr（类型 union） */
 	union 	tpdu_fixed_rest _tpdufr;
 };
 

@@ -38,13 +38,21 @@
  * 本头文件只保留原型。
  */
 int	cpu_id(void);
+/* 作用：每CPU状态信息（ID、中断基地、统计等） */
 struct cpu_info {
+	/* ci_id：ci：标识符 */
 	int		ci_id;		/* 0 = BSP */
+	/* ci_active：系统接口定义字段 ci_active（类型 int） */
 	int		ci_active;	/* AP finished basic init */
+	/* ci_hw_id：ci：hw：标识符 */
 	unsigned	ci_hw_id;	/* hardware CPU/interrupt-controller id */
+	/* ci_intr_base：ci：中断：基址 */
 	unsigned	ci_intr_base;	/* local interrupt controller base (VA) */
+	/* ci_curthread：系统接口定义字段 ci_curthread（类型 void） */
 	void		*ci_curthread;	/* currently running TCB on this CPU */
+	/* ci_ticks：ci：时钟滴答数 */
 	unsigned	ci_ticks;	/* IPIs taken (was misleadingly called ticks) */
+	/* ci_clocks：系统接口定义字段 ci_clocks（类型 unsigned） */
 	unsigned	ci_clocks;	/* S434: clock interrupts taken on this CPU */
 };
 
@@ -91,6 +99,7 @@ void	lapic_send_ipi(int target, int vector);
 #define	IPI_CACHE		0x44	/* S440: cache maintenance          */
 
 /* spinlock (test-and-set) */
+/* 作用：自旋锁 */
 struct spinlock { volatile int locked; volatile int holder; };
 void	spin_init(struct spinlock *lk);
 void	spin_lock(struct spinlock *lk);
@@ -136,20 +145,33 @@ void	spin_unlock(struct spinlock *lk);
 #define	QSPIN_NODE_PER_CPU	8	/* nesting depth per CPU */
 #define	QSPIN_LINE		64	/* cache line / false-sharing unit */
 
+/* 作用：排队自旋锁中的单个等待节点 */
 struct qspin_node {
+	/* qn_locked：系统接口定义字段 qn_locked（类型 volatile） */
 	volatile int	qn_locked;	/* 1 = queued, 0 = granted to me */
+	/* qn_next：qn：指向下一个节点 */
 	volatile int	qn_next;	/* successor node index, -1 = none */
+	/* qn_cpu：qn：CPU 编号 */
 	int		qn_cpu;		/* owning CPU (diagnostics) */
+	/* qn_pad0：系统接口定义字段 qn_pad0（类型 int） */
 	int		qn_pad0;
+	/* qn_pad/QSPIN_LINE/sizeof：系统接口定义字段 qn_pad（类型 int）；系统接口定义字段 QSPIN_LINE（类型 int）；系统接口定义字段 sizeof（类型 int） */
 	int		qn_pad[QSPIN_LINE / sizeof(int) - 4];
 } __attribute__((aligned(QSPIN_LINE)));
 
+/* 作用：MCS 排队自旋锁 */
 struct qspinlock {
+	/* ql_tail：ql：链表尾 */
 	volatile int	ql_tail;	/* 0 = free, else node index + 1 */
+	/* ql_owner：ql：所有者 */
 	volatile int	ql_owner;	/* CPU holding it, -1 = free */
+	/* ql_node：系统接口定义字段 ql_node（类型 int） */
 	int		ql_node;	/* holder's node index, -1 = free */
+	/* ql_depth：系统接口定义字段 ql_depth（类型 int） */
 	int		ql_depth;	/* reentrancy depth; 0/1 unless recursive */
+	/* ql_flags：ql：标志位集合 */
 	int		ql_flags;	/* QSPIN_RECURSIVE opt-in */
+	/* ql_pad/QSPIN_LINE/sizeof：系统接口定义字段 ql_pad（类型 int）；系统接口定义字段 QSPIN_LINE（类型 int）；系统接口定义字段 sizeof（类型 int） */
 	int		ql_pad[QSPIN_LINE / sizeof(int) - 5];
 } __attribute__((aligned(QSPIN_LINE)));
 

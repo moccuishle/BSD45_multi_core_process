@@ -60,9 +60,13 @@ int	dmmin, dmmax, dmtext;
 
 extern	struct driver wddriver;
 
+/* 作用：通用配置参数 */
 struct	genericconf {
+	/* caddr_t/gc_driver：体系结构相关代码字段 caddr_t（类型 caddr_t）；体系结构相关代码字段 gc_driver（类型 caddr_t） */
 	caddr_t	gc_driver;
+	/* gc_name：gc：名称字符串 */
 	char	*gc_name;
+	/* dev_t/gc_root：设备号：t；体系结构相关代码字段 gc_root（类型 dev_t） */
 	dev_t	gc_root;
 } genericconf[] = {
 	{ (caddr_t)&wddriver,	"wd",	makedev(0, 0),	},

@@ -1393,8 +1393,11 @@ again:
 	if (takes_data) {
 		int max = tpdu_info[ hdr->tpdu_type ] [TP_MAX_DATA_INDEX];
 		int datalen = tpdu_len - hdr->tpdu_li - 1, mbtype = MT_DATA;
+		/* 作用：匿名结构体，用于把相关字段组合成一个局部数据单位 */
 		struct {
+			/* tp_disc_reason/dr：终端指针：disc：reason；网络协议栈字段 dr（类型 struct） */
 			struct tp_disc_reason dr;
+			/* cmsghdr/x_hdr：网络协议栈字段 cmsghdr（类型 struct）；X 坐标：hdr */
 			struct cmsghdr x_hdr;
 		} x;
 #define c_hdr x.x_hdr

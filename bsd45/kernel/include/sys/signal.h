@@ -76,9 +76,13 @@ typedef unsigned int sigset_t;
 /*
  * Signal vector "template" used in sigaction call.
  */
+/* 作用：信号处理动作（处理函数、掩码与标志） */
 struct	sigaction {
+	/* sa_handler：函数指针：sa_handler（信号处理上下文回调） */
 	void	(*sa_handler)(int);	/* signal handler */
+	/* sigset_t/sa_mask：信号处理上下文字段 sigset_t（类型 sigset_t）；sa：位掩码 */
 	sigset_t sa_mask;		/* signal mask to apply */
+	/* sa_flags：sa：标志位集合 */
 	int	sa_flags;		/* see signal options below */
 };
 #ifndef _POSIX_SOURCE
@@ -107,9 +111,13 @@ typedef	void (*sig_t) __P((int));	/* type of signal function */
 /*
  * Structure used in sigaltstack call.
  */
+/* 作用：替代信号栈描述符 */
 struct	sigaltstack {
+	/* ss_base：栈段寄存器：基址 */
 	char	*ss_base;		/* signal stack base */
+	/* ss_size：栈段寄存器：对象/缓冲区大小 */
 	int	ss_size;		/* signal stack length */
+	/* ss_flags：栈段寄存器：标志位集合 */
 	int	ss_flags;		/* SA_DISABLE and/or SA_ONSTACK */
 };
 #define	MINSIGSTKSZ	8192			/* minimum allowable stack */
@@ -119,9 +127,13 @@ struct	sigaltstack {
  * 4.3 compatibility:
  * Signal vector "template" used in sigvec call.
  */
+/* 作用：4.3BSD 风格信号处理向量 */
 struct	sigvec {
+	/* sv_handler：函数指针：浮点保存区：handler（信号处理上下文回调） */
 	void	(*sv_handler)(int);	/* signal handler */
+	/* sv_mask：浮点保存区：位掩码 */
 	int	sv_mask;		/* signal mask to apply */
+	/* sv_flags：浮点保存区：标志位集合 */
 	int	sv_flags;		/* see signal options below */
 };
 
@@ -132,8 +144,11 @@ struct	sigvec {
 /*
  * Structure used in sigstack call.
  */
+/* 作用：早期兼容接口定义的信号栈 */
 struct	sigstack {
+	/* ss_sp：栈段寄存器：栈指针 */
 	char	*ss_sp;			/* signal stack pointer */
+	/* ss_onstack：栈段寄存器：使用备用信号栈 */
 	int	ss_onstack;		/* current status */
 };
 

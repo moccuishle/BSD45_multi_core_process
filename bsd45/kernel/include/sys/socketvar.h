@@ -10,12 +10,19 @@
  * handle on protocol and pointer to protocol
  * private data and error information.
  */
+/* 作用：套接字对象，保存类型、状态、缓冲区与协议私有数据 */
 struct socket {
+	/* so_type：so：类型 */
 	short	so_type;		/* generic type, see socket.h */
+	/* so_options：so：选项标志 */
 	short	so_options;		/* from socket call, see socket.h */
+	/* so_linger：系统接口定义字段 so_linger（类型 short） */
 	short	so_linger;		/* time to linger while closing */
+	/* so_state：so：状态 */
 	short	so_state;		/* internal state flags SS_*, below */
+	/* caddr_t/so_pcb：系统接口定义字段 caddr_t（类型 caddr_t）；so：进程控制块 */
 	caddr_t	so_pcb;			/* protocol control block */
+	/* protosw/so_proto：系统接口定义字段 protosw（类型 struct）；so：协议号 */
 	struct	protosw *so_proto;	/* protocol handle */
 /*
  * Variables for connection queueing.
@@ -28,28 +35,48 @@ struct socket {
  * We allow connections to queue up based on current queue lengths
  * and limit on number of queued connections for this socket.
  */
+	/* socket/so_head：系统接口定义字段 socket（类型 struct）；so：链表头 */
 	struct	socket *so_head;	/* back pointer to accept socket */
+	/* socket/so_q0：系统接口定义字段 socket（类型 struct）；系统接口定义字段 so_q0（类型 struct） */
 	struct	socket *so_q0;		/* queue of partial connections */
+	/* socket/so_q：系统接口定义字段 socket（类型 struct）；系统接口定义字段 so_q（类型 struct） */
 	struct	socket *so_q;		/* queue of incoming connections */
+	/* so_q0len：系统接口定义字段 so_q0len（类型 short） */
 	short	so_q0len;		/* partials on so_q0 */
+	/* so_qlen：系统接口定义字段 so_qlen（类型 short） */
 	short	so_qlen;		/* number of connections on so_q */
+	/* so_qlimit：系统接口定义字段 so_qlimit（类型 short） */
 	short	so_qlimit;		/* max number queued connections */
+	/* so_timeo：系统接口定义字段 so_timeo（类型 short） */
 	short	so_timeo;		/* connection timeout */
+	/* u_short/so_error：系统接口定义字段 u_short（类型 u_short）；so：错误码 */
 	u_short	so_error;		/* error affecting connection */
+	/* pid_t/so_pgid：进程 ID：t；so：进程组 ID */
 	pid_t	so_pgid;		/* pgid for signals */
+	/* u_long/so_oobmark：u：超长名称计数；系统接口定义字段 so_oobmark（类型 u_long） */
 	u_long	so_oobmark;		/* chars to oob mark */
 /*
  * Variables for socket buffering.
  */
+	/* 作用：套接字发送/接收缓冲区 */
 	struct	sockbuf {
+		/* u_long/sb_cc：u：超长名称计数；套接字缓冲区：cc */
 		u_long	sb_cc;		/* actual chars in buffer */
+		/* u_long/sb_hiwat：u：超长名称计数；套接字缓冲区：hiwat */
 		u_long	sb_hiwat;	/* max actual char count */
+		/* u_long/sb_mbcnt：u：超长名称计数；套接字缓冲区：mbcnt */
 		u_long	sb_mbcnt;	/* chars of mbufs used */
+		/* u_long/sb_mbmax：u：超长名称计数；套接字缓冲区：mbmax */
 		u_long	sb_mbmax;	/* max chars of mbufs to use */
+		/* sb_lowat：套接字缓冲区：lowat */
 		long	sb_lowat;	/* low water mark */
+		/* mbuf/sb_mb：系统接口定义字段 mbuf（类型 struct）；套接字缓冲区：mb */
 		struct	mbuf *sb_mb;	/* the mbuf chain */
+		/* selinfo/sb_sel：系统接口定义字段 selinfo（类型 struct）；套接字缓冲区：sel */
 		struct	selinfo sb_sel;	/* process selecting read/write */
+		/* sb_flags：套接字缓冲区：标志位集合 */
 		short	sb_flags;	/* flags, see below */
+		/* sb_timeo：套接字缓冲区：timeo */
 		short	sb_timeo;	/* timeout for read/write */
 	} so_rcv, so_snd;
 #define	SB_MAX		(256*1024)	/* default for max chars in sockbuf */
@@ -62,7 +89,9 @@ struct socket {
 #define	SB_NOINTR	0x40		/* operations not interruptible */
 
 	caddr_t	so_tpcb;		/* Wisc. protocol control block XXX */
+	/* so_upcall：函数指针：so_upcall（系统接口定义回调） */
 	void	(*so_upcall) __P((struct socket *so, caddr_t arg, int waitf));
+	/* caddr_t/so_upcallarg：系统接口定义字段 caddr_t（类型 caddr_t）；系统接口定义字段 so_upcallarg（类型 caddr_t） */
 	caddr_t	so_upcallarg;		/* Arg for above */
 };
 

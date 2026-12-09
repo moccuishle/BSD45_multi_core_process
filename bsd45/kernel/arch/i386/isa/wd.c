@@ -97,18 +97,31 @@
 /*
  * The structure of a disk drive.
  */
+/* 作用：体系结构相关代码中使用的 disk 结构，字段含义见各成员注释 */
 struct	disk {
+	/* disklabel/dk_dd：体系结构相关代码字段 disklabel（类型 struct）；磁盘：dd */
 	struct disklabel dk_dd;	/* device configuration data */
+	/* dk_bc：磁盘：bc */
 	long	dk_bc;		/* byte count left */
+	/* dk_skip：磁盘：skip */
 	short	dk_skip;	/* blocks already transferred */
+	/* dk_unit：磁盘：设备单元号 */
 	char	dk_unit;	/* physical unit number */
+	/* dk_state：磁盘：状态 */
 	char	dk_state;	/* control state */
+	/* u_char/dk_status：体系结构相关代码字段 u_char（类型 u_char）；磁盘：状态 */
 	u_char	dk_status;	/* copy of status reg. */
+	/* u_char/dk_error：体系结构相关代码字段 u_char（类型 u_char）；磁盘：错误码 */
 	u_char	dk_error;	/* copy of error reg. */
+	/* dk_open：磁盘：打开 */
 	short	dk_open;	/* open/closed refcnt */
+        /* u_long/dk_copenpart：u：超长名称计数；磁盘：copenpart */
         u_long  dk_copenpart;   /* character units open on this drive */
+        /* u_long/dk_bopenpart：u：超长名称计数；磁盘：bopenpart */
         u_long  dk_bopenpart;   /* block units open on this drive */
+        /* u_long/dk_openpart：u：超长名称计数；磁盘：openpart */
         u_long  dk_openpart;    /* all units open on this drive */
+	/* dk_wlabel：磁盘：wlabel */
 	short	dk_wlabel;	/* label writable? */
 };
 

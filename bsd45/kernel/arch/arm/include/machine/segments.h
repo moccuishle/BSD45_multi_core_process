@@ -23,30 +23,50 @@
 /*
  * Memory and System segment descriptors
  */
+/* 作用：段描述符，描述段的基址、界限、权限与类型 */
 struct	segment_descriptor	{
+	/* sd_lolimit：段描述符：界限低16位 */
 	unsigned sd_lolimit:16 ;	/* segment extent (lsb) */
+	/* sd_lobase：段描述符：基址低16位 */
 	unsigned sd_lobase:24 ;		/* segment base address (lsb) */
+	/* sd_type：段描述符：类型 */
 	unsigned sd_type:5 ;		/* segment type */
+	/* sd_dpl：段描述符：描述符特权级 */
 	unsigned sd_dpl:2 ;		/* segment descriptor priority level */
+	/* sd_p：段存在位（present） */
 	unsigned sd_p:1 ;		/* segment descriptor present */
+	/* sd_hilimit：段描述符：界限高16位 */
 	unsigned sd_hilimit:4 ;		/* segment extent (msb) */
+	/* sd_xx：段描述符：保留位 */
 	unsigned sd_xx:2 ;		/* unused */
+	/* sd_def32：段描述符：32位默认操作数标志 */
 	unsigned sd_def32:1 ;		/* default 32 vs 16 bit size */
+	/* sd_gran：段描述符：粒度标志 */
 	unsigned sd_gran:1 ;		/* limit granularity (byte/page units)*/
+	/* sd_hibase：段描述符：基址高16位 */
 	unsigned sd_hibase:8 ;		/* segment base address  (msb) */
 } __attribute__((packed)) ;
 
 /*
  * Gate descriptors (e.g. indirect descriptors)
  */
+/* 作用：门描述符，描述调用门/中断门的目标选择子与偏移 */
 struct	gate_descriptor	{
+	/* gd_looffset：描述符：偏移低16位 */
 	unsigned gd_looffset:16 ;	/* gate offset (lsb) */
+	/* gd_selector：描述符：段选择子 */
 	unsigned gd_selector:16 ;	/* gate segment selector */
+	/* gd_stkcpy：描述符：栈复制字数 */
 	unsigned gd_stkcpy:5 ;		/* number of stack wds to cpy */
+	/* gd_xx：描述符：保留位 */
 	unsigned gd_xx:3 ;		/* unused */
+	/* gd_type：描述符：类型 */
 	unsigned gd_type:5 ;		/* segment type */
+	/* gd_dpl：描述符：描述符特权级 */
 	unsigned gd_dpl:2 ;		/* segment descriptor priority level */
+	/* gd_p：门存在位（present） */
 	unsigned gd_p:1 ;		/* segment descriptor present */
+	/* gd_hioffset：描述符：偏移高16位 */
 	unsigned gd_hioffset:16 ;	/* gate offset (msb) */
 } __attribute__((packed)) ;
 
@@ -121,15 +141,25 @@ union	descriptor	{
  * when needed to be used by the 386 hardware
  */
 
+/* 作用：软件构造的段描述符（用于动态设置 GDT/LDT） */
 struct	soft_segment_descriptor	{
+	/* ssd_base：ssd：基址 */
 	unsigned ssd_base ;		/* segment base address  */
+	/* ssd_limit：ssd：界限/上限 */
 	unsigned ssd_limit ;		/* segment extent */
+	/* ssd_type：ssd：类型 */
 	unsigned ssd_type:5 ;		/* segment type */
+	/* ssd_dpl：ssd：描述符特权级 */
 	unsigned ssd_dpl:2 ;		/* segment descriptor priority level */
+	/* ssd_p：ssd：指针 */
 	unsigned ssd_p:1 ;		/* segment descriptor present */
+	/* ssd_xx：ssd：保留位 */
 	unsigned ssd_xx:4 ;		/* unused */
+	/* ssd_xx1：段/门描述符字段 ssd_xx1（类型 unsigned） */
 	unsigned ssd_xx1:2 ;		/* unused */
+	/* ssd_def32：ssd：32位默认操作数标志 */
 	unsigned ssd_def32:1 ;		/* default 32 vs 16 bit size */
+	/* ssd_gran：ssd：粒度标志 */
 	unsigned ssd_gran:1 ;		/* limit granularity (byte/page units)*/
 };
 
@@ -139,8 +169,11 @@ extern sdtossd() ;	/* to encode a sd */
 /*
  * region descriptors, used to load gdt/idt tables before segments yet exist
  */
+/* 作用：段表区域描述符（GDTR/LDTR 使用的基址与界限） */
 struct region_descriptor {
+	/* rd_limit：rd：界限/上限 */
 	unsigned rd_limit:16 ;		/* segment extent */
+	/* rd_base：rd：基址 */
 	char *rd_base;			/* base address  */
 } __attribute__((packed));	/* must be 6 bytes: lgdt/lidt read limit:16 base:32 */
 

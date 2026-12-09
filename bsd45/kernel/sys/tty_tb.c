@@ -47,15 +47,25 @@
 /*
  * Tablet configuration table.
  */
+/* 作用：令牌桶配置 */
 struct	tbconf {
+	/* tbc_recsize：系统接口定义字段 tbc_recsize（类型 short） */
 	short	tbc_recsize;	/* input record size in bytes */
+	/* tbc_uiosize：系统接口定义字段 tbc_uiosize（类型 short） */
 	short	tbc_uiosize;	/* size of data record returned user */
+	/* tbc_sync：系统接口定义字段 tbc_sync（类型 int） */
 	int	tbc_sync;	/* mask for finding sync byte/bit */
+	/* tbc_decode：函数指针：tbc_decode（系统接口定义回调） */
 	int	(*tbc_decode)();/* decoding routine */
+	/* tbc_run：系统接口定义字段 tbc_run（类型 char） */
 	char	*tbc_run;	/* enter run mode sequence */
+	/* tbc_point：系统接口定义字段 tbc_point（类型 char） */
 	char	*tbc_point;	/* enter point mode sequence */
+	/* tbc_stop：tbc：停止 */
 	char	*tbc_stop;	/* stop sequence */
+	/* tbc_start：tbc：起始位置 */
 	char	*tbc_start;	/* start/restart sequence */
+	/* tbc_flags：tbc：标志位集合 */
 	int	tbc_flags;
 #define	TBF_POL		0x1	/* polhemus hack */
 #define	TBF_INPROX	0x2	/* tablet has proximity info */
@@ -82,7 +92,9 @@ struct	tbconf tbconf[TBTYPE] = {
 /*
  * Tablet state
  */
+/* 作用：令牌桶（流量整形）状态 */
 struct tb {
+	/* tbflags：系统接口定义字段 tbflags（类型 int） */
 	int	tbflags;		/* mode & type bits */
 #define	TBMAXREC	17	/* max input record size */
 	char	cbuf[TBMAXREC];		/* input buffer */

@@ -120,11 +120,17 @@
  * Advisory file segment locking data type -
  * information passed to system by user
  */
+/* 作用：系统接口定义中使用的 flock 结构，字段含义见各成员注释 */
 struct flock {
+	/* off_t/l_start：偏移量：t；l：起始位置 */
 	off_t	l_start;	/* starting offset */
+	/* off_t/l_len：偏移量：t；l：数据长度（字节） */
 	off_t	l_len;		/* len = 0 means until end of file */
+	/* pid_t/l_pid：进程 ID：t；l：进程 ID */
 	pid_t	l_pid;		/* lock owner */
+	/* l_type：l：类型 */
 	short	l_type;		/* lock type: read/write, etc. */
+	/* l_whence：系统接口定义字段 l_whence（类型 short） */
 	short	l_whence;	/* type of l_start */
 };
 

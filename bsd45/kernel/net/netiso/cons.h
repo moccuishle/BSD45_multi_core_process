@@ -37,8 +37,11 @@ SOFTWARE.
 
 #define	CONSOPT_X25CRUD	0x01		/* set x.25 call request user data */
 
+/* 作用：网络协议栈中使用的 dte_addr 结构，字段含义见各成员注释 */
 struct dte_addr {
+	/* u_char/dtea_addr：网络协议栈字段 u_char（类型 u_char）；dtea：地址 */
 	u_char 	dtea_addr[7];
+	/* u_char/dtea_niblen：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 dtea_niblen（类型 u_char） */
 	u_char	dtea_niblen;
 };
 

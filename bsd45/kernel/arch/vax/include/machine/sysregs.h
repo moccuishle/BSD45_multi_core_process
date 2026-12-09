@@ -18,8 +18,11 @@
 #ifndef _MACHINE_SYSREGS_H_
 #define _MACHINE_SYSREGS_H_
 
+/* 作用：保存的系统寄存器集合 */
 struct sysregs {
+	/* ds/es/edi/esi/ebp/esp/ebx/edx/ecx/eax：数据段寄存器；附加段寄存器；x86 目的变址寄存器 EDI；x86 源变址寄存器 ESI；x86 基址指针寄存器 EBP；x86 栈指针寄存器 ESP；x86 基址寄存器 EBX；x86 数据寄存器 EDX；x86 计数寄存器 ECX；x86 累加器寄存器 EAX */
 	unsigned ds, es, edi, esi, ebp, esp, ebx, edx, ecx, eax;
+	/* eip/cs/eflags/uesp/ss：x86 指令指针 EIP；代码段寄存器；系统寄存器字段 eflags（类型 unsigned）；系统寄存器字段 uesp（类型 unsigned）；栈段寄存器 */
 	unsigned eip, cs, eflags, uesp, ss;
 };
 

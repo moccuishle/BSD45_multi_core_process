@@ -29,8 +29,11 @@
  */
 typedef	int	sw_bm_t;	/* pager bitmask */
 
+/* 作用：交换设备中一组连续页的描述 */
 struct	swblock {
+	/* sw_bm_t/swb_mask：状态字：bm：t；swb：位掩码 */
 	sw_bm_t	 swb_mask;	/* bitmask of valid pages in this block */
+	/* daddr_t/swb_block：虚拟内存子系统字段 daddr_t（类型 daddr_t）；虚拟内存子系统字段 swb_block（类型 daddr_t） */
 	daddr_t	 swb_block;	/* starting disk block for this block */
 };
 typedef struct swblock	*sw_blk_t;
@@ -38,12 +41,19 @@ typedef struct swblock	*sw_blk_t;
 /*
  * Swap pager private data.
  */
+/* 作用：交换分页器状态，管理交换对象的块与页 */
 struct swpager {
+	/* vm_size_t/sw_osize：虚拟内存：对象/缓冲区大小：t；状态字：osize */
 	vm_size_t    sw_osize;	/* size of object we are backing (bytes) */
+	/* sw_bsize：状态字：bsize */
 	int	     sw_bsize;	/* size of swap blocks (DEV_BSIZE units) */
+	/* sw_nblocks：状态字：nblocks */
 	int	     sw_nblocks;/* number of blocks in list (sw_blk_t units) */
+	/* sw_blk_t/sw_blocks：状态字：blk：t；状态字：占用块数 */
 	sw_blk_t     sw_blocks;	/* pointer to list of swap blocks */
+	/* sw_flags：状态字：标志位集合 */
 	short	     sw_flags;	/* flags */
+	/* sw_poip：状态字：poip */
 	short	     sw_poip;	/* pageouts in progress */
 };
 typedef struct swpager	*sw_pager_t;

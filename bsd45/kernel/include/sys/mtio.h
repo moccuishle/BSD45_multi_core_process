@@ -7,8 +7,11 @@
  */
 
 /* structure for MTIOCTOP - mag tape op command */
+/* 作用：磁带机操作参数 */
 struct mtop {
+	/* mt_op：mt：操作码 */
 	short	mt_op;		/* operations defined below */
+	/* daddr_t/mt_count：系统接口定义字段 daddr_t（类型 daddr_t）；mt：计数 */
 	daddr_t	mt_count;	/* how many of them */
 };
 
@@ -26,15 +29,22 @@ struct mtop {
 
 /* structure for MTIOCGET - mag tape get status command */
 
+/* 作用：磁带机状态查询参数 */
 struct mtget {
+	/* mt_type：mt：类型 */
 	short	mt_type;	/* type of magtape device */
 /* the following two registers are grossly device dependent */
+	/* mt_dsreg：系统接口定义字段 mt_dsreg（类型 short） */
 	short	mt_dsreg;	/* ``drive status'' register */
+	/* mt_erreg：系统接口定义字段 mt_erreg（类型 short） */
 	short	mt_erreg;	/* ``error'' register */
 /* end device-dependent registers */
+	/* mt_resid：系统接口定义字段 mt_resid（类型 short） */
 	short	mt_resid;	/* residual count */
 /* the following two are not yet implemented */
+	/* daddr_t/mt_fileno：系统接口定义字段 daddr_t（类型 daddr_t）；系统接口定义字段 mt_fileno（类型 daddr_t） */
 	daddr_t	mt_fileno;	/* file number of current position */
+	/* daddr_t/mt_blkno：系统接口定义字段 daddr_t（类型 daddr_t）；系统接口定义字段 mt_blkno（类型 daddr_t） */
 	daddr_t	mt_blkno;	/* block number of current position */
 /* end not yet implemented */
 };

@@ -50,9 +50,13 @@
 #define LOG_ASYNC	0x04
 #define LOG_RDWAIT	0x08
 
+/* 作用：系统日志设备软状态 */
 struct logsoftc {
+	/* sc_state：信号上下文：状态 */
 	int	sc_state;		/* see above for possibilities */
+	/* selinfo/sc_selp：设备软状态字段 selinfo（类型 struct）；信号上下文：selp */
 	struct	selinfo sc_selp;	/* process waiting on select call */
+	/* sc_pgid：信号上下文：进程组 ID */
 	int	sc_pgid;		/* process/group for async I/O */
 } logsoftc;
 

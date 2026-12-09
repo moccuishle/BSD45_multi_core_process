@@ -50,8 +50,11 @@ struct	sockaddr route_dst = { 2, PF_ROUTE, };
 struct	sockaddr route_src = { 2, PF_ROUTE, };
 struct	sockproto route_proto = { PF_ROUTE, };
 
+/* 作用：网络协议栈中使用的 walkarg 结构，字段含义见各成员注释 */
 struct walkarg {
+	/* w_op/w_arg/w_given/w_needed/w_tmemsize：w：操作码；w：参数；网络协议栈字段 w_given（类型 int）；网络协议栈字段 w_needed（类型 int）；网络协议栈字段 w_tmemsize（类型 int） */
 	int	w_op, w_arg, w_given, w_needed, w_tmemsize;
+	/* caddr_t/w_where/w_tmem：网络协议栈字段 caddr_t（类型 caddr_t）；网络协议栈字段 w_where（类型 caddr_t）；网络协议栈字段 w_tmem（类型 caddr_t） */
 	caddr_t	w_where, w_tmem;
 };
 

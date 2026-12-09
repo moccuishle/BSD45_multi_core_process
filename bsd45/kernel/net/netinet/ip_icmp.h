@@ -10,22 +10,32 @@
 /*
  * Structure of an icmp header.
  */
+/* 作用：ICMP 报文首部 */
 struct icmp {
+	/* u_char/icmp_type：网络协议栈字段 u_char（类型 u_char）；icmp：类型 */
 	u_char	icmp_type;		/* type of message, see below */
+	/* u_char/icmp_code：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 icmp_code（类型 u_char） */
 	u_char	icmp_code;		/* type sub code */
+	/* u_short/icmp_cksum：网络协议栈字段 u_short（类型 u_short）；网络协议栈字段 icmp_cksum（类型 u_short） */
 	u_short	icmp_cksum;		/* ones complement cksum of struct */
 	union {
 		u_char ih_pptr;			/* ICMP_PARAMPROB */
 		struct in_addr ih_gwaddr;	/* ICMP_REDIRECT */
+		/* 作用：网络协议栈中使用的 ih_idseq 结构，字段含义见各成员注释 */
 		struct ih_idseq {
+			/* n_short/icd_id：网络协议栈字段 n_short（类型 n_short）；icd：标识符 */
 			n_short	icd_id;
+			/* n_short/icd_seq：网络协议栈字段 n_short（类型 n_short）；icd：序号 */
 			n_short	icd_seq;
 		} ih_idseq;
 		int ih_void;
 
 		/* ICMP_UNREACH_NEEDFRAG -- Path MTU Discovery (RFC1191) */
+		/* 作用：网络协议栈中使用的 ih_pmtu 结构，字段含义见各成员注释 */
 		struct ih_pmtu {
+			/* n_short/ipm_void：网络协议栈字段 n_short（类型 n_short）；网络协议栈字段 ipm_void（类型 n_short） */
 			n_short ipm_void;    
+			/* n_short/ipm_nextmtu：网络协议栈字段 n_short（类型 n_short）；网络协议栈字段 ipm_nextmtu（类型 n_short） */
 			n_short ipm_nextmtu;
 		} ih_pmtu;
 	} icmp_hun;
@@ -37,12 +47,18 @@ struct icmp {
 #define	icmp_pmvoid	icmp_hun.ih_pmtu.ipm_void
 #define	icmp_nextmtu	icmp_hun.ih_pmtu.ipm_nextmtu
 	union {
+		/* 作用：网络协议栈中使用的 id_ts 结构，字段含义见各成员注释 */
 		struct id_ts {
+			/* n_time/its_otime：n：时间戳；网络协议栈字段 its_otime（类型 n_time） */
 			n_time its_otime;
+			/* n_time/its_rtime：n：时间戳；网络协议栈字段 its_rtime（类型 n_time） */
 			n_time its_rtime;
+			/* n_time/its_ttime：n：时间戳；网络协议栈字段 its_ttime（类型 n_time） */
 			n_time its_ttime;
 		} id_ts;
+		/* 作用：网络协议栈中使用的 id_ip 结构，字段含义见各成员注释 */
 		struct id_ip  {
+			/* ip/idi_ip：IP 协议；idi：IP 协议 */
 			struct ip idi_ip;
 			/* options and then 64 bits of data */
 		} id_ip;

@@ -14,17 +14,29 @@
  * Process signal actions and state, needed only within the process
  * (not necessarily resident).
  */
+/* 作用：进程信号处理动作、掩码与信号栈配置 */
 struct	sigacts {
+	/* sig_t/ps_sigact/NSIG：信号编号：t；处理器状态字：sigact；系统接口定义字段 NSIG（类型 sig_t） */
 	sig_t	ps_sigact[NSIG];	/* disposition of signals */
+	/* sigset_t/ps_catchmask/NSIG：系统接口定义字段 sigset_t（类型 sigset_t）；处理器状态字：catchmask；系统接口定义字段 NSIG（类型 sigset_t） */
 	sigset_t ps_catchmask[NSIG];	/* signals to be blocked */
+	/* sigset_t/ps_sigonstack：系统接口定义字段 sigset_t（类型 sigset_t）；处理器状态字：sigonstack */
 	sigset_t ps_sigonstack;		/* signals to take on sigstack */
+	/* sigset_t/ps_sigintr：系统接口定义字段 sigset_t（类型 sigset_t）；处理器状态字：sigintr */
 	sigset_t ps_sigintr;		/* signals that interrupt syscalls */
+	/* sigset_t/ps_oldmask：系统接口定义字段 sigset_t（类型 sigset_t）；处理器状态字：oldmask */
 	sigset_t ps_oldmask;		/* saved mask from before sigpause */
+	/* ps_flags：处理器状态字：标志位集合 */
 	int	ps_flags;		/* signal flags, below */
+	/* sigaltstack/ps_sigstk：系统接口定义字段 sigaltstack（类型 struct）；处理器状态字：sigstk */
 	struct	sigaltstack ps_sigstk;	/* sp & on stack state variable */
+	/* ps_sig：处理器状态字：信号编号 */
 	int	ps_sig;			/* for core dump/debugger XXX */
+	/* ps_code：处理器状态字：code */
 	long	ps_code;		/* for core dump/debugger XXX */
+	/* ps_addr：处理器状态字：地址 */
 	long	ps_addr;		/* for core dump/debugger XXX */
+	/* sigset_t/ps_usertramp：系统接口定义字段 sigset_t（类型 sigset_t）；处理器状态字：usertramp */
 	sigset_t ps_usertramp;		/* SunOS compat; libc sigtramp XXX */
 };
 

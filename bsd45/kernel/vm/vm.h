@@ -49,20 +49,32 @@ typedef struct lock		*lock_t;
  * May eventually be merged with vm_map.
  * Several fields are temporary (text, data stuff).
  */
+/* 作用：进程的虚拟地址空间，包含虚拟映射表与物理映射表 */
 struct vmspace {
+	/* vm_map/vm_map：虚拟内存：map；虚拟内存：map */
 	struct	vm_map vm_map;	/* VM address map */
+	/* pmap/vm_pmap：物理地址映射指针；虚拟内存：物理地址映射指针 */
 	struct	pmap vm_pmap;	/* private physical map */
+	/* vm_refcnt：虚拟内存：引用计数 */
 	int	vm_refcnt;	/* number of references */
+	/* caddr_t/vm_shm：虚拟内存子系统字段 caddr_t（类型 caddr_t）；虚拟内存：shm */
 	caddr_t	vm_shm;		/* SYS5 shared memory private data XXX */
 /* we copy from vm_startcopy to the end of the structure on fork */
 #define vm_startcopy vm_rssize
 	segsz_t vm_rssize; 	/* current resident set size in pages */
+	/* segsz_t/vm_swrss：虚拟内存子系统字段 segsz_t（类型 segsz_t）；虚拟内存：swrss */
 	segsz_t vm_swrss;	/* resident set size before last swap */
+	/* segsz_t/vm_tsize：虚拟内存子系统字段 segsz_t（类型 segsz_t）；虚拟内存：tsize */
 	segsz_t vm_tsize;	/* text size (pages) XXX */
+	/* segsz_t/vm_dsize：虚拟内存子系统字段 segsz_t（类型 segsz_t）；虚拟内存：dsize */
 	segsz_t vm_dsize;	/* data size (pages) XXX */
+	/* segsz_t/vm_ssize：虚拟内存子系统字段 segsz_t（类型 segsz_t）；虚拟内存：ssize */
 	segsz_t vm_ssize;	/* stack size (pages) */
+	/* caddr_t/vm_taddr：虚拟内存子系统字段 caddr_t（类型 caddr_t）；虚拟内存：taddr */
 	caddr_t	vm_taddr;	/* user virtual address of text XXX */
+	/* caddr_t/vm_daddr：虚拟内存子系统字段 caddr_t（类型 caddr_t）；虚拟内存：daddr */
 	caddr_t	vm_daddr;	/* user virtual address of data XXX */
+	/* caddr_t/vm_maxsaddr：虚拟内存子系统字段 caddr_t（类型 caddr_t）；虚拟内存：maxsaddr */
 	caddr_t vm_maxsaddr;	/* user VA at max stack growth */
 };
 #endif /* VM_H */

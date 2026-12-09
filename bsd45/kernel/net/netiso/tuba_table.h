@@ -2,16 +2,25 @@
  * Copyright (c) 2026 jialiang.  All rights reserved.
  */
 
+/* 作用：网络协议栈中使用的 tuba_cache 结构，字段含义见各成员注释 */
 struct tuba_cache {
+	/* radix_node/tc_nodes：网络协议栈字段 radix_node（类型 struct）；网络协议栈字段 tc_nodes（类型 struct） */
 	struct	radix_node tc_nodes[2];		/* convenient lookup */
+	/* tc_refcnt：tc：引用计数 */
 	int	tc_refcnt;
+	/* tc_time：tc：时间戳 */
 	int	tc_time;			/* last looked up */
+	/* tc_flags：tc：标志位集合 */
 	int	tc_flags;
 #define TCF_PERM	1
 	int	tc_index;
+	/* u_short/tc_sum：网络协议栈字段 u_short（类型 u_short）；网络协议栈字段 tc_sum（类型 u_short） */
 	u_short	tc_sum;				/* cksum of nsap inc. length */
+	/* u_short/tc_ssum：网络协议栈字段 u_short（类型 u_short）；网络协议栈字段 tc_ssum（类型 u_short） */
 	u_short	tc_ssum;			/* swab(tc_sum) */
+	/* sockaddr_iso/tc_siso：网络协议栈字段 sockaddr_iso（类型 struct）；网络协议栈字段 tc_siso（类型 struct） */
 	struct	sockaddr_iso tc_siso;		/* for responding */
+	/* iso_addr/tc_addr：iso：地址；tc：地址 */
 	struct	iso_addr tc_addr;
 };
 

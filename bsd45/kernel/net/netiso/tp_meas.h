@@ -32,13 +32,21 @@ SOFTWARE.
 #define tpmeas(a, b, t, c, d, e) \
 	Tpmeas((u_int)(a), (u_int)(b), t, (u_int)(c), (u_int)(d), (u_int)(e))
 
+/* 作用：网络协议栈中使用的 tp_Meas 结构，字段含义见各成员注释 */
 struct tp_Meas {
+	/* tpm_tseq：网络协议栈字段 tpm_tseq（类型 int） */
 	int			tpm_tseq;
+	/* u_char/tpm_kind：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 tpm_kind（类型 u_char） */
 	u_char		tpm_kind;
+	/* u_short/tpm_ref：网络协议栈字段 u_short（类型 u_short）；tpm：引用计数 */
 	u_short 	tpm_ref;
+	/* u_short/tpm_size：网络协议栈字段 u_short（类型 u_short）；tpm：对象/缓冲区大小 */
 	u_short		tpm_size;
+	/* u_short/tpm_window：网络协议栈字段 u_short（类型 u_short）；网络协议栈字段 tpm_window（类型 u_short） */
 	u_short		tpm_window;
+	/* u_int/tpm_seq：网络协议栈字段 u_int（类型 u_int）；tpm：序号 */
 	u_int		tpm_seq;
+	/* timeval/tpm_time：网络协议栈字段 timeval（类型 struct）；tpm：时间戳 */
 	struct timeval	tpm_time;
 };
 

@@ -105,18 +105,29 @@ SOFTWARE.
 
 /* The following looks like a sockaddr
  * to facilitate using tree lookup routines */
+/* 作用：OSI 网络层地址 */
 struct iso_addr {
+	/* u_char/isoa_len：网络协议栈字段 u_char（类型 u_char）；isoa：数据长度（字节） */
 	u_char	isoa_len;						/* length (in bytes) */
+	/* isoa_genaddr：网络协议栈字段 isoa_genaddr（类型 char） */
 	char	isoa_genaddr[20];				/* general opaque address */
 };
 
+/* 作用：ISO/OSI 协议簇套接字地址 */
 struct sockaddr_iso {
+	/* u_char/siso_len：网络协议栈字段 u_char（类型 u_char）；siso：数据长度（字节） */
 	u_char	 			siso_len;			/* length */
+	/* u_char/siso_family：网络协议栈字段 u_char（类型 u_char）；siso：地址族 */
 	u_char	 			siso_family;		/* family */
+	/* u_char/siso_plen：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 siso_plen（类型 u_char） */
 	u_char				siso_plen;			/* presentation selector length */
+	/* u_char/siso_slen：网络协议栈字段 u_char（类型 u_char）；siso：长度 */
 	u_char				siso_slen;			/* session selector length */
+	/* u_char/siso_tlen：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 siso_tlen（类型 u_char） */
 	u_char				siso_tlen;			/* transport selector length */
+	/* iso_addr/siso_addr：iso：地址；siso：地址 */
 	struct 	iso_addr	siso_addr;			/* network address */
+	/* u_char/siso_pad：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 siso_pad（类型 u_char） */
 	u_char				siso_pad[6];		/* space for gosip v2 sels */
 											/* makes struct 32 bytes long */
 };

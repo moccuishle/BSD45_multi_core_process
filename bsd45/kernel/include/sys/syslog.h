@@ -31,8 +31,11 @@
 #define	INTERNAL_NOPRI	0x10	/* the "no priority" priority */
 				/* mark "facility" */
 #define	INTERNAL_MARK	LOG_MAKEPRI(LOG_NFACILITIES, 0)
+/* 作用：系统接口定义中使用的 _code 结构，字段含义见各成员注释 */
 typedef struct _code {
+	/* c_name：c：名称字符串 */
 	char	*c_name;
+	/* c_val：c：数值 */
 	int	c_val;
 } CODE;
 

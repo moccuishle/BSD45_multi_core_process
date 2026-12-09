@@ -50,21 +50,34 @@
  */
 #define	LC_MOREHOSTSIZ	10
 
+/* 作用：文件系统中使用的 nqhost 结构，字段含义见各成员注释 */
 struct nqhost {
 	union {
+		/* 作用：匿名结构体，用于把相关字段组合成一个局部数据单位 */
 		struct {
+			/* u_short/udp_flag：文件系统字段 u_short（类型 u_short）；UDP 协议：标志位 */
 			u_short udp_flag;
+			/* u_short/udp_port：文件系统字段 u_short（类型 u_short）；UDP 协议：端口号 */
 			u_short	udp_port;
+			/* nethostaddr/udp_haddr：文件系统字段 nethostaddr（类型 union）；UDP 协议：haddr */
 			union nethostaddr udp_haddr;
 		} un_udp;
+		/* 作用：匿名结构体，用于把相关字段组合成一个局部数据单位 */
 		struct {
+			/* u_short/connless_flag：文件系统字段 u_short（类型 u_short）；connless：标志位 */
 			u_short connless_flag;
+			/* u_short/connless_spare：文件系统字段 u_short（类型 u_short）；文件系统字段 connless_spare（类型 u_short） */
 			u_short connless_spare;
+			/* nethostaddr/connless_haddr：文件系统字段 nethostaddr（类型 union）；文件系统字段 connless_haddr（类型 union） */
 			union nethostaddr connless_haddr;
 		} un_connless;
+		/* 作用：匿名结构体，用于把相关字段组合成一个局部数据单位 */
 		struct {
+			/* u_short/conn_flag：文件系统字段 u_short（类型 u_short）；conn：标志位 */
 			u_short conn_flag;
+			/* u_short/conn_spare：文件系统字段 u_short（类型 u_short）；文件系统字段 conn_spare（类型 u_short） */
 			u_short conn_spare;
+			/* nfssvc_sock/conn_slp：nfssvc：套接字；文件系统字段 conn_slp（类型 struct） */
 			struct nfssvc_sock *conn_slp;
 		} un_conn;
 	} lph_un;
@@ -77,14 +90,23 @@ struct nqhost {
 #define	lph_nam		lph_un.un_connless.connless_haddr.had_nam
 #define	lph_slp		lph_un.un_conn.conn_slp
 
+/* 作用：NFS 客户端租约状态 */
 struct nqlease {
+	/* LIST_ENTRY/nqlease/lc_hash：文件系统字段 LIST_ENTRY（类型 LIST_ENTRY(nqlease)）；文件系统字段 nqlease（类型 LIST_ENTRY(nqlease)）；文件系统字段 lc_hash（类型 LIST_ENTRY(nqlease)） */
 	LIST_ENTRY(nqlease) lc_hash;	/* Fhandle hash list */
+	/* CIRCLEQ_ENTRY/nqlease/lc_timer：文件系统字段 CIRCLEQ_ENTRY（类型 CIRCLEQ_ENTRY(nqlease)）；文件系统字段 nqlease（类型 CIRCLEQ_ENTRY(nqlease)）；文件系统字段 lc_timer（类型 CIRCLEQ_ENTRY(nqlease)） */
 	CIRCLEQ_ENTRY(nqlease) lc_timer; /* Timer queue list */
+	/* time_t/lc_expiry：时间戳：t；文件系统字段 lc_expiry（类型 time_t） */
 	time_t		lc_expiry;	/* Expiry time (sec) */
+	/* nqhost/lc_host：文件系统字段 nqhost（类型 struct）；文件系统字段 lc_host（类型 struct） */
 	struct nqhost	lc_host;	/* Host that got lease */
+	/* nqm/lc_morehosts：文件系统字段 nqm（类型 struct）；文件系统字段 lc_morehosts（类型 struct） */
 	struct nqm	*lc_morehosts;	/* Other hosts that share read lease */
+	/* fsid_t/lc_fsid：文件系统字段 fsid_t（类型 fsid_t）；文件系统字段 lc_fsid（类型 fsid_t） */
 	fsid_t		lc_fsid;	/* Fhandle */
+	/* lc_fiddata/MAXFIDSZ：文件系统字段 lc_fiddata（类型 char）；文件系统字段 MAXFIDSZ（类型 char） */
 	char		lc_fiddata[MAXFIDSZ];
+	/* vnode/lc_vp：文件系统字段 vnode（类型 struct）；lc：vnode 指针 */
 	struct vnode	*lc_vp;		/* Soft reference to associated vnode */
 };
 #define	lc_flag		lc_host.lph_un.un_udp.udp_flag
@@ -103,8 +125,11 @@ struct nqlease {
 #define	LC_WRITTEN	0x0400	/* Recently wrote to the leased file */
 #define	LC_SREF		0x0800	/* Holds a nfssvc_sock reference */
 
+/* 作用：NFS 客户端挂载点状态 */
 struct nqm {
+	/* nqm/lpm_next：文件系统字段 nqm（类型 struct）；lpm：指向下一个节点 */
 	struct nqm	*lpm_next;
+	/* nqhost/lpm_hosts/LC_MOREHOSTSIZ：文件系统字段 nqhost（类型 struct）；文件系统字段 lpm_hosts（类型 struct）；文件系统字段 LC_MOREHOSTSIZ（类型 struct） */
 	struct nqhost	lpm_hosts[LC_MOREHOSTSIZ];
 };
 

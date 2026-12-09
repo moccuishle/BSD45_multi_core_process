@@ -51,7 +51,9 @@ SOFTWARE.
 #define X25_TTL 120 /* 1 min */
 #endif /* ARGO_DEBUG */
 
+/* 作用：网络协议栈中使用的 cons_pcb 结构，字段含义见各成员注释 */
 struct cons_pcb {
+	/* isopcb/_co_isopcb：网络协议栈字段 isopcb（类型 struct）；网络协议栈字段 _co_isopcb（类型 struct） */
 	struct isopcb 	_co_isopcb;
 #define co_next	_co_isopcb.isop_next
 /* prev used for netstat only */
@@ -68,17 +70,25 @@ struct cons_pcb {
 #define	co_x25crud _co_isopcb.isop_x25crud
 #define	co_x25crud_len _co_isopcb.isop_x25crud_len
 	u_short 		co_state; 
+	/* u_char/co_flags：网络协议栈字段 u_char（类型 u_char）；co：标志位集合 */
 	u_char 			co_flags; 
+	/* u_short/co_ttl：网络协议栈字段 u_short（类型 u_short）；网络协议栈字段 co_ttl（类型 u_short） */
 	u_short			co_ttl; /* time to live timer */
+	/* u_short/co_init_ttl：网络协议栈字段 u_short（类型 u_short）；co：初始化：ttl */
 	u_short			co_init_ttl; /* initial value of ttl  */
+	/* co_channel：网络协议栈字段 co_channel（类型 int） */
 	int 			co_channel; /* logical channel */
+	/* ifnet/co_ifp：网络协议栈字段 ifnet（类型 struct）；co：网络接口指针 */
 	struct ifnet *	co_ifp; /* interface */
+	/* protosw/co_proto：网络协议栈字段 protosw（类型 struct）；co：协议号 */
 	struct protosw *co_proto; 
 
+	/* ifqueue/co_pending：网络协议栈字段 ifqueue（类型 struct）；网络协议栈字段 co_pending（类型 struct） */
 	struct ifqueue 	co_pending; /* queue data to send when connection
 						completes*/
 #define MAX_DTE_LEN 0x7 /* 17 bcd digits */
 	struct dte_addr	co_peer_dte;
+	/* cons_pcb/co_myself：cons：进程控制块；网络协议栈字段 co_myself（类型 struct） */
 	struct	cons_pcb *co_myself; /* DEBUGGING AID */
 };
 
@@ -117,33 +127,59 @@ struct cons_pcb {
 #define X_NOCHANNEL 0x80
 
 
+/* 作用：cons_stat 的运行统计计数器集合 */
 struct cons_stat {
+	/* u_int/co_intr：网络协议栈字段 u_int（类型 u_int）；co：中断 */
 	u_int co_intr;	/* input from eicon board */
+	/* u_int/co_restart：网络协议栈字段 u_int（类型 u_int）；网络协议栈字段 co_restart（类型 u_int） */
 	u_int co_restart; /* ecn_restart() request issued to board */
+	/* u_int/co_slowtimo：网络协议栈字段 u_int（类型 u_int）；网络协议栈字段 co_slowtimo（类型 u_int） */
 	u_int co_slowtimo; /* times slowtimo called */
+	/* u_int/co_timedout：网络协议栈字段 u_int（类型 u_int）；网络协议栈字段 co_timedout（类型 u_int） */
 	u_int co_timedout; /* connections closed by slowtimo */
+	/* u_int/co_ack：网络协议栈字段 u_int（类型 u_int）；网络协议栈字段 co_ack（类型 u_int） */
 	u_int co_ack; /* ECN_ACK indication came from eicon board */
+	/* u_int/co_receive：网络协议栈字段 u_int（类型 u_int）；网络协议栈字段 co_receive（类型 u_int） */
 	u_int co_receive; /* ECN_RECEIVE indication came from eicon board */
+	/* u_int/co_send：网络协议栈字段 u_int（类型 u_int）；网络协议栈字段 co_send（类型 u_int） */
 	u_int co_send; /* ECN_SEND request issued to board */
+	/* u_int/co_reset_in：网络协议栈字段 u_int（类型 u_int）；co：复位：in */
 	u_int co_reset_in; /* ECN_RESET indication came from eicon board */
+	/* u_int/co_reset_out：网络协议栈字段 u_int（类型 u_int）；co：复位：out */
 	u_int co_reset_out; /* ECN_RESET issued to the eicon board */
+	/* u_int/co_clear_in：网络协议栈字段 u_int（类型 u_int）；网络协议栈字段 co_clear_in（类型 u_int） */
 	u_int co_clear_in; /* ECN_CLEAR indication came from eicon board */
+	/* u_int/co_clear_out：网络协议栈字段 u_int（类型 u_int）；网络协议栈字段 co_clear_out（类型 u_int） */
 	u_int co_clear_out; /* ECN_CLEAR request issued to board */
+	/* u_int/co_refuse：网络协议栈字段 u_int（类型 u_int）；网络协议栈字段 co_refuse（类型 u_int） */
 	u_int co_refuse; /* ECN_REFUSE indication came from eicon board */
+	/* u_int/co_accept：网络协议栈字段 u_int（类型 u_int）；网络协议栈字段 co_accept（类型 u_int） */
 	u_int co_accept; /* ECN_ACCEPT indication came from eicon board */
+	/* u_int/co_connect：网络协议栈字段 u_int（类型 u_int）；网络协议栈字段 co_connect（类型 u_int） */
 	u_int co_connect; /* ECN_CONNECT indication came from eicon board */
+	/* u_int/co_call：网络协议栈字段 u_int（类型 u_int）；网络协议栈字段 co_call（类型 u_int） */
 	u_int co_call; /* ECN_CALL request issued to board */
+	/* u_int/co_Rdrops：网络协议栈字段 u_int（类型 u_int）；网络协议栈字段 co_Rdrops（类型 u_int） */
 	u_int co_Rdrops; /* bad pkt came from ll */
+	/* u_int/co_Xdrops：网络协议栈字段 u_int（类型 u_int）；网络协议栈字段 co_Xdrops（类型 u_int） */
 	u_int co_Xdrops; /* can't keep up */
 
+	/* u_int/co_intrpt_pkts_in：网络协议栈字段 u_int（类型 u_int）；网络协议栈字段 co_intrpt_pkts_in（类型 u_int） */
 	u_int	co_intrpt_pkts_in; /* interrupt packets in */
+	/* u_int/co_avg_qlen：网络协议栈字段 u_int（类型 u_int）；网络协议栈字段 co_avg_qlen（类型 u_int） */
 	u_int co_avg_qlen;
+	/* u_int/co_avg_qdrop：网络协议栈字段 u_int（类型 u_int）；网络协议栈字段 co_avg_qdrop（类型 u_int） */
 	u_int co_avg_qdrop;
+	/* u_int/co_active：网络协议栈字段 u_int（类型 u_int）；网络协议栈字段 co_active（类型 u_int） */
 	u_int co_active;
 
+	/* u_int/co_noresources：网络协议栈字段 u_int（类型 u_int）；网络协议栈字段 co_noresources（类型 u_int） */
 	u_int co_noresources;
+	/* u_int/co_parse_facil_err：网络协议栈字段 u_int（类型 u_int）；co：parse：facil：错误码 */
 	u_int co_parse_facil_err;
+	/* u_int/co_addr_proto_consist_err：网络协议栈字段 u_int（类型 u_int）；co：地址：协议号：consist：错误码 */
 	u_int co_addr_proto_consist_err;
+	/* u_int/co_no_copcb：网络协议栈字段 u_int（类型 u_int）；网络协议栈字段 co_no_copcb（类型 u_int） */
 	u_int co_no_copcb;
 } cons_stat;
 
@@ -152,8 +188,11 @@ u_char x25_error_stats[CONL_ERROR_MAX + 1];
 struct ifqueue consintrq; 
 
 /* reasons for clear are in a data mbuf chained to a clear ecn_request */
+/* 作用：网络协议栈中使用的 e_clear_data 结构，字段含义见各成员注释 */
 struct e_clear_data 				{
+	/* u_char/ecd_cause：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 ecd_cause（类型 u_char） */
 	u_char ecd_cause;
+	/* u_char/ecd_diagnostic：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 ecd_diagnostic（类型 u_char） */
 	u_char ecd_diagnostic;
 };
 

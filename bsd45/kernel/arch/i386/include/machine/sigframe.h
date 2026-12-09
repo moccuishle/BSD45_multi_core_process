@@ -20,12 +20,19 @@
 #ifndef _MACHINE_SIGFRAME_H_
 #define _MACHINE_SIGFRAME_H_
 
+/* 作用：用户栈上构造的信号处理帧，供信号返回时恢复现场 */
 struct sigframe {
+	/* magic：魔数（格式标识） */
 	unsigned	magic;
+	/* sig：信号编号 */
 	unsigned	sig;
+	/* mask：位掩码 */
 	unsigned	mask;
+	/* eax/ebx/ecx/edx/esi/edi/ebp：x86 累加器寄存器 EAX；x86 基址寄存器 EBX；x86 计数寄存器 ECX；x86 数据寄存器 EDX；x86 源变址寄存器 ESI；x86 目的变址寄存器 EDI；x86 基址指针寄存器 EBP */
 	unsigned	eax, ebx, ecx, edx, esi, edi, ebp;
+	/* ds/es：数据段寄存器；附加段寄存器 */
 	unsigned	ds, es;
+	/* eip/cs/eflags/uesp/ss：x86 指令指针 EIP；代码段寄存器；进程/信号上下文字段 eflags（类型 unsigned）；进程/信号上下文字段 uesp（类型 unsigned）；栈段寄存器 */
 	unsigned	eip, cs, eflags, uesp, ss;
 };
 

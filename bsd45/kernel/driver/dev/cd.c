@@ -81,14 +81,23 @@ void	cdiodone();
 #define putcbuf(bp)	\
 	free((caddr_t)(bp), M_DEVBUF)
 
+/* 作用：cd_ 设备驱动的软件状态（softc），保存该设备实例运行期数据 */
 struct cd_softc {
+	/* sc_flags：信号上下文：标志位集合 */
 	int		 sc_flags;		/* flags */
+	/* size_t/sc_size：对象/缓冲区大小：t；信号上下文：对象/缓冲区大小 */
 	size_t		 sc_size;		/* size of cd */
+	/* sc_ileave：信号上下文：ileave */
 	int		 sc_ileave;		/* interleave */
+	/* sc_ncdisks：信号上下文：ncdisks */
 	int		 sc_ncdisks;		/* number of components */
+	/* cdcinfo/sc_cinfo/NCDISKS：设备软状态字段 cdcinfo（类型 struct）；信号上下文：cinfo；设备软状态字段 NCDISKS（类型 struct） */
 	struct cdcinfo	 sc_cinfo[NCDISKS];	/* component info */
+	/* cdiinfo/sc_itable：设备软状态字段 cdiinfo（类型 struct）；信号上下文：itable */
 	struct cdiinfo	 *sc_itable;		/* interleave table */
+	/* sc_usecnt：信号上下文：usecnt */
 	int		 sc_usecnt;		/* number of requests active */
+	/* sc_dk：信号上下文：磁盘 */
 	int		 sc_dk;			/* disk index */
 };
 

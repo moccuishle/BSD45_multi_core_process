@@ -38,28 +38,42 @@ SOFTWARE.
  *	structure conatins the protocol-independent part
  *	of the structure, and is assumed to be first.
  */
+/* 作用：网络协议栈中使用的 iso_ifaddr 结构，字段含义见各成员注释 */
 struct iso_ifaddr {
+	/* ifaddr/ia_ifa：网络协议栈字段 ifaddr（类型 struct）；网络协议栈字段 ia_ifa（类型 struct） */
 	struct ifaddr		ia_ifa;		/* protocol-independent info */
 #define ia_ifp		ia_ifa.ifa_ifp
 #define	ia_flags	ia_ifa.ifa_flags
 	int					ia_snpaoffset;
+	/* iso_ifaddr/ia_next：网络协议栈字段 iso_ifaddr（类型 struct）；ia：指向下一个节点 */
 	struct iso_ifaddr	*ia_next;	/* next in list of iso addresses */
+	/* sockaddr_iso/ia_addr：网络协议栈字段 sockaddr_iso（类型 struct）；ia：地址 */
 	struct	sockaddr_iso ia_addr;	/* reserve space for interface name */
+	/* sockaddr_iso/ia_dstaddr：网络协议栈字段 sockaddr_iso（类型 struct）；ia：目的地址 */
 	struct	sockaddr_iso ia_dstaddr; /* reserve space for broadcast addr */
 #define	ia_broadaddr	ia_dstaddr
 	struct	sockaddr_iso ia_sockmask; /* reserve space for general netmask */
 };
 
+/* 作用：网络协议栈中使用的 iso_aliasreq 结构，字段含义见各成员注释 */
 struct	iso_aliasreq {
+	/* ifra_name/IFNAMSIZ：ifra：名称字符串；网络协议栈字段 IFNAMSIZ（类型 char） */
 	char	ifra_name[IFNAMSIZ];		/* if name, e.g. "en0" */
+	/* sockaddr_iso/ifra_addr：网络协议栈字段 sockaddr_iso（类型 struct）；ifra：地址 */
 	struct	sockaddr_iso ifra_addr;
+	/* sockaddr_iso/ifra_dstaddr：网络协议栈字段 sockaddr_iso（类型 struct）；ifra：目的地址 */
 	struct	sockaddr_iso ifra_dstaddr;
+	/* sockaddr_iso/ifra_mask：网络协议栈字段 sockaddr_iso（类型 struct）；ifra：位掩码 */
 	struct	sockaddr_iso ifra_mask;
+	/* ifra_snpaoffset：网络协议栈字段 ifra_snpaoffset（类型 int） */
 	int	ifra_snpaoffset;
 };
 
+/* 作用：网络协议栈中使用的 iso_ifreq 结构，字段含义见各成员注释 */
 struct	iso_ifreq {
+	/* ifr_name/IFNAMSIZ：ifr：名称字符串；网络协议栈字段 IFNAMSIZ（类型 char） */
 	char	ifr_name[IFNAMSIZ];		/* if name, e.g. "en0" */
+	/* sockaddr_iso/ifr_Addr：网络协议栈字段 sockaddr_iso（类型 struct）；网络协议栈字段 ifr_Addr（类型 struct） */
 	struct	sockaddr_iso ifr_Addr;
 };
 
@@ -84,19 +98,31 @@ struct	iso_ifreq {
  * but for now . . .
  */
 
+/* 作用：网络协议栈中使用的 llc_etherhdr 结构，字段含义见各成员注释 */
 struct llc_etherhdr {
+	/* dst：目的地址 */
 	char dst[6];
+	/* src：源地址 */
 	char src[6];
+	/* len：数据长度（字节） */
 	char len[2];
+	/* llc_dsap：网络协议栈字段 llc_dsap（类型 char） */
 	char llc_dsap;
+	/* llc_ssap：网络协议栈字段 llc_ssap（类型 char） */
 	char llc_ssap;
+	/* llc_ui_byte：网络协议栈字段 llc_ui_byte（类型 char） */
 	char llc_ui_byte;
 };
 
+/* 作用：snpa_hdr 的数据首部，定义报文/记录头部的字段布局 */
 struct snpa_hdr {
+	/* ifnet/snh_ifp：网络协议栈字段 ifnet（类型 struct）；snh：网络接口指针 */
 	struct	ifnet *snh_ifp;
+	/* snh_dhost：网络协议栈字段 snh_dhost（类型 char） */
 	char	snh_dhost[6];
+	/* snh_shost：网络协议栈字段 snh_shost（类型 char） */
 	char	snh_shost[6];
+	/* snh_flags：snh：标志位集合 */
 	short	snh_flags;
 };
 #ifdef KERNEL

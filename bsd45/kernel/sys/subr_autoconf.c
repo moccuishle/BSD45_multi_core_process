@@ -62,11 +62,17 @@ extern short cfroots[];
 
 #define	ROOT ((struct device *)NULL)
 
+/* 作用：系统接口定义中使用的 matchinfo 结构，字段含义见各成员注释 */
 struct matchinfo {
+	/* cfmatch_t/fn：系统接口定义字段 cfmatch_t（类型 cfmatch_t）；系统接口定义字段 fn（类型 cfmatch_t） */
 	cfmatch_t fn;
+	/* device/parent：系统接口定义字段 device（类型 struct）；父节点 */
 	struct	device *parent;
+	/* aux：系统接口定义字段 aux（类型 void） */
 	void	*aux;
+	/* cfdata/match：系统接口定义字段 cfdata（类型 struct）；系统接口定义字段 match（类型 struct） */
 	struct	cfdata *match;
+	/* pri：优先级 */
 	int	pri;
 };
 

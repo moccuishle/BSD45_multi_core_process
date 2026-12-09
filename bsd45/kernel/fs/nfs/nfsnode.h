@@ -14,10 +14,15 @@
  * Silly rename structure that hangs off the nfsnode until the name
  * can be removed by nfs_inactive()
  */
+/* 作用：文件系统中使用的 sillyrename 结构，字段含义见各成员注释 */
 struct sillyrename {
+	/* ucred/s_cred：文件系统字段 ucred（类型 struct）；套接字/文件描述符参数：cred */
 	struct	ucred *s_cred;
+	/* vnode/s_dvp：文件系统字段 vnode（类型 struct）；套接字/文件描述符参数：dvp */
 	struct	vnode *s_dvp;
+	/* s_namlen：套接字/文件描述符参数：namlen */
 	long	s_namlen;
+	/* s_name：套接字/文件描述符参数：名称字符串 */
 	char	s_name[20];
 };
 
@@ -31,9 +36,13 @@ struct sillyrename {
  */
 #define NFSNUMCOOKIES		31
 
+/* 作用：NFS 相关的 nfsdmap 结构 */
 struct nfsdmap {
+	/* LIST_ENTRY/nfsdmap/ndm_list：文件系统字段 LIST_ENTRY（类型 LIST_ENTRY(nfsdmap)）；文件系统字段 nfsdmap（类型 LIST_ENTRY(nfsdmap)）；ndm：链表 */
 	LIST_ENTRY(nfsdmap)	ndm_list;
+	/* ndm_eocookie：文件系统字段 ndm_eocookie（类型 int） */
 	int			ndm_eocookie;
+	/* nfsuint64/ndm_cookies/NFSNUMCOOKIES：文件系统字段 nfsuint64（类型 nfsuint64）；文件系统字段 ndm_cookies（类型 nfsuint64）；文件系统字段 NFSNUMCOOKIES（类型 nfsuint64） */
 	nfsuint64		ndm_cookies[NFSNUMCOOKIES];
 };
 
@@ -50,20 +59,35 @@ struct nfsdmap {
  * NB: Hopefully the current order of the fields is such that everything will
  *     be well aligned and, therefore, tightly packed.
  */
+/* 作用：NFS vnode 的私有状态 */
 struct nfsnode {
+	/* LIST_ENTRY/nfsnode/n_hash：文件系统字段 LIST_ENTRY（类型 LIST_ENTRY(nfsnode)）；文件系统字段 nfsnode（类型 LIST_ENTRY(nfsnode)）；文件系统字段 n_hash（类型 LIST_ENTRY(nfsnode)） */
 	LIST_ENTRY(nfsnode)	n_hash;		/* Hash chain */
+	/* CIRCLEQ_ENTRY/nfsnode/n_timer：文件系统字段 CIRCLEQ_ENTRY（类型 CIRCLEQ_ENTRY(nfsnode)）；文件系统字段 nfsnode（类型 CIRCLEQ_ENTRY(nfsnode)）；文件系统字段 n_timer（类型 CIRCLEQ_ENTRY(nfsnode)） */
 	CIRCLEQ_ENTRY(nfsnode)	n_timer;	/* Nqnfs timer chain */
+	/* u_quad_t/n_size：文件系统字段 u_quad_t（类型 u_quad_t）；n：对象/缓冲区大小 */
 	u_quad_t		n_size;		/* Current size of file */
+	/* u_quad_t/n_brev：文件系统字段 u_quad_t（类型 u_quad_t）；文件系统字段 n_brev（类型 u_quad_t） */
 	u_quad_t		n_brev;		/* Modify rev when cached */
+	/* u_quad_t/n_lrev：文件系统字段 u_quad_t（类型 u_quad_t）；文件系统字段 n_lrev（类型 u_quad_t） */
 	u_quad_t		n_lrev;		/* Modify rev for lease */
+	/* vattr/n_vattr：文件系统字段 vattr（类型 struct）；文件系统字段 n_vattr（类型 struct） */
 	struct vattr		n_vattr;	/* Vnode attribute cache */
+	/* time_t/n_attrstamp：时间戳：t；文件系统字段 n_attrstamp（类型 time_t） */
 	time_t			n_attrstamp;	/* Attr. cache timestamp */
+	/* time_t/n_mtime：时间戳：t；n：修改时间 */
 	time_t			n_mtime;	/* Prev modify time. */
+	/* time_t/n_ctime：时间戳：t；n：状态改变时间 */
 	time_t			n_ctime;	/* Prev create time. */
+	/* time_t/n_expiry：时间戳：t；文件系统字段 n_expiry（类型 time_t） */
 	time_t			n_expiry;	/* Lease expiry time */
+	/* nfsfh_t/n_fhp：文件系统字段 nfsfh_t（类型 nfsfh_t）；文件系统字段 n_fhp（类型 nfsfh_t） */
 	nfsfh_t			*n_fhp;		/* NFS File Handle */
+	/* vnode/n_vnode：文件系统字段 vnode（类型 struct）；文件系统字段 n_vnode（类型 struct） */
 	struct vnode		*n_vnode;	/* associated vnode */
+	/* lockf/n_lockf：文件系统字段 lockf（类型 struct）；文件系统字段 n_lockf（类型 struct） */
 	struct lockf		*n_lockf;	/* Locking record of file */
+	/* n_error：n：错误码 */
 	int			n_error;	/* Save write error value */
 	union {
 		struct timespec	nf_atim;	/* Special file times */
@@ -77,8 +101,11 @@ struct nfsnode {
 		struct sillyrename *nf_silly;	/* Ptr to silly rename struct */
 		LIST_HEAD(, nfsdmap) nd_cook;	/* cookies */
 	} n_un3;
+	/* n_fhsize：文件系统字段 n_fhsize（类型 short） */
 	short			n_fhsize;	/* size in bytes, of fh */
+	/* n_flag：n：标志位 */
 	short			n_flag;		/* Flag for locking.. */
+	/* nfsfh_t/n_fh：文件系统字段 nfsfh_t（类型 nfsfh_t）；文件系统字段 n_fh（类型 nfsfh_t） */
 	nfsfh_t			n_fh;		/* Small File Handle */
 };
 

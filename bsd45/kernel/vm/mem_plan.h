@@ -32,15 +32,25 @@
 #define	MEM_PLAN_MIN_BYTES	(128ULL * 1024 * 1024)
 #define	MEM_PLAN_MAX_BYTES	(24ULL * 1024 * 1024 * 1024)
 
+/* 作用：内核内存布局规划，记录探测内存、内核堆与地址空间分配 */
 struct mem_plan {
+	/* total_kb：虚拟内存子系统字段 total_kb（类型 unsigned） */
 	unsigned	total_kb;	/* detected RAM, clamped to [128 MB, 24 GB] */
+	/* addressable_kb：虚拟内存子系统字段 addressable_kb（类型 unsigned） */
 	unsigned	addressable_kb;	/* min(total, 4 GB) for this non-PAE port */
+	/* kheap_kb：虚拟内存子系统字段 kheap_kb（类型 unsigned） */
 	unsigned	kheap_kb;	/* kernel heap budget (3/8) */
+	/* uheap_kb：虚拟内存子系统字段 uheap_kb（类型 unsigned） */
 	unsigned	uheap_kb;	/* user heap budget   (1/2) */
+	/* mmap_kb：内存映射：kb */
 	unsigned	mmap_kb;	/* mmap budget        (1/8) */
+	/* nthreads：虚拟内存子系统字段 nthreads（类型 unsigned） */
 	unsigned	nthreads;	/* policy: total / 4 MB */
+	/* nthreads_usable：虚拟内存子系统字段 nthreads_usable（类型 unsigned） */
 	unsigned	nthreads_usable;/* min(policy, current port ceiling) */
+	/* kstack_kb：虚拟内存子系统字段 kstack_kb（类型 unsigned） */
 	unsigned	kstack_kb;	/* fixed 16 KB */
+	/* ustack_kb：虚拟内存子系统字段 ustack_kb（类型 unsigned） */
 	unsigned	ustack_kb;	/* fixed 2 MB */
 };
 

@@ -45,10 +45,15 @@
 /*
  * Process debugging system call.
  */
+/* 作用：ptrace(2) 系统调用的参数结构，供内核从用户态取参并校验 */
 struct ptrace_args {
+	/* req：系统调用参数字段 req（类型 int） */
 	int	req;
+	/* pid_t/pid：进程 ID：t；进程 ID */
 	pid_t	pid;
+	/* caddr_t/addr：系统调用参数字段 caddr_t（类型 caddr_t）；地址 */
 	caddr_t	addr;
+	/* data：数据区 */
 	int	data;
 };
 /* 中文：进程调试系统调用入口：函数体已删除，直接返回 ENOSYS 表示 ptrace 未实现 */

@@ -14,8 +14,11 @@
  * to a routing entry.  These are often held by protocols
  * in their control blocks, e.g. inpcb.
  */
+/* 作用：路由查找结果缓存（路由项） */
 struct route {
+	/* rtentry/ro_rt：网络协议栈字段 rtentry（类型 struct）；网络协议栈字段 ro_rt（类型 struct） */
 	struct	rtentry *ro_rt;
+	/* sockaddr/ro_dst：网络协议栈字段 sockaddr（类型 struct）；ro：目的地址 */
 	struct	sockaddr ro_dst;
 };
 
@@ -23,16 +26,27 @@ struct route {
  * These numbers are used by reliable protocols for determining
  * retransmission behavior and are included in the routing structure.
  */
+/* 作用：路由度量值（RTT、窗口、MTU 等） */
 struct rt_metrics {
+	/* u_long/rmx_locks：u：超长名称计数；网络协议栈字段 rmx_locks（类型 u_long） */
 	u_long	rmx_locks;	/* Kernel must leave these values alone */
+	/* u_long/rmx_mtu：u：超长名称计数；网络协议栈字段 rmx_mtu（类型 u_long） */
 	u_long	rmx_mtu;	/* MTU for this path */
+	/* u_long/rmx_hopcount：u：超长名称计数；网络协议栈字段 rmx_hopcount（类型 u_long） */
 	u_long	rmx_hopcount;	/* max hops expected */
+	/* u_long/rmx_expire：u：超长名称计数；网络协议栈字段 rmx_expire（类型 u_long） */
 	u_long	rmx_expire;	/* lifetime for route, e.g. redirect */
+	/* u_long/rmx_recvpipe：u：超长名称计数；网络协议栈字段 rmx_recvpipe（类型 u_long） */
 	u_long	rmx_recvpipe;	/* inbound delay-bandwith product */
+	/* u_long/rmx_sendpipe：u：超长名称计数；网络协议栈字段 rmx_sendpipe（类型 u_long） */
 	u_long	rmx_sendpipe;	/* outbound delay-bandwith product */
+	/* u_long/rmx_ssthresh：u：超长名称计数；网络协议栈字段 rmx_ssthresh（类型 u_long） */
 	u_long	rmx_ssthresh;	/* outbound gateway buffer limit */
+	/* u_long/rmx_rtt：u：超长名称计数；网络协议栈字段 rmx_rtt（类型 u_long） */
 	u_long	rmx_rtt;	/* estimated round trip time */
+	/* u_long/rmx_rttvar：u：超长名称计数；网络协议栈字段 rmx_rttvar（类型 u_long） */
 	u_long	rmx_rttvar;	/* estimated rtt variance */
+	/* u_long/rmx_pksent：u：超长名称计数；网络协议栈字段 rmx_pksent（类型 u_long） */
 	u_long	rmx_pksent;	/* packets sent using this route */
 };
 
@@ -55,19 +69,30 @@ struct rt_metrics {
 #ifndef RNF_NORMAL
 #include <net/radix.h>
 #endif
+/* 作用：内核路由表条目 */
 struct rtentry {
+	/* radix_node/rt_nodes：网络协议栈字段 radix_node（类型 struct）；网络协议栈字段 rt_nodes（类型 struct） */
 	struct	radix_node rt_nodes[2];	/* tree glue, and other values */
 #define	rt_key(r)	((struct sockaddr *)((r)->rt_nodes->rn_key))
 #define	rt_mask(r)	((struct sockaddr *)((r)->rt_nodes->rn_mask))
 	struct	sockaddr *rt_gateway;	/* value */
+	/* rt_flags：rt：标志位集合 */
 	short	rt_flags;		/* up/down?, host/net */
+	/* rt_refcnt：rt：引用计数 */
 	short	rt_refcnt;		/* # held references */
+	/* u_long/rt_use：u：超长名称计数；网络协议栈字段 rt_use（类型 u_long） */
 	u_long	rt_use;			/* raw # packets forwarded */
+	/* ifnet/rt_ifp：网络协议栈字段 ifnet（类型 struct）；rt：网络接口指针 */
 	struct	ifnet *rt_ifp;		/* the answer: interface to use */
+	/* ifaddr/rt_ifa：网络协议栈字段 ifaddr（类型 struct）；网络协议栈字段 rt_ifa（类型 struct） */
 	struct	ifaddr *rt_ifa;		/* the answer: interface to use */
+	/* sockaddr/rt_genmask：网络协议栈字段 sockaddr（类型 struct）；网络协议栈字段 rt_genmask（类型 struct） */
 	struct	sockaddr *rt_genmask;	/* for generation of cloned routes */
+	/* caddr_t/rt_llinfo：网络协议栈字段 caddr_t（类型 caddr_t）；网络协议栈字段 rt_llinfo（类型 caddr_t） */
 	caddr_t	rt_llinfo;		/* pointer to link level info cache */
+	/* rt_metrics/rt_rmx：网络协议栈字段 rt_metrics（类型 struct）；网络协议栈字段 rt_rmx（类型 struct） */
 	struct	rt_metrics rt_rmx;	/* metrics used by rx'ing protocols */
+	/* rtentry/rt_gwroute：网络协议栈字段 rtentry（类型 struct）；网络协议栈字段 rt_gwroute（类型 struct） */
 	struct	rtentry *rt_gwroute;	/* implied entry for gatewayed routes */
 };
 
@@ -75,13 +100,21 @@ struct rtentry {
  * Following structure necessary for 4.3 compatibility;
  * We should eventually move it to a compat file.
  */
+/* 作用：网络协议栈中使用的 ortentry 结构，字段含义见各成员注释 */
 struct ortentry {
+	/* u_long/rt_hash：u：超长名称计数；网络协议栈字段 rt_hash（类型 u_long） */
 	u_long	rt_hash;		/* to speed lookups */
+	/* sockaddr/rt_dst：网络协议栈字段 sockaddr（类型 struct）；rt：目的地址 */
 	struct	sockaddr rt_dst;	/* key */
+	/* sockaddr/rt_gateway：网络协议栈字段 sockaddr（类型 struct）；网络协议栈字段 rt_gateway（类型 struct） */
 	struct	sockaddr rt_gateway;	/* value */
+	/* rt_flags：rt：标志位集合 */
 	short	rt_flags;		/* up/down?, host/net */
+	/* rt_refcnt：rt：引用计数 */
 	short	rt_refcnt;		/* # held references */
+	/* u_long/rt_use：u：超长名称计数；网络协议栈字段 rt_use（类型 u_long） */
 	u_long	rt_use;			/* raw # packets forwarded */
+	/* ifnet/rt_ifp：网络协议栈字段 ifnet（类型 struct）；rt：网络接口指针 */
 	struct	ifnet *rt_ifp;		/* the answer: interface to use */
 };
 
@@ -105,28 +138,47 @@ struct ortentry {
 /*
  * Routing statistics.
  */
+/* 作用：路由处理统计 */
 struct	rtstat {
+	/* rts_badredirect：网络协议栈字段 rts_badredirect（类型 short） */
 	short	rts_badredirect;	/* bogus redirect calls */
+	/* rts_dynamic：网络协议栈字段 rts_dynamic（类型 short） */
 	short	rts_dynamic;		/* routes created by redirects */
+	/* rts_newgateway：网络协议栈字段 rts_newgateway（类型 short） */
 	short	rts_newgateway;		/* routes modified by redirects */
+	/* rts_unreach：网络协议栈字段 rts_unreach（类型 short） */
 	short	rts_unreach;		/* lookups which failed */
+	/* rts_wildcard：网络协议栈字段 rts_wildcard（类型 short） */
 	short	rts_wildcard;		/* lookups satisfied by a wildcard */
 };
 /*
  * Structures for routing messages.
  */
+/* 作用：路由消息头，用于内核与用户态交换路由信息 */
 struct rt_msghdr {
+	/* u_short/rtm_msglen：网络协议栈字段 u_short（类型 u_short）；网络协议栈字段 rtm_msglen（类型 u_short） */
 	u_short	rtm_msglen;	/* to skip over non-understood messages */
+	/* u_char/rtm_version：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 rtm_version（类型 u_char） */
 	u_char	rtm_version;	/* future binary compatibility */
+	/* u_char/rtm_type：网络协议栈字段 u_char（类型 u_char）；rtm：类型 */
 	u_char	rtm_type;	/* message type */
+	/* u_short/rtm_index：网络协议栈字段 u_short（类型 u_short）；rtm：索引 */
 	u_short	rtm_index;	/* index for associated ifp */
+	/* rtm_flags：rtm：标志位集合 */
 	int	rtm_flags;	/* flags, incl. kern & message, e.g. DONE */
+	/* rtm_addrs：网络协议栈字段 rtm_addrs（类型 int） */
 	int	rtm_addrs;	/* bitmask identifying sockaddrs in msg */
+	/* pid_t/rtm_pid：进程 ID：t；rtm：进程 ID */
 	pid_t	rtm_pid;	/* identify sender */
+	/* rtm_seq：rtm：序号 */
 	int	rtm_seq;	/* for sender to identify action */
+	/* rtm_errno：网络协议栈字段 rtm_errno（类型 int） */
 	int	rtm_errno;	/* why failed */
+	/* rtm_use：网络协议栈字段 rtm_use（类型 int） */
 	int	rtm_use;	/* from rtentry */
+	/* u_long/rtm_inits：u：超长名称计数；网络协议栈字段 rtm_inits（类型 u_long） */
 	u_long	rtm_inits;	/* which metrics we are initializing */
+	/* rt_metrics/rtm_rmx：网络协议栈字段 rt_metrics（类型 struct）；网络协议栈字段 rtm_rmx（类型 struct） */
 	struct	rt_metrics rtm_rmx; /* metrics themselves */
 };
 
@@ -181,15 +233,23 @@ struct rt_msghdr {
 #define RTAX_BRD	7	/* for NEWADDR, broadcast or p-p dest addr */
 #define RTAX_MAX	8	/* size of array to allocate */
 
+/* 作用：路由消息中的地址集合（按 sockaddr 索引） */
 struct rt_addrinfo {
+	/* rti_addrs：网络协议栈字段 rti_addrs（类型 int） */
 	int	rti_addrs;
+	/* sockaddr/rti_info/RTAX_MAX：网络协议栈字段 sockaddr（类型 struct）；网络协议栈字段 rti_info（类型 struct）；网络协议栈字段 RTAX_MAX（类型 struct） */
 	struct	sockaddr *rti_info[RTAX_MAX];
 };
 
+/* 作用：路由套接字控制块 */
 struct route_cb {
+	/* ip_count：IP 协议：计数 */
 	int	ip_count;
+	/* ns_count：名称服务：计数 */
 	int	ns_count;
+	/* iso_count：iso：计数 */
 	int	iso_count;
+	/* any_count：any：计数 */
 	int	any_count;
 };
 

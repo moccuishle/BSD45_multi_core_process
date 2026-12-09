@@ -16,12 +16,19 @@
 #ifndef _MACHINE_SYSREGS_H_
 #define _MACHINE_SYSREGS_H_
 
+/* 作用：保存的系统寄存器集合 */
 struct sysregs {
+	/* r0/r1/r2/r3/r4/r5/r6/r7：系统寄存器字段 r0（类型 int）；系统寄存器字段 r1（类型 int）；系统寄存器字段 r2（类型 int）；系统寄存器字段 r3（类型 int）；系统寄存器字段 r4（类型 int）；系统寄存器字段 r5（类型 int）；系统寄存器字段 r6（类型 int）；系统寄存器字段 r7（类型 int） */
 	int	r0, r1, r2, r3, r4, r5, r6, r7;
+	/* r8/r9/r10/r11/r12：系统寄存器字段 r8（类型 int）；系统寄存器字段 r9（类型 int）；系统寄存器字段 r10（类型 int）；系统寄存器字段 r11（类型 int）；系统寄存器字段 r12（类型 int） */
 	int	r8, r9, r10, r11, r12;
+	/* sp：栈指针 */
 	int	sp;		/* r13 */
+	/* lr：链接寄存器 */
 	int	lr;		/* r14 */
+	/* pc：程序计数器 */
 	int	pc;		/* r15 */
+	/* cpsr：当前程序状态寄存器 */
 	int	cpsr;
 };
 

@@ -25,13 +25,19 @@
  * N.B.: The address 0 in the resource address space is not available
  * as it is used internally by the resource map routines.
  */
+/* 作用：系统接口定义中使用的 map 结构，字段含义见各成员注释 */
 struct map {
+	/* mapent/m_limit：系统接口定义字段 mapent（类型 struct）；mbuf：界限/上限 */
 	struct	mapent *m_limit;	/* address of last slot in map */
+	/* m_name：mbuf：名称字符串 */
 	char	*m_name;		/* name of resource, for messages */
 };
 
+/* 作用：系统接口定义中使用的 mapent 结构，字段含义见各成员注释 */
 struct mapent {
+	/* m_size：mbuf：对象/缓冲区大小 */
 	long	m_size;			/* size of this segment of the map */
+	/* m_addr：mbuf：地址 */
 	long	m_addr;			/* start of segment */
 };
 

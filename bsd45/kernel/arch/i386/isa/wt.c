@@ -227,9 +227,13 @@ char isrlock;			/* isr() flag */
 struct process * Hogproc;	/* no Hogproc on Microport */
 #define	ftoseg(x)	((unsigned) (x >> 16))
 
+/* 作用：体系结构相关代码中使用的 wtstatus 结构，字段含义见各成员注释 */
 struct	wtstatus {
+	/* ushort/wt_err：体系结构相关代码字段 ushort（类型 ushort）；写缓冲设备：错误码 */
 	ushort	wt_err;		/* code for error encountered */
+	/* ushort/wt_ercnt：体系结构相关代码字段 ushort（类型 ushort）；写缓冲设备：ercnt */
 	ushort	wt_ercnt;	/* number of error blocks */
+	/* ushort/wt_urcnt：体系结构相关代码字段 ushort（类型 ushort）；写缓冲设备：urcnt */
 	ushort	wt_urcnt;	/* number of underruns */
 }	wterror;
 

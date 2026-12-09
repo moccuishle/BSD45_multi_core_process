@@ -27,7 +27,9 @@
  * encapsulate the previous machine state in an opaque
  * clockframe; for now, use generic intrframe.
  */
+/* 作用：时钟中断帧，只保存时钟中断处理所需寄存器 */
 struct clockframe {
+	/* intrframe/cf_if：中断/陷阱帧字段 intrframe（类型 struct）；cf：网络接口 */
 	struct intrframe	cf_if;
 };
 

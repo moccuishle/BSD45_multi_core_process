@@ -18,11 +18,17 @@
 #define	PMAP_PD_SIZE		512
 #define	PMAP_PT_SIZE		512
 
+/* 作用：物理地址映射结构，管理页表与虚拟地址到物理地址的转换 */
 struct pmap {
+	/* pml4_entry_t/pm_pml4：pml4：链表条目：t；物理地址映射：pml4 */
 	pml4_entry_t	*pm_pml4;	/* KVA of the PML4 page */
+	/* pm_cr3：物理地址映射：CR3 页目录基址寄存器 */
 	unsigned long	pm_cr3;		/* physical PML4 for CR3 */
+	/* pm_count：物理地址映射：计数 */
 	short		pm_count;
+	/* pm_dref：物理地址映射：页目录引用计数 */
 	short		pm_dref;
+	/* pmap_statistics/pm_stats：物理地址映射指针：statistics；物理地址映射：统计信息 */
 	struct pmap_statistics	pm_stats;
 };
 

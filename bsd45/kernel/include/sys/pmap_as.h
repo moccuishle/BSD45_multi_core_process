@@ -39,13 +39,21 @@ typedef unsigned pmap_as_t;
  * 翻译后的页表项。raw 是端口原生编码，仅供诊断；pa 是物理帧（压缩项时是
  * 压缩槽号左移页内偏移位数）。
  */
+/* 作用：页表项的逻辑视图，便于架构无关代码检查权限与状态 */
 struct pmap_pte {
+	/* pa：系统接口定义字段 pa（类型 unsigned） */
 	unsigned	pa;
+	/* raw：系统接口定义字段 raw（类型 unsigned） */
 	unsigned	raw;
+	/* present：系统接口定义字段 present（类型 int） */
 	int		present;	/* mapping exists and is usable */
+	/* writable：系统接口定义字段 writable（类型 int） */
 	int		writable;	/* hardware write permission */
+	/* user：系统接口定义字段 user（类型 int） */
 	int		user;		/* user-accessible */
+	/* cow：系统接口定义字段 cow（类型 int） */
 	int		cow;		/* software copy-on-write marker */
+	/* zcomp：系统接口定义字段 zcomp（类型 int） */
 	int		zcomp;		/* software compressed-page entry */
 };
 

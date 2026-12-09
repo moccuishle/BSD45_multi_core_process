@@ -138,7 +138,9 @@
  * will always run to completion or a sleep. It is an error to hold one
  * of these locks while a process is sleeping.
  */
+/* 作用：简单锁（架构相关原子锁字） */
 struct simplelock {
+	/* lock_data：锁：数据区 */
 	int	lock_data;
 };
 

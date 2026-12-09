@@ -16,10 +16,15 @@
  * Window/terminal size structure.  This information is stored by the kernel
  * in order to provide a consistent interface, but is not used by the kernel.
  */
+/* 作用：终端窗口尺寸（行列与像素） */
 struct winsize {
+	/* ws_row：ws：行号 */
 	unsigned short	ws_row;		/* rows, in characters */
+	/* ws_col：ws：列号 */
 	unsigned short	ws_col;		/* columns, in characters */
+	/* ws_xpixel：系统接口定义字段 ws_xpixel（类型 unsigned） */
 	unsigned short	ws_xpixel;	/* horizontal size, pixels */
+	/* ws_ypixel：系统接口定义字段 ws_ypixel（类型 unsigned） */
 	unsigned short	ws_ypixel;	/* vertical size, pixels */
 };
 

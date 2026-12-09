@@ -20,10 +20,15 @@
 
 #include <machine/pte.h>
 
+/* 作用：物理地址映射结构，管理页表与虚拟地址到物理地址的转换 */
 struct pmap {
+	/* pd_entry_t/pm_l1：pd：链表条目：t；物理地址映射：l1 */
 	pd_entry_t	*pm_l1;		/* KVA of the 16 KB L1 table */
+	/* pm_count：物理地址映射：计数 */
 	short		pm_count;	/* pmap reference count */
+	/* pm_dref：物理地址映射：页目录引用计数 */
 	short		pm_dref;	/* L1 table reference count */
+	/* pmap_statistics/pm_stats：物理地址映射指针：statistics；物理地址映射：统计信息 */
 	struct pmap_statistics	pm_stats;	/* pmap statistics */
 };
 

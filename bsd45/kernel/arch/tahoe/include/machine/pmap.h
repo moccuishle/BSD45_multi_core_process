@@ -10,12 +10,19 @@
 
 #define	PMAP_PT_SIZE	1024
 
+/* 作用：物理地址映射结构，管理页表与虚拟地址到物理地址的转换 */
 struct pmap {
+	/* pt_entry_t/pm_pt：pt：链表条目：t；物理地址映射：pt */
 	pt_entry_t	*pm_pt;		/* KVA of the page table */
+	/* pm_ptbr：物理地址映射：ptbr */
 	unsigned	pm_ptbr;	/* physical base for the MMU */
+	/* pm_ptlr：物理地址映射：ptlr */
 	unsigned	pm_ptlr;	/* length in pages */
+	/* pm_count：物理地址映射：计数 */
 	short		pm_count;
+	/* pm_dref：物理地址映射：页目录引用计数 */
 	short		pm_dref;
+	/* pmap_statistics/pm_stats：物理地址映射指针：statistics；物理地址映射：统计信息 */
 	struct pmap_statistics	pm_stats;
 };
 

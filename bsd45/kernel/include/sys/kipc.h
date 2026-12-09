@@ -54,32 +54,51 @@ void	wakeup_one(void *chan);
 
 /* 中文：一条 IPC 消息；大块数据走 pa 指向的共享页 */
 /* EN: An IPC message; bulk data travels via the shared page in pa. */
+/* 作用：System V 消息队列 */
 struct ipc_msg {
+	/* from：来源地址 */
 	unsigned	from;		/* 发送方 pid（内核填）/ sender pid (kernel fills) */
+	/* type：类型 */
 	unsigned	type;		/* 服务自定义类型 / service-defined type */
+	/* len：数据长度（字节） */
 	unsigned	len;		/* 内联字节数 / inline byte count */
+	/* pa：系统接口定义字段 pa（类型 unsigned） */
 	unsigned	pa;		/* 共享页物理地址，0 表示无 / shared page PA */
+	/* reply_port：reply：端口号 */
 	unsigned	reply_port;	/* 回复端口号，0 表示无 / reply port */
+	/* inline_data/IPC_INLINE_MAX：inline：数据区；系统接口定义字段 IPC_INLINE_MAX（类型 char） */
 	char		inline_data[IPC_INLINE_MAX];
 };
 
 /* 中文：端口有界队列中的一个消息槽 */
 /* EN: One message slot in a port's bounded queue. */
+/* 作用：IPC 槽位 */
 struct ipc_slot {
+	/* ipc_msg/m：系统接口定义字段 ipc_msg（类型 struct）；mbuf */
 	struct ipc_msg	 m;
+	/* ipc_slot/next：系统接口定义字段 ipc_slot（类型 struct）；指向下一个节点 */
 	struct ipc_slot	*next;
+	/* used：已使用标记/数量 */
 	int		 used;
 };
 
 /* 中文：一个端口，含属主、接收等待队列与消息链表 */
 /* EN: A port: owner, receive wait queue, and message list. */
+/* 作用：IPC 端口 */
 struct ipc_port {
+	/* spinlock/p_lock：系统接口定义字段 spinlock（类型 struct）；指针：锁 */
 	struct spinlock	 p_lock;	/* 保护字段的自旋锁 / field guard */
+	/* p_inited：指针：inited */
 	int		 p_inited;
+	/* p_owner：指针：所有者 */
 	unsigned	 p_owner;	/* 属主 pid，0 表示空闲 / owner pid, 0 free */
+	/* waitq/p_recvq：系统接口定义字段 waitq（类型 struct）；指针：recvq */
 	struct waitq	 p_recvq;	/* 接收者等待队列 / receiver wait queue */
+	/* ipc_slot/p_qhead：系统接口定义字段 ipc_slot（类型 struct）；指针：qhead */
 	struct ipc_slot	*p_qhead;
+	/* ipc_slot/p_qtail：系统接口定义字段 ipc_slot（类型 struct）；指针：qtail */
 	struct ipc_slot	*p_qtail;
+	/* p_nmsg：指针：nmsg */
 	unsigned	 p_nmsg;
 };
 

@@ -224,14 +224,20 @@ union nfsfh {
 };
 typedef union nfsfh nfsfh_t;
 
+/* 作用：NFS 相关的 nfsv2_time 结构 */
 struct nfsv2_time {
+	/* u_long/nfsv2_sec：u：超长名称计数；nfsv2：秒 */
 	u_long	nfsv2_sec;
+	/* u_long/nfsv2_usec：u：超长名称计数；nfsv2：微秒 */
 	u_long	nfsv2_usec;
 };
 typedef struct nfsv2_time	nfstime2;
 
+/* 作用：NFS 相关的 nfsv3_time 结构 */
 struct nfsv3_time {
+	/* u_long/nfsv3_sec：u：超长名称计数；nfsv3：秒 */
 	u_long	nfsv3_sec;
+	/* u_long/nfsv3_nsec：u：超长名称计数；nfsv3：纳秒 */
 	u_long	nfsv3_nsec;
 };
 typedef struct nfsv3_time	nfstime3;
@@ -240,7 +246,9 @@ typedef struct nfsv3_time	nfstime3;
  * Quads are defined as arrays of 2 longs to ensure dense packing for the
  * protocol and to facilitate xdr conversion.
  */
+/* 作用：NFS 相关的 nfs_uquad 结构 */
 struct nfs_uquad {
+	/* u_long/nfsuquad：u：超长名称计数；文件系统字段 nfsuquad（类型 u_long） */
 	u_long	nfsuquad[2];
 };
 typedef	struct nfs_uquad	nfsuint64;
@@ -257,8 +265,11 @@ typedef union nfs_quadconvert	nfsquad_t;
 /*
  * NFS Version 3 special file number.
  */
+/* 作用：NFS 相关的 nfsv3_spec 结构 */
 struct nfsv3_spec {
+	/* u_long/specdata1：u：超长名称计数；文件系统字段 specdata1（类型 u_long） */
 	u_long	specdata1;
+	/* u_long/specdata2：u：超长名称计数；文件系统字段 specdata2（类型 u_long） */
 	u_long	specdata2;
 };
 typedef	struct nfsv3_spec	nfsv3spec;
@@ -272,32 +283,57 @@ typedef	struct nfsv3_spec	nfsv3spec;
  * NB: You can't do sizeof(struct nfs_fattr), you must use the
  *     NFSX_FATTR(v3) macro.
  */
+/* 作用：NFS 相关的 nfs_fattr 结构 */
 struct nfs_fattr {
+	/* u_long/fa_type：u：超长名称计数；fa：类型 */
 	u_long	fa_type;
+	/* u_long/fa_mode：u：超长名称计数；fa：模式/访问权限 */
 	u_long	fa_mode;
+	/* u_long/fa_nlink：u：超长名称计数；fa：硬链接数 */
 	u_long	fa_nlink;
+	/* u_long/fa_uid：u：超长名称计数；fa：用户 ID */
 	u_long	fa_uid;
+	/* u_long/fa_gid：u：超长名称计数；fa：组 ID */
 	u_long	fa_gid;
 	union {
+		/* 作用：匿名结构体，用于把相关字段组合成一个局部数据单位 */
 		struct {
+			/* u_long/nfsv2fa_size：u：超长名称计数；nfsv2fa：对象/缓冲区大小 */
 			u_long		nfsv2fa_size;
+			/* u_long/nfsv2fa_blocksize：u：超长名称计数；文件系统字段 nfsv2fa_blocksize（类型 u_long） */
 			u_long		nfsv2fa_blocksize;
+			/* u_long/nfsv2fa_rdev：u：超长名称计数；nfsv2fa：设备号（rdev） */
 			u_long		nfsv2fa_rdev;
+			/* u_long/nfsv2fa_blocks：u：超长名称计数；nfsv2fa：占用块数 */
 			u_long		nfsv2fa_blocks;
+			/* u_long/nfsv2fa_fsid：u：超长名称计数；文件系统字段 nfsv2fa_fsid（类型 u_long） */
 			u_long		nfsv2fa_fsid;
+			/* u_long/nfsv2fa_fileid：u：超长名称计数；文件系统字段 nfsv2fa_fileid（类型 u_long） */
 			u_long		nfsv2fa_fileid;
+			/* nfstime2/nfsv2fa_atime：文件系统字段 nfstime2（类型 nfstime2）；nfsv2fa：访问时间 */
 			nfstime2	nfsv2fa_atime;
+			/* nfstime2/nfsv2fa_mtime：文件系统字段 nfstime2（类型 nfstime2）；nfsv2fa：修改时间 */
 			nfstime2	nfsv2fa_mtime;
+			/* nfstime2/nfsv2fa_ctime：文件系统字段 nfstime2（类型 nfstime2）；nfsv2fa：状态改变时间 */
 			nfstime2	nfsv2fa_ctime;
 		} fa_nfsv2;
+		/* 作用：匿名结构体，用于把相关字段组合成一个局部数据单位 */
 		struct {
+			/* nfsuint64/nfsv3fa_size：文件系统字段 nfsuint64（类型 nfsuint64）；nfsv3fa：对象/缓冲区大小 */
 			nfsuint64	nfsv3fa_size;
+			/* nfsuint64/nfsv3fa_used：文件系统字段 nfsuint64（类型 nfsuint64）；nfsv3fa：已使用标记/数量 */
 			nfsuint64	nfsv3fa_used;
+			/* nfsv3spec/nfsv3fa_rdev：文件系统字段 nfsv3spec（类型 nfsv3spec）；nfsv3fa：设备号（rdev） */
 			nfsv3spec	nfsv3fa_rdev;
+			/* nfsuint64/nfsv3fa_fsid：文件系统字段 nfsuint64（类型 nfsuint64）；文件系统字段 nfsv3fa_fsid（类型 nfsuint64） */
 			nfsuint64	nfsv3fa_fsid;
+			/* nfsuint64/nfsv3fa_fileid：文件系统字段 nfsuint64（类型 nfsuint64）；文件系统字段 nfsv3fa_fileid（类型 nfsuint64） */
 			nfsuint64	nfsv3fa_fileid;
+			/* nfstime3/nfsv3fa_atime：文件系统字段 nfstime3（类型 nfstime3）；nfsv3fa：访问时间 */
 			nfstime3	nfsv3fa_atime;
+			/* nfstime3/nfsv3fa_mtime：文件系统字段 nfstime3（类型 nfstime3）；nfsv3fa：修改时间 */
 			nfstime3	nfsv3fa_mtime;
+			/* nfstime3/nfsv3fa_ctime：文件系统字段 nfstime3（类型 nfstime3）；nfsv3fa：状态改变时间 */
 			nfstime3	nfsv3fa_ctime;
 		} fa_nfsv3;
 	} fa_un;
@@ -322,48 +358,82 @@ struct nfs_fattr {
 #define	fa3_mtime		fa_un.fa_nfsv3.nfsv3fa_mtime
 #define	fa3_ctime		fa_un.fa_nfsv3.nfsv3fa_ctime
 
+/* 作用：NFS 相关的 nfsv2_sattr 结构 */
 struct nfsv2_sattr {
+	/* u_long/sa_mode：u：超长名称计数；sa：模式/访问权限 */
 	u_long		sa_mode;
+	/* u_long/sa_uid：u：超长名称计数；sa：用户 ID */
 	u_long		sa_uid;
+	/* u_long/sa_gid：u：超长名称计数；sa：组 ID */
 	u_long		sa_gid;
+	/* u_long/sa_size：u：超长名称计数；sa：对象/缓冲区大小 */
 	u_long		sa_size;
+	/* nfstime2/sa_atime：文件系统字段 nfstime2（类型 nfstime2）；sa：访问时间 */
 	nfstime2	sa_atime;
+	/* nfstime2/sa_mtime：文件系统字段 nfstime2（类型 nfstime2）；sa：修改时间 */
 	nfstime2	sa_mtime;
 };
 
 /*
  * NFS Version 3 sattr structure for the new node creation case.
  */
+/* 作用：NFS 相关的 nfsv3_sattr 结构 */
 struct nfsv3_sattr {
+	/* u_long/sa_modetrue：u：超长名称计数；文件系统字段 sa_modetrue（类型 u_long） */
 	u_long		sa_modetrue;
+	/* u_long/sa_mode：u：超长名称计数；sa：模式/访问权限 */
 	u_long		sa_mode;
+	/* u_long/sa_uidtrue：u：超长名称计数；文件系统字段 sa_uidtrue（类型 u_long） */
 	u_long		sa_uidtrue;
+	/* u_long/sa_uid：u：超长名称计数；sa：用户 ID */
 	u_long		sa_uid;
+	/* u_long/sa_gidtrue：u：超长名称计数；文件系统字段 sa_gidtrue（类型 u_long） */
 	u_long		sa_gidtrue;
+	/* u_long/sa_gid：u：超长名称计数；sa：组 ID */
 	u_long		sa_gid;
+	/* u_long/sa_sizefalse：u：超长名称计数；文件系统字段 sa_sizefalse（类型 u_long） */
 	u_long		sa_sizefalse;
+	/* u_long/sa_atimetype：u：超长名称计数；文件系统字段 sa_atimetype（类型 u_long） */
 	u_long		sa_atimetype;
+	/* nfstime3/sa_atime：文件系统字段 nfstime3（类型 nfstime3）；sa：访问时间 */
 	nfstime3	sa_atime;
+	/* u_long/sa_mtimetype：u：超长名称计数；文件系统字段 sa_mtimetype（类型 u_long） */
 	u_long		sa_mtimetype;
+	/* nfstime3/sa_mtime：文件系统字段 nfstime3（类型 nfstime3）；sa：修改时间 */
 	nfstime3	sa_mtime;
 };
 
+/* 作用：NFS 相关的 nfs_statfs 结构 */
 struct nfs_statfs {
 	union {
+		/* 作用：匿名结构体，用于把相关字段组合成一个局部数据单位 */
 		struct {
+			/* u_long/nfsv2sf_tsize：u：超长名称计数；文件系统字段 nfsv2sf_tsize（类型 u_long） */
 			u_long		nfsv2sf_tsize;
+			/* u_long/nfsv2sf_bsize：u：超长名称计数；文件系统字段 nfsv2sf_bsize（类型 u_long） */
 			u_long		nfsv2sf_bsize;
+			/* u_long/nfsv2sf_blocks：u：超长名称计数；nfsv2sf：占用块数 */
 			u_long		nfsv2sf_blocks;
+			/* u_long/nfsv2sf_bfree：u：超长名称计数；文件系统字段 nfsv2sf_bfree（类型 u_long） */
 			u_long		nfsv2sf_bfree;
+			/* u_long/nfsv2sf_bavail：u：超长名称计数；文件系统字段 nfsv2sf_bavail（类型 u_long） */
 			u_long		nfsv2sf_bavail;
 		} sf_nfsv2;
+		/* 作用：匿名结构体，用于把相关字段组合成一个局部数据单位 */
 		struct {
+			/* nfsuint64/nfsv3sf_tbytes：文件系统字段 nfsuint64（类型 nfsuint64）；文件系统字段 nfsv3sf_tbytes（类型 nfsuint64） */
 			nfsuint64	nfsv3sf_tbytes;
+			/* nfsuint64/nfsv3sf_fbytes：文件系统字段 nfsuint64（类型 nfsuint64）；文件系统字段 nfsv3sf_fbytes（类型 nfsuint64） */
 			nfsuint64	nfsv3sf_fbytes;
+			/* nfsuint64/nfsv3sf_abytes：文件系统字段 nfsuint64（类型 nfsuint64）；文件系统字段 nfsv3sf_abytes（类型 nfsuint64） */
 			nfsuint64	nfsv3sf_abytes;
+			/* nfsuint64/nfsv3sf_tfiles：文件系统字段 nfsuint64（类型 nfsuint64）；文件系统字段 nfsv3sf_tfiles（类型 nfsuint64） */
 			nfsuint64	nfsv3sf_tfiles;
+			/* nfsuint64/nfsv3sf_ffiles：文件系统字段 nfsuint64（类型 nfsuint64）；文件系统字段 nfsv3sf_ffiles（类型 nfsuint64） */
 			nfsuint64	nfsv3sf_ffiles;
+			/* nfsuint64/nfsv3sf_afiles：文件系统字段 nfsuint64（类型 nfsuint64）；文件系统字段 nfsv3sf_afiles（类型 nfsuint64） */
 			nfsuint64	nfsv3sf_afiles;
+			/* u_long/nfsv3sf_invarsec：u：超长名称计数；文件系统字段 nfsv3sf_invarsec（类型 u_long） */
 			u_long		nfsv3sf_invarsec;
 		} sf_nfsv3;
 	} sf_un;
@@ -382,25 +452,43 @@ struct nfs_statfs {
 #define sf_afiles	sf_un.sf_nfsv3.nfsv3sf_afiles
 #define sf_invarsec	sf_un.sf_nfsv3.nfsv3sf_invarsec
 
+/* 作用：NFS 相关的 nfsv3_fsinfo 结构 */
 struct nfsv3_fsinfo {
+	/* u_long/fs_rtmax：u：超长名称计数；FS 段寄存器（常用于线程本地存储）：rtmax */
 	u_long		fs_rtmax;
+	/* u_long/fs_rtpref：u：超长名称计数；FS 段寄存器（常用于线程本地存储）：rtpref */
 	u_long		fs_rtpref;
+	/* u_long/fs_rtmult：u：超长名称计数；FS 段寄存器（常用于线程本地存储）：rtmult */
 	u_long		fs_rtmult;
+	/* u_long/fs_wtmax：u：超长名称计数；FS 段寄存器（常用于线程本地存储）：wtmax */
 	u_long		fs_wtmax;
+	/* u_long/fs_wtpref：u：超长名称计数；FS 段寄存器（常用于线程本地存储）：wtpref */
 	u_long		fs_wtpref;
+	/* u_long/fs_wtmult：u：超长名称计数；FS 段寄存器（常用于线程本地存储）：wtmult */
 	u_long		fs_wtmult;
+	/* u_long/fs_dtpref：u：超长名称计数；FS 段寄存器（常用于线程本地存储）：dtpref */
 	u_long		fs_dtpref;
+	/* nfsuint64/fs_maxfilesize：文件系统字段 nfsuint64（类型 nfsuint64）；FS 段寄存器（常用于线程本地存储）：maxfilesize */
 	nfsuint64	fs_maxfilesize;
+	/* nfstime3/fs_timedelta：文件系统字段 nfstime3（类型 nfstime3）；FS 段寄存器（常用于线程本地存储）：timedelta */
 	nfstime3	fs_timedelta;
+	/* u_long/fs_properties：u：超长名称计数；FS 段寄存器（常用于线程本地存储）：properties */
 	u_long		fs_properties;
 };
 
+/* 作用：NFS 相关的 nfsv3_pathconf 结构 */
 struct nfsv3_pathconf {
+	/* u_long/pc_linkmax：u：超长名称计数；程序计数器：linkmax */
 	u_long		pc_linkmax;
+	/* u_long/pc_namemax：u：超长名称计数；程序计数器：namemax */
 	u_long		pc_namemax;
+	/* u_long/pc_notrunc：u：超长名称计数；程序计数器：notrunc */
 	u_long		pc_notrunc;
+	/* u_long/pc_chownrestricted：u：超长名称计数；程序计数器：chownrestricted */
 	u_long		pc_chownrestricted;
+	/* u_long/pc_caseinsensitive：u：超长名称计数；程序计数器：caseinsensitive */
 	u_long		pc_caseinsensitive;
+	/* u_long/pc_casepreserving：u：超长名称计数；程序计数器：casepreserving */
 	u_long		pc_casepreserving;
 };
 

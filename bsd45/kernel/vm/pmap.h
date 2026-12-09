@@ -16,8 +16,11 @@
  * so choose, but are expected to return the statistics
  * in the following structure.
  */
+/* 作用：页表映射统计（驻留页、锁定页数量） */
 struct pmap_statistics {
+	/* resident_count：驻留页数：计数 */
 	long		resident_count;	/* # of pages mapped (total)*/
+	/* wired_count：锁定（ wired）页数：计数 */
 	long		wired_count;	/* # of pages wired */
 };
 typedef struct pmap_statistics	*pmap_statistics_t;

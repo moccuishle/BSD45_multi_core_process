@@ -40,8 +40,11 @@
 /* ------------------------------------------------------------------ */
 /* wait channel - the common blocking substrate                       */
 /* ------------------------------------------------------------------ */
+/* 作用：等待队列，保存阻塞在该条件上的内核线程 */
 struct waitq {
+	/* kthread/wq_head：系统接口定义字段 kthread（类型 struct）；wq：链表头 */
 	struct kthread	*wq_head;	/* blocked TCB list */
+	/* spinlock/wq_lock：系统接口定义字段 spinlock（类型 struct）；wq：锁 */
 	struct spinlock	 wq_lock;
 };
 
@@ -55,10 +58,15 @@ int	waitq_waiters(struct waitq *wq);
 /* ------------------------------------------------------------------ */
 /* mutex - sleeping lock with priority inheritance                    */
 /* ------------------------------------------------------------------ */
+/* 作用：内核互斥锁，包含持锁线程与等待队列 */
 struct kmutex {
+	/* spinlock/m_lock：系统接口定义字段 spinlock（类型 struct）；mbuf：锁 */
 	struct spinlock	 m_lock;	/* protects m_owner + waitq */
+	/* kthread/m_owner：系统接口定义字段 kthread（类型 struct）；mbuf：所有者 */
 	struct kthread	*m_owner;	/* current holder, 0 = free */
+	/* waitq/m_waitq：系统接口定义字段 waitq（类型 struct）；mbuf：waitq */
 	struct waitq	 m_waitq;
+	/* m_inited：mbuf：inited */
 	int		 m_inited;
 };
 
@@ -71,9 +79,13 @@ int	mutex_owned(struct kmutex *m);
 /* ------------------------------------------------------------------ */
 /* semaphore - counting synchronizer                                  */
 /* ------------------------------------------------------------------ */
+/* 作用：内核信号量 */
 struct ksem {
+	/* spinlock/s_lock：系统接口定义字段 spinlock（类型 struct）；套接字/文件描述符参数：锁 */
 	struct spinlock	 s_lock;
+	/* s_count：套接字/文件描述符参数：计数 */
 	int		 s_count;
+	/* waitq/s_waitq：系统接口定义字段 waitq（类型 struct）；套接字/文件描述符参数：waitq */
 	struct waitq	 s_waitq;
 };
 
@@ -86,7 +98,9 @@ int	sem_value(struct ksem *s);
 /* ------------------------------------------------------------------ */
 /* condition variable - always used together with a kmutex            */
 /* ------------------------------------------------------------------ */
+/* 作用：内核条件变量 */
 struct kcondvar {
+	/* waitq/cv_waitq：系统接口定义字段 waitq（类型 struct）；条件变量：waitq */
 	struct waitq	 cv_waitq;
 };
 

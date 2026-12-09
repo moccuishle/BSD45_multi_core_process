@@ -33,8 +33,11 @@
  * type given below. Each sysctl level defines a set of name/type
  * pairs to be used by sysctl(1) in manipulating the subsystem.
  */
+/* 作用：sysctl 名称节点 */
 struct ctlname {
+	/* ctl_name：ctl：名称字符串 */
 	char	*ctl_name;	/* subsystem name */
+	/* ctl_type：ctl：类型 */
 	int	ctl_type;	/* type of name */
 };
 #define	CTLTYPE_NODE	1	/* name is a node */
@@ -134,30 +137,50 @@ struct ctlname {
 /* 
  * KERN_PROC subtype ops return arrays of augmented proc structures:
  */
+/* 作用：用户态可见的进程信息（sysctl 返回） */
 struct kinfo_proc {
+	/* process/kp_proc：系统接口定义字段 process（类型 struct）；kp：进程指针 */
 	struct	process kp_proc;			/* proc structure */
+	/* 作用：进程扩展状态（供 kinfo_proc 使用） */
 	struct	eproc {
+		/* process/e_paddr：系统接口定义字段 process（类型 struct）；a.out 头：物理地址 */
 		struct	process *e_paddr;		/* address of proc */
+		/* session/e_sess：系统接口定义字段 session（类型 struct）；a.out 头：sess */
 		struct	session *e_sess;	/* session pointer */
+		/* pcred/e_pcred：系统接口定义字段 pcred（类型 struct）；a.out 头：pcred */
 		struct	pcred e_pcred;		/* process credentials */
+		/* ucred/e_ucred：系统接口定义字段 ucred（类型 struct）；a.out 头：ucred */
 		struct	ucred e_ucred;		/* current credentials */
+		/* vmspace/e_vm：系统接口定义字段 vmspace（类型 struct）；a.out 头：虚拟内存 */
 		struct	vmspace e_vm;		/* address space */
+		/* pid_t/e_ppid：进程 ID：t；a.out 头：父进程 ID */
 		pid_t	e_ppid;			/* parent process id */
+		/* pid_t/e_pgid：进程 ID：t；a.out 头：进程组 ID */
 		pid_t	e_pgid;			/* process group id */
+		/* e_jobc：a.out 头：jobc */
 		short	e_jobc;			/* job control counter */
+		/* dev_t/e_tdev：设备号：t；a.out 头：tdev */
 		dev_t	e_tdev;			/* controlling tty dev */
+		/* pid_t/e_tpgid：进程 ID：t；a.out 头：tpgid */
 		pid_t	e_tpgid;		/* tty process group id */
+		/* session/e_tsess：系统接口定义字段 session（类型 struct）；a.out 头：tsess */
 		struct	session *e_tsess;	/* tty session pointer */
 #define	WMESGLEN	7
 		char	e_wmesg[WMESGLEN+1];	/* wchan message */
+		/* segsz_t/e_xsize：系统接口定义字段 segsz_t（类型 segsz_t）；a.out 头：xsize */
 		segsz_t e_xsize;		/* text size */
+		/* e_xrssize：a.out 头：xrssize */
 		short	e_xrssize;		/* text rss */
+		/* e_xccount：a.out 头：xccount */
 		short	e_xccount;		/* text references */
+		/* e_xswrss：a.out 头：xswrss */
 		short	e_xswrss;
+		/* e_flag：a.out 头：标志位 */
 		long	e_flag;
 #define	EPROC_CTTY	0x01	/* controlling tty vnode active */
 #define	EPROC_SLEADER	0x02	/* session leader */
 		char	e_login[MAXLOGNAME];	/* setlogin() name */
+		/* e_spare：a.out 头：spare */
 		long	e_spare[4];
 	} kp_eproc;
 };
@@ -262,8 +285,11 @@ struct kinfo_proc {
  * variables are added, they must also be declared here and also
  * entered into the array.
  */
+/* 作用：sysctl 调试节点 */
 struct ctldebug {
+	/* debugname：系统接口定义字段 debugname（类型 char） */
 	char	*debugname;	/* name of debugging variable */
+	/* debugvar：系统接口定义字段 debugvar（类型 int） */
 	int	*debugvar;	/* pointer to debugging variable */
 };
 extern struct ctldebug debug0, debug1, debug2, debug3, debug4;

@@ -14,18 +14,27 @@
 #ifndef _MACHINE_PCB_H_
 #define _MACHINE_PCB_H_
 
+/* 作用：进程控制块的机器相关部分，保存上下文切换所需的寄存器与状态 */
 struct pcb {
+	/* pcb_ksp：进程控制块：ksp */
 	unsigned	pcb_ksp;	/* kernel stack pointer */
+	/* pcb_usp：进程控制块：usp */
 	unsigned	pcb_usp;	/* user stack pointer */
+	/* pcb_pc：进程控制块：程序计数器 */
 	unsigned	pcb_pc;		/* resume EPC */
+	/* pcb_status：进程控制块：状态 */
 	unsigned	pcb_status;	/* resume CP0 Status */
+	/* pcb_flags：进程控制块：标志位集合 */
 	int		pcb_flags;
+	/* caddr_t/pcb_onfault：进程/信号上下文字段 caddr_t（类型 caddr_t）；进程控制块：onfault */
 	caddr_t		pcb_onfault;	/* copyin/out fault recovery */
 };
 
 #define	PCB_FPUSED	0x0001		/* FPU state belongs to this process */
 
+/* 作用：机器相关核心转储信息 */
 struct md_coredump {
+	/* pad：体系结构相关代码字段 pad（类型 int） */
 	int	pad;
 };
 

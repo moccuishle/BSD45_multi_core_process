@@ -62,10 +62,15 @@
  * ptc == /dev/pty[pqrs]?
  */
 struct	tty pt_tty[NPTY];	/* XXX */
+/* 作用：伪终端 ioctl 参数 */
 struct	pt_ioctl {
+	/* pt_flags：pt：标志位集合 */
 	int	pt_flags;
+	/* selinfo/pt_selr/pt_selw：系统接口定义字段 selinfo（类型 struct）；系统接口定义字段 pt_selr（类型 struct）；系统接口定义字段 pt_selw（类型 struct） */
 	struct	selinfo pt_selr, pt_selw;
+	/* u_char/pt_send：系统接口定义字段 u_char（类型 u_char）；系统接口定义字段 pt_send（类型 u_char） */
 	u_char	pt_send;
+	/* u_char/pt_ucntl：系统接口定义字段 u_char（类型 u_char）；系统接口定义字段 pt_ucntl（类型 u_char） */
 	u_char	pt_ucntl;
 } pt_ioctl[NPTY];		/* XXX */
 int	npty = NPTY;		/* for pstat -t */

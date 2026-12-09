@@ -98,27 +98,48 @@ include <machine/isa.h>
 #define BSDVM_COMPAT	1
 
 #ifdef DEBUG
+/* 作用：匿名结构体，用于把相关字段组合成一个局部数据单位 */
 struct {
+	/* kernel：体系结构相关代码字段 kernel（类型 int） */
 	int kernel;	/* entering kernel mapping */
+	/* user：体系结构相关代码字段 user（类型 int） */
 	int user;	/* entering user mapping */
+	/* ptpneeded：体系结构相关代码字段 ptpneeded（类型 int） */
 	int ptpneeded;	/* needed to allocate a PT page */
+	/* pwchange：体系结构相关代码字段 pwchange（类型 int） */
 	int pwchange;	/* no mapping change, just wiring or protection */
+	/* wchange：体系结构相关代码字段 wchange（类型 int） */
 	int wchange;	/* no mapping change, just wiring */
+	/* mchange：体系结构相关代码字段 mchange（类型 int） */
 	int mchange;	/* was mapped but mapping to different page */
+	/* managed：体系结构相关代码字段 managed（类型 int） */
 	int managed;	/* a managed page */
+	/* firstpv：体系结构相关代码字段 firstpv（类型 int） */
 	int firstpv;	/* first mapping for this PA */
+	/* secondpv：体系结构相关代码字段 secondpv（类型 int） */
 	int secondpv;	/* second mapping for this PA */
+	/* ci：体系结构相关代码字段 ci（类型 int） */
 	int ci;		/* cache inhibited */
+	/* unmanaged：体系结构相关代码字段 unmanaged（类型 int） */
 	int unmanaged;	/* not a managed page */
+	/* flushes：体系结构相关代码字段 flushes（类型 int） */
 	int flushes;	/* cache flushes */
 } enter_stats;
+/* 作用：匿名结构体，用于把相关字段组合成一个局部数据单位 */
 struct {
+	/* calls：体系结构相关代码字段 calls（类型 int） */
 	int calls;
+	/* removes：体系结构相关代码字段 removes（类型 int） */
 	int removes;
+	/* pvfirst：体系结构相关代码字段 pvfirst（类型 int） */
 	int pvfirst;
+	/* pvsearch：体系结构相关代码字段 pvsearch（类型 int） */
 	int pvsearch;
+	/* ptinvalid：体系结构相关代码字段 ptinvalid（类型 int） */
 	int ptinvalid;
+	/* uflushes：体系结构相关代码字段 uflushes（类型 int） */
 	int uflushes;
+	/* sflushes：体系结构相关代码字段 sflushes（类型 int） */
 	int sflushes;
 } remove_stats;
 

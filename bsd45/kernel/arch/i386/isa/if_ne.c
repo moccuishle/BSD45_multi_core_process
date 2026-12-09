@@ -94,18 +94,26 @@ struct	mbuf *neget();
  * ns_if, which the routing code uses to locate the interface.
  * This structure contains the output queue for the interface, its address, ...
  */
+/* 作用：ne_ 设备驱动的软件状态（softc），保存该设备实例运行期数据 */
 struct	ne_softc {
+	/* arpcom/ns_ac：设备软状态字段 arpcom（类型 struct）；名称服务：浮点累加器控制字 */
 	struct	arpcom ns_ac;		/* Ethernet common part */
 #define	ns_if	ns_ac.ac_if		/* network-visible interface */
 #define	ns_addr	ns_ac.ac_enaddr		/* hardware Ethernet address */
 	int	ns_flags;
 #define	DSF_LOCK	1		/* block re-entering enstart */
 	int	ns_oactive ;
+	/* ns_mask：名称服务：位掩码 */
 	int	ns_mask ;
+	/* ns_ba：名称服务：ba */
 	int	ns_ba;			/* byte addr in buffer ram of inc pkt */
+	/* ns_cur：名称服务：当前值 */
 	int	ns_cur;			/* current page being filled */
+	/* prhdr/ns_ph：设备软状态字段 prhdr（类型 struct）；名称服务：ph */
 	struct	prhdr	ns_ph;		/* hardware header of incoming packet*/
+	/* ether_header/ns_eh：设备软状态字段 ether_header（类型 struct）；名称服务：eh */
 	struct	ether_header ns_eh;	/* header of incoming packet */
+	/* u_char/ns_pb：设备软状态字段 u_char（类型 u_char）；名称服务：pb */
 	u_char	ns_pb[2048 /*ETHERMTU+sizeof(long)*/];
 } ne_softc[NNE] ;
 #define	ENBUFSIZE	(sizeof(struct ether_header) + ETHERMTU + 2 + ETHER_MIN_LEN)

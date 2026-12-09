@@ -6,11 +6,15 @@
 #define	_MACHTYPES_H_
 
 #if !defined(_ANSI_SOURCE) && !defined(_POSIX_SOURCE)
+/* 作用：体系结构相关代码中使用的 _physadr 结构，字段含义见各成员注释 */
 typedef struct _physadr {
+	/* r：体系结构相关代码字段 r（类型 int） */
 	int r[1];
 } *physadr;
 
+/* 作用：上下文切换用的机器相关寄存器标签（setjmp/longjmp 风格） */
 typedef struct label_t {
+	/* val：数值 */
 	int val[6];
 } label_t;
 #endif

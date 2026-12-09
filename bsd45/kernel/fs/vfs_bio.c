@@ -54,14 +54,23 @@ extern int strcmp(const char *, const char *);
 #define	B_VALID		0x01
 #define	B_DIRTY		0x02
 
+/* 作用：块I/O缓冲区头，描述磁盘块与内存页的映射 */
 struct buf {
+	/* b_dev：b：设备号 */
 	unsigned	b_dev;
+	/* b_blkno：文件系统字段 b_blkno（类型 unsigned） */
 	unsigned	b_blkno;
+	/* b_flags：b：标志位集合 */
 	unsigned	b_flags;
+	/* b_refcnt：b：引用计数 */
 	unsigned	b_refcnt;
+	/* b_data：b：数据区 */
 	unsigned char	*b_data;
+	/* b_pa：文件系统字段 b_pa（类型 unsigned） */
 	unsigned	b_pa;
+	/* b_hnext：文件系统字段 b_hnext（类型 int） */
 	int		b_hnext;	/* hash chain */
+	/* b_lprev/b_lnext：文件系统字段 b_lprev（类型 int）；文件系统字段 b_lnext（类型 int） */
 	int		b_lprev, b_lnext;	/* LRU (inactive) list */
 };
 

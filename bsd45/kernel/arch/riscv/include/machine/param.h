@@ -80,7 +80,9 @@
 
 #ifndef _SIMPLELOCK_H_
 #define _SIMPLELOCK_H_
+/* 作用：简单锁（架构相关原子锁字） */
 struct simplelock {
+	/* lock_data：锁：数据区 */
 	int	lock_data;
 };
 #endif

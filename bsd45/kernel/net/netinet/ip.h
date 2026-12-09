@@ -15,6 +15,7 @@
  * pragmatically since otherwise unsigned comparisons can result
  * against negative integers quite easily, and fail in subtle ways.
  */
+/* 作用：IPv4 数据报首部 */
 struct ip {
 #if BYTE_ORDER == LITTLE_ENDIAN 
 	u_char	ip_hl:4,		/* header length */
@@ -25,15 +26,21 @@ struct ip {
 		ip_hl:4;		/* header length */
 #endif
 	u_char	ip_tos;			/* type of service */
+	/* ip_len：IP 协议：数据长度（字节） */
 	short	ip_len;			/* total length */
+	/* u_short/ip_id：网络协议栈字段 u_short（类型 u_short）；IP 协议：标识符 */
 	u_short	ip_id;			/* identification */
+	/* ip_off：IP 协议：偏移量 */
 	short	ip_off;			/* fragment offset field */
 #define	IP_DF 0x4000			/* dont fragment flag */
 #define	IP_MF 0x2000			/* more fragments flag */
 #define	IP_OFFMASK 0x1fff		/* mask for fragmenting bits */
 	u_char	ip_ttl;			/* time to live */
+	/* u_char/ip_p：网络协议栈字段 u_char（类型 u_char）；IP 协议：指针 */
 	u_char	ip_p;			/* protocol */
+	/* u_short/ip_sum：网络协议栈字段 u_short（类型 u_short）；IP 协议：sum */
 	u_short	ip_sum;			/* checksum */
+	/* in_addr/ip_src/ip_dst：in：地址；IP 协议：源地址；IP 协议：目的地址 */
 	struct	in_addr ip_src,ip_dst;	/* source and dest address */
 };
 
@@ -91,9 +98,13 @@ struct ip {
 /*
  * Time stamp option structure.
  */
+/* 作用：IP 时间戳选项 */
 struct	ip_timestamp {
+	/* u_char/ipt_code：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 ipt_code（类型 u_char） */
 	u_char	ipt_code;		/* IPOPT_TS */
+	/* u_char/ipt_len：网络协议栈字段 u_char（类型 u_char）；ipt：数据长度（字节） */
 	u_char	ipt_len;		/* size of structure (variable) */
+	/* u_char/ipt_ptr：网络协议栈字段 u_char（类型 u_char）；ipt：指针 */
 	u_char	ipt_ptr;		/* index of current entry */
 #if BYTE_ORDER == LITTLE_ENDIAN 
 	u_char	ipt_flg:4,		/* flags, see below */
@@ -105,8 +116,11 @@ struct	ip_timestamp {
 #endif
 	union ipt_timestamp {
 		n_long	ipt_time[1];
+		/* 作用：IPv4 协议相关的 ipt_ta 结构 */
 		struct	ipt_ta {
+			/* in_addr/ipt_addr：in：地址；ipt：地址 */
 			struct in_addr ipt_addr;
+			/* n_long/ipt_time：n：超长名称计数；ipt：时间戳 */
 			n_long ipt_time;
 		} ipt_ta[1];
 	} ipt_timestamp;

@@ -15,22 +15,34 @@
 
 struct vnode;
 
+/* 作用：vnode 操作函数表 */
 struct vnodeops {
+	/* lookup：函数指针：lookup（文件系统回调） */
 	int	(*lookup)(struct vnode *dv, const char *name,
 		    struct vnode **vpp);
+	/* getattr：函数指针：getattr（文件系统回调） */
 	int	(*getattr)(struct vnode *vp, unsigned *mode, unsigned *size);
+	/* read：函数指针：读（文件系统回调） */
 	int	(*read)(struct vnode *vp, unsigned off, void *buf,
 		    unsigned len);
+	/* write：函数指针：写（文件系统回调） */
 	int	(*write)(struct vnode *vp, unsigned off, const void *buf,
 		    unsigned len);
+	/* readdir：函数指针：readdir（文件系统回调） */
 	int	(*readdir)(struct vnode *vp, unsigned *cookie, char *name,
 		    int *isdir);
+	/* create：函数指针：create（文件系统回调） */
 	int	(*create)(struct vnode *dv, const char *name,
 		    struct vnode **vpp);
+	/* remove：函数指针：remove（文件系统回调） */
 	int	(*remove)(struct vnode *dv, const char *name);
+	/* mkdir：函数指针：mkdir（文件系统回调） */
 	int	(*mkdir)(struct vnode *dv, const char *name);
+	/* rmdir：函数指针：rmdir（文件系统回调） */
 	int	(*rmdir)(struct vnode *dv, const char *name);
+	/* truncate：函数指针：truncate（文件系统回调） */
 	int	(*truncate)(struct vnode *vp);
+	/* rename：函数指针：rename（文件系统回调） */
 	int	(*rename)(struct vnode *dv, const char *old,
 		    const char *new);
 	/*
@@ -38,6 +50,7 @@ struct vnodeops {
 	 * backend must go straight to its storage; read() itself is layered
 	 * on top of the page cache and must not call this directly.
 	 */
+	/* readraw：函数指针：readraw（文件系统回调） */
 	int	(*readraw)(struct vnode *vp, unsigned off, void *buf,
 		    unsigned len);
 	/*
@@ -49,27 +62,37 @@ struct vnodeops {
 	 * 后端（tmpfs 钉住节点槽，避免 unlink/create 在已打开的描述符下复用槽）
 	 * 在这里解钉。调用时持有 vfs_lock。
 	 */
+	/* reclaim：函数指针：reclaim（文件系统回调） */
 	void	(*reclaim)(struct vnode *vp);
 };
 
+/* 作用：虚拟文件系统节点，代表一个打开的文件或目录对象 */
 struct vnode {
+	/* ref：引用计数 */
 	int			ref;
+	/* type：类型 */
 	int			type;		/* VREG or VDIR */
+	/* vnodeops/ops：文件系统字段 vnodeops（类型 struct）；文件系统字段 ops（类型 struct） */
 	struct vnodeops		*ops;
+	/* lba：文件系统字段 lba（类型 unsigned） */
 	unsigned		lba;		/* ISO: start sector */
+	/* size：对象/缓冲区大小 */
 	unsigned		size;		/* ISO: byte size */
+	/* node：文件系统字段 node（类型 int） */
 	int			node;		/* tmpfs: table slot */
 	/*
 	 * S17: unique id for the name cache and the page cache.  A vnode slot
 	 * is recycled from a LIFO pool, so pointer identity is not stable;
 	 * caches key on v_id and vn_put() clears it on free.
 	 */
+	/* v_id：vnode：标识符 */
 	unsigned		v_id;
 	/*
 	 * S17: stable page-cache key for read-only backends.  ISO9660 files
 	 * are immutable and are identified by LBA, so their pages survive a
 	 * close/reopen; 0 means "key on v_id" (tmpfs, which is mutable).
 	 */
+	/* v_key：vnode：key */
 	unsigned		v_key;
 };
 
@@ -95,17 +118,29 @@ extern struct vnode *rootvnode;
 #define	KI_DONE		3
 #define	EIOCBQUEUED	(-85)
 
+/* 作用：内核I/O控制块，描述一次异步读写请求 */
 struct kiocb {
+	/* vnode/ki_vp：文件系统字段 vnode（类型 struct）；ki：vnode 指针 */
 	struct vnode	*ki_vp;
+	/* ki_op：ki：操作码 */
 	int		 ki_op;		/* KI_READ / KI_WRITE */
+	/* ki_flags：ki：标志位集合 */
 	int		 ki_flags;	/* KI_SYNC / KI_ASYNC */
+	/* ki_off：ki：偏移量 */
 	unsigned	 ki_off;
+	/* ki_buf：ki：数据缓冲区 */
 	void		*ki_buf;	/* kernel buffer */
+	/* ki_len：ki：数据长度（字节） */
 	unsigned	 ki_len;
+	/* ki_result：ki：结果 */
 	int		 ki_result;
+	/* ki_state：ki：状态 */
 	int		 ki_state;
+	/* ki_complete：函数指针：ki_complete（文件系统回调） */
 	void		(*ki_complete)(struct kiocb *, int);
+	/* ki_private：ki：私有数据指针 */
 	void		*ki_private;
+	/* kiocb/ki_next：文件系统字段 kiocb（类型 struct）；ki：指向下一个节点 */
 	struct kiocb	*ki_next;
 };
 

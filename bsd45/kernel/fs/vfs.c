@@ -152,9 +152,13 @@ static int dir_cache_next;
 #define	VPC_SLOTS	2
 #define	VPC_PATHLEN	48
 
+/* 作用：路径到 vnode 的缓存条目（教学简化版） */
 struct vpc_ent {
+	/* vpc_path/VPC_PATHLEN：vpc：路径名缓冲区；文件系统字段 VPC_PATHLEN（类型 char） */
 	char		vpc_path[VPC_PATHLEN];
+	/* vnode/vpc_vp：文件系统字段 vnode（类型 struct）；vpc：vnode 指针 */
 	struct vnode   *vpc_vp;
+	/* vpc_id：vpc：标识符 */
 	unsigned	vpc_id;
 };
 
@@ -1209,8 +1213,11 @@ vfs_rename(const char *oldpath, const char *newpath)
 	return (rv);
 }
 /* the mount table these two mounts are all we have for now */
+/* 作用：教学简化版 VFS 挂载项（路径与根vnode） */
 struct vfs_mount {
+	/* m_path：mbuf：路径名缓冲区 */
 	const char	*m_path;
+	/* vnode/m_root：文件系统字段 vnode（类型 struct）；mbuf：root */
 	struct vnode	*m_root;
 };
 static struct vfs_mount mounts[2];

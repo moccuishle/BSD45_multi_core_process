@@ -267,9 +267,13 @@ typedef		int				ProtoHook;
  * N.  Such a drag.
  *****************************************************/
 
+/* 作用：网络协议栈中使用的 tp_vbp 结构，字段含义见各成员注释 */
 struct tp_vbp {
+	/* u_char/tpv_code：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 tpv_code（类型 u_char） */
 	u_char	tpv_code;
+	/* tpv_len：tpv：数据长度（字节） */
 	char 	tpv_len;
+	/* tpv_val：tpv：数值 */
 	char	tpv_val;
 };
 #define vbptr(x) ((struct tp_vbp *)(x))

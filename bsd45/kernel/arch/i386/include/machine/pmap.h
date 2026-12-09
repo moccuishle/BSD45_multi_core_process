@@ -139,13 +139,21 @@ extern int	IdlePTD;	/* physical address of "Idle" state directory */
  * Pmap stuff
  */
 
+/* 作用：物理地址映射结构，管理页表与虚拟地址到物理地址的转换 */
 struct pmap {
+	/* pd_entry_t/pm_pdir：pd：链表条目：t；物理地址映射：页目录 */
 	pd_entry_t		*pm_pdir;	/* KVA of page directory */
+	/* boolean_t/pm_pdchanged：虚拟内存管理字段 boolean_t（类型 boolean_t）；物理地址映射：pdchanged */
 	boolean_t		pm_pdchanged;	/* pdir changed */
+	/* pm_dref：物理地址映射：页目录引用计数 */
 	short			pm_dref;	/* page directory ref count */
+	/* pm_count：物理地址映射：计数 */
 	short			pm_count;	/* pmap reference count */
+	/* simple_lock_data_t/pm_lock：simple：锁：数据区：t；物理地址映射：锁 */
 	simple_lock_data_t	pm_lock;	/* lock on pmap */
+	/* pmap_statistics/pm_stats：物理地址映射指针：statistics；物理地址映射：统计信息 */
 	struct pmap_statistics	pm_stats;	/* pmap statistics */
+	/* pm_ptpages：物理地址映射：ptpages */
 	long			pm_ptpages;	/* more stats: PT pages */
 };
 
@@ -174,10 +182,15 @@ extern struct pmap	kernel_pmap_store;
  * For each vm_page_t, there is a list of all currently valid virtual
  * mappings of that page.  An entry is a pv_entry_t, the list is pv_table.
  */
+/* 作用：物理页到虚拟映射的反向映射条目，用于页迁移与回收 */
 typedef struct pv_entry {
+	/* pv_entry/pv_next：pv：链表条目；pv：指向下一个节点 */
 	struct pv_entry	*pv_next;	/* next pv_entry */
+	/* pmap_t/pv_pmap：物理地址映射指针：t；pv：物理地址映射指针 */
 	pmap_t		pv_pmap;	/* pmap where mapping lies */
+	/* vm_offset_t/pv_va：虚拟内存：对象内偏移：t；物理地址映射字段 pv_va（类型 vm_offset_t） */
 	vm_offset_t	pv_va;		/* virtual address for mapping */
+	/* pv_flags：pv：标志位集合 */
 	int		pv_flags;	/* flags */
 } *pv_entry_t;
 

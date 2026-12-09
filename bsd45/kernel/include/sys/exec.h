@@ -12,10 +12,15 @@
  * is the same as the program's argc. The fields ps_envstr and ps_nenvstr
  * are the equivalent for the environment.
  */
+/* 作用：用户态进程参数字符串布局 */
 struct ps_strings {
+	/* ps_argvstr：处理器状态字：argvstr */
 	char	*ps_argvstr;	/* first of 0 or more argument strings */
+	/* ps_nargvstr：处理器状态字：nargvstr */
 	int	ps_nargvstr;	/* the number of argument strings */
+	/* ps_envstr：处理器状态字：envstr */
 	char	*ps_envstr;	/* first of 0 or more environment strings */
+	/* ps_nenvstr：处理器状态字：nenvstr */
 	int	ps_nenvstr;	/* the number of environment strings */
 };
 

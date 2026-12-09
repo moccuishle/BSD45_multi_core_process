@@ -95,7 +95,9 @@
  * qe_if, which the routing code uses to locate the interface.
  * This structure contains the output queue for the interface, its address, ...
  */
+/* 作用：we_ 设备驱动的软件状态（softc），保存该设备实例运行期数据 */
 struct	we_softc {
+	/* arpcom/we_ac：设备软状态字段 arpcom（类型 struct）；以太网控制器：浮点累加器控制字 */
 	struct	arpcom we_ac;		/* Ethernet common part 	*/
 #define	we_if	we_ac.ac_if		/* network-visible interface 	*/
 #define	we_addr	we_ac.ac_enaddr		/* hardware Ethernet address 	*/
@@ -105,13 +107,20 @@ struct	we_softc {
 #define WDF_TXBUSY	0x02
 
 	u_char	we_type;		/* interface type code		*/
+	/* u_short/we_vector：设备软状态字段 u_short（类型 u_short）；以太网控制器：vector */
 	u_short	we_vector;		/* interrupt vector 		*/
+	/* we_io_ctl_addr：以太网控制器：io：ctl：地址 */
 	short	we_io_ctl_addr;		/* i/o bus address, control	*/
+	/* we_io_nic_addr：以太网控制器：io：nic：地址 */
 	short	we_io_nic_addr;		/* i/o bus address, DS8390	*/
 
+	/* caddr_t/we_vmem_addr：设备软状态字段 caddr_t（类型 caddr_t）；以太网控制器：vmem：地址 */
 	caddr_t	we_vmem_addr;		/* card RAM virtual memory base */
+	/* u_long/we_vmem_size：u：超长名称计数；以太网控制器：vmem：对象/缓冲区大小 */
 	u_long	we_vmem_size;		/* card RAM bytes		*/
+	/* caddr_t/we_vmem_ring：设备软状态字段 caddr_t（类型 caddr_t）；以太网控制器：vmem：ring */
 	caddr_t	we_vmem_ring;		/* receive ring RAM vaddress	*/
+	/* caddr_t/we_vmem_end：设备软状态字段 caddr_t（类型 caddr_t）；以太网控制器：vmem：结束位置 */
 	caddr_t	we_vmem_end;		/* receive ring RAM end	*/
 } we_softc[NWE];
 

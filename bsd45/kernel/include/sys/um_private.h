@@ -572,9 +572,13 @@
 
 /* ---- private types formerly defined in usermode.c ---- */
 
+/* 作用：打开文件描述，记录文件类型、操作函数与私有数据 */
 struct file {
+	/* f_name：f：名称字符串 */
 	const char		*f_name;
+	/* f_data：f：数据区 */
 	const unsigned char	*f_data;
+	/* f_len：f：数据长度（字节） */
 	const unsigned int	*f_len;
 };
 
@@ -593,11 +597,17 @@ struct file {
  * 下面代码仍然写 cur / cur_thread / cur_pd / need_resched，但每个核看到的是
  * 自己那份。sc_idle 是 AP 跑调度循环用的载体，不在 TCB 池里，别的核选不中。
  */
+/* 作用：调度器每CPU状态 */
 struct sched_cpu {
+	/* process/sc_cur：系统接口定义字段 process（类型 struct）；信号上下文：当前值 */
 	struct process	*sc_cur;	/* current process on this CPU */
+	/* kthread/sc_curthread：系统接口定义字段 kthread（类型 struct）；信号上下文：curthread */
 	struct kthread	*sc_curthread;	/* current execution flow */
+	/* sc_cur_pd：信号上下文：当前值：pd */
 	unsigned	sc_cur_pd;	/* current page directory identity */
+	/* sc_need_resched：信号上下文：need：resched */
 	int		sc_need_resched;/* safe-point reschedule request */
+	/* kthread/sc_idle：系统接口定义字段 kthread（类型 struct）；信号上下文：idle */
 	struct kthread	*sc_idle;	/* this CPU's scheduler carrier */
 	/*
 	 * S424: the TCB this CPU switched away from and must release once it
@@ -608,7 +618,9 @@ struct sched_cpu {
 	 * thread.  The release happens on the next scheduler entry, by which
 	 * time this CPU runs on a different stack.
 	 */
+	/* kthread/sc_prev：系统接口定义字段 kthread（类型 struct）；信号上下文：指向前一个节点 */
 	struct kthread	*sc_prev;
+	/* sc_tick：信号上下文：tick */
 	unsigned	sc_tick;	/* S424: per-CPU tick counter (aging cadence) */
 	/*
 	 * S7.9: ticks that interrupted *user* mode on this CPU.
@@ -623,7 +635,9 @@ struct sched_cpu {
 	 * 因此同一时间窗口里 N 个核的 sc_userticks 都在增长，就是 N 条用户执行流
 	 * 同时在跑的直接证据。
 	 */
+	/* sc_userticks：信号上下文：userticks */
 	unsigned	sc_userticks;
+	/* sc_parked：信号上下文：parked */
 	int		sc_parked;	/* S424: parked in hlt with nothing to run */
 	/*
 	 * S428: this CPU's own run queue.
@@ -647,11 +661,17 @@ struct sched_cpu {
 	 * because the *consumer* side (pick/steal) runs from the scheduler and
 	 * from the timer interrupt without the BKL.
 	 */
+	/* kthread/sc_rqhead：系统接口定义字段 kthread（类型 struct）；信号上下文：rqhead */
 	struct kthread	*sc_rqhead;	/* runnable user threads, best-effort */
+	/* kthread/sc_rqtail：系统接口定义字段 kthread（类型 struct）；信号上下文：rqtail */
 	struct kthread	*sc_rqtail;
+	/* spinlock/sc_rqlock：系统接口定义字段 spinlock（类型 struct）；信号上下文：rqlock */
 	struct spinlock	sc_rqlock;
+	/* sc_nrun：信号上下文：nrun */
 	int		sc_nrun;	/* queue length: steal hint */
+	/* sc_online：信号上下文：online */
 	int		sc_online;
+	/* sc_switches：信号上下文：switches */
 	unsigned	sc_switches;	/* context switches done here */
 	/*
 	 * S463 probe: how much work actually landed on this CPU.  `switches`
@@ -665,43 +685,77 @@ struct sched_cpu {
 	 * 30 万次 lseek 摊在五个核上时计数一起涨，全挤在一个核上则立刻现形，
 	 * 且不需要每个事件打一行。
 	 */
+	/* sc_syscalls：信号上下文：syscalls */
 	unsigned	sc_syscalls;
 };
 
+/* 作用：异步I/O请求槽 */
 struct aio_slot {
+	/* a_used：a.out 头：已使用标记/数量 */
 	int		 a_used;
+	/* a_token：a.out 头：token */
 	int		 a_token;
+	/* a_op：a.out 头：操作码 */
 	int		 a_op;
+	/* a_pid：a.out 头：进程 ID */
 	int		 a_pid;
+	/* a_pd：a.out 头：pd */
 	unsigned	 a_pd;		/* address space a_ubuf belongs to */
+	/* a_cancel：a.out 头：cancel */
 	int		 a_cancel;	/* owner exited: never touch a_ubuf */
+	/* a_done：a.out 头：done */
 	int		 a_done;
+	/* a_woken：a.out 头：woken */
 	int		 a_woken;
+	/* a_result：a.out 头：结果 */
 	int		 a_result;
+	/* a_ubuf：a.out 头：ubuf */
 	unsigned	 a_ubuf;
+	/* a_len：a.out 头：数据长度（字节） */
 	unsigned	 a_len;
+	/* a_off：a.out 头：偏移量 */
 	unsigned	 a_off;
+	/* a_user_data：a.out 头：user：数据区 */
 	unsigned a_user_data;	/* ring CQE payload */
+	/* a_ring：a.out 头：ring */
 	void		*a_ring;	/* struct uring_ring * when from a ring */
+	/* a_kbuf：a.out 头：kbuf */
 	unsigned char	*a_kbuf;
+	/* process/a_proc：系统接口定义字段 process（类型 struct）；a.out 头：进程指针 */
 	struct process	*a_proc;
+	/* kiocb/a_ki：系统接口定义字段 kiocb（类型 struct）；a.out 头：ki */
 	struct kiocb	 a_ki;
+	/* a_probe_fp：a.out 头：探测回调：帧指针/浮点状态 */
 	unsigned	 a_probe_fp;	/* S7.8.5 probe: fingerprint at submit */
 };
 
+/* 作用：内核侧 io_uring 实例状态 */
 struct uring_ring {
+	/* r_used：r：已使用标记/数量 */
 	int		 r_used;
+	/* process/r_proc：系统接口定义字段 process（类型 struct）；r：进程指针 */
 	struct process	*r_proc;
+	/* r_pd：系统接口定义字段 r_pd（类型 unsigned） */
 	unsigned	 r_pd;
+	/* r_uva：系统接口定义字段 r_uva（类型 unsigned） */
 	unsigned	 r_uva;
+	/* r_pa：系统接口定义字段 r_pa（类型 unsigned） */
 	unsigned	 r_pa;
+	/* r_entries：系统接口定义字段 r_entries（类型 unsigned） */
 	unsigned	 r_entries;
+	/* r_wait_pid：r：wait：进程 ID */
 	int		 r_wait_pid;
+	/* r_wait_result：r：wait：结果 */
 	int		 r_wait_result;
+	/* r_expected：系统接口定义字段 r_expected（类型 int） */
 	int		 r_expected;	/* completions this batch must produce */
+	/* r_done：系统接口定义字段 r_done（类型 int） */
 	int		 r_done;	/* completions seen for this batch */
+	/* uring_header/r_hdr：系统接口定义字段 uring_header（类型 struct）；系统接口定义字段 r_hdr（类型 struct） */
 	struct uring_header *r_hdr;
+	/* uring_sqe/r_sq：系统接口定义字段 uring_sqe（类型 struct）；系统接口定义字段 r_sq（类型 struct） */
 	struct uring_sqe *r_sq;
+	/* uring_cqe/r_cq：系统接口定义字段 uring_cqe（类型 struct）；系统接口定义字段 r_cq（类型 struct） */
 	struct uring_cqe *r_cq;
 };
 
@@ -711,24 +765,41 @@ struct uring_ring {
  * 中文：64 位程序头（Elf64_Phdr）。字段宽度是独立解析器的原因；映射本身仍走
  * map_segment()。
  */
+/* 作用：系统接口定义中使用的 elf64_phdr 结构，字段含义见各成员注释 */
 struct elf64_phdr {
+	/* p_type：指针：类型 */
 	unsigned	p_type;
+	/* p_flags：指针：标志位集合 */
 	unsigned	p_flags;
+	/* p_offset：指针：对象内偏移 */
 	unsigned long	p_offset;
+	/* p_vaddr：指针：虚拟地址 */
 	unsigned long	p_vaddr;
+	/* p_paddr：指针：物理地址 */
 	unsigned long	p_paddr;
+	/* p_filesz：指针：filesz */
 	unsigned long	p_filesz;
+	/* p_memsz：指针：memsz */
 	unsigned long	p_memsz;
+	/* p_align：指针：align */
 	unsigned long	p_align;
 };
 
+/* 作用：管道对象状态 */
 struct pipe {
+	/* used：已使用标记/数量 */
 	int		used;
+	/* readers：系统接口定义字段 readers（类型 int） */
 	int		readers;
+	/* writers：系统接口定义字段 writers（类型 int） */
 	int		writers;
+	/* rpos/wpos/count：系统接口定义字段 rpos（类型 unsigned）；系统接口定义字段 wpos（类型 unsigned）；计数 */
 	unsigned	rpos, wpos, count;
+	/* rpid：系统接口定义字段 rpid（类型 int） */
 	int		rpid;		/* pid blocked in read */
+	/* wpid：系统接口定义字段 wpid（类型 int） */
 	int		wpid;		/* pid blocked in write */
+	/* buf/PIPESZ：数据缓冲区；系统接口定义字段 PIPESZ（类型 unsigned） */
 	unsigned char	buf[PIPESZ];
 };
 

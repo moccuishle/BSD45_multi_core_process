@@ -28,6 +28,8 @@ SOFTWARE.
 /*
  * ARGO Project, Computer Sciences Dept., University of Wisconsin - Madison
  */
+/* 作用：网络协议栈中使用的 clnl_protosw 结构，字段含义见各成员注释 */
 struct clnl_protosw {
+	/* clnl_input：函数指针：clnl：输入（网络协议栈回调） */
 	int (*clnl_input)();	/* input routine */
 };

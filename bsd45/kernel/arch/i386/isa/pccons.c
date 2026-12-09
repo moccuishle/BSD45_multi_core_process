@@ -57,12 +57,16 @@
 
 struct	tty pccons;
 
+/* 作用：pccon 设备驱动的软件状态（softc），保存该设备实例运行期数据 */
 struct	pcconsoftc {
+	/* cs_flags：代码段寄存器：标志位集合 */
 	char	cs_flags;
 #define	CSF_ACTIVE	0x1	/* timeout active */
 #define	CSF_POLLING	0x2	/* polling for input */
 	char	cs_lastc;	/* last char sent */
+	/* cs_timo：代码段寄存器：timo */
 	int	cs_timo;	/* timeouts since interrupt */
+	/* u_long/cs_wedgecnt：u：超长名称计数；代码段寄存器：wedgecnt */
 	u_long	cs_wedgecnt;	/* times restarted */
 } pcconsoftc;
 
@@ -737,8 +741,11 @@ CPS,     0,     0,     0,     0,     0,     0,     0,		/* scan 64-71 */
 0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,	} ;
 
 #ifdef notdef
+/* 作用：体系结构相关代码中使用的 key 结构，字段含义见各成员注释 */
 struct key {
+	/* u_short/action：体系结构相关代码字段 u_short（类型 u_short）；体系结构相关代码字段 action（类型 u_short） */
 	u_short action;		/* how this key functions */
+	/* ascii：体系结构相关代码字段 ascii（类型 char） */
 	char	ascii[8];	/* ascii result character indexed by shifts */
 };
 #endif

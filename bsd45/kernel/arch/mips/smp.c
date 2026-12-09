@@ -218,8 +218,11 @@ cpu_tss_install(int id, unsigned stack_top)
 extern unsigned vfs_page_alloc(void);
 
 /* Kernel GDT/IDT pseudo-descriptors, loaded by every AP after paging. */
+/* 作用：打包的 GDTR/LDTR 寄存器值，供 lgdt/lidt 指令直接加载 */
 struct gdtr_pack {
+	/* limit：界限/上限 */
 	unsigned short	limit;
+	/* base：基址 */
 	unsigned	base;
 } __attribute__((packed));
 extern struct gdtr_pack r_gdt, r_idt;

@@ -10,15 +10,25 @@
  * upgrading from shared to exclusive, and sleeping until the lock
  * can be gained. The simple locks are defined in <machine/param.h>.
  */
+/* 作用：通用内核锁，支持共享/独占及等待队列 */
 struct lock {
+	/* simplelock/lk_interlock：系统接口定义字段 simplelock（类型 struct）；系统接口定义字段 lk_interlock（类型 struct） */
 	struct	simplelock lk_interlock; /* lock on remaining fields */
+	/* u_int/lk_flags：系统接口定义字段 u_int（类型 u_int）；lk：标志位集合 */
 	u_int	lk_flags;		/* see below */
+	/* lk_sharecount：系统接口定义字段 lk_sharecount（类型 int） */
 	int	lk_sharecount;		/* # of accepted shared locks */
+	/* lk_waitcount：系统接口定义字段 lk_waitcount（类型 int） */
 	int	lk_waitcount;		/* # of processes sleeping for lock */
+	/* lk_exclusivecount：系统接口定义字段 lk_exclusivecount（类型 short） */
 	short	lk_exclusivecount;	/* # of recursive exclusive locks */
+	/* lk_prio：系统接口定义字段 lk_prio（类型 short） */
 	short	lk_prio;		/* priority at which to sleep */
+	/* lk_wmesg：系统接口定义字段 lk_wmesg（类型 char） */
 	char	*lk_wmesg;		/* resource sleeping (for tsleep) */
+	/* lk_timo：系统接口定义字段 lk_timo（类型 int） */
 	int	lk_timo;		/* maximum sleep time (for tsleep) */
+	/* pid_t/lk_lockholder：进程 ID：t；系统接口定义字段 lk_lockholder（类型 pid_t） */
 	pid_t	lk_lockholder;		/* pid of exclusive lock holder */
 };
 /*

@@ -8,17 +8,29 @@
  * (This exists so programs like slstats can get at the definition
  *  of sl_softc.)
  */
+/* 作用：SLIP 串行线路接口软状态 */
 struct sl_softc {
+	/* ifnet/sc_if：设备软状态字段 ifnet（类型 struct）；信号上下文：网络接口 */
 	struct	ifnet sc_if;		/* network-visible interface */
+	/* ifqueue/sc_fastq：设备软状态字段 ifqueue（类型 struct）；信号上下文：fastq */
 	struct	ifqueue sc_fastq;	/* interactive output queue */
+	/* tty/sc_ttyp：控制终端；信号上下文：ttyp */
 	struct	tty *sc_ttyp;		/* pointer to tty structure */
+	/* u_char/sc_mp：设备软状态字段 u_char（类型 u_char）；信号上下文：mbuf 指针 */
 	u_char	*sc_mp;			/* pointer to next available buf char */
+	/* u_char/sc_ep：设备软状态字段 u_char（类型 u_char）；信号上下文：ep */
 	u_char	*sc_ep;			/* pointer to last available buf char */
+	/* u_char/sc_buf：设备软状态字段 u_char（类型 u_char）；信号上下文：数据缓冲区 */
 	u_char	*sc_buf;		/* input buffer */
+	/* u_int/sc_flags：设备软状态字段 u_int（类型 u_int）；信号上下文：标志位集合 */
 	u_int	sc_flags;		/* see below */
+	/* u_int/sc_escape：设备软状态字段 u_int（类型 u_int）；信号上下文：escape */
 	u_int	sc_escape;	/* =1 if last char input was FRAME_ESCAPE */
+	/* sc_lasttime：信号上下文：lasttime */
 	long	sc_lasttime;		/* last time a char arrived */
+	/* sc_abortcount：信号上下文：abortcount */
 	long	sc_abortcount;		/* number of abort esacpe chars */
+	/* sc_starttime：信号上下文：starttime */
 	long	sc_starttime;		/* time of first abort in window */
 #ifdef INET				/* XXX */
 	struct	slcompress sc_comp;	/* tcp compression data */

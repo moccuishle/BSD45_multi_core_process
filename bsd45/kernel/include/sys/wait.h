@@ -67,6 +67,7 @@ union wait {
 	/*
 	 * Terminated process status.
 	 */
+	/* 作用：匿名结构体，用于把相关字段组合成一个局部数据单位 */
 	struct {
 #if BYTE_ORDER == LITTLE_ENDIAN 
 		unsigned int	w_Termsig:7,	/* termination signal */
@@ -86,6 +87,7 @@ union wait {
 	 * only for traced children unless requested
 	 * with the WUNTRACED option bit.
 	 */
+	/* 作用：匿名结构体，用于把相关字段组合成一个局部数据单位 */
 	struct {
 #if BYTE_ORDER == LITTLE_ENDIAN 
 		unsigned int	w_Stopval:8,	/* == W_STOPPED if stopped */

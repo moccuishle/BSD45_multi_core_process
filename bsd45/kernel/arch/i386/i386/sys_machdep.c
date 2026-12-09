@@ -51,8 +51,11 @@
 #ifdef TRACE
 int	nvualarm;
 
+/* 作用：vtrace 跟踪系统调用参数 */
 struct vtrace_args {
+	/* request：系统调用参数字段 request（类型 int） */
 	int	request;
+	/* value：数值 */
 	int	value;
 };
 /* EN: TRACE-only syscall: validates value against TR_NFLAGS, updates traceflags[] for enable/disable/value, arms vdoualarm for ualarm, logs VTR_STAMP; returns 0 or EINVAL. */

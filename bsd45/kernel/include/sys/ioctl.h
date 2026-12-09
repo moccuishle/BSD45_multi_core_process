@@ -12,10 +12,15 @@
  * and TIOCSWINSZ (yes, even 3.2-3.5, the fact that it wasn't documented
  * nonwithstanding).
  */
+/* 作用：终端尺寸查询参数 */
 struct ttysize {
+	/* ts_lines：系统接口定义字段 ts_lines（类型 unsigned） */
 	unsigned short	ts_lines;
+	/* ts_cols：系统接口定义字段 ts_cols（类型 unsigned） */
 	unsigned short	ts_cols;
+	/* ts_xxx：系统接口定义字段 ts_xxx（类型 unsigned） */
 	unsigned short	ts_xxx;
+	/* ts_yyy：系统接口定义字段 ts_yyy（类型 unsigned） */
 	unsigned short	ts_yyy;
 };
 #define	TIOCGSIZE	TIOCGWINSZ

@@ -67,35 +67,61 @@ int	apxprobe(), apxattach(), apxstart(), apx_uprim(), apx_meminit();
 int	apxinit(), apxoutput(), apxioctl(), apxreset(), apxdebug = 0;
 void	apx_ifattach(), apxtest(), apxinput(), apxintr(), apxtint(), apxrint();
 
+/* 作用：apx_ 设备驱动的软件状态（softc），保存该设备实例运行期数据 */
 struct apx_softc {
+	/* ifnet/apx_if：设备软状态字段 ifnet（类型 struct）；APx 设备：网络接口 */
 	struct	ifnet apx_if;
+	/* caddr_t/apx_device：设备软状态字段 caddr_t（类型 caddr_t）；APx 设备：device */
 	caddr_t	apx_device;		/* e.g. isa_device, vme_device, etc. */
+	/* apc_reg/apx_reg：设备软状态字段 apc_reg（类型 struct）；APx 设备：reg */
 	struct	apc_reg *apx_reg;	/* control regs for both subunits */
+	/* apc_mem/apx_hmem：设备软状态字段 apc_mem（类型 struct）；APx 设备：hmem */
 	struct	apc_mem *apx_hmem;	/* Host addr for shared memory */
+	/* apc_mem/apx_dmem：设备软状态字段 apc_mem（类型 struct）；APx 设备：dmem */
 	struct	apc_mem *apx_dmem;	/* Device (chip) addr for shared mem */
+	/* sgcp/apx_sgcp：设备软状态字段 sgcp（类型 struct）；APx 设备：sgcp */
 	struct	sgcp *apx_sgcp;		/* IO control port for this subunit */
+	/* apx_flags：APx 设备：标志位集合 */
 	int	apx_flags;		/* Flags specific to this driver */
 #define APXF_CHIPHERE	0x01		/* mk5025 present */
 	int	apx_rxnum;		/* Last receiver dx we looked at */
+	/* apx_txnum：APx 设备：txnum */
 	int	apx_txnum;		/* Last tranmistter dx we stomped on */
+	/* apx_txcnt：APx 设备：txcnt */
 	int	apx_txcnt;		/* Number of packets queued for tx*/
+	/* u_int/apx_msize：设备软状态字段 u_int（类型 u_int）；APx 设备：msize */
 	u_int	apx_msize;
+	/* sgae/apx_csr23：设备软状态字段 sgae（类型 struct）；APx 设备：csr23 */
 	struct	sgae apx_csr23;		/* 24 bit init addr, as seen by chip */
+	/* u_short/apx_csr4：设备软状态字段 u_short（类型 u_short）；APx 设备：csr4 */
 	u_short	apx_csr4;		/* byte gender, set in mach dep code */
+	/* apc_modes/apx_modes：设备软状态字段 apc_modes（类型 struct）；APx 设备：modes */
 	struct	apc_modes apx_modes;	/* Parameters, as amended by ioctls */
 } apx_softc[2 * NAPX];
 
+/* 作用：体系结构相关代码中使用的 apxstat 结构，字段含义见各成员注释 */
 struct apxstat {
+	/* rxnull：体系结构相关代码字段 rxnull（类型 int） */
 	int	rxnull;			/* no rx bufs ready this interrupt */
+	/* rxnrdy：体系结构相关代码字段 rxnrdy（类型 int） */
 	int	rxnrdy;			/* expected rx buf not ready */
+	/* rx2big：体系结构相关代码字段 rx2big（类型 int） */
 	int	rx2big;			/* expected rx buf not ready */
+	/* txnull：体系结构相关代码字段 txnull（类型 int） */
 	int	txnull;
+	/* pint：体系结构相关代码字段 pint（类型 int） */
 	int	pint;			/* new primitive available interrupt */
+	/* rint：体系结构相关代码字段 rint（类型 int） */
 	int	rint;			/* receive interrupts */
+	/* tint：体系结构相关代码字段 tint（类型 int） */
 	int	tint;			/* transmit interrupts */
+	/* anyint：体系结构相关代码字段 anyint（类型 int） */
 	int	anyint;			/* note all interrupts */
+	/* queued：体系结构相关代码字段 queued（类型 int） */
 	int	queued;			/* got through apxinput */
+	/* nxpctd：体系结构相关代码字段 nxpctd（类型 int） */
 	int	nxpctd;			/* received while if was down */
+	/* rstfld：体系结构相关代码字段 rstfld（类型 int） */
 	int	rstfld;			/* reset didn't work */
 } apxstat;
 

@@ -63,15 +63,25 @@ extern void bzero(void *, unsigned);
 #define	PCHASH		32
 #define	PCACHE_VA	KVA_PCACHE
 
+/* 作用：页面缓存条目 */
 struct pcent {
+	/* used：已使用标记/数量 */
 	int		used;
+	/* refs：引用计数 */
 	int		refs;		/* mappings / in-flight reads */
+	/* recent：虚拟内存子系统字段 recent（类型 int） */
 	int		recent;		/* S464: clock hand has not passed it yet */
+	/* stale：虚拟内存子系统字段 stale（类型 int） */
 	int		stale;		/* S7.8.5: invalidated while refs != 0 */
+	/* key：虚拟内存子系统字段 key（类型 unsigned） */
 	unsigned	key;		/* pagecache_key() of the vnode */
+	/* pindex：虚拟内存子系统字段 pindex（类型 unsigned） */
 	unsigned	pindex;
+	/* pa：虚拟内存子系统字段 pa（类型 unsigned） */
 	unsigned	pa;
+	/* va：虚拟内存子系统字段 va（类型 unsigned） */
 	unsigned char	*va;
+	/* hnext：虚拟内存子系统字段 hnext（类型 int） */
 	int		hnext;
 };
 
@@ -120,11 +130,17 @@ static int	pc_probe_zero;
  * 记下本 CPU 上一次 pagecache_get() 做了什么，并随零页一起打印：命中说明该 key
  * 早已在缓存里（条目扛过了写的 purge），填充且 rv == 0 说明后端在该偏移没有数据。
  */
+/* 作用：页面缓存最近一次读取结果缓存 */
 struct pc_lastget {
+	/* hit：虚拟内存子系统字段 hit（类型 int） */
 	int	hit;
+	/* rv：虚拟内存子系统字段 rv（类型 int） */
 	int	rv;
+	/* stale：虚拟内存子系统字段 stale（类型 int） */
 	int	stale;
+	/* size：对象/缓冲区大小 */
 	unsigned size;
+	/* off：偏移量 */
 	unsigned off;
 };
 
@@ -587,9 +603,13 @@ pc_unref_idx(int idx, unsigned key, unsigned pindex)
  * 就放掉。这就是"无锁命中路径"需要的引用计数 + 身份校验，且不需要对会被回收
  * 的哈希表做无锁遍历（那需要 RCU/hazard pointer）。
  */
+/* 作用：每CPU页面缓存读槽 */
 struct pc_readslot {
+	/* key/pindex/pa：虚拟内存子系统字段 key（类型 unsigned）；虚拟内存子系统字段 pindex（类型 unsigned）；虚拟内存子系统字段 pa（类型 unsigned） */
 	unsigned	key, pindex, pa;
+	/* va：虚拟内存子系统字段 va（类型 unsigned） */
 	unsigned char	*va;
+	/* idx：索引 */
 	int		idx;
 };
 static struct pc_readslot pc_readslots[16];	/* one per CPU, indexed by cpu_id() */

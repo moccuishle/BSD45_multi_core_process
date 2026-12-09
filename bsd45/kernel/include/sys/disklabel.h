@@ -36,10 +36,15 @@
 
 
 #ifndef LOCORE
+/* 作用：磁盘标签（分区表与几何参数） */
 struct disklabel {
+	/* u_int32_t/d_magic：系统接口定义字段 u_int32_t（类型 u_int32_t）；d：魔数（格式标识） */
 	u_int32_t d_magic;		/* the magic number */
+	/* u_int16_t/d_type：系统接口定义字段 u_int16_t（类型 u_int16_t）；d：类型 */
 	u_int16_t d_type;		/* drive type */
+	/* u_int16_t/d_subtype：系统接口定义字段 u_int16_t（类型 u_int16_t）；系统接口定义字段 d_subtype（类型 u_int16_t） */
 	u_int16_t d_subtype;		/* controller/d_type specific */
+	/* d_typename：系统接口定义字段 d_typename（类型 char） */
 	char	  d_typename[16];	/* type name, e.g. "eagle" */
 
 	/* 
@@ -55,8 +60,11 @@ struct disklabel {
 #else
 	union {
 		char	un_d_packname[16];	/* pack identifier */ 
+		/* 作用：匿名结构体，用于把相关字段组合成一个局部数据单位 */
 		struct {
+			/* un_d_boot0：系统接口定义字段 un_d_boot0（类型 char） */
 			char *un_d_boot0;	/* primary bootstrap name */
+			/* un_d_boot1：系统接口定义字段 un_d_boot1（类型 char） */
 			char *un_d_boot1;	/* secondary bootstrap name */
 		} un_b; 
 	} d_un; 
@@ -67,10 +75,15 @@ struct disklabel {
 
 			/* disk geometry: */
 	u_int32_t d_secsize;		/* # of bytes per sector */
+	/* u_int32_t/d_nsectors：系统接口定义字段 u_int32_t（类型 u_int32_t）；系统接口定义字段 d_nsectors（类型 u_int32_t） */
 	u_int32_t d_nsectors;		/* # of data sectors per track */
+	/* u_int32_t/d_ntracks：系统接口定义字段 u_int32_t（类型 u_int32_t）；系统接口定义字段 d_ntracks（类型 u_int32_t） */
 	u_int32_t d_ntracks;		/* # of tracks per cylinder */
+	/* u_int32_t/d_ncylinders：系统接口定义字段 u_int32_t（类型 u_int32_t）；系统接口定义字段 d_ncylinders（类型 u_int32_t） */
 	u_int32_t d_ncylinders;		/* # of data cylinders per unit */
+	/* u_int32_t/d_secpercyl：系统接口定义字段 u_int32_t（类型 u_int32_t）；系统接口定义字段 d_secpercyl（类型 u_int32_t） */
 	u_int32_t d_secpercyl;		/* # of data sectors per cylinder */
+	/* u_int32_t/d_secperunit：系统接口定义字段 u_int32_t（类型 u_int32_t）；系统接口定义字段 d_secperunit（类型 u_int32_t） */
 	u_int32_t d_secperunit;		/* # of data sectors per unit */
 
 	/*
@@ -79,12 +92,15 @@ struct disklabel {
 	 * be physical sectors which occupy space at the end of each
 	 * track and/or cylinder.
 	 */
+	/* u_int16_t/d_sparespertrack：系统接口定义字段 u_int16_t（类型 u_int16_t）；系统接口定义字段 d_sparespertrack（类型 u_int16_t） */
 	u_int16_t d_sparespertrack;	/* # of spare sectors per track */
+	/* u_int16_t/d_sparespercyl：系统接口定义字段 u_int16_t（类型 u_int16_t）；系统接口定义字段 d_sparespercyl（类型 u_int16_t） */
 	u_int16_t d_sparespercyl;	/* # of spare sectors per cylinder */
 	/*
 	 * Alternate cylinders include maintenance, replacement, configuration
 	 * description areas, etc.
 	 */
+	/* u_int32_t/d_acylinders：系统接口定义字段 u_int32_t（类型 u_int32_t）；系统接口定义字段 d_acylinders（类型 u_int32_t） */
 	u_int32_t d_acylinders;		/* # of alt. cylinders per unit */
 
 			/* hardware characteristics: */
@@ -104,29 +120,47 @@ struct disklabel {
 	 * is the offset of sector 0 on cylinder N relative to sector 0
 	 * on cylinder N-1.
 	 */
+	/* u_int16_t/d_rpm：系统接口定义字段 u_int16_t（类型 u_int16_t）；系统接口定义字段 d_rpm（类型 u_int16_t） */
 	u_int16_t d_rpm;		/* rotational speed */
+	/* u_int16_t/d_interleave：系统接口定义字段 u_int16_t（类型 u_int16_t）；系统接口定义字段 d_interleave（类型 u_int16_t） */
 	u_int16_t d_interleave;		/* hardware sector interleave */
+	/* u_int16_t/d_trackskew：系统接口定义字段 u_int16_t（类型 u_int16_t）；系统接口定义字段 d_trackskew（类型 u_int16_t） */
 	u_int16_t d_trackskew;		/* sector 0 skew, per track */
+	/* u_int16_t/d_cylskew：系统接口定义字段 u_int16_t（类型 u_int16_t）；系统接口定义字段 d_cylskew（类型 u_int16_t） */
 	u_int16_t d_cylskew;		/* sector 0 skew, per cylinder */
+	/* u_int32_t/d_headswitch：系统接口定义字段 u_int32_t（类型 u_int32_t）；系统接口定义字段 d_headswitch（类型 u_int32_t） */
 	u_int32_t d_headswitch;		/* head switch time, usec */
+	/* u_int32_t/d_trkseek：系统接口定义字段 u_int32_t（类型 u_int32_t）；系统接口定义字段 d_trkseek（类型 u_int32_t） */
 	u_int32_t d_trkseek;		/* track-to-track seek, usec */
+	/* u_int32_t/d_flags：系统接口定义字段 u_int32_t（类型 u_int32_t）；d：标志位集合 */
 	u_int32_t d_flags;		/* generic flags */
 #define NDDATA 5
 	u_int32_t d_drivedata[NDDATA];	/* drive-type specific information */
 #define NSPARE 5
 	u_int32_t d_spare[NSPARE];	/* reserved for future use */
+	/* u_int32_t/d_magic2：系统接口定义字段 u_int32_t（类型 u_int32_t）；系统接口定义字段 d_magic2（类型 u_int32_t） */
 	u_int32_t d_magic2;		/* the magic number (again) */
+	/* u_int16_t/d_checksum：系统接口定义字段 u_int16_t（类型 u_int16_t）；系统接口定义字段 d_checksum（类型 u_int16_t） */
 	u_int16_t d_checksum;		/* xor of data incl. partitions */
 
 			/* filesystem and partition information: */
+	/* u_int16_t/d_npartitions：系统接口定义字段 u_int16_t（类型 u_int16_t）；系统接口定义字段 d_npartitions（类型 u_int16_t） */
 	u_int16_t d_npartitions;	/* number of partitions in following */
+	/* u_int32_t/d_bbsize：系统接口定义字段 u_int32_t（类型 u_int32_t）；系统接口定义字段 d_bbsize（类型 u_int32_t） */
 	u_int32_t d_bbsize;		/* size of boot area at sn0, bytes */
+	/* u_int32_t/d_sbsize：系统接口定义字段 u_int32_t（类型 u_int32_t）；系统接口定义字段 d_sbsize（类型 u_int32_t） */
 	u_int32_t d_sbsize;		/* max size of fs superblock, bytes */
+	/* 作用：磁盘分区描述 */
 	struct	partition {		/* the partition table */
+		/* u_int32_t/p_size：系统接口定义字段 u_int32_t（类型 u_int32_t）；指针：对象/缓冲区大小 */
 		u_int32_t p_size;	/* number of sectors in partition */
+		/* u_int32_t/p_offset：系统接口定义字段 u_int32_t（类型 u_int32_t）；指针：对象内偏移 */
 		u_int32_t p_offset;	/* starting sector */
+		/* u_int32_t/p_fsize：系统接口定义字段 u_int32_t（类型 u_int32_t）；指针：fsize */
 		u_int32_t p_fsize;	/* filesystem basic fragment size */
+		/* u_int8_t/p_fstype：系统接口定义字段 u_int8_t（类型 u_int8_t）；指针：fstype */
 		u_int8_t p_fstype;	/* filesystem type, see below */
+		/* u_int8_t/p_frag：系统接口定义字段 u_int8_t（类型 u_int8_t）；指针：frag */
 		u_int8_t p_frag;	/* filesystem fragments per block */
 		union {
 			u_int16_t cpg;	/* UFS: FS cylinders per group */
@@ -254,10 +288,15 @@ static char *fstypenames[] = {
  * data and/or register values.  Register identification and format
  * are device- and driver-dependent.
  */
+/* 作用：系统接口定义中使用的 format_op 结构，字段含义见各成员注释 */
 struct format_op {
+	/* df_buf：df：数据缓冲区 */
 	char	*df_buf;
+	/* df_count：df：计数 */
 	int	 df_count;		/* value-result */
+	/* daddr_t/df_startblk：系统接口定义字段 daddr_t（类型 daddr_t）；系统接口定义字段 df_startblk（类型 daddr_t） */
 	daddr_t	 df_startblk;
+	/* df_reg：系统接口定义字段 df_reg（类型 int） */
 	int	 df_reg[8];		/* result */
 };
 
@@ -265,8 +304,11 @@ struct format_op {
  * Structure used internally to retrieve information about a partition
  * on a disk.
  */
+/* 作用：系统接口定义中使用的 partinfo 结构，字段含义见各成员注释 */
 struct partinfo {
+	/* disklabel/disklab：系统接口定义字段 disklabel（类型 struct）；系统接口定义字段 disklab（类型 struct） */
 	struct disklabel *disklab;
+	/* partition/part：系统接口定义字段 partition（类型 struct）；系统接口定义字段 part（类型 struct） */
 	struct partition *part;
 };
 

@@ -2453,12 +2453,19 @@ out:
  *	to including the status longwords that are not a part of the dir.
  *	"entry" structures, but are in the rpc.
  */
+/* 作用：文件系统中使用的 flrep 结构，字段含义见各成员注释 */
 struct flrep {
+	/* nfsuint64/fl_off：文件系统字段 nfsuint64（类型 nfsuint64）；fl：偏移量 */
 	nfsuint64	fl_off;
+	/* u_long/fl_postopok：u：超长名称计数；文件系统字段 fl_postopok（类型 u_long） */
 	u_long		fl_postopok;
+	/* u_long/fl_fattr/NFSX_V3FATTR/sizeof/u_long：u：超长名称计数；文件系统字段 fl_fattr（类型 u_long）；文件系统字段 NFSX_V3FATTR（类型 u_long）；文件系统字段 sizeof（类型 u_long）；u：超长名称计数 */
 	u_long		fl_fattr[NFSX_V3FATTR / sizeof (u_long)];
+	/* u_long/fl_fhok：u：超长名称计数；文件系统字段 fl_fhok（类型 u_long） */
 	u_long		fl_fhok;
+	/* u_long/fl_fhsize：u：超长名称计数；文件系统字段 fl_fhsize（类型 u_long） */
 	u_long		fl_fhsize;
+	/* u_long/fl_nfh/NFSX_V3FH/sizeof/u_long：u：超长名称计数；文件系统字段 fl_nfh（类型 u_long）；文件系统字段 NFSX_V3FH（类型 u_long）；文件系统字段 sizeof（类型 u_long）；u：超长名称计数 */
 	u_long		fl_nfh[NFSX_V3FH / sizeof (u_long)];
 };
 

@@ -9,30 +9,46 @@
  * Radix search tree node layout.
  */
 
+/* 作用：radix 树（PATRICIA trie）节点，用于路由表查找 */
 struct radix_node {
+	/* radix_mask/rn_mklist：radix：位掩码；网络协议栈字段 rn_mklist（类型 struct） */
 	struct	radix_mask *rn_mklist;	/* list of masks contained in subtree */
+	/* radix_node/rn_p：网络协议栈字段 radix_node（类型 struct）；rn：指针 */
 	struct	radix_node *rn_p;	/* parent */
+	/* rn_b：网络协议栈字段 rn_b（类型 short） */
 	short	rn_b;			/* bit offset; -1-index(netmask) */
+	/* rn_bmask：网络协议栈字段 rn_bmask（类型 char） */
 	char	rn_bmask;		/* node: mask for bit test*/
+	/* u_char/rn_flags：网络协议栈字段 u_char（类型 u_char）；rn：标志位集合 */
 	u_char	rn_flags;		/* enumerated next */
 #define RNF_NORMAL	1		/* leaf contains normal route */
 #define RNF_ROOT	2		/* leaf is root leaf for tree */
 #define RNF_ACTIVE	4		/* This node is alive (for rtfree) */
 	union {
+		/* 作用：匿名结构体，用于把相关字段组合成一个局部数据单位 */
 		struct {			/* leaf only data: */
+			/* caddr_t/rn_Key：网络协议栈字段 caddr_t（类型 caddr_t）；网络协议栈字段 rn_Key（类型 caddr_t） */
 			caddr_t	rn_Key;	/* object of search */
+			/* caddr_t/rn_Mask：网络协议栈字段 caddr_t（类型 caddr_t）；网络协议栈字段 rn_Mask（类型 caddr_t） */
 			caddr_t	rn_Mask;	/* netmask, if present */
+			/* radix_node/rn_Dupedkey：网络协议栈字段 radix_node（类型 struct）；网络协议栈字段 rn_Dupedkey（类型 struct） */
 			struct	radix_node *rn_Dupedkey;
 		} rn_leaf;
+		/* 作用：匿名结构体，用于把相关字段组合成一个局部数据单位 */
 		struct {			/* node only data: */
+			/* rn_Off：网络协议栈字段 rn_Off（类型 int） */
 			int	rn_Off;		/* where to start compare */
+			/* radix_node/rn_L：网络协议栈字段 radix_node（类型 struct）；网络协议栈字段 rn_L（类型 struct） */
 			struct	radix_node *rn_L;/* progeny */
+			/* radix_node/rn_R：网络协议栈字段 radix_node（类型 struct）；网络协议栈字段 rn_R（类型 struct） */
 			struct	radix_node *rn_R;/* progeny */
 		}rn_node;
 	}		rn_u;
 #ifdef RN_DEBUG
 	int rn_info;
+	/* radix_node/rn_twin：网络协议栈字段 radix_node（类型 struct）；网络协议栈字段 rn_twin（类型 struct） */
 	struct radix_node *rn_twin;
+	/* radix_node/rn_ybro：网络协议栈字段 radix_node（类型 struct）；网络协议栈字段 rn_ybro（类型 struct） */
 	struct radix_node *rn_ybro;
 #endif
 };
@@ -72,28 +88,41 @@ extern struct radix_mask {
 
 #define MKFree(m) { (m)->rm_mklist = rn_mkfreelist; rn_mkfreelist = (m);}
 
+/* 作用：radix 树头，管理根、掩码列表与操作函数 */
 struct radix_node_head {
+	/* radix_node/rnh_treetop：网络协议栈字段 radix_node（类型 struct）；网络协议栈字段 rnh_treetop（类型 struct） */
 	struct	radix_node *rnh_treetop;
+	/* rnh_addrsize：网络协议栈字段 rnh_addrsize（类型 int） */
 	int	rnh_addrsize;		/* permit, but not require fixed keys */
+	/* rnh_pktsize：网络协议栈字段 rnh_pktsize（类型 int） */
 	int	rnh_pktsize;		/* permit, but not require fixed keys */
+	/* rnh_addaddr：函数指针：rnh_addaddr（网络协议栈回调） */
 	struct	radix_node *(*rnh_addaddr)	/* add based on sockaddr */
 		__P((void *v, void *mask,
 		     struct radix_node_head *head, struct radix_node nodes[]));
+	/* rnh_addpkt：函数指针：rnh_addpkt（网络协议栈回调） */
 	struct	radix_node *(*rnh_addpkt)	/* add based on packet hdr */
 		__P((void *v, void *mask,
 		     struct radix_node_head *head, struct radix_node nodes[]));
+	/* rnh_deladdr：函数指针：rnh_deladdr（网络协议栈回调） */
 	struct	radix_node *(*rnh_deladdr)	/* remove based on sockaddr */
 		__P((void *v, void *mask, struct radix_node_head *head));
+	/* rnh_delpkt：函数指针：rnh_delpkt（网络协议栈回调） */
 	struct	radix_node *(*rnh_delpkt)	/* remove based on packet hdr */
 		__P((void *v, void *mask, struct radix_node_head *head));
+	/* rnh_matchaddr：函数指针：rnh_matchaddr（网络协议栈回调） */
 	struct	radix_node *(*rnh_matchaddr)	/* locate based on sockaddr */
 		__P((void *v, struct radix_node_head *head));
+	/* rnh_lookup：函数指针：rnh_lookup（网络协议栈回调） */
 	struct	radix_node *(*rnh_lookup)	/* locate based on sockaddr */
 		__P((void *v, void *mask, struct radix_node_head *head));
+	/* rnh_matchpkt：函数指针：rnh_matchpkt（网络协议栈回调） */
 	struct	radix_node *(*rnh_matchpkt)	/* locate based on packet hdr */
 		__P((void *v, struct radix_node_head *head));
+	/* rnh_walktree：函数指针：rnh_walktree（网络协议栈回调） */
 	int	(*rnh_walktree)			/* traverse tree */
 		__P((struct radix_node_head *head, int (*f)(), void *w));
+	/* radix_node/rnh_nodes：网络协议栈字段 radix_node（类型 struct）；网络协议栈字段 rnh_nodes（类型 struct） */
 	struct	radix_node rnh_nodes[3];	/* empty tree for common case */
 };
 

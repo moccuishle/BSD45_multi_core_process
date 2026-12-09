@@ -12,13 +12,18 @@
  * arp_tha and arp_tpa in that order, according to the lengths
  * specified.  Field names used correspond to RFC 826.
  */
+/* 作用：网络协议栈中使用的 arphdr 结构，字段含义见各成员注释 */
 struct	arphdr {
+	/* u_short/ar_hrd：网络协议栈字段 u_short（类型 u_short）；网络协议栈字段 ar_hrd（类型 u_short） */
 	u_short	ar_hrd;		/* format of hardware address */
 #define ARPHRD_ETHER 	1	/* ethernet hardware format */
 #define ARPHRD_FRELAY 	15	/* frame relay hardware format */
 	u_short	ar_pro;		/* format of protocol address */
+	/* u_char/ar_hln：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 ar_hln（类型 u_char） */
 	u_char	ar_hln;		/* length of hardware address */
+	/* u_char/ar_pln：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 ar_pln（类型 u_char） */
 	u_char	ar_pln;		/* length of protocol address */
+	/* u_short/ar_op：网络协议栈字段 u_short（类型 u_short）；ar：操作码 */
 	u_short	ar_op;		/* one of: */
 #define	ARPOP_REQUEST	1	/* request to resolve address */
 #define	ARPOP_REPLY	2	/* response to previous request */
@@ -32,8 +37,11 @@ struct	arphdr {
  */
 #ifdef COMMENT_ONLY
 	u_char	ar_sha[];	/* sender hardware address */
+	/* u_char/ar_spa：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 ar_spa（类型 u_char） */
 	u_char	ar_spa[];	/* sender protocol address */
+	/* u_char/ar_tha：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 ar_tha（类型 u_char） */
 	u_char	ar_tha[];	/* target hardware address */
+	/* u_char/ar_tpa：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 ar_tpa（类型 u_char） */
 	u_char	ar_tpa[];	/* target protocol address */
 #endif
 };
@@ -41,9 +49,13 @@ struct	arphdr {
 /*
  * ARP ioctl request
  */
+/* 作用：网络协议栈中使用的 arpreq 结构，字段含义见各成员注释 */
 struct arpreq {
+	/* sockaddr/arp_pa：网络协议栈字段 sockaddr（类型 struct）；网络协议栈字段 arp_pa（类型 struct） */
 	struct	sockaddr arp_pa;		/* protocol address */
+	/* sockaddr/arp_ha：网络协议栈字段 sockaddr（类型 struct）；网络协议栈字段 arp_ha（类型 struct） */
 	struct	sockaddr arp_ha;		/* hardware address */
+	/* arp_flags：arp：标志位集合 */
 	int	arp_flags;			/* flags */
 };
 /*  arp_flags and at_flags field values */

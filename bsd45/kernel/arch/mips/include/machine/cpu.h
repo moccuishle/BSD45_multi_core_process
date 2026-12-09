@@ -26,7 +26,9 @@
 #define cpu_set_init_frame(p, fp) ((p)->p_md.md_regs = (int *)(fp))
 #define	BACKTRACE(p)			/* not implemented */
 
+/* 作用：时钟中断帧，只保存时钟中断处理所需寄存器 */
 struct clockframe {
+	/* trapframe/cf_tf：中断/陷阱帧字段 trapframe（类型 struct）；cf：陷阱帧 */
 	struct trapframe	cf_tf;
 };
 

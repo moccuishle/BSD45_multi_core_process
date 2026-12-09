@@ -23,14 +23,23 @@
 /*
  * Structure of a Link-Level sockaddr:
  */
+/* 作用：数据链路层套接字地址 */
 struct sockaddr_dl {
+	/* u_char/sdl_len：网络协议栈字段 u_char（类型 u_char）；sdl：数据长度（字节） */
 	u_char	sdl_len;	/* Total length of sockaddr */
+	/* u_char/sdl_family：网络协议栈字段 u_char（类型 u_char）；sdl：地址族 */
 	u_char	sdl_family;	/* AF_DLI */
+	/* u_short/sdl_index：网络协议栈字段 u_short（类型 u_short）；sdl：索引 */
 	u_short	sdl_index;	/* if != 0, system given index for interface */
+	/* u_char/sdl_type：网络协议栈字段 u_char（类型 u_char）；sdl：类型 */
 	u_char	sdl_type;	/* interface type */
+	/* u_char/sdl_nlen：网络协议栈字段 u_char（类型 u_char）；sdl：名称长度 */
 	u_char	sdl_nlen;	/* interface name length, no trailing 0 reqd. */
+	/* u_char/sdl_alen：网络协议栈字段 u_char（类型 u_char）；sdl：地址长度 */
 	u_char	sdl_alen;	/* link level address length */
+	/* u_char/sdl_slen：网络协议栈字段 u_char（类型 u_char）；sdl：长度 */
 	u_char	sdl_slen;	/* link layer selector length */
+	/* sdl_data：sdl：数据区 */
 	char	sdl_data[12];	/* minimum work area, can be larger;
 				   contains both if name and ll address */
 };

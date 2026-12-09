@@ -51,11 +51,17 @@ extern unsigned strlen(const char *);
  */
 static int	tmpfs_map_probe_hits;
 
+/* 作用：tmpfs 页表映射快照条目 */
 struct tmpfs_map_snap {
+	/* node：文件系统字段 node（类型 int） */
 	int	node;
+	/* pa：文件系统字段 pa（类型 unsigned） */
 	unsigned pa;
+	/* va：文件系统字段 va（类型 unsigned） */
 	unsigned va;
+	/* pte：页表项 */
 	unsigned pte;
+	/* size：对象/缓冲区大小 */
 	unsigned size;
 };
 
@@ -76,8 +82,11 @@ tmpfs_map_print(const char *tag, struct tmpfs_map_snap *s)
 #define	TMPFS_DATASZ	4096
 #define	TMPFS_VA	KVA_TMPFS
 
+/* 作用：tmpfs 内存文件节点 */
 struct tmpfs_node {
+	/* used：已使用标记/数量 */
 	int		used;
+	/* isdir：文件系统字段 isdir（类型 int） */
 	int		isdir;
 	/*
 	 * Number of live vnodes that point at this slot, and whether the
@@ -91,12 +100,19 @@ struct tmpfs_node {
 	 * 之间另一核可以删节点并在同一槽建新文件，先前的 vnode 就会读写新文件的
 	 * 数据（rdstress 的 'r' 串数据）。
 	 */
+	/* refs：引用计数 */
 	int		refs;
+	/* unlinked：文件系统字段 unlinked（类型 int） */
 	int		unlinked;
+	/* parent：父节点 */
 	int		parent;		/* S477: parent node index, -1 = tmpfs root */
+	/* name/TMPFS_NAMELEN：名称字符串；文件系统字段 TMPFS_NAMELEN（类型 char） */
 	char		name[TMPFS_NAMELEN];
+	/* data：数据区 */
 	unsigned char	*data;		/* kernel window VA, 0 = no page */
+	/* pa：文件系统字段 pa（类型 unsigned） */
 	unsigned	pa;		/* backing physical page */
+	/* size：对象/缓冲区大小 */
 	unsigned	size;
 };
 

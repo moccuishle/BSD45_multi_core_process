@@ -8,21 +8,35 @@
 #include <sys/ttychars.h>
 #include <sys/ttydev.h>
 
+/* 作用：终端特殊字符设置 */
 struct tchars {
+	/* t_intrc：系统接口定义字段 t_intrc（类型 char） */
 	char	t_intrc;	/* interrupt */
+	/* t_quitc：系统接口定义字段 t_quitc（类型 char） */
 	char	t_quitc;	/* quit */
+	/* t_startc：系统接口定义字段 t_startc（类型 char） */
 	char	t_startc;	/* start output */
+	/* t_stopc：系统接口定义字段 t_stopc（类型 char） */
 	char	t_stopc;	/* stop output */
+	/* t_eofc：系统接口定义字段 t_eofc（类型 char） */
 	char	t_eofc;		/* end-of-file */
+	/* t_brkc：系统接口定义字段 t_brkc（类型 char） */
 	char	t_brkc;		/* input delimiter (like nl) */
 };
 
+/* 作用：终端本地特殊字符设置 */
 struct ltchars {
+	/* t_suspc：系统接口定义字段 t_suspc（类型 char） */
 	char	t_suspc;	/* stop process signal */
+	/* t_dsuspc：系统接口定义字段 t_dsuspc（类型 char） */
 	char	t_dsuspc;	/* delayed stop process signal */
+	/* t_rprntc：系统接口定义字段 t_rprntc（类型 char） */
 	char	t_rprntc;	/* reprint line */
+	/* t_flushc：系统接口定义字段 t_flushc（类型 char） */
 	char	t_flushc;	/* flush output (toggles) */
+	/* t_werasc：系统接口定义字段 t_werasc（类型 char） */
 	char	t_werasc;	/* word erase */
+	/* t_lnextc：系统接口定义字段 t_lnextc（类型 char） */
 	char	t_lnextc;	/* literal next character */
 };
 
@@ -31,11 +45,17 @@ struct ltchars {
  */
 #ifndef _SGTTYB_
 #define	_SGTTYB_
+/* 作用：旧式终端属性结构 */
 struct sgttyb {
+	/* sg_ispeed：S/G 描述符：ispeed */
 	char	sg_ispeed;		/* input speed */
+	/* sg_ospeed：S/G 描述符：ospeed */
 	char	sg_ospeed;		/* output speed */
+	/* sg_erase：S/G 描述符：erase */
 	char	sg_erase;		/* erase character */
+	/* sg_kill：S/G 描述符：kill */
 	char	sg_kill;		/* kill character */
+	/* sg_flags：S/G 描述符：标志位集合 */
 	short	sg_flags;		/* mode flags */
 };
 #endif

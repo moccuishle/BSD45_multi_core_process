@@ -98,7 +98,9 @@ typedef int32_t	fd_mask;
 #define	howmany(x, y)	(((x) + ((y) - 1)) / (y))
 #endif
 
+/* 作用：系统接口定义中使用的 fd_set 结构，字段含义见各成员注释 */
 typedef	struct fd_set {
+	/* fd_mask/fds_bits/howmany/FD_SETSIZE/NFDBITS：文件描述符：位掩码；系统接口定义字段 fds_bits（类型 fd_mask）；系统接口定义字段 howmany（类型 fd_mask）；系统接口定义字段 FD_SETSIZE（类型 fd_mask）；系统接口定义字段 NFDBITS（类型 fd_mask） */
 	fd_mask	fds_bits[howmany(FD_SETSIZE, NFDBITS)];
 } fd_set;
 

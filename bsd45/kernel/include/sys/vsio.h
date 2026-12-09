@@ -61,13 +61,21 @@
  * Event queue entries
  */
 
+/* 作用：系统接口定义中使用的 _vs_event 结构，字段含义见各成员注释 */
 typedef struct	_vs_event{
+	/* u_short/vse_x：系统接口定义字段 u_short（类型 u_short）；vse：X 坐标 */
 	u_short	vse_x;		/* x position */
+	/* u_short/vse_y：系统接口定义字段 u_short（类型 u_short）；vse：Y 坐标 */
 	u_short	vse_y;		/* y position */
+	/* u_short/vse_time：系统接口定义字段 u_short（类型 u_short）；vse：时间戳 */
 	u_short	vse_time;	/* 10 millisecond units (button only) */
+	/* vse_type：vse：类型 */
 	char	vse_type;	/* button or motion? */
+	/* u_char/vse_key：系统接口定义字段 u_char（类型 u_char）；系统接口定义字段 vse_key（类型 u_char） */
 	u_char	vse_key;	/* the key (button only) */
+	/* vse_direction：系统接口定义字段 vse_direction（类型 char） */
 	char	vse_direction;	/* which direction (button only) */
+	/* vse_device：系统接口定义字段 vse_device（类型 char） */
 	char	vse_device;	/* which device (button only) */
 }vsEvent;
 
@@ -84,39 +92,67 @@ typedef struct	_vs_event{
 #define	VSE_AUX		4		/* auxiliary */
 #define	VSE_CONSOLE	5		/* console */
 
+/* 作用：系统接口定义中使用的 _vsStats 结构，字段含义见各成员注释 */
 typedef struct _vsStats{
+	/* errors：系统接口定义字段 errors（类型 int） */
 	int	errors;			/* count errors */
+	/* unsolIntr：系统接口定义字段 unsolIntr（类型 int） */
 	int	unsolIntr;		/* count unsolicited interrupts */
+	/* overruns：系统接口定义字段 overruns（类型 int） */
 	int	overruns;		/* event queue overruns */
+	/* flashes：系统接口定义字段 flashes（类型 int） */
 	int	flashes;		/* flashes on fiber link */
+	/* ignites：系统接口定义字段 ignites（类型 int） */
 	int	ignites;		/* times turned on */
+	/* douses：系统接口定义字段 douses（类型 int） */
 	int	douses;			/* times turned off */
+	/* linkErrors：系统接口定义字段 linkErrors（类型 int） */
 	int	linkErrors;		/* link errors */
 }vsStats;
 
+/* 作用：系统接口定义中使用的 _vs_cursor 结构，字段含义见各成员注释 */
 typedef struct _vs_cursor{
+	/* x：X 坐标 */
 	short x;
+	/* y：Y 坐标 */
 	short y;
 }vsCursor;
 
+/* 作用：系统接口定义中使用的 _vs_box 结构，字段含义见各成员注释 */
 typedef struct _vs_box {
+	/* bottom：系统接口定义字段 bottom（类型 short） */
 	short bottom;
+	/* right：系统接口定义字段 right（类型 short） */
 	short right;
+	/* left：系统接口定义字段 left（类型 short） */
 	short left;
+	/* top：系统接口定义字段 top（类型 short） */
 	short top;
 }vsBox;
 
+/* 作用：系统接口定义中使用的 _vsIoAddr 结构，字段含义见各成员注释 */
 typedef struct _vsIoAddr {
+	/* ioreg：系统接口定义字段 ioreg（类型 short） */
 	short	 *ioreg;
+	/* status：状态 */
 	short	 status;
+	/* caddr_t/obuff：系统接口定义字段 caddr_t（类型 caddr_t）；系统接口定义字段 obuff（类型 caddr_t） */
 	caddr_t  obuff;
+	/* obufflen：系统接口定义字段 obufflen（类型 int） */
 	int	 obufflen;
+	/* reloc：系统接口定义字段 reloc（类型 int） */
 	int	 reloc;
+	/* vsEvent/ibuff：系统接口定义字段 vsEvent（类型 vsEvent）；系统接口定义字段 ibuff（类型 vsEvent） */
 	vsEvent  *ibuff;
+	/* iqsize：系统接口定义字段 iqsize（类型 int） */
 	int	 iqsize;		/* may assume power of 2 */
+	/* ihead：系统接口定义字段 ihead（类型 int） */
 	int	 ihead;			/* atomic write */
+	/* itail：系统接口定义字段 itail（类型 int） */
 	int	 itail;			/* atomic read */
+	/* vsCursor/mouse：系统接口定义字段 vsCursor（类型 vsCursor）；系统接口定义字段 mouse（类型 vsCursor） */
 	vsCursor mouse;			/* atomic read/write */
+	/* vsBox/mbox：系统接口定义字段 vsBox（类型 vsBox）；系统接口定义字段 mbox（类型 vsBox） */
 	vsBox	 mbox;			/* atomic read/write */
 } vsIoAddr;
 typedef vsIoAddr *vsIoAddrAddr;

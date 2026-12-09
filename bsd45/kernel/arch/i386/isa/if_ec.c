@@ -99,26 +99,43 @@ struct	ec_82586params ec_82586defaults =
  * sc_if, which the routing code uses to locate the interface.
  * This structure contains the output queue for the interface, its address, ...
  */
+/* 作用：ec_ 设备驱动的软件状态（softc），保存该设备实例运行期数据 */
 struct	ec_softc {
+	/* arpcom/sc_ac：设备软状态字段 arpcom（类型 struct）；信号上下文：浮点累加器控制字 */
 	struct	arpcom sc_ac;	/* common Ethernet structures */
 #define	sc_if	sc_ac.ac_if	/* network-visible interface */
 #define	sc_addr	sc_ac.ac_enaddr	/* hardware Ethernet address */
 	caddr_t	sc_device;		/* e.g. isa_device */
+	/* caddr_t/sc_bpf：设备软状态字段 caddr_t（类型 caddr_t）；信号上下文：bpf */
 	caddr_t	sc_bpf;			/* for packet filter */
+	/* ec_ports/sc_ports：以太网控制器：ports；信号上下文：ports */
 	struct	ec_ports *sc_ports;	/* control ports for this unit */
+	/* ec_mem/sc_hmem：以太网控制器：mem；信号上下文：hmem */
 	struct	ec_mem *sc_hmem;	/* Host addr for shared memory */
+	/* ec_mem/sc_dmem：以太网控制器：mem；信号上下文：dmem */
 	struct	ec_mem *sc_dmem;	/* Device (chip) addr for shared mem */
+	/* sc_msize：信号上下文：msize */
 	int	sc_msize;		/* How much memory is mapped? */
+	/* sc_iflags：信号上下文：iflags */
 	int	sc_iflags;		/* copy of sc_if.if_flags for state */
+	/* sc_rxnum：信号上下文：rxnum */
 	int	sc_rxnum;		/* Last receiver dx we looked at */
+	/* sc_txnum：信号上下文：txnum */
 	int	sc_txnum;		/* Last tranmistter dx we stomped on */
+	/* sc_txcnt：信号上下文：txcnt */
 	int	sc_txcnt;		/* Number of packets queued for tx*/
+	/* sc_xint：信号上下文：xint */
 	int	sc_xint;
 	/* errors */
+	/* sc_txbusy：信号上下文：txbusy */
 	int	sc_txbusy;		/* we're confused */
+	/* sc_uflo：信号上下文：uflo */
 	int	sc_uflo;		/* DMA Late */
+	/* sc_runt：信号上下文：runt */
 	int	sc_runt;		/* too short */
+	/* sc_txbad：信号上下文：txbad */
 	int	sc_txbad;
+	/* sc_rxlen：信号上下文：rxlen */
 	int	sc_rxlen;
 } ec_softc[NEC];
 

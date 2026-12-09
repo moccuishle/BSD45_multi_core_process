@@ -34,7 +34,9 @@
  * ARMv7-A "was the interrupted context user mode" is the SPSR mode field, and
  * there is no IPL nesting, so the clock is always at base priority.
  */
+/* 作用：时钟中断帧，只保存时钟中断处理所需寄存器 */
 struct clockframe {
+	/* trapframe/cf_tf：中断/陷阱帧字段 trapframe（类型 struct）；cf：陷阱帧 */
 	struct trapframe	cf_tf;
 };
 

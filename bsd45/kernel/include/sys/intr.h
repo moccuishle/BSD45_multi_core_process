@@ -107,18 +107,31 @@ const char *	intr_vec_name(int vec);
  * 所以每核真正需要的是下面的记账，以及"进入时的栈指针"——后者能把
  * STACK OVERFLOW 从谜团变成一个数字。
  */
+/* 作用：中断上下文跟踪信息（嵌套深度、当前中断等） */
 struct intr_ctx {
+	/* ic_nest：系统接口定义字段 ic_nest（类型 volatile） */
 	volatile unsigned ic_nest;	/* current nesting depth          */
+	/* ic_maxnest：系统接口定义字段 ic_maxnest（类型 volatile） */
 	volatile unsigned ic_maxnest;	/* high-water mark                */
+	/* ic_in：系统接口定义字段 ic_in（类型 volatile） */
 	volatile unsigned ic_in;	/* 1 while servicing anything     */
+	/* ic_vec/INTR_NEST_MAX：系统接口定义字段 ic_vec（类型 unsigned）；系统接口定义字段 INTR_NEST_MAX（类型 unsigned） */
 	unsigned	ic_vec[INTR_NEST_MAX];	/* vector stack, [0] outermost */
+	/* ic_entered：系统接口定义字段 ic_entered（类型 unsigned） */
 	unsigned	ic_entered;	/* handlers entered on this CPU   */
+	/* ic_deep：系统接口定义字段 ic_deep（类型 unsigned） */
 	unsigned	ic_deep;	/* entries past INTR_NEST_MAX     */
+	/* ic_bad：系统接口定义字段 ic_bad（类型 unsigned） */
 	unsigned	ic_bad;		/* exits without a matching entry */
+	/* ic_conc：系统接口定义字段 ic_conc（类型 unsigned） */
 	unsigned	ic_conc;	/* same vector already in service */
+	/* ic_frame：系统接口定义字段 ic_frame（类型 unsigned） */
 	unsigned	ic_frame;	/* most recent interrupted frame  */
+	/* ic_sp：ic：栈指针 */
 	unsigned	ic_sp;		/* ESP at the most recent entry   */
+	/* ic_spmin：系统接口定义字段 ic_spmin（类型 unsigned） */
 	unsigned	ic_spmin;	/* lowest ESP seen (stack use)    */
+	/* ic_cli：系统接口定义字段 ic_cli（类型 unsigned） */
 	unsigned	ic_cli;		/* times this CPU masked locally  */
 	/*
 	 * S444 (step 6c): how long this CPU stays deaf in a handler.
@@ -134,8 +147,11 @@ struct intr_ctx {
 	 * 表达的那个意义，它的最大值就是判断上半部是否太胖的那个数：设计文档要求
 	 * 上半部只做最小工作。按核记录，打印时用 TSC 换算。
 	 */
+	/* ic_t0：系统接口定义字段 ic_t0（类型 unsigned） */
 	unsigned	ic_t0;		/* TSC at the outermost entry     */
+	/* ic_irq_max：ic：irq：最大值 */
 	unsigned	ic_irq_max;	/* longest handler, TSC ticks     */
+	/* ic_irq_max_vec：ic：irq：最大值：vec */
 	unsigned	ic_irq_max_vec;	/* which vector that was          */
 };
 

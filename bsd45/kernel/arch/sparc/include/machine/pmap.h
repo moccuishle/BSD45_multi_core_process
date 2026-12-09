@@ -16,11 +16,17 @@
 #define	PMAP_SEGMAP_SIZE	256
 #define	PMAP_PT_SIZE		1024
 
+/* 作用：物理地址映射结构，管理页表与虚拟地址到物理地址的转换 */
 struct pmap {
+	/* pm_ctx：物理地址映射：ctx */
 	unsigned	pm_ctx;		/* MMU context number */
+	/* pm_segmap：物理地址映射：segmap */
 	unsigned	*pm_segmap;	/* KVA of the segment map */
+	/* pm_count：物理地址映射：计数 */
 	short		pm_count;
+	/* pm_dref：物理地址映射：页目录引用计数 */
 	short		pm_dref;
+	/* pmap_statistics/pm_stats：物理地址映射指针：statistics；物理地址映射：统计信息 */
 	struct pmap_statistics	pm_stats;
 };
 

@@ -64,14 +64,23 @@
 #define FDBLK 512
 #define NUMTYPES 4
 
+/* 作用：文件描述符类型描述 */
 struct fd_type {
+	/* sectrac：体系结构相关代码字段 sectrac（类型 int） */
 	int	sectrac;		/* sectors per track         */
+	/* secsize：体系结构相关代码字段 secsize（类型 int） */
 	int	secsize;		/* size code for sectors     */
+	/* datalen：体系结构相关代码字段 datalen（类型 int） */
 	int	datalen;		/* data len when secsize = 0 */
+	/* gap：体系结构相关代码字段 gap（类型 int） */
 	int	gap;			/* gap len between sectors   */
+	/* tracks：体系结构相关代码字段 tracks（类型 int） */
 	int	tracks;			/* total num of tracks       */
+	/* size：对象/缓冲区大小 */
 	int	size;			/* size of disk in sectors   */
+	/* steptrac：体系结构相关代码字段 steptrac（类型 int） */
 	int	steptrac;		/* steps per cylinder        */
+	/* trans：体系结构相关代码字段 trans（类型 int） */
 	int	trans;			/* transfer speed code       */
 };
 
@@ -82,12 +91,19 @@ struct fd_type fd_types[NUMTYPES] = {
 	{ 9,2,0xFF,0x2A,40,720,1,1 },	/* 360k floppy in DD drive     */
 };
 
+/* 作用：文件描述符私有数据联合视图 */
 struct fd_u {
+	/* type：类型 */
 	int type;		/* Drive type (HD, DD     */
+	/* active：体系结构相关代码字段 active（类型 int） */
 	int active;		/* Drive activity boolean */
+	/* motor：体系结构相关代码字段 motor（类型 int） */
 	int motor;		/* Motor on flag          */
+	/* buf/head：数据缓冲区；链表头 */
 	struct buf head;	/* Head of buf chain      */
+	/* buf/rhead：数据缓冲区；体系结构相关代码字段 rhead（类型 struct） */
 	struct buf rhead;	/* Raw head of buf chain  */
+	/* reset：复位 */
 	int reset;
 } fd_unit[NFD];
 

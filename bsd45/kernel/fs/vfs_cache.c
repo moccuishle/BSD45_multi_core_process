@@ -33,14 +33,23 @@ extern unsigned strlen(const char *);
 #define	NCHASH		32
 #define	NC_NAMELEN	48
 
+/* 作用：内核名称缓存的哈希/LRU条目（教学简化版） */
 struct ncent {
+	/* used：已使用标记/数量 */
 	int		used;
+	/* neg：文件系统字段 neg（类型 int） */
 	int		neg;		/* 1 = negative entry (name not here) */
+	/* dv_id：dv：标识符 */
 	unsigned	dv_id;
+	/* v_id：vnode：标识符 */
 	unsigned	v_id;
+	/* name/NC_NAMELEN：名称字符串；文件系统字段 NC_NAMELEN（类型 char） */
 	char		name[NC_NAMELEN];
+	/* vnode/vp：文件系统字段 vnode（类型 struct）；vnode 指针 */
 	struct vnode	*vp;
+	/* hnext：文件系统字段 hnext（类型 int） */
 	int		hnext;
+	/* lprev/lnext：文件系统字段 lprev（类型 int）；文件系统字段 lnext（类型 int） */
 	int		lprev, lnext;	/* LRU of live entries */
 };
 

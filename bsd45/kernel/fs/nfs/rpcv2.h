@@ -68,21 +68,33 @@
 /*
  * Structures used for RPCAUTH_KERB4.
  */
+/* 作用：NFS 相关的 nfsrpc_fullverf 结构 */
 struct nfsrpc_fullverf {
+	/* u_long/t1：u：超长名称计数；文件系统字段 t1（类型 u_long） */
 	u_long		t1;
+	/* u_long/t2：u：超长名称计数；文件系统字段 t2（类型 u_long） */
 	u_long		t2;
+	/* u_long/w2：u：超长名称计数；文件系统字段 w2（类型 u_long） */
 	u_long		w2;
 };
 
+/* 作用：NFS 相关的 nfsrpc_fullblock 结构 */
 struct nfsrpc_fullblock {
+	/* u_long/t1：u：超长名称计数；文件系统字段 t1（类型 u_long） */
 	u_long		t1;
+	/* u_long/t2：u：超长名称计数；文件系统字段 t2（类型 u_long） */
 	u_long		t2;
+	/* u_long/w1：u：超长名称计数；文件系统字段 w1（类型 u_long） */
 	u_long		w1;
+	/* u_long/w2：u：超长名称计数；文件系统字段 w2（类型 u_long） */
 	u_long		w2;
 };
 
+/* 作用：NFS 相关的 nfsrpc_nickverf 结构 */
 struct nfsrpc_nickverf {
+	/* u_long/kind：u：超长名称计数；文件系统字段 kind（类型 u_long） */
 	u_long			kind;
+	/* nfsrpc_fullverf/verf：文件系统字段 nfsrpc_fullverf（类型 struct）；文件系统字段 verf（类型 struct） */
 	struct nfsrpc_fullverf	verf;
 };
 

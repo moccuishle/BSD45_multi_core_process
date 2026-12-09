@@ -12,9 +12,13 @@
 #ifndef _MACHINE_SYSREGS_H_
 #define _MACHINE_SYSREGS_H_
 
+/* 作用：保存的系统寄存器集合 */
 struct sysregs {
+	/* ds/es/fs/gs：数据段寄存器；附加段寄存器；FS 段寄存器（常用于线程本地存储）；GS 段寄存器（常用于线程本地存储） */
 	unsigned long	ds, es, fs, gs;
+	/* edi/esi/ebp/esp：x86 目的变址寄存器 EDI；x86 源变址寄存器 ESI；x86 基址指针寄存器 EBP；x86 栈指针寄存器 ESP */
 	unsigned long	edi, esi, ebp, esp;
+	/* ebx/edx/ecx/eax：x86 基址寄存器 EBX；x86 数据寄存器 EDX；x86 计数寄存器 ECX；x86 累加器寄存器 EAX */
 	unsigned long	ebx, edx, ecx, eax;
 	/*
 	 * S533/A4: SysV callee-saved registers.  A user program may keep a live
@@ -28,7 +32,9 @@ struct sysregs {
 	 * 位于 eax 与 eip 之间：入口汇编先压它们再压 GPR 块，而 CPU 的中断帧
 	 * 是更早压入的，落在更高地址。
 	 */
+	/* r12/r13/r14/r15：系统寄存器字段 r12（类型 unsigned）；系统寄存器字段 r13（类型 unsigned）；系统寄存器字段 r14（类型 unsigned）；系统寄存器字段 r15（类型 unsigned） */
 	unsigned long	r12, r13, r14, r15;
+	/* eip/cs/eflags/uesp/ss：x86 指令指针 EIP；代码段寄存器；系统寄存器字段 eflags（类型 unsigned）；系统寄存器字段 uesp（类型 unsigned）；栈段寄存器 */
 	unsigned long	eip, cs, eflags, uesp, ss;
 };
 

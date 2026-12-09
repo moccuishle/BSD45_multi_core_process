@@ -681,7 +681,9 @@ bsd45_syscall(struct sysregs *r)
 		break;
 	}
 	case 46: {			/* sigaction(sig, nsa, osa) */
+		/* 作用：匿名结构体，用于把相关字段组合成一个局部数据单位 */
 		struct {
+			/* handler/mask/flags：系统接口定义字段 handler（类型 unsigned）；位掩码；标志位集合 */
 			unsigned handler, mask, flags;
 		} sa, old;
 		int sig = (int)tf_arg1(r);

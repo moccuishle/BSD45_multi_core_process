@@ -18,23 +18,38 @@
  *	vm_object_t		Virtual memory object.
  */
 
+/* 作用：虚拟内存对象，抽象页缓存与后备存储 */
 struct vm_object {
+	/* pglist/memq：虚拟内存管理字段 pglist（类型 struct）；虚拟内存管理字段 memq（类型 struct） */
 	struct pglist		memq;		/* Resident memory */
+	/* TAILQ_ENTRY/vm_object/object_list：虚拟内存管理字段 TAILQ_ENTRY（类型 TAILQ_ENTRY(vm_object)）；虚拟内存：虚拟内存对象；虚拟内存对象：链表 */
 	TAILQ_ENTRY(vm_object)	object_list;	/* list of all objects */
+	/* u_short/flags：虚拟内存管理字段 u_short（类型 u_short）；标志位集合 */
 	u_short			flags;		/* see below */
+	/* u_short/paging_in_progress：虚拟内存管理字段 u_short（类型 u_short）；虚拟内存管理字段 paging_in_progress（类型 u_short） */
 	u_short			paging_in_progress; /* Paging (in or out) so
 						    don't collapse or destroy */
+	/* simple_lock_data_t/Lock：simple：锁：数据区：t；虚拟内存管理字段 Lock（类型 simple_lock_data_t） */
 	simple_lock_data_t	Lock;		/* Synchronization */
+	/* ref_count：引用计数：计数 */
 	int			ref_count;	/* How many refs?? */
+	/* vm_size_t/size：虚拟内存：对象/缓冲区大小：t；对象/缓冲区大小 */
 	vm_size_t		size;		/* Object size */
+	/* resident_page_count：驻留页数：页指针：计数 */
 	int			resident_page_count;
 						/* number of resident pages */
+	/* vm_object/copy：虚拟内存：虚拟内存对象；写时复制标记 */
 	struct vm_object	*copy;		/* Object that holds copies of
 						   my changed pages */
+	/* vm_pager_t/pager：虚拟内存：pager：t；虚拟内存管理字段 pager（类型 vm_pager_t） */
 	vm_pager_t		pager;		/* Where to get data */
+	/* vm_offset_t/paging_offset：虚拟内存：对象内偏移：t；paging：对象内偏移 */
 	vm_offset_t		paging_offset;	/* Offset into paging space */
+	/* vm_object/shadow：虚拟内存：虚拟内存对象；影子对象 */
 	struct vm_object	*shadow;	/* My shadow */
+	/* vm_offset_t/shadow_offset：虚拟内存：对象内偏移：t；影子对象：对象内偏移 */
 	vm_offset_t		shadow_offset;	/* Offset in shadow */
+	/* TAILQ_ENTRY/vm_object/cached_list：虚拟内存管理字段 TAILQ_ENTRY（类型 TAILQ_ENTRY(vm_object)）；虚拟内存：虚拟内存对象；cached：链表 */
 	TAILQ_ENTRY(vm_object)	cached_list;	/* for persistence */
 };
 /*
@@ -46,8 +61,11 @@ struct vm_object {
 
 TAILQ_HEAD(vm_object_hash_head, vm_object_hash_entry);
 
+/* 作用：虚拟内存对象哈希表中的条目 */
 struct vm_object_hash_entry {
+	/* TAILQ_ENTRY/vm_object_hash_entry/hash_links：虚拟内存子系统字段 TAILQ_ENTRY（类型 TAILQ_ENTRY(vm_object_hash_entry)）；虚拟内存：虚拟内存对象：hash：链表条目；虚拟内存子系统字段 hash_links（类型 TAILQ_ENTRY(vm_object_hash_entry)） */
 	TAILQ_ENTRY(vm_object_hash_entry)  hash_links;	/* hash chain links */
+	/* vm_object_t/object：虚拟内存：虚拟内存对象：t；虚拟内存对象 */
 	vm_object_t			   object;	/* object represented */
 };
 

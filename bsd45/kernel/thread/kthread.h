@@ -153,57 +153,86 @@ struct process;
 #define	SCEV_UNRUN	8	/* blocked / zombie */
 #define	SCEV_DEL	9	/* sched_rq_del: taken off a run queue */
 
+/* 作用：内核线程控制块，保存内核执行流的状态、内核栈与入口函数 */
 struct kthread {
+	/* t_state：t：状态 */
 	int		t_state;
+	/* t_tid：内核字段 t_tid（类型 int） */
 	int		t_tid;
+	/* t_name：t：名称字符串 */
 	const char	*t_name;
+	/* t_entry：函数指针：t：链表条目（内核回调） */
 	void		(*t_entry)(void *);	/* kernel threads only */
+	/* t_arg：t：参数 */
 	void		*t_arg;
+	/* t_ksp：内核字段 t_ksp（类型 unsigned） */
 	unsigned long	t_ksp;		/* saved kernel esp while switched out */
+	/* t_stack_top：内核字段 t_stack_top（类型 unsigned） */
 	unsigned long	t_stack_top;
+	/* t_stack_va：内核字段 t_stack_va（类型 void） */
 	void		*t_stack_va;
+	/* t_used：t：已使用标记/数量 */
 	int		t_used;
 	/* KLT: threads belonging to a process form a list via t_next;
 	 * t_proc points back to the owning kernel process object. */
+	/* process/t_proc：内核字段 process（类型 struct）；t：进程指针 */
 	struct process	*t_proc;
+	/* kthread/t_next：内核字段 kthread（类型 struct）；t：指向下一个节点 */
 	struct kthread	*t_next;	/* next thread in proc->uk_p_threads list */
+	/* kthread/t_rqnext：内核字段 kthread（类型 struct）；内核字段 t_rqnext（类型 struct） */
 	struct kthread	*t_rqnext;	/* next TCB in the kernel-thread run queue */
+	/* t_onrq：内核字段 t_onrq（类型 int） */
 	int		t_onrq;		/* 1 if currently linked on that queue */
 	/* S428: per-CPU user run queue link.  A user TCB sits on exactly one
 	 * CPU's queue while it is KT_RUNNABLE; t_runq_cpu is that CPU, or -1.
 	 * It is separate from t_rqnext above because kernel threads (t_proc==0)
 	 * queue globally, and a TCB is only ever one of the two.  KT_RUNNING
 	 * implies t_runq_cpu == -1: a running TCB is on a CPU, not a queue. */
+	/* kthread/t_runq：内核字段 kthread（类型 struct）；内核字段 t_runq（类型 struct） */
 	struct kthread	*t_runq;
+	/* t_runq_cpu：t：runq：CPU 编号 */
 	int		t_runq_cpu;
 	/* Scheduling: the quantum is per-thread, fairness is per-process. */
 	/* ---- scheduling: dynamic priority, quantum, workload class ---- */
+	/* t_prio：内核字段 t_prio（类型 int） */
 	int		t_prio;		/* base priority 0(low)..19(high) */
+	/* t_curprio：内核字段 t_curprio（类型 int） */
 	int		t_curprio;	/* effective priority (dynamic boosts/decay) */
 	/* priority inheritance: a low-prio holder temporarily runs at a
 	 * high-prio waiter's level, then restores its original priority. */
+	/* t_base_prio：t：基址：prio */
 	int		t_base_prio;	/* original priority before inheritance */
+	/* t_inherit_prio：内核字段 t_inherit_prio（类型 int） */
 	int		t_inherit_prio;	/* donated priority (0 = none) */
+	/* t_blocked_on：内核字段 t_blocked_on（类型 int） */
 	int		t_blocked_on;	/* tid of thread holding the wanted lock, -1 none */
 	/* preemption control: >0 means in a kernel critical section; the
 	 * thread cannot be preempted until it returns to zero.  User mode is
 	 * always preemptable; preemption happens at safe points only. */
+	/* t_preempt_cnt：t：preempt：计数 */
 	int		t_preempt_cnt;
+	/* t_ticks：t：时钟滴答数 */
 	int		t_ticks;	/* ticks consumed in current quantum */
+	/* t_quantum：内核字段 t_quantum（类型 int） */
 	int		t_quantum;	/* quantum for this slice (workload-tuned) */
+	/* t_sleep_ticks：t：sleep：时钟滴答数 */
 	int		t_sleep_ticks;	/* ticks slept: I/O-bound detector */
+	/* t_starve：内核字段 t_starve（类型 int） */
 	int		t_starve;	/* ticks waiting: anti-starvation boost */
 	/* S463 probe: kernel entries executed by this TCB.  The per-CPU
 	 * counter says *where* the work landed; this says *who* did it, which
 	 * is what names the thread that keeps re-entering the kernel instead
 	 * of running in user mode. */
+	/* t_syscalls：内核字段 t_syscalls（类型 unsigned） */
 	unsigned	t_syscalls;
+	/* t_cpu_burst：t：CPU 编号：burst */
 	int		t_cpu_burst;	/* consecutive CPU ticks: CPU-bound detector */
 	/* S424: remaining ticks of the "woken from a real sleep, treat as
 	 * interactive" boost.  The old test was t_sleep_ticks > 0, but that
 	 * counter is never cleared, so every thread that had ever blocked
 	 * kept the boost forever and it stopped discriminating anything.
 	 * This one decays per tick so the boost only covers the wakeup. */
+	/* t_ioboost：内核字段 t_ioboost（类型 int） */
 	int		t_ioboost;
 	/* S424: per-thread CPU charge for the BSD interaction penalty.
 	 * uk_estcpu is per process, so with it alone an 8-thread process
@@ -211,39 +240,63 @@ struct kthread {
 	 * shared the same penalty; charging the TCB makes the scheduler's
 	 * unit (a thread) match its accounting unit.  uk_estcpu keeps being
 	 * maintained for /dev/ps compatibility. */
+	/* t_estcpu：内核字段 t_estcpu（类型 int） */
 	int		t_estcpu;
+	/* t_lastcpu：内核字段 t_lastcpu（类型 int） */
 	int		t_lastcpu;	/* affinity: last CPU this thread ran on */
 	/* S424: where the thread *prefers* to run (affinity hint only).
 	 * Ownership (t_oncpu) is a kernel-stack mutex, not affinity - it is
 	 * released once the CPU has switched off the stack, so an idle CPU
 	 * may pick the thread up. */
+	/* t_want_cpu：t：want：CPU 编号 */
 	int		t_want_cpu;
 	/* S413: the CPU that currently owns this TCB, -1 when unowned.  A TCB
 	 * is only ever resumed by its owner, which is what stops two CPUs
 	 * from running the same thread (and sharing its kernel stack). */
+	/* t_oncpu：内核字段 t_oncpu（类型 int） */
 	int		t_oncpu;
 	/* S413: slot was released by the thread still running on it.  The
 	 * slot may not be handed out again until the CPU leaves that stack. */
+	/* t_reap_cpu：t：reap：CPU 编号 */
 	int		t_reap_cpu;
+	/* t_wchan：内核字段 t_wchan（类型 void） */
 	void		*t_wchan;	/* non-NULL => blocked on this channel */
+	/* kthread/t_wqnext：内核字段 kthread（类型 struct）；内核字段 t_wqnext（类型 struct） */
 	struct kthread	*t_wqnext;	/* S200: next TCB on a sync wait queue */
+	/* sysregs/t_regs：内核字段 sysregs（类型 struct）；内核字段 t_regs（类型 struct） */
 	struct sysregs	t_regs;
+	/* t_wait_pid：t：wait：进程 ID */
 	int		t_wait_pid;
+	/* t_wait_status：t：wait：状态 */
 	unsigned	t_wait_status;
+	/* t_wait_options：t：wait：选项标志 */
 	int		t_wait_options;
+	/* t_pipeidx：内核字段 t_pipeidx（类型 int） */
 	int		t_pipeidx;
+	/* t_piperw：内核字段 t_piperw（类型 int） */
 	int		t_piperw;
+	/* t_pipeat：内核字段 t_pipeat（类型 unsigned） */
 	unsigned	t_pipeat;
+	/* t_pipelen：内核字段 t_pipelen（类型 unsigned） */
 	unsigned	t_pipelen;
+	/* t_exitcode：内核字段 t_exitcode（类型 int） */
 	int		t_exitcode;
+	/* t_join_tid：内核字段 t_join_tid（类型 int） */
 	int		t_join_tid;	/* thread waiting in thread_join */
+	/* t_detached：内核字段 t_detached（类型 int） */
 	int		t_detached;
+	/* t_sigmask：内核字段 t_sigmask（类型 unsigned） */
 	unsigned	t_sigmask;	/* thread-directed blocked mask */
+	/* t_sig：t：信号编号 */
 	unsigned	t_sig;		/* thread-directed pending signals */
 	/* os.md mechanism 4: scheduling/IPL properties */
+	/* t_base_ipl：t：基址：ipl */
 	int		t_base_ipl;	/* preemption sensitivity (0..15) */
+	/* t_eff_ipl：内核字段 t_eff_ipl（类型 int） */
 	int		t_eff_ipl;	/* base + priority inheritance */
+	/* t_preemptable：内核字段 t_preemptable（类型 int） */
 	int		t_preemptable;	/* may its resources be taken over? */
+	/* t_boosted：内核字段 t_boosted（类型 int） */
 	int		t_boosted;	/* inheriting a higher level */
 	/*
 	 * S439: the last scheduler transition of this TCB.
@@ -259,11 +312,17 @@ struct kthread {
 	 * 要写几百万行。每个 TCB 只记最后一次迁移，代价是几次写（本来就在同一条
 	 * cache line 上），却能一直留到转储那一刻——"定位问题不要靠猜"要的就是这个。
 	 */
+	/* t_last_ev：t：末项：ev */
 	unsigned char	t_last_ev;	/* S439: SCEV_* code */
+	/* t_last_cpu：t：末项：CPU 编号 */
 	signed char	t_last_cpu;
+	/* t_last_st：t：末项：文件状态 */
 	signed char	t_last_st;
+	/* t_last_oncpu：t：末项：oncpu */
 	short		t_last_oncpu;
+	/* t_last_rq：t：末项：rq */
 	short		t_last_rq;
+	/* t_last_pad：t：末项：pad */
 	short		t_last_pad;
 };
 

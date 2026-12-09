@@ -40,7 +40,9 @@
 /*
  * Internet address (a structure for historical reasons)
  */
+/* 作用：IPv4 地址 */
 struct in_addr {
+	/* u_long/s_addr：u：超长名称计数；套接字/文件描述符参数：地址 */
 	u_long s_addr;
 };
 
@@ -90,11 +92,17 @@ struct in_addr {
 /*
  * Socket address, internet style.
  */
+/* 作用：IPv4 套接字地址 */
 struct sockaddr_in {
+	/* u_char/sin_len：网络协议栈字段 u_char（类型 u_char）；sin：数据长度（字节） */
 	u_char	sin_len;
+	/* u_char/sin_family：网络协议栈字段 u_char（类型 u_char）；sin：地址族 */
 	u_char	sin_family;
+	/* u_short/sin_port：网络协议栈字段 u_short（类型 u_short）；sin：端口号 */
 	u_short	sin_port;
+	/* in_addr/sin_addr：in：地址；sin：地址 */
 	struct	in_addr sin_addr;
+	/* sin_zero：网络协议栈字段 sin_zero（类型 char） */
 	char	sin_zero[8];
 };
 
@@ -105,8 +113,11 @@ struct sockaddr_in {
  * The ip_dst is used for the first-hop gateway when using a source route
  * (this gets put into the header proper).
  */
+/* 作用：IPv4 选项缓冲区 */
 struct ip_opts {
+	/* in_addr/ip_dst：in：地址；IP 协议：目的地址 */
 	struct	in_addr ip_dst;		/* first hop, 0 w/o src rt */
+	/* ip_opts：IP 协议：opts */
 	char	ip_opts[40];		/* actually variable in size */
 };
 
@@ -138,8 +149,11 @@ struct ip_opts {
 /*
  * Argument structure for IP_ADD_MEMBERSHIP and IP_DROP_MEMBERSHIP.
  */
+/* 作用：IP 组播加入/退出请求 */
 struct ip_mreq {
+	/* in_addr/imr_multiaddr：in：地址；网络协议栈字段 imr_multiaddr（类型 struct） */
 	struct	in_addr imr_multiaddr;	/* IP multicast address of group */
+	/* in_addr/imr_interface：in：地址；网络协议栈字段 imr_interface（类型 struct） */
 	struct	in_addr imr_interface;	/* local IP address of interface */
 };
 

@@ -19,20 +19,35 @@
 #define	ACPI_MAX_IOAPIC	4
 #define	ACPI_MAX_ISO	24
 
+/* 作用：系统接口定义中使用的 acpi_madt 结构，字段含义见各成员注释 */
 struct acpi_madt {
+	/* valid：有效标记 */
 	int	valid;
+	/* table_pa：系统接口定义字段 table_pa（类型 unsigned） */
 	unsigned table_pa;
+	/* lapic_pa：系统接口定义字段 lapic_pa（类型 unsigned） */
 	unsigned lapic_pa;			/* 0 = use the 0xFEE00000 default */
+	/* n_cpu：n：CPU 编号 */
 	int	n_cpu;
+	/* apic_id/MAXCPU：apic：标识符；系统接口定义字段 MAXCPU（类型 unsigned） */
 	unsigned apic_id[MAXCPU];		/* real hardware ids */
+	/* cpu_enabled/MAXCPU：CPU 编号：enabled；系统接口定义字段 MAXCPU（类型 int） */
 	int	cpu_enabled[MAXCPU];
+	/* n_ioapic：系统接口定义字段 n_ioapic（类型 int） */
 	int	n_ioapic;
+	/* ioapic_id/ACPI_MAX_IOAPIC：ioapic：标识符；系统接口定义字段 ACPI_MAX_IOAPIC（类型 unsigned） */
 	unsigned ioapic_id[ACPI_MAX_IOAPIC];
+	/* ioapic_pa/ACPI_MAX_IOAPIC：系统接口定义字段 ioapic_pa（类型 unsigned）；系统接口定义字段 ACPI_MAX_IOAPIC（类型 unsigned） */
 	unsigned ioapic_pa[ACPI_MAX_IOAPIC];
+	/* ioapic_gsi/ACPI_MAX_IOAPIC：系统接口定义字段 ioapic_gsi（类型 unsigned）；系统接口定义字段 ACPI_MAX_IOAPIC（类型 unsigned） */
 	unsigned ioapic_gsi[ACPI_MAX_IOAPIC];
+	/* n_iso：系统接口定义字段 n_iso（类型 int） */
 	int	n_iso;
+	/* iso_irq/ACPI_MAX_ISO：系统接口定义字段 iso_irq（类型 unsigned）；系统接口定义字段 ACPI_MAX_ISO（类型 unsigned） */
 	unsigned iso_irq[ACPI_MAX_ISO];
+	/* iso_gsi/ACPI_MAX_ISO：系统接口定义字段 iso_gsi（类型 unsigned）；系统接口定义字段 ACPI_MAX_ISO（类型 unsigned） */
 	unsigned iso_gsi[ACPI_MAX_ISO];
+	/* iso_flags/ACPI_MAX_ISO：iso：标志位集合；系统接口定义字段 ACPI_MAX_ISO（类型 unsigned） */
 	unsigned iso_flags[ACPI_MAX_ISO];
 };
 

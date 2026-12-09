@@ -24,23 +24,38 @@
  * The userreq routine interfaces protocols to the system and is
  * described below.
  */
+/* 作用：协议交换块，描述协议域中的协议操作函数 */
 struct protosw {
+	/* pr_type：pr：类型 */
 	short	pr_type;		/* socket type used for */
+	/* domain/pr_domain：协议域；pr：协议域 */
 	struct	domain *pr_domain;	/* domain protocol a member of */
+	/* pr_protocol：系统接口定义字段 pr_protocol（类型 short） */
 	short	pr_protocol;		/* protocol number */
+	/* pr_flags：pr：标志位集合 */
 	short	pr_flags;		/* see below */
 /* protocol-protocol hooks */
+	/* pr_input：函数指针：pr：输入（系统接口定义回调） */
 	void	(*pr_input)();		/* input to protocol (from below) */
+	/* pr_output：函数指针：pr：输出（系统接口定义回调） */
 	int	(*pr_output)();		/* output to protocol (from above) */
+	/* pr_ctlinput：函数指针：pr_ctlinput（系统接口定义回调） */
 	void	(*pr_ctlinput)();	/* control input (from below) */
+	/* pr_ctloutput：函数指针：pr_ctloutput（系统接口定义回调） */
 	int	(*pr_ctloutput)();	/* control output (from above) */
 /* user-protocol hook */
+	/* pr_usrreq：函数指针：pr_usrreq（系统接口定义回调） */
 	int	(*pr_usrreq)();		/* user request: see list below */
 /* utility hooks */
+	/* pr_init：函数指针：pr：初始化（系统接口定义回调） */
 	void	(*pr_init)();		/* initialization hook */
+	/* pr_fasttimo：函数指针：pr_fasttimo（系统接口定义回调） */
 	void	(*pr_fasttimo)();	/* fast timeout (200ms) */
+	/* pr_slowtimo：函数指针：pr_slowtimo（系统接口定义回调） */
 	void	(*pr_slowtimo)();	/* slow timeout (500ms) */
+	/* pr_drain：函数指针：pr_drain（系统接口定义回调） */
 	void	(*pr_drain)();		/* flush any excess space possible */
+	/* pr_sysctl：函数指针：pr_sysctl（系统接口定义回调） */
 	int	(*pr_sysctl)();		/* sysctl for protocol */
 };
 

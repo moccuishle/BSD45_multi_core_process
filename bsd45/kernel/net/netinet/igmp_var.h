@@ -11,15 +11,25 @@
  * MULTICAST 1.1
  */
 
+/* 作用：IGMP 统计 */
 struct igmpstat {
+	/* u_long/igps_rcv_total：u：超长名称计数；网络协议栈字段 igps_rcv_total（类型 u_long） */
 	u_long	igps_rcv_total;		/* total IGMP messages received */
+	/* u_long/igps_rcv_tooshort：u：超长名称计数；网络协议栈字段 igps_rcv_tooshort（类型 u_long） */
 	u_long	igps_rcv_tooshort;	/* received with too few bytes */
+	/* u_long/igps_rcv_badsum：u：超长名称计数；网络协议栈字段 igps_rcv_badsum（类型 u_long） */
 	u_long	igps_rcv_badsum;	/* received with bad checksum */
+	/* u_long/igps_rcv_queries：u：超长名称计数；网络协议栈字段 igps_rcv_queries（类型 u_long） */
 	u_long	igps_rcv_queries;	/* received membership queries */
+	/* u_long/igps_rcv_badqueries：u：超长名称计数；网络协议栈字段 igps_rcv_badqueries（类型 u_long） */
 	u_long	igps_rcv_badqueries;	/* received invalid queries */
+	/* u_long/igps_rcv_reports：u：超长名称计数；网络协议栈字段 igps_rcv_reports（类型 u_long） */
 	u_long	igps_rcv_reports;	/* received membership reports */
+	/* u_long/igps_rcv_badreports：u：超长名称计数；网络协议栈字段 igps_rcv_badreports（类型 u_long） */
 	u_long	igps_rcv_badreports;	/* received invalid reports */
+	/* u_long/igps_rcv_ourreports：u：超长名称计数；网络协议栈字段 igps_rcv_ourreports（类型 u_long） */
 	u_long	igps_rcv_ourreports;	/* received reports for our groups */
+	/* u_long/igps_snd_reports：u：超长名称计数；网络协议栈字段 igps_snd_reports（类型 u_long） */
 	u_long	igps_snd_reports;	/* sent membership reports */
 };
 

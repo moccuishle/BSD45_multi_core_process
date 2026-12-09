@@ -5,8 +5,11 @@
 /*
  * Tcp+ip header, after ip options removed.
  */
+/* 作用：TCP over IP 合并首部（用于抓包与调试） */
 struct tcpiphdr {
+	/* ipovly/ti_i：网络协议栈字段 ipovly（类型 struct）；网络协议栈字段 ti_i（类型 struct） */
 	struct 	ipovly ti_i;		/* overlaid ip structure */
+	/* tcphdr/ti_t：网络协议栈字段 tcphdr（类型 struct）；网络协议栈字段 ti_t（类型 struct） */
 	struct	tcphdr ti_t;		/* tcp header */
 };
 #define	ti_next		ti_i.ih_next

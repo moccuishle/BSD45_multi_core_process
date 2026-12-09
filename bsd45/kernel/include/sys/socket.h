@@ -47,8 +47,11 @@
 /*
  * Structure used for manipulating linger option.
  */
+/* 作用：系统接口定义中使用的 linger 结构，字段含义见各成员注释 */
 struct	linger {
+	/* l_onoff：系统接口定义字段 l_onoff（类型 int） */
 	int	l_onoff;		/* option on/off */
+	/* l_linger：系统接口定义字段 l_linger（类型 int） */
 	int	l_linger;		/* linger time in seconds */
 };
 
@@ -95,9 +98,13 @@ struct	linger {
  * Structure used by kernel to store most
  * addresses.
  */
+/* 作用：通用套接字地址 */
 struct sockaddr {
+	/* u_char/sa_len：系统接口定义字段 u_char（类型 u_char）；sa：数据长度（字节） */
 	u_char	sa_len;			/* total length */
+	/* u_char/sa_family：系统接口定义字段 u_char（类型 u_char）；sa：地址族 */
 	u_char	sa_family;		/* address family */
+	/* sa_data：sa：数据区 */
 	char	sa_data[14];		/* actually longer; address value */
 };
 
@@ -105,8 +112,11 @@ struct sockaddr {
  * Structure used by kernel to pass protocol
  * information in raw sockets.
  */
+/* 作用：套接字的协议族与协议号 */
 struct sockproto {
+	/* u_short/sp_family：系统接口定义字段 u_short（类型 u_short）；栈指针：地址族 */
 	u_short	sp_family;		/* address family */
+	/* u_short/sp_protocol：系统接口定义字段 u_short（类型 u_short）；栈指针：protocol */
 	u_short	sp_protocol;		/* protocol */
 };
 
@@ -212,13 +222,21 @@ struct sockproto {
  * Message header for recvmsg and sendmsg calls.
  * Used value-result for recvmsg, value only for sendmsg.
  */
+/* 作用：消息头，用于 sendmsg/recvmsg 的分散/聚集I/O */
 struct msghdr {
+	/* caddr_t/msg_name：系统接口定义字段 caddr_t（类型 caddr_t）；msg：名称字符串 */
 	caddr_t	msg_name;		/* optional address */
+	/* u_int/msg_namelen：系统接口定义字段 u_int（类型 u_int）；msg：名称长度 */
 	u_int	msg_namelen;		/* size of address */
+	/* iovec/msg_iov：系统接口定义字段 iovec（类型 struct）；系统接口定义字段 msg_iov（类型 struct） */
 	struct	iovec *msg_iov;		/* scatter/gather array */
+	/* u_int/msg_iovlen：系统接口定义字段 u_int（类型 u_int）；系统接口定义字段 msg_iovlen（类型 u_int） */
 	u_int	msg_iovlen;		/* # elements in msg_iov */
+	/* caddr_t/msg_control：系统接口定义字段 caddr_t（类型 caddr_t）；系统接口定义字段 msg_control（类型 caddr_t） */
 	caddr_t	msg_control;		/* ancillary data, see below */
+	/* u_int/msg_controllen：系统接口定义字段 u_int（类型 u_int）；系统接口定义字段 msg_controllen（类型 u_int） */
 	u_int	msg_controllen;		/* ancillary data buffer len */
+	/* msg_flags：msg：标志位集合 */
 	int	msg_flags;		/* flags on received message */
 };
 
@@ -237,9 +255,13 @@ struct msghdr {
  * not expressible by flags.  The format is a sequence
  * of message elements headed by cmsghdr structures.
  */
+/* 作用：辅助数据（控制消息）头 */
 struct cmsghdr {
+	/* u_int/cmsg_len：系统接口定义字段 u_int（类型 u_int）；cmsg：数据长度（字节） */
 	u_int	cmsg_len;		/* data byte count, including hdr */
+	/* cmsg_level：cmsg：协议层/层级 */
 	int	cmsg_level;		/* originating protocol */
+	/* cmsg_type：cmsg：类型 */
 	int	cmsg_type;		/* protocol-specific type */
 /* followed by	u_char  cmsg_data[]; */
 };
@@ -262,20 +284,30 @@ struct cmsghdr {
 /*
  * 4.3 compat sockaddr, move to compat file later
  */
+/* 作用：系统接口定义中使用的 osockaddr 结构，字段含义见各成员注释 */
 struct osockaddr {
+	/* u_short/sa_family：系统接口定义字段 u_short（类型 u_short）；sa：地址族 */
 	u_short	sa_family;		/* address family */
+	/* sa_data：sa：数据区 */
 	char	sa_data[14];		/* up to 14 bytes of direct address */
 };
 
 /*
  * 4.3-compat message header (move to compat file later).
  */
+/* 作用：4.3BSD 兼容消息头 */
 struct omsghdr {
+	/* caddr_t/msg_name：系统接口定义字段 caddr_t（类型 caddr_t）；msg：名称字符串 */
 	caddr_t	msg_name;		/* optional address */
+	/* msg_namelen：msg：名称长度 */
 	int	msg_namelen;		/* size of address */
+	/* iovec/msg_iov：系统接口定义字段 iovec（类型 struct）；系统接口定义字段 msg_iov（类型 struct） */
 	struct	iovec *msg_iov;		/* scatter/gather array */
+	/* msg_iovlen：系统接口定义字段 msg_iovlen（类型 int） */
 	int	msg_iovlen;		/* # elements in msg_iov */
+	/* caddr_t/msg_accrights：系统接口定义字段 caddr_t（类型 caddr_t）；系统接口定义字段 msg_accrights（类型 caddr_t） */
 	caddr_t	msg_accrights;		/* access rights sent/received */
+	/* msg_accrightslen：系统接口定义字段 msg_accrightslen（类型 int） */
 	int	msg_accrightslen;
 };
 

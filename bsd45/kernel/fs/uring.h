@@ -21,31 +21,53 @@
 #define	URING_OFF_SQ	64
 #define	URING_OFF_CQ	(URING_OFF_SQ + URING_ENTRIES * 24)
 
+/* 作用：io_uring 提交队列项 */
 struct uring_sqe {
+	/* sq_op：sq：操作码 */
 	unsigned	sq_op;		/* 1 read, 2 write */
+	/* sq_fd：sq：文件描述符 */
 	unsigned	sq_fd;
+	/* sq_off：sq：偏移量 */
 	unsigned	sq_off;
+	/* sq_len：sq：数据长度（字节） */
 	unsigned	sq_len;
+	/* sq_buf：sq：数据缓冲区 */
 	unsigned	sq_buf;		/* user buffer VA */
+	/* sq_user_data：sq：user：数据区 */
 	unsigned	sq_user_data;
 };
 
+/* 作用：io_uring 完成队列项 */
 struct uring_cqe {
+	/* cq_user_data：cq：user：数据区 */
 	unsigned	cq_user_data;
+	/* cq_result：cq：结果 */
 	int		cq_result;
+	/* cq_flags：cq：标志位集合 */
 	unsigned	cq_flags;
 };
 
+/* 作用：io_uring 共享环形缓冲区头部 */
 struct uring_header {
+	/* magic：魔数（格式标识） */
 	unsigned	magic;
+	/* entries：文件系统字段 entries（类型 unsigned） */
 	unsigned	entries;
+	/* sq_head：sq：链表头 */
 	unsigned	sq_head;	/* kernel consumer */
+	/* sq_tail：sq：链表尾 */
 	unsigned	sq_tail;	/* user producer */
+	/* cq_head：cq：链表头 */
 	unsigned	cq_head;	/* user consumer */
+	/* cq_tail：cq：链表尾 */
 	unsigned	cq_tail;	/* kernel producer */
+	/* sq_dropped：文件系统字段 sq_dropped（类型 unsigned） */
 	unsigned	sq_dropped;
+	/* cq_overflow：文件系统字段 cq_overflow（类型 unsigned） */
 	unsigned	cq_overflow;
+	/* flags：标志位集合 */
 	unsigned	flags;
+	/* pad：文件系统字段 pad（类型 unsigned） */
 	unsigned	pad[7];
 };
 

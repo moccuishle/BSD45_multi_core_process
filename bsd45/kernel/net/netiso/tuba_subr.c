@@ -94,9 +94,13 @@ tuba_init()
 		panic("tuba_init");
 }
 
+/* 作用：网络协议栈中使用的 addr_arg 结构，字段含义见各成员注释 */
 struct addr_arg {
+	/* error：错误码 */
 	int	error;
+	/* offset：对象内偏移 */
 	int	offset;
+	/* u_long/sum：u：超长名称计数；网络协议栈字段 sum（类型 u_long） */
 	u_long	sum;
 };
 

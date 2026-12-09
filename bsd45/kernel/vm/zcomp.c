@@ -30,9 +30,13 @@
 #define	ZCOMP_VA	KVA_ZCOMP	/* S488: used to alias the scratch group */
 #define	ZCOMP_POOL_PAGES	(ZCOMP_SLOT_COUNT / 2)
 
+/* 作用：内存压缩（zcomp）使用的页内压缩槽 */
 struct zslot {
+	/* z_data：压缩槽：数据区 */
 	unsigned char	*z_data;	/* 2 KB inside a pool page, or 0 */
+	/* z_len：压缩槽：数据长度（字节） */
 	unsigned	 z_len;
+	/* z_used：压缩槽：已使用标记/数量 */
 	int		 z_used;
 };
 

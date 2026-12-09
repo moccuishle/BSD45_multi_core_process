@@ -61,16 +61,26 @@ SOFTWARE.
 /*
  *	Fixed part of clnp header
  */
+/* 作用：CLNP 协议固定首部 */
 struct clnp_fixed {
+	/* u_char/cnf_proto_id：网络协议栈字段 u_char（类型 u_char）；cnf：协议号：标识符 */
 	u_char	cnf_proto_id;		/* network layer protocol identifier */
+	/* u_char/cnf_hdr_len：网络协议栈字段 u_char（类型 u_char）；cnf：hdr：数据长度（字节） */
 	u_char	cnf_hdr_len;		/* length indicator (octets) */
+	/* u_char/cnf_vers：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 cnf_vers（类型 u_char） */
 	u_char	cnf_vers;			/* version/protocol identifier extension */
+	/* u_char/cnf_ttl：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 cnf_ttl（类型 u_char） */
 	u_char	cnf_ttl;			/* lifetime (500 milliseconds) */
+	/* u_char/cnf_type：网络协议栈字段 u_char（类型 u_char）；cnf：类型 */
 	u_char	cnf_type;			/* type code */
 								/* Includes err_ok, more_segs, and seg_ok */
+	/* u_char/cnf_seglen_msb：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 cnf_seglen_msb（类型 u_char） */
 	u_char	cnf_seglen_msb;		/* pdu segment length (octets) high byte */
+	/* u_char/cnf_seglen_lsb：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 cnf_seglen_lsb（类型 u_char） */
 	u_char	cnf_seglen_lsb;		/* pdu segment length (octets) low byte */
+	/* u_char/cnf_cksum_msb：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 cnf_cksum_msb（类型 u_char） */
 	u_char	cnf_cksum_msb;		/* checksum high byte */
+	/* u_char/cnf_cksum_lsb：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 cnf_cksum_lsb（类型 u_char） */
 	u_char	cnf_cksum_lsb;		/* checksum low byte */
 };
 #define CNF_TYPE	0x1f
@@ -85,9 +95,13 @@ struct clnp_fixed {
 /*
  *	Segmentation part of clnp header
  */
+/* 作用：网络协议栈中使用的 clnp_segment 结构，字段含义见各成员注释 */
 struct clnp_segment {
+	/* u_short/cng_id：网络协议栈字段 u_short（类型 u_short）；cng：标识符 */
 	u_short	cng_id;				/* data unit identifier */
+	/* u_short/cng_off：网络协议栈字段 u_short（类型 u_short）；cng：偏移量 */
 	u_short	cng_off;			/* segment offset */
+	/* u_short/cng_tot_len：网络协议栈字段 u_short（类型 u_short）；cng：tot：数据长度（字节） */
 	u_short	cng_tot_len;		/* total length */
 };
 
@@ -113,22 +127,37 @@ struct clnp_segment {
  *		All the fragment code assumes that the entire clnp header is 
  *	contained in the first mbuf.
  */
+/* 作用：网络协议栈中使用的 clnp_frag 结构，字段含义见各成员注释 */
 struct clnp_frag {
+	/* u_int/cfr_first：网络协议栈字段 u_int（类型 u_int）；cfr：首项 */
 	u_int				cfr_first;		/* offset of first byte of this frag */
+	/* u_int/cfr_last：网络协议栈字段 u_int（类型 u_int）；cfr：末项 */
 	u_int				cfr_last;		/* offset of last byte of this frag */
+	/* u_int/cfr_bytes：网络协议栈字段 u_int（类型 u_int）；网络协议栈字段 cfr_bytes（类型 u_int） */
 	u_int				cfr_bytes;		/* bytes to shave to get to data */
+	/* mbuf/cfr_data：网络协议栈字段 mbuf（类型 struct）；cfr：数据区 */
 	struct mbuf			*cfr_data;		/* ptr to data for this frag */
+	/* clnp_frag/cfr_next：网络协议栈字段 clnp_frag（类型 struct）；cfr：指向下一个节点 */
 	struct clnp_frag	*cfr_next;		/* next fragment in list */
 };
 
+/* 作用：网络协议栈中使用的 clnp_fragl 结构，字段含义见各成员注释 */
 struct clnp_fragl {
+	/* iso_addr/cfl_src：iso：地址；cfl：源地址 */
 	struct iso_addr		cfl_src;		/* source of the pkt */
+	/* iso_addr/cfl_dst：iso：地址；cfl：目的地址 */
 	struct iso_addr		cfl_dst;		/* destination of the pkt */
+	/* u_short/cfl_id：网络协议栈字段 u_short（类型 u_short）；cfl：标识符 */
 	u_short				cfl_id;			/* id of the pkt */
+	/* u_char/cfl_ttl：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 cfl_ttl（类型 u_char） */
 	u_char				cfl_ttl;		/* current ttl of pkt */
+	/* u_short/cfl_last：网络协议栈字段 u_short（类型 u_short）；cfl：末项 */
 	u_short				cfl_last;		/* offset of last byte of packet */
+	/* mbuf/cfl_orighdr：网络协议栈字段 mbuf（类型 struct）；网络协议栈字段 cfl_orighdr（类型 struct） */
 	struct mbuf 		*cfl_orighdr;	/* ptr to original header */
+	/* clnp_frag/cfl_frags：网络协议栈字段 clnp_frag（类型 struct）；网络协议栈字段 cfl_frags（类型 struct） */
 	struct clnp_frag	*cfl_frags;		/* linked list of fragments for pkt */
+	/* clnp_fragl/cfl_next：网络协议栈字段 clnp_fragl（类型 struct）；cfl：指向下一个节点 */
 	struct clnp_fragl	*cfl_next;		/* next pkt being reassembled */
 };
 
@@ -143,31 +172,47 @@ struct clnp_fragl {
  *	means that the option is not present. The length any option
  *	does not include the option code or option length fields.
  */
+/* 作用：网络协议栈中使用的 clnp_optidx 结构，字段含义见各成员注释 */
 struct clnp_optidx {
+	/* u_short/cni_securep：网络协议栈字段 u_short（类型 u_short）；网络协议栈字段 cni_securep（类型 u_short） */
 	u_short	cni_securep;		/* ptr to beginning of security option */
+	/* cni_secure_len：cni：secure：数据长度（字节） */
 	char	cni_secure_len;		/* length of entire security option */
 
+	/* u_short/cni_srcrt_s：网络协议栈字段 u_short（类型 u_short）；cni：srcrt：套接字/文件描述符参数 */
 	u_short	cni_srcrt_s;		/* offset of start of src rt option */
+	/* u_short/cni_srcrt_len：网络协议栈字段 u_short（类型 u_short）；cni：srcrt：数据长度（字节） */
 	u_short	cni_srcrt_len;		/* length of entire src rt option */
 
+	/* u_short/cni_recrtp：网络协议栈字段 u_short（类型 u_short）；网络协议栈字段 cni_recrtp（类型 u_short） */
 	u_short	cni_recrtp;			/* ptr to beginning of recrt option */
+	/* cni_recrt_len：cni：recrt：数据长度（字节） */
 	char	cni_recrt_len;		/* length of entire recrt option */
 
+	/* cni_priorp：网络协议栈字段 cni_priorp（类型 char） */
 	char	cni_priorp;			/* ptr to priority option */
 
+	/* u_short/cni_qos_formatp：网络协议栈字段 u_short（类型 u_short）；网络协议栈字段 cni_qos_formatp（类型 u_short） */
 	u_short	cni_qos_formatp;	/* ptr to format of qos option */
+	/* cni_qos_len：cni：qos：数据长度（字节） */
 	char	cni_qos_len;		/* length of entire qos option */
 
+	/* u_char/cni_er_reason：网络协议栈字段 u_char（类型 u_char）；网络协议栈字段 cni_er_reason（类型 u_char） */
 	u_char	cni_er_reason;		/* reason from ER pdu option */
 
 								/* ESIS options */
 
+	/* u_short/cni_esct：网络协议栈字段 u_short（类型 u_short）；网络协议栈字段 cni_esct（类型 u_short） */
 	u_short	cni_esct;			/* value from ISH ESCT option */
 
+	/* u_short/cni_netmaskp：网络协议栈字段 u_short（类型 u_short）；网络协议栈字段 cni_netmaskp（类型 u_short） */
 	u_short	cni_netmaskp;		/* ptr to beginning of netmask option */
+	/* cni_netmask_len：cni：netmask：数据长度（字节） */
 	char	cni_netmask_len;		/* length of entire netmask option */
 
+	/* u_short/cni_snpamaskp：网络协议栈字段 u_short（类型 u_short）；网络协议栈字段 cni_snpamaskp（类型 u_short） */
 	u_short	cni_snpamaskp;		/* ptr to beginning of snpamask option */
+	/* cni_snpamask_len：cni：snpamask：数据长度（字节） */
 	char	cni_snpamask_len;		/* length of entire snpamask option */
 
 };
@@ -341,12 +386,19 @@ DISC_UNSUPPSRCRT, DISC_UNSUPPRECRT, REASS_INTERFERE };
 #define	TR_CHUCK		0x40	/* drop packet in rclnp_input */
 #define	TR_BLAST		0x80	/* force rclnp_output to blast many packet */
 #define	TR_RAWLOOP		0x100	/* make if_loop call clnpintr directly */
+/* 作用：网络协议栈中使用的 troll 结构，字段含义见各成员注释 */
 struct troll {
+	/* tr_ops：任务寄存器：ops */
 	int		tr_ops;				/* operations to perform */
+	/* tr_dup_size：任务寄存器：dup：对象/缓冲区大小 */
 	float	tr_dup_size;		/* % to duplicate */
+	/* tr_dup_freq：任务寄存器：dup：freq */
 	float	tr_dup_freq;		/* frequency to duplicate packets */
+	/* tr_drop_freq：任务寄存器：drop：freq */
 	float	tr_drop_freq;		/* frequence to drop packets */
+	/* tr_mtu_adj：任务寄存器：mtu：adj */
 	int		tr_mtu_adj;			/* delta to adjust if mtu */
+	/* tr_blast_cnt：任务寄存器：blast：计数 */
 	int		tr_blast_cnt;		/* # of pkts to blast out */
 };
 
@@ -401,19 +453,29 @@ extern float troll_random;
  *	information necessary to determine whether the new packet
  *	to send requires a new header to be built.
  */
+/* 作用：网络协议栈中使用的 clnp_cache 结构，字段含义见各成员注释 */
 struct clnp_cache {
 	/* these fields are used to check the validity of the cache */
+	/* iso_addr/clc_dst：iso：地址；clc：目的地址 */
 	struct iso_addr		clc_dst;		/* destination of packet */
+	/* mbuf/clc_options：网络协议栈字段 mbuf（类型 struct）；clc：选项标志 */
 	struct mbuf 		*clc_options;	/* ptr to options mbuf */
+	/* clc_flags：clc：标志位集合 */
 	int					clc_flags;		/* flags passed to clnp_output */
 
 	/* these fields are state that clnp_output requires to finish the pkt */
+	/* clc_segoff：网络协议栈字段 clc_segoff（类型 int） */
 	int					clc_segoff;		/* offset of seg part of header */
+	/* rtentry/clc_rt：网络协议栈字段 rtentry（类型 struct）；网络协议栈字段 clc_rt（类型 struct） */
 	struct rtentry		*clc_rt;		/* ptr to rtentry (points into
 											the route structure) */
+	/* sockaddr/clc_firsthop：网络协议栈字段 sockaddr（类型 struct）；网络协议栈字段 clc_firsthop（类型 struct） */
 	struct sockaddr		*clc_firsthop;	/* first hop of packet */
+	/* ifnet/clc_ifp：网络协议栈字段 ifnet（类型 struct）；clc：网络接口指针 */
 	struct ifnet		*clc_ifp;		/* ptr to interface structure */
+	/* iso_ifaddr/clc_ifa：网络协议栈字段 iso_ifaddr（类型 struct）；网络协议栈字段 clc_ifa（类型 struct） */
 	struct iso_ifaddr	*clc_ifa;		/* ptr to interface address */
+	/* mbuf/clc_hdr：网络协议栈字段 mbuf（类型 struct）；网络协议栈字段 clc_hdr（类型 struct） */
 	struct mbuf 		*clc_hdr;		/* cached pkt hdr (finally)! */
 };
 

@@ -11,8 +11,10 @@
 #ifndef _MACHINE_PTE_H_
 #define _MACHINE_PTE_H_
 
+/* 作用：页表项中使用的 pte 结构，字段含义见各成员注释 */
 struct pte {
 	unsigned long
+		/* pg_p/pg_rw/pg_us/pg_pwt/pg_pcd/pg_a/pg_d/pg_ps/pg_g/pg_avail/pg_pfn/pg_avail2/pg_nx：pg：指针；页表项字段 pg_rw（类型 unsigned）；页表项字段 pg_us（类型 unsigned）；页表项字段 pg_pwt（类型 unsigned）；页表项字段 pg_pcd（类型 unsigned）；pg：a.out 头；页表项字段 pg_d（类型 unsigned）；pg：处理器状态字；页表项字段 pg_g（类型 unsigned）；pg：可用标记；页表项字段 pg_pfn（类型 unsigned）；页表项字段 pg_avail2（类型 unsigned）；页表项字段 pg_nx（类型 unsigned） */
 		pg_p:1,		/* present */
 		pg_rw:1,	/* writable */
 		pg_us:1,	/* user accessible */

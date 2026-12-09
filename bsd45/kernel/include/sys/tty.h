@@ -9,9 +9,13 @@
  * Clists are character lists, which is a variable length linked list
  * of cblocks, with a count of the number of characters in the list.
  */
+/* 作用：字符队列（tty 输入输出缓冲） */
 struct clist {
+	/* c_cc：系统接口定义字段 c_cc（类型 int） */
 	int	c_cc;		/* Number of characters in the clist. */
+	/* c_cf：系统接口定义字段 c_cf（类型 char） */
 	char	*c_cf;		/* Pointer to the first cblock. */
+	/* c_cl：系统接口定义字段 c_cl（类型 char） */
 	char	*c_cl;		/* Pointer to the last cblock. */
 };
 
@@ -22,34 +26,60 @@ struct clist {
  * Glue could be masks of what to echo and circular buffer
  * (low, high, timeout).
  */
+/* 作用：终端（tty）设备状态 */
 struct tty {
+	/* clist/t_rawq：系统接口定义字段 clist（类型 struct）；系统接口定义字段 t_rawq（类型 struct） */
 	struct	clist t_rawq;		/* Device raw input queue. */
+	/* t_rawcc：系统接口定义字段 t_rawcc（类型 long） */
 	long	t_rawcc;		/* Raw input queue statistics. */
+	/* clist/t_canq：系统接口定义字段 clist（类型 struct）；系统接口定义字段 t_canq（类型 struct） */
 	struct	clist t_canq;		/* Device canonical queue. */
+	/* t_cancc：系统接口定义字段 t_cancc（类型 long） */
 	long	t_cancc;		/* Canonical queue statistics. */
+	/* clist/t_outq：系统接口定义字段 clist（类型 struct）；系统接口定义字段 t_outq（类型 struct） */
 	struct	clist t_outq;		/* Device output queue. */
+	/* t_outcc：系统接口定义字段 t_outcc（类型 long） */
 	long	t_outcc;		/* Output queue statistics. */
+	/* u_char/t_line：系统接口定义字段 u_char（类型 u_char）；t：行号 */
 	u_char	t_line;			/* Interface to device drivers. */
+	/* dev_t/t_dev：设备号：t；t：设备号 */
 	dev_t	t_dev;			/* Device. */
+	/* t_state：t：状态 */
 	int	t_state;		/* Device and driver (TS*) state. */
+	/* t_flags：t：标志位集合 */
 	int	t_flags;		/* Tty flags. */
+	/* pgrp/t_pgrp：系统接口定义字段 pgrp（类型 struct）；系统接口定义字段 t_pgrp（类型 struct） */
 	struct	pgrp *t_pgrp;		/* Foreground process group. */
+	/* session/t_session：系统接口定义字段 session（类型 struct）；系统接口定义字段 t_session（类型 struct） */
 	struct	session *t_session;	/* Enclosing session. */
+	/* selinfo/t_rsel：系统接口定义字段 selinfo（类型 struct）；系统接口定义字段 t_rsel（类型 struct） */
 	struct	selinfo t_rsel;		/* Tty read/oob select. */
+	/* selinfo/t_wsel：系统接口定义字段 selinfo（类型 struct）；系统接口定义字段 t_wsel（类型 struct） */
 	struct	selinfo t_wsel;		/* Tty write select. */
+	/* termios/t_termios：系统接口定义字段 termios（类型 struct）；系统接口定义字段 t_termios（类型 struct） */
 	struct	termios t_termios;	/* Termios state. */
+	/* winsize/t_winsize：系统接口定义字段 winsize（类型 struct）；系统接口定义字段 t_winsize（类型 struct） */
 	struct	winsize t_winsize;	/* Window size. */
 					/* Start output. */
+	/* t_oproc：函数指针：t_oproc（系统接口定义回调） */
 	void	(*t_oproc) __P((struct tty *));
 					/* Stop output. */
+	/* t_stop：函数指针：t：停止（系统接口定义回调） */
 	void	(*t_stop) __P((struct tty *, int));
 					/* Set hardware state. */
+	/* t_param：函数指针：t_param（系统接口定义回调） */
 	int	(*t_param) __P((struct tty *, struct termios *));
+	/* t_sc：t：信号上下文 */
 	void	*t_sc;			/* XXX: net/if_sl.c:sl_softc. */
+	/* t_column：系统接口定义字段 t_column（类型 short） */
 	short	t_column;		/* Tty output column. */
+	/* t_rocount/t_rocol：系统接口定义字段 t_rocount（类型 short）；系统接口定义字段 t_rocol（类型 short） */
 	short	t_rocount, t_rocol;	/* Tty. */
+	/* t_hiwat：系统接口定义字段 t_hiwat（类型 short） */
 	short	t_hiwat;		/* High water mark. */
+	/* t_lowat：系统接口定义字段 t_lowat（类型 short） */
 	short	t_lowat;		/* Low water mark. */
+	/* t_gen：t：文件代际号 */
 	short	t_gen;			/* Generation number. */
 };
 
@@ -107,8 +137,11 @@ struct tty {
 #define	VTAB		5
 #define	RETURN		6
 
+/* 作用：波特率映射表 */
 struct speedtab {
+	/* sp_speed：栈指针：speed */
 	int sp_speed;			/* Speed. */
+	/* sp_code：栈指针：code */
 	int sp_code;			/* Code. */
 };
 

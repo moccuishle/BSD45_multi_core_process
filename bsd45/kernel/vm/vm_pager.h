@@ -12,12 +12,19 @@
 
 TAILQ_HEAD(pagerlst, pager_struct);
 
+/* 作用：分页器对象，描述一个后备存储来源 */
 struct	pager_struct {
+	/* TAILQ_ENTRY/pager_struct/pg_list：虚拟内存子系统字段 TAILQ_ENTRY（类型 TAILQ_ENTRY(pager_struct)）；虚拟内存子系统字段 pager_struct（类型 TAILQ_ENTRY(pager_struct)）；pg：链表 */
 	TAILQ_ENTRY(pager_struct) pg_list;	/* links for list management */
+	/* caddr_t/pg_handle：虚拟内存子系统字段 caddr_t（类型 caddr_t）；虚拟内存子系统字段 pg_handle（类型 caddr_t） */
 	caddr_t			  pg_handle;	/* ext. handle (vp, dev, fp) */
+	/* pg_type：pg：类型 */
 	int			  pg_type;	/* type of pager */
+	/* pg_flags：pg：标志位集合 */
 	int			  pg_flags;	/* flags */
+	/* pagerops/pg_ops：虚拟内存子系统字段 pagerops（类型 struct）；虚拟内存子系统字段 pg_ops（类型 struct） */
 	struct pagerops		  *pg_ops;	/* pager operations */
+	/* pg_data：pg：数据区 */
 	void			  *pg_data;	/* private pager data */
 };
 
@@ -31,19 +38,27 @@ struct	pager_struct {
 #define PG_CLUSTERGET	1
 #define PG_CLUSTERPUT	2
 
+/* 作用：分页器操作函数表 */
 struct	pagerops {
+	/* pgo_init：函数指针：pgo：初始化（虚拟内存子系统回调） */
 	void		(*pgo_init)		/* Initialize pager. */
 			    __P((void));
+	/* pgo_alloc：函数指针：pgo_alloc（虚拟内存子系统回调） */
 	vm_pager_t	(*pgo_alloc)		/* Allocate pager. */
 			    __P((caddr_t, vm_size_t, vm_prot_t, vm_offset_t));
+	/* pgo_dealloc：函数指针：pgo_dealloc（虚拟内存子系统回调） */
 	void		(*pgo_dealloc)		/* Disassociate. */
 			    __P((vm_pager_t));
+	/* pgo_getpages：函数指针：pgo_getpages（虚拟内存子系统回调） */
 	int		(*pgo_getpages)		/* Get (read) page. */
 			    __P((vm_pager_t, vm_page_t *, int, boolean_t));
+	/* pgo_putpages：函数指针：pgo_putpages（虚拟内存子系统回调） */
 	int		(*pgo_putpages)		/* Put (write) page. */
 			    __P((vm_pager_t, vm_page_t *, int, boolean_t));
+	/* pgo_haspage：函数指针：pgo_haspage（虚拟内存子系统回调） */
 	boolean_t  	(*pgo_haspage)		/* Does pager have page? */
 			    __P((vm_pager_t, vm_offset_t));
+	/* pgo_cluster：函数指针：pgo_cluster（虚拟内存子系统回调） */
 	void		(*pgo_cluster)		/* Return range of cluster. */
 			    __P((vm_pager_t, vm_offset_t,
 				 vm_offset_t *, vm_offset_t *));

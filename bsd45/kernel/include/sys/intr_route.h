@@ -35,15 +35,25 @@
 /* Probe vector used to prove a routed GSI really arrives where it should. */
 #define	INTR_PROBE_VECTOR	0x30
 
+/* 作用：中断路由信息（IRQ、GSI、向量与目标CPU） */
 struct intr_route {
+	/* irq：系统接口定义字段 irq（类型 int） */
 	int	irq;		/* ISA IRQ number                        */
+	/* gsi：系统接口定义字段 gsi（类型 int） */
 	int	gsi;		/* global system interrupt (ACPI)         */
+	/* vec：系统接口定义字段 vec（类型 int） */
 	int	vec;		/* interrupt vector the controller delivers */
+	/* cpu：CPU 编号 */
 	int	cpu;		/* target CPU index (policy)              */
+	/* backend：系统接口定义字段 backend（类型 int） */
 	int	backend;	/* INTR_BACKEND_*                         */
+	/* masked：系统接口定义字段 masked（类型 int） */
 	int	masked;		/* 1 = backend entry masked               */
+	/* fixed：系统接口定义字段 fixed（类型 int） */
 	int	fixed;		/* 1 = affinity pinned by the operator    */
+	/* count：计数 */
 	unsigned count;		/* deliveries observed (probe routes)     */
+	/* errors：系统接口定义字段 errors（类型 unsigned） */
 	unsigned errors;
 };
 
