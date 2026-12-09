@@ -295,11 +295,28 @@
     `ls /project/module01`、`ls /project/module03` 各层目录正确，`wc` 读回
     131072 字节，`grep` 命中文件内容标识。
 
-### 二、下一步（S532：回归四端口 + 回到 amd64）
+- **S532（四端口回归，Windows 单一宿主）**：
+  - 本机 Windows 缺 `clang`/`ld.lld`（`tools/amd64-clang` 报
+    `exec: clang: not found`，MIPS 也缺 lld），用 MSYS2 pacman 安装
+    `mingw-w64-ucrt-x86_64-clang`（23.1.7）与 `mingw-w64-ucrt-x86_64-lld`
+    （23.1.7）后恢复；这是 Windows 上跑 amd64/mips 交叉构建的前置条件。
+  - i386：`build_kernel.ps1` exit 0，`build/bsd45.elf` text 0x28c58。
+  - ARM：`build_cross.ps1 -Arch arm` 对象 + `CROSS_LINK=1` 链接
+    `build/bsd45-arm.elf` exit 0。
+  - amd64：`build_cross.ps1 -Arch amd64` 对象 + 链接
+    `build/bsd45-amd64.elf`（text 0x2bc6b，VMA 0xffffffff80101000）exit 0。
+  - MIPS：`CROSS_LINK=1 build_cross.ps1 -Arch mips` 链接
+    `build/bsd45-mips.elf`（370288 B）exit 0；`tools/test_mips.ps1`
+    输出 `mips monitor: PASSED`（banner/help/mem/physmem/avail 五项）。
+  - 耦合门禁 `tools/check-x86-coupling.sh`：9 项 PASS + `coupling gate: OK`。
+  - 结论：S531 的镜像布局与 LBA 改动未影响其他端口构建与 MIPS 启动。
 
-1. 四端口回归：i386 全量 + ARM/MIPS/amd64 对象/链接，确认镜像与 LBA
-   改动未影响其他端口。
-2. 回到 amd64：ATAPI 大块 PIO 与 isofs 根（原 S529/S530 顺延内容）。
+### 二、下一步（S532 续：回到 amd64）
+
+1. ~~四端口回归~~（已完成，见上）。
+2. 回到 amd64：先把 amd64 的 ISO 构建纳入 Windows 脚本（`build_iso.ps1`
+   目前显式拒绝非 i386），再用 QEMU 复现 S529 的 ATAPI 2048 B PIO 读回
+   全 0 / isofs 根回退空 tmpfs。找到 bug 要有日志证据，不靠猜。
 3. 遗留：`mkjlfs` 三实现仍限单文件 4 MiB，项目含大文件时需给 mkfs 补二级
    间接；`mkdisk.*`（FFS 3 MiB 路径）仍用 LBA 8192，未随 JLFS 安装路径改动。
 
