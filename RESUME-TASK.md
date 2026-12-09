@@ -1,47 +1,67 @@
 # BSD45 任务恢复文本（全项目唯一恢复入口）
 
-> ## ★ 唯一恢复入口（2026-12-09，S531）
+> ## ★ 唯一恢复入口（2026-12-10，S540）
 >
 > 新机器只读这一节即可恢复；从 §0 起都是历史记录，与本节冲突时以本节为准。
 > 本节是**全文件唯一的恢复入口**，其余标“历史参考”的小节只用于查细节。
 
-### 〇、新机器 5 分钟恢复（克隆即开工）
+### 〇、新机器恢复（克隆 → 构建 → 验收）
 
-1. **克隆**（主仓即完整源码；镜像仓内容相同，只作备份）：
+1. **克隆**（主仓即完整源码；`alloc` 是独立镜像远端，内容相同，只作备份）：
    ```bash
-   git clone git@github.com:moccuishle/BSD45_multi_core_process.git work
-   cd work          # 仓库根：RESUME-TASK.md 在这里，源码在 bsd45/
+   git clone https://github.com/moccuishle/BSD45_multi_core_process.git work
+   cd work                 # 仓库根：RESUME-TASK.md 在这里，源码在 bsd45/
+   git remote add alloc https://github.com/moccuishle/BSD45_multiprocess_allocation.git
+   git fetch alloc
    ```
+   已配 SSH 时主仓也可用
+   `ssh://ssh.github.com:443/moccuishle/BSD45_multi_core_process.git`。
+   只恢复任务而暂不构建时，克隆后直接读本文件 §一、§二。
+
 2. **工具链**：
-   - Windows：MSYS2（`make`、`gcc`）+ MinGW-w64（`gcc/ld/objcopy`）+
-     `xorriso` + QEMU（`qemu-system-i386` 等）+ 带 OpenSSH 的 `git`/`ssh`。
-     脚本用 `tools-find.ps1` 自动找工具，找不到时按提示设 `QEMU` 等环境变量。
-   - Ubuntu：`gcc make clang lld qemu-system-x86 qemu-system-arm
-     qemu-system-mipsel`（交叉端口另装 `arm-none-eabi-gcc`）。
-3. **构建**（生成物都不入库）：
+   - Windows：MSYS2 ucrt64（`make`、`gcc`、`objcopy`、`arm-none-eabi-gcc`、
+     `qemu-system-*`、`xorriso`）+ PowerShell 5。脚本用 `tools-find.ps1`
+     自动找工具；找不到时按提示设 `QEMU` / `QEMU_ARM`。
+   - Ubuntu：`gcc make clang lld xorriso qemu-system-x86 qemu-system-arm
+     qemu-system-mipsel`；ARM 交叉另装 `arm-none-eabi-gcc`。
+   - 端口与 QEMU 机器：i386/amd64 → `qemu-system-i386`；ARM →
+     `qemu-system-arm -M virt -cpu cortex-a15`；MIPS →
+     `qemu-system-mipsel -M malta`。
+
+3. **构建与快速验收**（生成物都不入库）：
    ```bash
    cd bsd45
-   make arch=x86      # i386：全量编译 + 链接 build/bsd45.elf
-   # Windows 追加 ISO（Makefile 只出内核，不出 ISO）：
-   powershell -NoProfile -ExecutionPolicy Bypass -File build_iso.ps1
-   make arch=arm      # 其余端口：arm | mips | amd64（对象/链接）
-   make test-mips     # MIPS 自动启动并校验 monitor
+   # Windows
+   powershell -NoProfile -ExecutionPolicy Bypass -File build_kernel.ps1   # i386
+   powershell -NoProfile -ExecutionPolicy Bypass -File tools\test_s3.ps1  # S3: PASSED
+   powershell -NoProfile -ExecutionPolicy Bypass -File tools\test_arm.ps1 # arm monitor: PASSED
+   # Ubuntu
+   make arch=x86 && make arch=arm
+   make test-arm
+   bash tools/check-x86-coupling.sh        # 期望 coupling gate: OK（9 项 PASS）
    ```
-4. **快速验收**（Windows）：
-   ```powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File tools\test_hdd_install.ps1
-   # 期望：install: SUCCESS + *** DISK BOOT OK ***
-   bash tools/all_tests.sh    # 26 套；固定 24 PASS + 2 个已知失效
+   需要 ISO 时（Windows）：`build_iso.ps1`；全量回归：
+   `bash tools/all_tests.sh`（含已知失效项，以单项脚本结果为准）。
+
+4. **从哪继续**：看 §一“当前状态”第一行的最新提交，再看 §二“下一步”。
+   本入口修订于 S540；最新功能提交 S539（ARM 中断/时钟已实测，MIPS 只交
+   代码、未编译）。
+
+5. **提交约定（必须）**：每阶段同时推 `origin main` 与 `alloc main`；
+   commit 签名固定两行：
    ```
-5. **从哪继续**：直接看下面“二、下一步”（当前是 S534）。历史细节在归档里查，
-   不要把任何“历史参考 / 开工清单”当作入口。
+   (Handled and submitted by the deepseekv4flash
+   \本条目由 deepseekv4flash模型处理提交)
+   ```
 
 > 生成物 `bsd45/build/`、`bsd45/out/`、`bsd45/hdd/BSD45.JLFS`、`BSD45.FFS`、
 > `*.iso`、`*.img` 均不入库，克隆后由脚本重建；不要提交它们。
 
 ### 一、当前状态
 
-- 最新提交：S539（ARM/MIPS 内核态中断/时钟打通：ARM 向量表+GIC+
+- 最新提交：S540（重写“唯一恢复入口”：克隆地址/双远端、工具链、
+  构建与验收命令、继续入口、提交约定，见下方 S540 小节）。
+  上一提交 S539（ARM/MIPS 内核态中断/时钟打通：ARM 向量表+GIC+
   generic timer 已编译并在 QEMU virt 实测；MIPS 按用户要求只改代码，
   未编译/未测试，见下方 S539 小节）。
   上一提交 S538（`kernel/arch/*/x86.asm` 全部改名为 `system.asm`，
@@ -663,11 +683,26 @@
   - 回归：i386 `build_kernel.ps1` + `tools/test_s3.ps1` PASS；
     `tools/check-x86-coupling.sh` 9 项 PASS。
 
-### 二、下一步（S539 已完成）
+- **S540（恢复入口重写，2026-12-10）**：
+  - 重写文件开头的“唯一恢复入口”，面向“新机器克隆即恢复”：
+    - 克隆改为 HTTPS 主仓 + 单独添加 `alloc` 镜像远端，保留 SSH
+      （`ssh://git@ssh.github.com:443/...`）备选；
+    - 工具链按 Windows（MSYS2 ucrt64、ARM 交叉、QEMU、xorriso）与
+      Ubuntu 分开列；端口与 QEMU 机器对应关系写清；
+    - 构建/验收命令更新为当前有效的 `build_kernel.ps1`、
+      `tools/test_s3.ps1`（S3: PASSED）、`tools/test_arm.ps1`
+      （arm monitor: PASSED）、`check-x86-coupling.sh`（9 项 PASS），
+      并保留 `make arch=x86|arm`、`make test-arm`；
+    - “从哪继续”改为指向 §一最新提交（S539）与 §二下一步，不再写
+      过时的 S534；
+    - 明确双远端推送与两行 commit 签名。
+  - 删除旧入口里过时的 `test_hdd_install.ps1` 必过项与
+    “26 套固定 24 PASS”的绝对数字，避免新机器误判。
 
-S539（ARM/MIPS 中断/时钟）完成。MIPS 代码尚未编译验证，后续在 Ubuntu
-上跑 `make arch=mips` / `make test-mips` 时需先确认 CP0 节拍频率
-（`COUNT_HZ`）与 TLB 自省代码。可选的后续项：
+### 二、下一步（S540 已完成）
+
+S540（恢复入口重写）完成。当前最新功能提交是 S539：ARM 中断/时钟已
+实测，MIPS 只交代码、未编译。可选的后续项：
 
 1. amd64 的 `hal_pmap_bootstrap_alloc()` 仍返回 0，monitor `map` 命令在
    amd64 不可用（`pte`/`pte_frame` 已可用）；需要时用 `pmap_as_kern_map`
