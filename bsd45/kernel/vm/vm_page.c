@@ -1,738 +1,365 @@
-/* 
- * Copyright (c) 1991, 1993
- *	The Regents of the University of California.  All rights reserved.
- *
- * This code is derived from software contributed to Berkeley by
- * The Mach Operating System project at Carnegie-Mellon University.
- *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions
- * are met:
- * 1. Redistributions of source code must retain the above copyright
- *    notice, this list of conditions and the following disclaimer.
- * 2. Redistributions in binary form must reproduce the above copyright
- *    notice, this list of conditions and the following disclaimer in the
- *    documentation and/or other materials provided with the distribution.
- * 3. All advertising materials mentioning features or use of this software
- *    must display the following acknowledgement:
- *	This product includes software developed by the University of
- *	California, Berkeley and its contributors.
- * 4. Neither the name of the University nor the names of its contributors
- *    may be used to endorse or promote products derived from this software
- *    without specific prior written permission.
- *
- * THIS SOFTWARE IS PROVIDED BY THE REGENTS AND CONTRIBUTORS ``AS IS'' AND
- * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED.  IN NO EVENT SHALL THE REGENTS OR CONTRIBUTORS BE LIABLE
- * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
- * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
- * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
- * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
- * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
- * SUCH DAMAGE.
- *
- *	@(#)vm_page.c	8.4 (Berkeley) 1/9/95
- *
- *
- * Copyright (c) 1987, 1990 Carnegie-Mellon University.
- * All rights reserved.
- *
- * Authors: Avadis Tevanian, Jr., Michael Wayne Young
- * 
- * Permission to use, copy, modify and distribute this software and
- * its documentation is hereby granted, provided that both the copyright
- * notice and this permission notice appear in all copies of the
- * software, derivative works or modified versions, and any portions
- * thereof, and that both notices appear in supporting documentation.
- * 
- * CARNEGIE MELLON ALLOWS FREE USE OF THIS SOFTWARE IN ITS "AS IS" 
- * CONDITION.  CARNEGIE MELLON DISCLAIMS ANY LIABILITY OF ANY KIND 
- * FOR ANY DAMAGES WHATSOEVER RESULTING FROM THE USE OF THIS SOFTWARE.
- * 
- * Carnegie Mellon requests users of this software to return to
- *
- *  Software Distribution Coordinator  or  Software.Distribution@CS.CMU.EDU
- *  School of Computer Science
- *  Carnegie Mellon University
- *  Pittsburgh PA 15213-3890
- *
- * any improvements or extensions that they make and grant Carnegie the
- * rights to redistribute these changes.
- */
-
 /*
- *	Resident memory management module.
+ * vm_page.c - split out of kernel/sys/usermode.c (S534).
+ * 由 usermode.c 按 4.5BSD 模块拆分，逻辑与拆分前逐行等价。
  */
+#include <sys/um_private.h>
 
-#include <sys/param.h>
-#include <sys/systm.h>
+/* static forward declarations (same file only) */
+static void page_ref_set(unsigned pa, unsigned v);
+static unsigned page_ref_add(unsigned pa, int delta);
 
-#include <vm/vm.h>
-#include <vm/vm_page.h>
-#include <vm/vm_map.h>
-#include <vm/vm_pageout.h>
 
-/*
- *	Associated with page of user-allocatable memory is a
- *	page structure.
- */
+unsigned next_pa;	/* first free physical page, set by main() */
 
-struct pglist	*vm_page_buckets;		/* Array of buckets */
-int		vm_page_bucket_count = 0;	/* How big is array? */
-int		vm_page_hash_mask;		/* Mask for hash function */
-simple_lock_data_t	bucket_lock;		/* lock for all buckets XXX */
+unsigned page_alloc(void);
 
-struct pglist	vm_page_queue_free;
-struct pglist	vm_page_queue_active;
-struct pglist	vm_page_queue_inactive;
-simple_lock_data_t	vm_page_queue_lock;
-simple_lock_data_t	vm_page_queue_free_lock;
+void page_free(unsigned pa);
 
-/* has physical page allocation been initialized? */
-boolean_t vm_page_startup_initialized;
 
-vm_page_t	vm_page_array;
-long		first_page;
-long		last_page;
-vm_offset_t	first_phys_addr;
-vm_offset_t	last_phys_addr;
-vm_size_t	page_mask;
-int		page_shift;
-
-/*
- *	vm_set_page_size:
- *
- *	Sets the page size, perhaps based upon the memory
- *	size.  Must be called before any use of page-size
- *	dependent functions.
- *
- *	Sets page_shift and page_mask from cnt.v_page_size.
- */
-/* 中文：设置系统页面大小：确定 page_mask 与 page_shift，并要求页面大小为 2 的幂 */
-/* EN: Set the system page size: derive page_mask and page_shift, requiring the page size to be a power of two */
+/* 中文：由 main() 在启动时调用，把 bump 分配器的起点定在内核镜像末尾之后 */
+/* EN: Called by main() at boot: start the bump allocator after the kernel image */
 void
-vm_set_page_size()
+page_alloc_set_floor(unsigned pa)
 {
 
-	if (cnt.v_page_size == 0)
-		cnt.v_page_size = DEFAULT_PAGE_SIZE;
-	page_mask = cnt.v_page_size - 1;
-	if ((page_mask & cnt.v_page_size) != 0)
-		panic("vm_set_page_size: page size not a power of two");
-	for (page_shift = 0; ; page_shift++)
-		if ((1 << page_shift) == cnt.v_page_size)
+	pa = (pa + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
+	if (pa < 0x200000)
+		pa = 0x200000;		/* keep the old floor for a small kernel */
+	if (pa > next_pa)
+		next_pa = pa;
+}
+
+
+/*
+ * S430: guard for the page allocator.  The free list, the bump pointer and
+ * the counters are global, and user_page_fault() now has a branch that runs
+ * *without* the big kernel lock, so they can no longer rely on it.  This is
+ * the first piece of the BKL split (#10): a subsystem lock that is correct on
+ * its own, so the BKL can be dropped path by path instead of all at once.
+ */
+struct qspinlock	page_lock;
+
+static unsigned page_free_list;
+
+unsigned page_nalloc, page_nfree, page_ninuse;
+
+
+/* 中文：把物理地址换算为 COW 引用计数表索引，超出表覆盖范围返回 0 */
+/* EN: Convert a physical address into an index in the COW reference-count table, returning 0 when out of range */
+unsigned
+page_index(unsigned pa)
+{
+	unsigned i = pa >> 12;
+
+	if (page_ref == 0 || i >= page_ref_pages)
+		return (0);
+	return (i);
+}
+
+
+/* 中文：设置物理页的 COW 引用计数值，超出表范围则忽略 */
+/* EN: Set the COW reference count for a physical page, ignoring pages outside the table */
+static void
+page_ref_set(unsigned pa, unsigned v)
+{
+	unsigned i = page_index(pa);
+
+	if (i != 0)
+		page_ref[i] = (unsigned short)v;
+}
+
+
+/* 中文：读取物理页的 COW 引用计数，超出表范围的页视作独占返回 1 */
+/* EN: Get the COW reference count of a physical page, returning 1 (treated as unshared) for pages outside the table */
+unsigned
+page_ref_get(unsigned pa)
+{
+	unsigned i = page_index(pa);
+
+	return (i != 0 ? page_ref[i] : 1);
+}
+
+
+/*
+ * S431: atomic 16-bit add.  The refcounts are read and written from more
+ * than one CPU now (a fork on CPU A bumps the count while the other process
+ * on CPU B drops it in exit), and a plain ++ compiles to load/add/store, so
+ * two CPUs could lose an increment and page_put() would then free a page
+ * that is still mapped.
+ * S432: the `lock xaddw` that used to be inlined here moved to
+ * the port's atomic.c (atomic_xadd16) - asmble.md keeps all assembly under
+ * arch/.  Same instruction, same "returns the old value" contract, which is
+ * what the "am I the last user" decision below needs.
+ * 16 位原子加。引用计数现在会被多个 CPU 触碰（A 核 fork 时加，B 核 exit 时减），
+ * 普通 ++ 会编译成 load/add/store，两个 CPU 可能丢掉一次自增，page_put() 就会
+ * 释放仍在映射的页。S432：原先内联在这里的 `lock xaddw` 移到
+ * the port's atomic.c（atomic_xadd16），语义不变——仍返回旧值。
+ */
+static unsigned
+page_ref_add(unsigned pa, int delta)
+{
+	unsigned i = page_index(pa);
+
+	if (i == 0)
+		return (0);
+	return ((unsigned)atomic_xadd16(&page_ref[i], delta));
+}
+
+
+/* 中文：递增物理页的 COW 引用计数（原子），超出表范围则忽略 */
+/* EN: Atomically increment a physical page's COW reference count, ignoring pages outside the table */
+void
+page_ref_inc(unsigned pa)
+{
+
+	(void)page_ref_add(pa, 1);
+}
+
+
+/* 中文：释放对物理页的一次引用（原子）：旧值大于 1 只递减，否则清零并放回空闲链表 */
+/* EN: Release one reference to a physical page (atomically): decrement when the old value was above 1, otherwise clear it and return the page to the free list */
+void
+page_put(unsigned pa)
+{
+	unsigned old = page_ref_add(pa, -1);
+
+	if (old > 1)
+		return;			/* another mapping still uses it */
+	page_ref_set(pa, 0);
+	page_free(pa);
+}
+
+
+unsigned
+page_alloc(void)
+{
+	unsigned pa;
+	void *ret = __builtin_return_address(0);
+
+	/*
+	 * S430: pop under page_lock.  The reclaim hook stays *outside* it -
+	 * zcomp_reclaim() frees pages through page_free(), and taking the lock
+	 * there would self-deadlock on a non-recursive spinlock.
+	 */
+	qspin_lock(&page_lock);
+	while (page_free_list != 0) {
+		unsigned *p = (unsigned *)pmap_as_kmap(page_free_list);
+
+		pa = page_free_list;
+		page_free_list = *p;
+		if (pa < 0x100000) {		/* S7.8.5.5: never */
+			qspin_unlock(&page_lock);
+			page_low_report("alloc", pa, ret);
+			page_low_warn--;
+			qspin_lock(&page_lock);
+			continue;
+		}
+		page_nalloc++;
+		page_ninuse++;
+		page_ref_set(pa, 1);
+		qspin_unlock(&page_lock);
+		return (pa);
+	}
+	qspin_unlock(&page_lock);
+
+	/*
+	 * Memory-pressure hook: before bumping into more RAM, try to compress
+	 * a few private anonymous pages.  The compressed pages stay in RAM,
+	 * so this trades CPU for headroom instead of going to swap (there is
+	 * no swap device in this port).
+	 * 内存压力钩子：在继续向物理内存推进之前，先压缩少量进程私有匿名页。
+	 * 压缩后的页仍在 RAM 中，用 CPU 换空间，而不是写 swap（本端口没有
+	 * swap 设备）。
+	 */
+	if (page_ninuse > (unsigned)reclaim_watermark() &&
+	    !in_zcomp && !in_fault && cur != 0)
+		(void)zcomp_reclaim(8);
+
+	qspin_lock(&page_lock);
+	while (page_free_list != 0) {
+		unsigned *p = (unsigned *)pmap_as_kmap(page_free_list);
+
+		pa = page_free_list;
+		page_free_list = *p;
+		if (pa < 0x100000) {		/* S7.8.5.5: never */
+			qspin_unlock(&page_lock);
+			page_low_report("alloc", pa, ret);
+			page_low_warn--;
+			qspin_lock(&page_lock);
+			continue;
+		}
+		page_nalloc++;
+		page_ninuse++;
+		page_ref_set(pa, 1);
+		qspin_unlock(&page_lock);
+		return (pa);
+	}
+	pa = next_pa;
+	if (pa == 0)
+		panic("usermode: page_alloc before page_alloc_set_floor");
+	next_pa += PAGE_SIZE;
+	/*
+	 * Ceiling comes from the boot memory plan (S411), which uses 64-bit
+	 * arithmetic on the BIOS/E801 page count.  The old `physmem << 12`
+	 * expression wrapped to 0 on a 4 GB guest and disabled the check.
+	 * 上界来自启动内存规划（S411），用 64 位运算处理 BIOS/E801 页数；
+	 * 旧的 `physmem << 12` 在 4GB guest 上会回绕成 0，等于取消检查。
+	 */
+	if ((unsigned long long)next_pa >= (unsigned long long)mem_phys_limit)
+		panic("usermode: out of physical memory");
+	page_nalloc++;
+	page_ninuse++;
+	page_ref_set(pa, 1);
+	qspin_unlock(&page_lock);
+	return (pa);
+}
+
+
+/* 中文：释放一页物理内存：忽略非法地址，把页压入 LIFO 空闲链表并更新引用计数与统计 */
+/* EN: Free a physical page: ignore invalid addresses, push it on the LIFO free list and update refcount and statistics */
+void
+page_free(unsigned pa)
+{
+	unsigned *p;
+
+	if (pa == 0 || (pa & (PAGE_SIZE - 1)) != 0)
+		return;
+	/*
+	 * S7.8.5.5: a page below 1 MB is never ours to give away - refuse it
+	 * and name the caller.  See page_low_report() for why this is the
+	 * 0x07200720 wild jump (VGA text buffer in a user stack).
+	 * 中文：1MB 以下的页从来不属于可分配范围——拒绝，并报出调用者。原因见
+	 * page_low_report()：这正是 0x07200720 野跳（用户栈里出现 VGA 文本缓冲）。
+	 */
+	if (pa < 0x100000) {
+		page_low_report("free", pa, __builtin_return_address(0));
+		return;
+	}
+	/* S7.8.5.7: never give a kernel page table back to the pool */
+	page_pt_report("free", pa & ~(PAGE_SIZE - 1), __builtin_return_address(0));
+	/*
+	 * S439: a page that reaches the free list with a live reference count
+	 * is the source of every "the process's own text page vanished" crash
+	 * on this port.  Whoever still maps it keeps using memory that the
+	 * next allocation hands to somebody else - and once that somebody is
+	 * a page table, the victim reads physical addresses (0x7200720 in the
+	 * last soak was a page directory) and dies with SIGSEGV several
+	 * rounds later, far from the free.
+	 *
+	 * A legitimate free always sees ref == 1 (a page we just allocated)
+	 * or 0 (page_put() decremented it to zero first), so ref > 1 here is
+	 * never right: say so, with the process that did it.
+	 * 中文：带着活引用计数回到空闲链表的页，是本端所有"进程自己的代码页消失"
+	 * 崩溃的来源：还映射着它的那一方会继续用一块下一轮就发给别人的内存——一旦
+	 * 拿到它的是页表，受害者就会读到物理地址（上次 soak 里的 0x7200720 是一个
+	 * 页目录）并在若干轮之后死掉，离真正释放它的地方很远。
+	 * 合法的释放看到的计数一定是 1（刚分配的页）或 0（page_put 已经减到 0），
+	 * 所以这里 > 1 从来不对：打出来，并带上做这件事的进程。
+	 */
+	if (page_ref_get(pa) > 1)
+		printf("page: free %x ref %u pid %d tid %d cpu %d\n", pa,
+		    page_ref_get(pa), cur != 0 ? cur->uk_pid : -1,
+		    cur_thread != 0 ? cur_thread->t_tid : -1, cpu_id());
+	/*
+	 * S7.8.5 probe: a page directory has no extra reference of its own -
+	 * page_alloc() hands it out with ref 1 and the owner keeps it until
+	 * free_address_space() - so the "ref > 1" test above can never catch a
+	 * directory that is freed while another process still runs on it.
+	 * That is exactly the shell crash: its PD frame ended up holding three
+	 * kernel PDEs and nothing else.  Ask the process table instead: is this
+	 * frame the live PD of a process other than the one doing the free?
+	 * 中文：页目录帧自己不带额外引用——page_alloc() 给它 ref 1，属主一直用到
+	 * free_address_space()——所以上面的 "ref > 1" 抓不到"别的进程还在用的页目录
+	 * 被释放"。shell 崩溃正是如此：它的页目录帧里只剩 3 个内核 PDE。改成问进程
+	 * 表：这一帧是不是"除施放者之外某个活进程"的页目录？
+	 */
+	{
+		int k;
+
+		for (k = 0; k < NPROC; k++) {
+			struct process *q = &procs[k];
+
+			if (q == cur || q->uk_state == P_FREE ||
+			    q->uk_pd == 0 || q->uk_pd != pa)
+				continue;
+			printf("page: free LIVE PD %x of pid %d by pid %d "
+			    "tid %d cpu %d\n", pa, q->uk_pid,
+			    cur != 0 ? cur->uk_pid : -1,
+			    cur_thread != 0 ? cur_thread->t_tid : -1,
+			    cpu_id());
 			break;
-}
-
-
-/*
- *	vm_page_startup:
- *
- *	Initializes the resident memory module.
- *
- *	Allocates memory for the page cells, and
- *	for the object/offset-to-page hash table headers.
- *	Each page cell is initialized and placed on the free list.
- */
-/* 中文：启动常驻内存管理模块：为页面结构、对象/偏移哈希表分配内存，初始化各页面并放入空闲链表 */
-/* EN: Start the resident memory module: allocate memory for page cells and the object/offset hash table, then initialize pages onto the free list */
-void
-vm_page_startup(start, end)
-	vm_offset_t	*start;
-	vm_offset_t	*end;
-{
-	register vm_page_t	m;
-	register struct pglist	*bucket;
-	vm_size_t		npages;
-	int			i;
-	vm_offset_t		pa;
-	extern	vm_offset_t	kentry_data;
-	extern	vm_size_t	kentry_data_size;
-
-
-	/*
-	 *	Initialize the locks
-	 */
-
-	simple_lock_init(&vm_page_queue_free_lock);
-	simple_lock_init(&vm_page_queue_lock);
-
-	/*
-	 *	Initialize the queue headers for the free queue,
-	 *	the active queue and the inactive queue.
-	 */
-
-	TAILQ_INIT(&vm_page_queue_free);
-	TAILQ_INIT(&vm_page_queue_active);
-	TAILQ_INIT(&vm_page_queue_inactive);
-
-	/*
-	 *	Calculate the number of hash table buckets.
-	 *
-	 *	The number of buckets MUST BE a power of 2, and
-	 *	the actual value is the next power of 2 greater
-	 *	than the number of physical pages in the system.
-	 *
-	 *	Note:
-	 *		This computation can be tweaked if desired.
-	 */
-
-	if (vm_page_bucket_count == 0) {
-		vm_page_bucket_count = 1;
-		while (vm_page_bucket_count < atop(*end - *start))
-			vm_page_bucket_count <<= 1;
-	}
-
-	vm_page_hash_mask = vm_page_bucket_count - 1;
-
-	/*
-	 *	Allocate (and initialize) the hash table buckets.
-	 */
-	vm_page_buckets = (struct pglist *)
-	    pmap_bootstrap_alloc(vm_page_bucket_count * sizeof(struct pglist));
-	bucket = vm_page_buckets;
-
-	for (i = vm_page_bucket_count; i--;) {
-		TAILQ_INIT(bucket);
-		bucket++;
-	}
-
-	simple_lock_init(&bucket_lock);
-
-	/*
-	 *	Truncate the remainder of physical memory to our page size.
-	 */
-
-	*end = trunc_page(*end);
-
-	/*
-	 *	Pre-allocate maps and map entries that cannot be dynamically
-	 *	allocated via malloc().  The maps include the kernel_map and
-	 *	kmem_map which must be initialized before malloc() will
-	 *	work (obviously).  Also could include pager maps which would
-	 *	be allocated before kmeminit.
-	 *
-	 *	Allow some kernel map entries... this should be plenty
-	 *	since people shouldn't be cluttering up the kernel
-	 *	map (they should use their own maps).
-	 */
-
-	kentry_data_size = round_page(MAX_KMAP*sizeof(struct vm_map) +
-				      MAX_KMAPENT*sizeof(struct vm_map_entry));
-	kentry_data = (vm_offset_t) pmap_bootstrap_alloc(kentry_data_size);
-
-	/*
- 	 *	Compute the number of pages of memory that will be
-	 *	available for use (taking into account the overhead
-	 *	of a page structure per page).
-	 */
-
-	cnt.v_free_count = npages = (*end - *start + sizeof(struct vm_page))
-		/ (PAGE_SIZE + sizeof(struct vm_page));
-
-	/*
-	 *	Record the extent of physical memory that the
-	 *	virtual memory system manages.
-	 */
-
-	first_page = *start;
-	first_page += npages*sizeof(struct vm_page);
-	first_page = atop(round_page(first_page));
-	last_page  = first_page + npages - 1;
-
-	first_phys_addr = ptoa(first_page);
-	last_phys_addr  = ptoa(last_page) + PAGE_MASK;
-
-
-	/*
-	 *	Allocate and clear the mem entry structures.
-	 */
-
-	m = vm_page_array = (vm_page_t)
-		pmap_bootstrap_alloc(npages * sizeof(struct vm_page));
-
-	/*
-	 *	Initialize the mem entry structures now, and
-	 *	put them in the free queue.
-	 */
-
-	pa = first_phys_addr;
-	while (npages--) {
-		m->flags = 0;
-		m->object = NULL;
-		m->phys_addr = pa;
-#if VM_PAGE_PHYS_CHECK
-		if (pmap_isvalidphys(m->phys_addr)) {
-			TAILQ_INSERT_TAIL(&vm_page_queue_free, m, pageq);
-		} else {
-			/* perhaps iomem needs it's own type, or dev pager? */
-			m->flags |= PG_FICTITIOUS | PG_BUSY;
-			cnt.v_free_count--;
-		}
-#else /* !VM_PAGE_PHYS_CHECK */
-		TAILQ_INSERT_TAIL(&vm_page_queue_free, m, pageq);
-#endif /* VM_PAGE_PHYS_CHECK */
-		m++;
-		pa += PAGE_SIZE;
-	}
-
-	/*
-	 *	Initialize vm_pages_needed lock here - don't wait for pageout
-	 *	daemon	XXX
-	 */
-	simple_lock_init(&vm_pages_needed_lock);
-
-	/* from now on, pmap_bootstrap_alloc can't be used */
-	vm_page_startup_initialized = TRUE;
-}
-
-/*
- *	vm_page_hash:
- *
- *	Distributes the object/offset key pair among hash buckets.
- *
- *	NOTE:  This macro depends on vm_page_bucket_count being a power of 2.
- */
-#define vm_page_hash(object, offset) \
-	(((unsigned long)object+(unsigned long)atop(offset))&vm_page_hash_mask)
-
-/*
- *	vm_page_insert:		[ internal use only ]
- *
- *	Inserts the given mem entry into the object/object-page
- *	table and object list.
- *
- *	The object and page must be locked.
- */
-
-/* 中文：把一个物理页面按 object/offset 对插入到哈希表中并标记为已登记 */
-/* EN: Insert a physical page into the hash table by its object/offset pair and mark it as tabled */
-void
-vm_page_insert(mem, object, offset)
-	register vm_page_t	mem;
-	register vm_object_t	object;
-	register vm_offset_t	offset;
-{
-	register struct pglist	*bucket;
-	int			spl;
-
-	VM_PAGE_CHECK(mem);
-
-	if (mem->flags & PG_TABLED)
-		panic("vm_page_insert: already inserted");
-
-	/*
-	 *	Record the object/offset pair in this page
-	 */
-
-	mem->object = object;
-	mem->offset = offset;
-
-	/*
-	 *	Insert it into the object_object/offset hash table
-	 */
-
-	bucket = &vm_page_buckets[vm_page_hash(object, offset)];
-	spl = splimp();
-	simple_lock(&bucket_lock);
-	TAILQ_INSERT_TAIL(bucket, mem, hashq);
-	simple_unlock(&bucket_lock);
-	(void) splx(spl);
-
-	/*
-	 *	Now link into the object's list of backed pages.
-	 */
-
-	TAILQ_INSERT_TAIL(&object->memq, mem, listq);
-	mem->flags |= PG_TABLED;
-
-	/*
-	 *	And show that the object has one more resident
-	 *	page.
-	 */
-
-	object->resident_page_count++;
-}
-
-/*
- *	vm_page_remove:		[ internal use only ]
- *				NOTE: used by device pager as well -wfj
- *
- *	Removes the given mem entry from the object/offset-page
- *	table and the object page list.
- *
- *	The object and page must be locked.
- */
-
-/* 中文：把一个物理页面从 object/offset 哈希表中移除并清除已登记标志 */
-/* EN: Remove a physical page from the object/offset hash table and clear its tabled flag */
-void
-vm_page_remove(mem)
-	register vm_page_t	mem;
-{
-	register struct pglist	*bucket;
-	int			spl;
-
-	VM_PAGE_CHECK(mem);
-
-	if (!(mem->flags & PG_TABLED))
-		return;
-
-	/*
-	 *	Remove from the object_object/offset hash table
-	 */
-
-	bucket = &vm_page_buckets[vm_page_hash(mem->object, mem->offset)];
-	spl = splimp();
-	simple_lock(&bucket_lock);
-	TAILQ_REMOVE(bucket, mem, hashq);
-	simple_unlock(&bucket_lock);
-	(void) splx(spl);
-
-	/*
-	 *	Now remove from the object's list of backed pages.
-	 */
-
-	TAILQ_REMOVE(&mem->object->memq, mem, listq);
-
-	/*
-	 *	And show that the object has one fewer resident
-	 *	page.
-	 */
-
-	mem->object->resident_page_count--;
-
-	mem->flags &= ~PG_TABLED;
-}
-
-/*
- *	vm_page_lookup:
- *
- *	Returns the page associated with the object/offset
- *	pair specified; if none is found, NULL is returned.
- *
- *	The object must be locked.  No side effects.
- */
-
-/* 中文：在哈希表中按 object/offset 查找并返回对应的物理页面 */
-/* EN: Look up and return the physical page for a given object/offset in the hash table */
-vm_page_t
-vm_page_lookup(object, offset)
-	register vm_object_t	object;
-	register vm_offset_t	offset;
-{
-	register vm_page_t	mem;
-	register struct pglist	*bucket;
-	int			spl;
-
-	/*
-	 *	Search the hash table for this object/offset pair
-	 */
-
-	bucket = &vm_page_buckets[vm_page_hash(object, offset)];
-
-	spl = splimp();
-	simple_lock(&bucket_lock);
-	for (mem = bucket->tqh_first; mem != NULL; mem = mem->hashq.tqe_next) {
-		VM_PAGE_CHECK(mem);
-		if ((mem->object == object) && (mem->offset == offset)) {
-			simple_unlock(&bucket_lock);
-			splx(spl);
-			return(mem);
 		}
 	}
-
-	simple_unlock(&bucket_lock);
-	splx(spl);
-	return(NULL);
+	qspin_lock(&page_lock);
+	p = (unsigned *)pmap_as_kmap(pa);
+	*p = page_free_list;
+	page_free_list = pa;
+	page_ref_set(pa, 0);
+	page_nfree++;
+	if (page_ninuse > 0)
+		page_ninuse--;
+	qspin_unlock(&page_lock);
 }
 
+
 /*
- *	vm_page_rename:
- *
- *	Move the given memory entry from its
- *	current object to the specified target object/offset.
- *
- *	The object must be locked.
+ * Exported to the pmap layer (<sys/phy_page.h>).  Thin wrappers so the
+ * allocator's internal bookkeeping stays private: pmap_as.c builds page
+ * tables and clones address spaces, and therefore consumes physical pages.
+ * The names deliberately avoid vm_page_* (see the header).
+ * 导出给 pmap 层（<sys/phy_page.h>）。薄包装，分配器内部记账保持私有：
+ * pmap_as.c 建页表、克隆地址空间，因此要消费物理页。名字刻意避开
+ * vm_page_*（见头文件）。
  */
-/* 中文：把一个内存页面从当前对象迁移到指定的目标对象和偏移（调用时对象必须加锁） */
-/* EN: Move a memory page from its current object to a target object and offset (the object must be locked) */
+unsigned
+phy_page_alloc(void)
+{
+
+	return (page_alloc());
+}
+
+
 void
-vm_page_rename(mem, new_object, new_offset)
-	register vm_page_t	mem;
-	register vm_object_t	new_object;
-	vm_offset_t		new_offset;
+phy_page_free(unsigned pa)
 {
-	if (mem->object == new_object)
-		return;
 
-	vm_page_lock_queues();	/* keep page from moving out from
-				   under pageout daemon */
-    	vm_page_remove(mem);
-	vm_page_insert(mem, new_object, new_offset);
-	vm_page_unlock_queues();
+	page_free(pa);
 }
 
-/*
- *	vm_page_alloc:
- *
- *	Allocate and return a memory cell associated
- *	with this VM object/offset pair.
- *
- *	Object must be locked.
- */
-/* 中文：为指定的 object/offset 分配并返回一个物理页面（对象必须加锁） */
-/* EN: Allocate and return a physical page for the given object/offset (the object must be locked) */
-vm_page_t
-vm_page_alloc(object, offset)
-	vm_object_t	object;
-	vm_offset_t	offset;
-{
-	register vm_page_t	mem;
-	int		spl;
 
-	spl = splimp();				/* XXX */
-	simple_lock(&vm_page_queue_free_lock);
-	if (vm_page_queue_free.tqh_first == NULL) {
-		simple_unlock(&vm_page_queue_free_lock);
-		splx(spl);
-		return(NULL);
-	}
-
-	mem = vm_page_queue_free.tqh_first;
-	TAILQ_REMOVE(&vm_page_queue_free, mem, pageq);
-
-	cnt.v_free_count--;
-	simple_unlock(&vm_page_queue_free_lock);
-	splx(spl);
-
-	VM_PAGE_INIT(mem, object, offset);
-
-	/*
-	 *	Decide if we should poke the pageout daemon.
-	 *	We do this if the free count is less than the low
-	 *	water mark, or if the free count is less than the high
-	 *	water mark (but above the low water mark) and the inactive
-	 *	count is less than its target.
-	 *
-	 *	We don't have the counts locked ... if they change a little,
-	 *	it doesn't really matter.
-	 */
-
-	if (cnt.v_free_count < cnt.v_free_min ||
-	    (cnt.v_free_count < cnt.v_free_target &&
-	     cnt.v_inactive_count < cnt.v_inactive_target))
-		thread_wakeup(&vm_pages_needed);
-	return (mem);
-}
-
-/*
- *	vm_page_free:
- *
- *	Returns the given page to the free list,
- *	disassociating it with any VM object.
- *
- *	Object and page must be locked prior to entry.
- */
-/* 中文：把一个物理页面归还空闲链表，解除与 VM 对象的关联，并从各队列中摘除 */
-/* EN: Return a physical page to the free list, disassociate it from its VM object and remove it from all queues */
 void
-vm_page_free(mem)
-	register vm_page_t	mem;
+phy_page_put(unsigned pa)
 {
-	vm_page_remove(mem);
-	if (mem->flags & PG_ACTIVE) {
-		TAILQ_REMOVE(&vm_page_queue_active, mem, pageq);
-		mem->flags &= ~PG_ACTIVE;
-		cnt.v_active_count--;
-	}
 
-	if (mem->flags & PG_INACTIVE) {
-		TAILQ_REMOVE(&vm_page_queue_inactive, mem, pageq);
-		mem->flags &= ~PG_INACTIVE;
-		cnt.v_inactive_count--;
-	}
-
-	if (!(mem->flags & PG_FICTITIOUS)) {
-		int	spl;
-
-		spl = splimp();
-		simple_lock(&vm_page_queue_free_lock);
-		TAILQ_INSERT_TAIL(&vm_page_queue_free, mem, pageq);
-
-		cnt.v_free_count++;
-		simple_unlock(&vm_page_queue_free_lock);
-		splx(spl);
-	}
+	page_put(pa);
 }
 
-/*
- *	vm_page_wire:
- *
- *	Mark this page as wired down by yet
- *	another map, removing it from paging queues
- *	as necessary.
- *
- *	The page queues must be locked.
- */
-/* 中文：标记一个页面被额外锁定（wired）：必要时从活动/非活动队列移除并增加锁定计数 */
-/* EN: Mark a page as wired by one more map: remove it from active/inactive queues as needed and bump the wire count */
+
 void
-vm_page_wire(mem)
-	register vm_page_t	mem;
+phy_page_ref_inc(unsigned pa)
 {
-	VM_PAGE_CHECK(mem);
 
-	if (mem->wire_count == 0) {
-		if (mem->flags & PG_ACTIVE) {
-			TAILQ_REMOVE(&vm_page_queue_active, mem, pageq);
-			cnt.v_active_count--;
-			mem->flags &= ~PG_ACTIVE;
-		}
-		if (mem->flags & PG_INACTIVE) {
-			TAILQ_REMOVE(&vm_page_queue_inactive, mem, pageq);
-			cnt.v_inactive_count--;
-			mem->flags &= ~PG_INACTIVE;
-		}
-		cnt.v_wire_count++;
-	}
-	mem->wire_count++;
+	page_ref_inc(pa);
 }
 
-/*
- *	vm_page_unwire:
- *
- *	Release one wiring of this page, potentially
- *	enabling it to be paged again.
- *
- *	The page queues must be locked.
- */
-/* 中文：释放一次页面锁定：当锁定计数归零时把页面放回活动队列，使其可再次换出 */
-/* EN: Release one wiring of a page: when the count reaches zero, put the page back on the active queue so it can be paged again */
+
+unsigned
+phy_page_ref_get(unsigned pa)
+{
+
+	return (page_ref_get(pa));
+}
+
+
+/* 中文：把物理页 pa 映射到临时窗口并整页清零 */
+/* EN: Map physical page pa into the scratch window and zero the entire page */
 void
-vm_page_unwire(mem)
-	register vm_page_t	mem;
+zero_page(unsigned pa)
 {
-	VM_PAGE_CHECK(mem);
+	char *p = pmap_as_kmap(pa);
+	int i;
 
-	mem->wire_count--;
-	if (mem->wire_count == 0) {
-		TAILQ_INSERT_TAIL(&vm_page_queue_active, mem, pageq);
-		cnt.v_active_count++;
-		mem->flags |= PG_ACTIVE;
-		cnt.v_wire_count--;
-	}
+	for (i = 0; i < PAGE_SIZE; i++)
+		p[i] = 0;
 }
 
-/*
- *	vm_page_deactivate:
- *
- *	Returns the given page to the inactive list,
- *	indicating that no physical maps have access
- *	to this page.  [Used by the physical mapping system.]
- *
- *	The page queues must be locked.
- */
-/* 中文：把一个活动页面转入非活动链表，清除引用位，表示已无物理映射可访问该页 */
-/* EN: Move an active page to the inactive list, clearing its reference bit to indicate no physical map references it */
-void
-vm_page_deactivate(m)
-	register vm_page_t	m;
-{
-	VM_PAGE_CHECK(m);
-
-	/*
-	 *	Only move active pages -- ignore locked or already
-	 *	inactive ones.
-	 */
-
-	if (m->flags & PG_ACTIVE) {
-		pmap_clear_reference(VM_PAGE_TO_PHYS(m));
-		TAILQ_REMOVE(&vm_page_queue_active, m, pageq);
-		TAILQ_INSERT_TAIL(&vm_page_queue_inactive, m, pageq);
-		m->flags &= ~PG_ACTIVE;
-		m->flags |= PG_INACTIVE;
-		cnt.v_active_count--;
-		cnt.v_inactive_count++;
-		if (pmap_is_modified(VM_PAGE_TO_PHYS(m)))
-			m->flags &= ~PG_CLEAN;
-		if (m->flags & PG_CLEAN)
-			m->flags &= ~PG_LAUNDRY;
-		else
-			m->flags |= PG_LAUNDRY;
-	}
-}
-
-/*
- *	vm_page_activate:
- *
- *	Put the specified page on the active list (if appropriate).
- *
- *	The page queues must be locked.
- */
-
-/* 中文：把一个非活动页面重新激活：从非活动队列移入活动队列并更新计数 */
-/* EN: Reactivate an inactive page: move it from the inactive to the active queue and update counters */
-void
-vm_page_activate(m)
-	register vm_page_t	m;
-{
-	VM_PAGE_CHECK(m);
-
-	if (m->flags & PG_INACTIVE) {
-		TAILQ_REMOVE(&vm_page_queue_inactive, m, pageq);
-		cnt.v_inactive_count--;
-		m->flags &= ~PG_INACTIVE;
-	}
-	if (m->wire_count == 0) {
-		if (m->flags & PG_ACTIVE)
-			panic("vm_page_activate: already active");
-
-		TAILQ_INSERT_TAIL(&vm_page_queue_active, m, pageq);
-		m->flags |= PG_ACTIVE;
-		cnt.v_active_count++;
-	}
-}
-
-/*
- *	vm_page_zero_fill:
- *
- *	Zero-fill the specified page.
- *	Written as a standard pagein routine, to
- *	be used by the zero-fill object.
- */
-
-/* 中文：把一个物理页面清零，清除其 CLEAN 标志并返回成功 */
-/* EN: Zero a physical page, clear its CLEAN flag and return success */
-boolean_t
-vm_page_zero_fill(m)
-	vm_page_t	m;
-{
-	VM_PAGE_CHECK(m);
-
-	m->flags &= ~PG_CLEAN;
-	pmap_zero_page(VM_PAGE_TO_PHYS(m));
-	return(TRUE);
-}
-
-/*
- *	vm_page_copy:
- *
- *	Copy one page to another
- */
-
-/* 中文：把一个物理页面的内容复制到另一个页面，并清除目标页的 CLEAN 标志 */
-/* EN: Copy the contents of one physical page to another and clear the destination page's CLEAN flag */
-void
-vm_page_copy(src_m, dest_m)
-	vm_page_t	src_m;
-	vm_page_t	dest_m;
-{
-	VM_PAGE_CHECK(src_m);
-	VM_PAGE_CHECK(dest_m);
-
-	dest_m->flags &= ~PG_CLEAN;
-	pmap_copy_page(VM_PAGE_TO_PHYS(src_m), VM_PAGE_TO_PHYS(dest_m));
-}

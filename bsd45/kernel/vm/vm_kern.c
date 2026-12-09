@@ -1,472 +1,70 @@
-/* 
- * Copyright (c) 1991, 1993
- *	The Regents of the University of California.  All rights reserved.
- *
- * This code is derived from software contributed to Berkeley by
- * The Mach Operating System project at Carnegie-Mellon University.
- *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions
- * are met:
- * 1. Redistributions of source code must retain the above copyright
- *    notice, this list of conditions and the following disclaimer.
- * 2. Redistributions in binary form must reproduce the above copyright
- *    notice, this list of conditions and the following disclaimer in the
- *    documentation and/or other materials provided with the distribution.
- * 3. All advertising materials mentioning features or use of this software
- *    must display the following acknowledgement:
- *	This product includes software developed by the University of
- *	California, Berkeley and its contributors.
- * 4. Neither the name of the University nor the names of its contributors
- *    may be used to endorse or promote products derived from this software
- *    without specific prior written permission.
- *
- * THIS SOFTWARE IS PROVIDED BY THE REGENTS AND CONTRIBUTORS ``AS IS'' AND
- * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED.  IN NO EVENT SHALL THE REGENTS OR CONTRIBUTORS BE LIABLE
- * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
- * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
- * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
- * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
- * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
- * SUCH DAMAGE.
- *
- *	@(#)vm_kern.c	8.4 (Berkeley) 1/9/95
- *
- *
- * Copyright (c) 1987, 1990 Carnegie-Mellon University.
- * All rights reserved.
- *
- * Authors: Avadis Tevanian, Jr., Michael Wayne Young
- * 
- * Permission to use, copy, modify and distribute this software and
- * its documentation is hereby granted, provided that both the copyright
- * notice and this permission notice appear in all copies of the
- * software, derivative works or modified versions, and any portions
- * thereof, and that both notices appear in supporting documentation.
- * 
- * CARNEGIE MELLON ALLOWS FREE USE OF THIS SOFTWARE IN ITS "AS IS" 
- * CONDITION.  CARNEGIE MELLON DISCLAIMS ANY LIABILITY OF ANY KIND 
- * FOR ANY DAMAGES WHATSOEVER RESULTING FROM THE USE OF THIS SOFTWARE.
- * 
- * Carnegie Mellon requests users of this software to return to
- *
- *  Software Distribution Coordinator  or  Software.Distribution@CS.CMU.EDU
- *  School of Computer Science
- *  Carnegie Mellon University
- *  Pittsburgh PA 15213-3890
- *
- * any improvements or extensions that they make and grant Carnegie the
- * rights to redistribute these changes.
+/*
+ * vm_kern.c - split out of kernel/sys/usermode.c (S534).
+ * 由 usermode.c 按 4.5BSD 模块拆分，逻辑与拆分前逐行等价。
  */
+#include <sys/um_private.h>
+
 
 /*
- *	Kernel memory management.
+ * Reserve `size` bytes of contiguous physical memory from the bump allocator
+ * and map it at `va` in the kernel's SYSTEM window (VA = KERNBASE + PA is an
+ * identity map, but these tables need a *fixed* VA, so each page is mapped
+ * explicitly).  The process table and the TCB pool are allocated this way so
+ * their capacity is a memory question, not an image-layout question.
+ * 从 bump 分配器预留一段连续物理内存并映射到固定内核 VA。进程表与 TCB 池
+ * 都这样分配，容量只受内存限制，不再受镜像布局限制。
  */
-
-#include <sys/param.h>
-#include <sys/systm.h>
-
-#include <vm/vm.h>
-#include <vm/vm_page.h>
-#include <vm/vm_pageout.h>
-#include <vm/vm_kern.h>
-
 /*
- *	kmem_alloc_pageable:
- *
- *	Allocate pageable memory to the kernel's address map.
- *	map must be "kernel_map" below.
+ * Range mapping of contiguous physical memory at a fixed kernel VA: opening
+ * the covering 4 MB page table and installing the PTEs is arch-specific and
+ * moved to pmap_as_kern_map(); the allocation policy stays here.
+ * 把连续物理内存映射到固定内核 VA：开 4MB 页表并装 PTE 属于端口细节，已移到
+ * pmap_as_kern_map()；分配策略留在这里。
  */
-/* 中文：从内核地址映射中分配可分页的内存区域（map 必须为 kernel_map）。 */
-/* EN: Allocate pageable memory from the kernel address map (map must be kernel_map). */
-vm_offset_t
-kmem_alloc_pageable(map, size)
-	vm_map_t		map;
-	register vm_size_t	size;
+void *
+kern_table_alloc(unsigned long va, unsigned size)
 {
-	vm_offset_t		addr;
-	register int		result;
+	unsigned n = (size + PAGE_SIZE - 1) / PAGE_SIZE;
+	unsigned pa0, pa;
+	unsigned i;
 
-#if	0
-	if (map != kernel_map)
-		panic("kmem_alloc_pageable: not called with kernel_map");
-#endif
-
-	size = round_page(size);
-
-	addr = vm_map_min(map);
-	result = vm_map_find(map, NULL, (vm_offset_t) 0,
-				&addr, size, TRUE);
-	if (result != KERN_SUCCESS) {
-		return(0);
+	if (n == 0)
+		return ((void *)va);
+	pa0 = page_alloc();
+	for (i = 1; i < n; i++) {
+		pa = page_alloc();
+		if (pa != pa0 + i * PAGE_SIZE)
+			panic("kern_table_alloc: non-contiguous pages at %x", pa);
 	}
-
-	return(addr);
+	pmap_as_kern_map(va, n * PAGE_SIZE, pa0);
+	bzero((void *)va, n * PAGE_SIZE);
+	return ((void *)va);
 }
 
+static unsigned cd_mapped;		/* bytes mapped at CD_IMAGE_VA */
+
+
 /*
- *	Allocate wired-down memory in the kernel's address map
- *	or a submap.
+ * Map (lazily) a kernel window big enough for one image read from the
+ * ISO9660 root.  Physical pages come from the bump allocator, so they are
+ * contiguous, but we map them one page at a time.
  */
-/* 中文：在内核地址映射或其子图中分配锁定（不可换出）的内存区域。 */
-/* EN: Allocate wired-down memory in the kernel's address map or a submap. */
-vm_offset_t
-kmem_alloc(map, size)
-	register vm_map_t	map;
-	register vm_size_t	size;
+/* 中文：惰性映射一块内核窗口，用于容纳从 ISO9660 根读取的单个映像；超限返回 0，否则返回窗口虚拟地址 */
+/* EN: Lazily map a kernel window large enough for one image read from the ISO9660 root; returns 0 if too large, else the window VA */
+unsigned char *
+cd_map(unsigned size)
 {
-	vm_offset_t		addr;
-	register vm_offset_t	offset;
-	extern vm_object_t	kernel_object;
-	vm_offset_t		i;
+	unsigned need = (size + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
+	unsigned i;
 
-	size = round_page(size);
-
-	/*
-	 *	Use the kernel object for wired-down kernel pages.
-	 *	Assume that no region of the kernel object is
-	 *	referenced more than once.
-	 */
-
-	/*
-	 * Locate sufficient space in the map.  This will give us the
-	 * final virtual address for the new memory, and thus will tell
-	 * us the offset within the kernel map.
-	 */
-	vm_map_lock(map);
-	if (vm_map_findspace(map, 0, size, &addr)) {
-		vm_map_unlock(map);
+	if (need == 0 || need > 4 * 1024 * 1024)
 		return (0);
+	for (i = cd_mapped; i < need; i += PAGE_SIZE) {
+		unsigned pa = page_alloc();
+
+		pmap_as_kern_map(CD_IMAGE_VA + i, PAGE_SIZE, pa);
 	}
-	offset = addr - VM_MIN_KERNEL_ADDRESS;
-	vm_object_reference(kernel_object);
-	vm_map_insert(map, kernel_object, offset, addr, addr + size);
-	vm_map_unlock(map);
-
-	/*
-	 *	Guarantee that there are pages already in this object
-	 *	before calling vm_map_pageable.  This is to prevent the
-	 *	following scenario:
-	 *
-	 *		1) Threads have swapped out, so that there is a
-	 *		   pager for the kernel_object.
-	 *		2) The kmsg zone is empty, and so we are kmem_allocing
-	 *		   a new page for it.
-	 *		3) vm_map_pageable calls vm_fault; there is no page,
-	 *		   but there is a pager, so we call
-	 *		   pager_data_request.  But the kmsg zone is empty,
-	 *		   so we must kmem_alloc.
-	 *		4) goto 1
-	 *		5) Even if the kmsg zone is not empty: when we get
-	 *		   the data back from the pager, it will be (very
-	 *		   stale) non-zero data.  kmem_alloc is defined to
-	 *		   return zero-filled memory.
-	 *
-	 *	We're intentionally not activating the pages we allocate
-	 *	to prevent a race with page-out.  vm_map_pageable will wire
-	 *	the pages.
-	 */
-
-	vm_object_lock(kernel_object);
-	for (i = 0 ; i < size; i+= PAGE_SIZE) {
-		vm_page_t	mem;
-
-		while ((mem = vm_page_alloc(kernel_object, offset+i)) == NULL) {
-			vm_object_unlock(kernel_object);
-			VM_WAIT;
-			vm_object_lock(kernel_object);
-		}
-		vm_page_zero_fill(mem);
-		mem->flags &= ~PG_BUSY;
-	}
-	vm_object_unlock(kernel_object);
-		
-	/*
-	 *	And finally, mark the data as non-pageable.
-	 */
-
-	(void) vm_map_pageable(map, (vm_offset_t) addr, addr + size, FALSE);
-
-	/*
-	 *	Try to coalesce the map
-	 */
-
-	vm_map_simplify(map, addr);
-
-	return(addr);
+	cd_mapped = need;
+	return ((unsigned char *)CD_IMAGE_VA);
 }
 
-/*
- *	kmem_free:
- *
- *	Release a region of kernel virtual memory allocated
- *	with kmem_alloc, and return the physical pages
- *	associated with that region.
- */
-/* 中文：释放由 kmem_alloc 分配的内核虚拟内存区域，并归还相关物理页。 */
-/* EN: Release a region of kernel virtual memory allocated by kmem_alloc and return its physical pages. */
-void
-kmem_free(map, addr, size)
-	vm_map_t		map;
-	register vm_offset_t	addr;
-	vm_size_t		size;
-{
-	(void) vm_map_remove(map, trunc_page(addr), round_page(addr + size));
-}
-
-/*
- *	kmem_suballoc:
- *
- *	Allocates a map to manage a subrange
- *	of the kernel virtual address space.
- *
- *	Arguments are as follows:
- *
- *	parent		Map to take range from
- *	size		Size of range to find
- *	min, max	Returned endpoints of map
- *	pageable	Can the region be paged
- */
-/* 中文：分配一个子映射来管理内核虚地址空间的一个子区间，可指定父映射、大小、范围与是否可分页。 */
-/* EN: Allocate a submap to manage a subrange of kernel virtual address space, with given parent, size, bounds and pageable flag. */
-vm_map_t
-kmem_suballoc(parent, min, max, size, pageable)
-	register vm_map_t	parent;
-	vm_offset_t		*min, *max;
-	register vm_size_t	size;
-	boolean_t		pageable;
-{
-	register int	ret;
-	vm_map_t	result;
-
-	size = round_page(size);
-
-	*min = (vm_offset_t) vm_map_min(parent);
-	ret = vm_map_find(parent, NULL, (vm_offset_t) 0,
-				min, size, TRUE);
-	if (ret != KERN_SUCCESS) {
-		printf("kmem_suballoc: bad status return of %d.\n", ret);
-		panic("kmem_suballoc");
-	}
-	*max = *min + size;
-	pmap_reference(vm_map_pmap(parent));
-	result = vm_map_create(vm_map_pmap(parent), *min, *max, pageable);
-	if (result == NULL)
-		panic("kmem_suballoc: cannot create submap");
-	if ((ret = vm_map_submap(parent, *min, *max, result)) != KERN_SUCCESS)
-		panic("kmem_suballoc: unable to change range to submap");
-	return(result);
-}
-
-/*
- * Allocate wired-down memory in the kernel's address map for the higher
- * level kernel memory allocator (kern/kern_malloc.c).  We cannot use
- * kmem_alloc() because we may need to allocate memory at interrupt
- * level where we cannot block (canwait == FALSE).
- *
- * This routine has its own private kernel submap (kmem_map) and object
- * (kmem_object).  This, combined with the fact that only malloc uses
- * this routine, ensures that we will never block in map or object waits.
- *
- * Note that this still only works in a uni-processor environment and
- * when called at splhigh().
- *
- * We don't worry about expanding the map (adding entries) since entries
- * for wired maps are statically allocated.
- */
-/* 中文：为内核 malloc 分配锁定内存：使用私有的 kmem_map/kmem_object，可在中断级不阻塞地分配。 */
-/* EN: Allocate wired memory for kernel malloc using a private kmem_map/kmem_object, allowing non-blocking allocation at interrupt level. */
-vm_offset_t
-kmem_malloc(map, size, canwait)
-	register vm_map_t	map;
-	register vm_size_t	size;
-	boolean_t		canwait;
-{
-	register vm_offset_t	offset, i;
-	vm_map_entry_t		entry;
-	vm_offset_t		addr;
-	vm_page_t		m;
-	extern vm_object_t	kmem_object;
-
-	if (map != kmem_map && map != mb_map)
-		panic("kern_malloc_alloc: map != {kmem,mb}_map");
-
-	size = round_page(size);
-	addr = vm_map_min(map);
-
-	/*
-	 * Locate sufficient space in the map.  This will give us the
-	 * final virtual address for the new memory, and thus will tell
-	 * us the offset within the kernel map.
-	 */
-	vm_map_lock(map);
-	if (vm_map_findspace(map, 0, size, &addr)) {
-		vm_map_unlock(map);
-		if (canwait)		/* XXX  should wait */
-			panic("kmem_malloc: %s too small",
-			    map == kmem_map ? "kmem_map" : "mb_map");
-		return (0);
-	}
-	offset = addr - vm_map_min(kmem_map);
-	vm_object_reference(kmem_object);
-	vm_map_insert(map, kmem_object, offset, addr, addr + size);
-
-	/*
-	 * If we can wait, just mark the range as wired
-	 * (will fault pages as necessary).
-	 */
-	if (canwait) {
-		vm_map_unlock(map);
-		(void) vm_map_pageable(map, (vm_offset_t) addr, addr + size,
-				       FALSE);
-		vm_map_simplify(map, addr);
-		return(addr);
-	}
-
-	/*
-	 * If we cannot wait then we must allocate all memory up front,
-	 * pulling it off the active queue to prevent pageout.
-	 */
-	vm_object_lock(kmem_object);
-	for (i = 0; i < size; i += PAGE_SIZE) {
-		m = vm_page_alloc(kmem_object, offset + i);
-
-		/*
-		 * Ran out of space, free everything up and return.
-		 * Don't need to lock page queues here as we know
-		 * that the pages we got aren't on any queues.
-		 */
-		if (m == NULL) {
-			while (i != 0) {
-				i -= PAGE_SIZE;
-				m = vm_page_lookup(kmem_object, offset + i);
-				vm_page_free(m);
-			}
-			vm_object_unlock(kmem_object);
-			vm_map_delete(map, addr, addr + size);
-			vm_map_unlock(map);
-			return(0);
-		}
-#if 0
-		vm_page_zero_fill(m);
-#endif
-		m->flags &= ~PG_BUSY;
-	}
-	vm_object_unlock(kmem_object);
-
-	/*
-	 * Mark map entry as non-pageable.
-	 * Assert: vm_map_insert() will never be able to extend the previous
-	 * entry so there will be a new entry exactly corresponding to this
-	 * address range and it will have wired_count == 0.
-	 */
-	if (!vm_map_lookup_entry(map, addr, &entry) ||
-	    entry->start != addr || entry->end != addr + size ||
-	    entry->wired_count)
-		panic("kmem_malloc: entry not found or misaligned");
-	entry->wired_count++;
-
-	/*
-	 * Loop thru pages, entering them in the pmap.
-	 * (We cannot add them to the wired count without
-	 * wrapping the vm_page_queue_lock in splimp...)
-	 */
-	for (i = 0; i < size; i += PAGE_SIZE) {
-		vm_object_lock(kmem_object);
-		m = vm_page_lookup(kmem_object, offset + i);
-		vm_object_unlock(kmem_object);
-		pmap_enter(map->pmap, addr + i, VM_PAGE_TO_PHYS(m),
-			   VM_PROT_DEFAULT, TRUE);
-	}
-	vm_map_unlock(map);
-
-	vm_map_simplify(map, addr);
-	return(addr);
-}
-
-/*
- *	kmem_alloc_wait
- *
- *	Allocates pageable memory from a sub-map of the kernel.  If the submap
- *	has no room, the caller sleeps waiting for more memory in the submap.
- *
- */
-/* 中文：从内核子映射中分配可分页内存；若空间不足则睡眠等待更多内存。 */
-/* EN: Allocate pageable memory from a kernel submap, sleeping if there is not enough room. */
-vm_offset_t
-kmem_alloc_wait(map, size)
-	vm_map_t	map;
-	vm_size_t	size;
-{
-	vm_offset_t	addr;
-
-	size = round_page(size);
-
-	for (;;) {
-		/*
-		 * To make this work for more than one map,
-		 * use the map's lock to lock out sleepers/wakers.
-		 */
-		vm_map_lock(map);
-		if (vm_map_findspace(map, 0, size, &addr) == 0)
-			break;
-		/* no space now; see if we can ever get space */
-		if (vm_map_max(map) - vm_map_min(map) < size) {
-			vm_map_unlock(map);
-			return (0);
-		}
-		assert_wait(map, TRUE);
-		vm_map_unlock(map);
-		thread_block();
-	}
-	vm_map_insert(map, NULL, (vm_offset_t)0, addr, addr + size);
-	vm_map_unlock(map);
-	return (addr);
-}
-
-/*
- *	kmem_free_wakeup
- *
- *	Returns memory to a submap of the kernel, and wakes up any threads
- *	waiting for memory in that map.
- */
-/* 中文：将内存归还内核子映射，并唤醒在该映射中等待内存的线程。 */
-/* EN: Return memory to a kernel submap and wake up threads waiting for memory there. */
-void
-kmem_free_wakeup(map, addr, size)
-	vm_map_t	map;
-	vm_offset_t	addr;
-	vm_size_t	size;
-{
-	vm_map_lock(map);
-	(void) vm_map_delete(map, trunc_page(addr), round_page(addr + size));
-	thread_wakeup(map);
-	vm_map_unlock(map);
-}
-
-/*
- * Create the kernel map; insert a mapping covering kernel text, data, bss,
- * and all space allocated thus far (`boostrap' data).  The new map will thus
- * map the range between VM_MIN_KERNEL_ADDRESS and `start' as allocated, and
- * the range between `start' and `end' as free.
- */
-/* 中文：创建内核映射，建立覆盖内核正文、数据、bss 及已引导分配空间的映射关系。 */
-/* EN: Create the kernel map and install mappings covering kernel text, data, bss and bootstrap-allocated space. */
-void
-kmem_init(start, end)
-	vm_offset_t start, end;
-{
-	register vm_map_t m;
-
-	m = vm_map_create(kernel_pmap, VM_MIN_KERNEL_ADDRESS, end, FALSE);
-	vm_map_lock(m);
-	/* N.B.: cannot use kgdb to debug, starting with this assignment ... */
-	kernel_map = m;
-	(void) vm_map_insert(m, NULL, (vm_offset_t)0,
-	    VM_MIN_KERNEL_ADDRESS, start);
-	/* ... and ending with the completion of the above `insert' */
-	vm_map_unlock(m);
-}

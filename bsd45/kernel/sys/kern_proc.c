@@ -1,396 +1,326 @@
 /*
- * Copyright (c) 1982, 1986, 1989, 1991, 1993
- *	The Regents of the University of California.  All rights reserved.
- *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions
- * are met:
- * 1. Redistributions of source code must retain the above copyright
- *    notice, this list of conditions and the following disclaimer.
- * 2. Redistributions in binary form must reproduce the above copyright
- *    notice, this list of conditions and the following disclaimer in the
- *    documentation and/or other materials provided with the distribution.
- * 3. All advertising materials mentioning features or use of this software
- *    must display the following acknowledgement:
- *	This product includes software developed by the University of
- *	California, Berkeley and its contributors.
- * 4. Neither the name of the University nor the names of its contributors
- *    may be used to endorse or promote products derived from this software
- *    without specific prior written permission.
- *
- * THIS SOFTWARE IS PROVIDED BY THE REGENTS AND CONTRIBUTORS ``AS IS'' AND
- * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED.  IN NO EVENT SHALL THE REGENTS OR CONTRIBUTORS BE LIABLE
- * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
- * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
- * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
- * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
- * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
- * SUCH DAMAGE.
- *
- *	@(#)kern_proc.c	8.7 (Berkeley) 2/14/95
+ * kern_proc.c - split out of kernel/sys/usermode.c (S534).
+ * 由 usermode.c 按 4.5BSD 模块拆分，逻辑与拆分前逐行等价。
  */
+#include <sys/um_private.h>
 
-#include <sys/param.h>
-#include <sys/systm.h>
-#include <sys/map.h>
-#include <sys/kernel.h>
-#include <sys/kprocess.h>
-#include <sys/buf.h>
-#include <sys/acct.h>
-#include <sys/wait.h>
-#include <sys/file.h>
-#include <ufs/ufs/quota.h>
-#include <sys/uio.h>
-#include <sys/malloc.h>
-#include <sys/mbuf.h>
-#include <sys/ioctl.h>
-#include <sys/tty.h>
+/* static forward declarations (same file only) */
+static unsigned ps_str(char *buf, unsigned o, unsigned len, const char *s);
+static unsigned ps_num(char *buf, unsigned o, unsigned len, unsigned v);
+
 
 /*
- * Structure associated with user cacheing.
+ * S409: /dev/ps snapshot.  File scope (not function-static) so the read path
+ * can re-render it at the start of every open; see the FD_PS branch.
+ * S410: 32 KB, not 8 KB - NPROC is 1024 now and a row is ~24 bytes, so a
+ * full table is ~24.6 KB and 8 KB would have truncated `ps` at ~340 rows.
+ * /dev/ps 快照：放在文件作用域，读取路径才能在每次 open 时重新渲染。
+ * S410：NPROC 已到 1024，单行约 24 字节，全表约 24.6KB，8KB 会在 340 行处
+ * 截断，所以扩到 32KB。
  */
-struct uidinfo {
-	LIST_ENTRY(uidinfo) ui_hash;
-	uid_t	ui_uid;
-	long	ui_proccnt;
-};
-#define	UIHASH(uid)	(&uihashtbl[(uid) & uihash])
-LIST_HEAD(uihashhead, uidinfo) *uihashtbl;
-u_long uihash;		/* size of hash table - 1 */
+char	ps_snap_buf[32768];
+
+int	ps_snap_len;
+
+
+/* 中文：P2 /dev 伪文件读缓冲锁：ps_snap_buf / mbuf / vbuf 都是文件作用域静态量，两个进程同时读 /dev/ps、/dev/mounts 或 /dev/vmstat 会互相踩。只保护这些缓冲和渲染/拷贝，不跨后端、不等 BKL。 */
+/* EN: P2 /dev pseudo-file buffer lock: ps_snap_buf / mbuf / vbuf are file-scope statics, so two processes reading /dev/ps, /dev/mounts or /dev/vmstat at once would stomp each other. Guards only these buffers + render/copy, never a backend, never the BKL. */
+struct qspinlock devbuf_lock;
+
+
+/* struct process (sys/kprocess.h) is the authoritative kernel process object;
+ * its tail carries the process runtime state (uk_ prefix). */
 
 /*
- * Other process lists
+ * Process table lives in a kernel VA window, not in .bss (that is what frees
+ * NPROC from the loader's 0x90000 ceiling).  procs[i] / &procs[i] keep their
+ * meaning: kern_table_alloc() hands back one contiguous block.
+ *
+ * The address matters twice over:
+ *   - it must not sit inside CD_IMAGE_VA (0xFE400000 + up to 4 MB), which
+ *     cd_map() re-maps on every exec.  Parking the table at 0xFE400000 made
+ *     execve read argc 0, which is why S408 moved it to 0xFE340000;
+ *   - 1024 slots need 1.77 MB, which does not fit the 768 KB gap between the
+ *     zcomp pool and the CD window any more (S410).
+ * So the table now lives at KVA_PROC_TABLE, below the kernel image, in a kernel
+ * window whose page table is shared into every user page directory (see
+ * user_pd_create).  S411 moved it down from 0xFED00000 to make room for the
+ * 2 MB COW table that covers 4 GB of RAM; S524 moved the constant into
+ * <machine/kva.h> so all four ports own their own value:
+ *
+ *   KVA_PROC_TABLE  1.77M  this process table (1024 x 1808)
+ *   KVA_KSTACK      16 MB  kernel stacks, 1024 x 16 KB (kthread.h)
+ *   KVA_KTHREAD_TABLE 1 MB TCB pool (kernel/thread/kthread.h)
+ *   KVA_PAGE_REF    2 MB   COW refcount table (16-bit entries, 4 GB of RAM)
+ *
+ * None of these can collide with a CD image, a page-cache page or a user
+ * mapping, and they sit above the 12 MB identity window locore builds.
+ * 进程表放在内核 VA 窗口而不是 .bss，正是这一点让 NPROC 摆脱了引导器 0x90000
+ * 的天花板；kern_table_alloc() 返回一段连续内存，procs[i] 语义不变。
+ * S411 把表从 0xFED00000 下移到 0xFB000000，腾出空间给覆盖 4GB 的 2MB COW 表；
+ * S524 把地址常量移入 <machine/kva.h>，四个端口各用自己的窗口。
  */
-struct pidhashhead *pidhashtbl;
-u_long pidhash;
-struct pgrphashhead *pgrphashtbl;
-u_long pgrphash;
-struct proclist allproc;
-struct proclist zombproc;
+struct process	*procs;
 
-/*
- * Initialize global process hashing structures.
- */
-/* 中文：初始化全局进程哈希结构：进程表、僵尸表及 pid/进程组/uid 哈希表 */
-/* EN: Initialize global process hashing structures: process lists and pid/pgrp/uid hash tables */
-void
-procinit()
+/* S413: serialises slot allocation in the shared process table. */
+static struct qspinlock	proc_table_lock;
+
+int		next_pid = 2;
+
+
+
+
+/* ---------------------------------------------------------------- pipes */
+
+struct process *proc_find(int pid);
+
+
+/* S471: cow_print() now also reports the fault-type profile (moved up next to
+ * the counters it prints, so the two cannot drift apart). */
+
+/* 中文：为进程 p 生成用户态内核执行载体线程（主线程），初始化线程与线程链表指针 */
+/* EN: Spawn the main user-mode kernel thread for process p and initialize its thread list pointers */
+struct kthread *
+proc_add_thread(struct process *p, int tid)
 {
+	struct kthread *t;
 
-	LIST_INIT(&allproc);
-	LIST_INIT(&zombproc);
-	pidhashtbl = hashinit(maxproc / 4, M_PROC, &pidhash);
-	pgrphashtbl = hashinit(maxproc / 4, M_PROC, &pgrphash);
-	uihashtbl = hashinit(maxproc / 16, M_PROC, &uihash);
-}
-
-/*
- * Change the count associated with number of processes
- * a given user is using.
- */
-/* 中文：按 diff 增减某用户正在使用的进程数，计数归零时释放对应的 uidinfo */
-/* EN: Adjust a user's process count by diff, freeing the uidinfo entry when the count reaches zero */
-int
-chgproccnt(uid, diff)
-	uid_t	uid;
-	int	diff;
-{
-	register struct uidinfo *uip;
-	register struct uihashhead *uipp;
-
-	uipp = UIHASH(uid);
-	for (uip = uipp->lh_first; uip != 0; uip = uip->ui_hash.le_next)
-		if (uip->ui_uid == uid)
-			break;
-	if (uip) {
-		uip->ui_proccnt += diff;
-		if (uip->ui_proccnt > 0)
-			return (uip->ui_proccnt);
-		if (uip->ui_proccnt < 0)
-			panic("chgproccnt: procs < 0");
-		LIST_REMOVE(uip, ui_hash);
-		FREE(uip, M_PROC);
+	t = kthread_user_spawn(p, tid);
+	if (t == 0)
 		return (0);
-	}
-	if (diff <= 0) {
-		if (diff == 0)
-			return(0);
-		panic("chgproccnt: lost user");
-	}
-	MALLOC(uip, struct uidinfo *, sizeof(*uip), M_PROC, M_WAITOK);
-	LIST_INSERT_HEAD(uipp, uip, ui_hash);
-	uip->ui_uid = uid;
-	uip->ui_proccnt = diff;
-	return (diff);
+	/* kthread_user_spawn already linked t into p->uk_p_threads and
+	 * bumped uk_p_nthreads; just record it as the running thread. */
+	p->uk_p_thread = t;
+	return (t);
 }
 
-/*
- * Is p an inferior of the current process?
- */
-/* 中文：判断进程 p 是否为当前进程的后代（沿父进程链向上查找） */
-/* EN: Determine whether process p is an inferior (descendant) of the current process */
-inferior(p)
-	register struct process *p;
+
+/* 中文：进程表初始化：清零静态进程表（保留此入口以便引导顺序不变） */
+/* EN: Process table init: zero the static table (kept as an entry point so the boot order is unchanged). */
+void
+proc_table_init(void)
 {
 
-	for (; p != curproc; p = p->p_pptr)
-		if (p->p_pid == 0)
-			return (0);
-	return (1);
+	user_layout_init();
+	qspin_init(&proc_table_lock);
+	qspin_init(&page_lock);
+	qspin_init(&pipe_lock);
+	/*
+	 * S439: one fd-table lock per process slot (see fd_lock_of()).
+	 * 中文：每个进程槽一把 fd 表锁（见 fd_lock_of()）。
+	 */
+	{
+		int i;
+
+		for (i = 0; i < NPROC; i++)
+			qspin_init(&fd_tab_locks[i]);
+	}
+	qspin_init(&devbuf_lock);
+	procs = (struct process *)kern_table_alloc(KVA_PROC_TABLE,
+	    (unsigned)NPROC * (unsigned)sizeof(struct process));
+	printf("usermode: %d proc slots at %x (%d KB)\n", NPROC,
+	    (unsigned)KVA_PROC_TABLE, (NPROC * sizeof(struct process)) / 1024);
+	/*
+	 * S454/S463: the per-slot shard locks.  Allocated here (not .bss) so
+	 * the image and atdevbase stay small; see KVA_FD_SLOT above.
+	 */
+	fd_slot_locks = (struct qspinlock *)kern_table_alloc(
+	    KVA_FD_SLOT,
+	    (unsigned)NPROC * FD_SLOT_LANES * (unsigned)sizeof(struct qspinlock));
+	{
+		int i, s;
+
+		for (i = 0; i < NPROC; i++)
+			for (s = 0; s < FD_SLOT_LANES; s++)
+				qspin_init(&fd_slot_locks[i * FD_SLOT_LANES + s]);
+	}
+	printf("usermode: fd slot locks at %x (%d KB)\n", (unsigned)KVA_FD_SLOT,
+	    (NPROC * FD_SLOT_LANES * (int)sizeof(struct qspinlock)) / 1024);
 }
 
-/*
- * Locate a process by number
- */
-/* 中文：按进程号 pid 在哈希表中查找并返回对应进程，未找到返回 NULL */
-/* EN: Locate a process by pid in the hash table; returns NULL if not found */
+
 struct process *
-pfind(pid)
-	register pid_t pid;
+proc_alloc(void)
 {
-	register struct process *p;
-
-	for (p = PIDHASH(pid)->lh_first; p != 0; p = p->p_hash.le_next)
-		if (p->p_pid == pid)
-			return (p);
-	return (NULL);
-}
-
-/*
- * Locate a process group by number
- */
-/* 中文：按进程组号 pgid 在哈希表中查找并返回对应进程组，未找到返回 NULL */
-/* EN: Locate a process group by pgid in the hash table; returns NULL if not found */
-struct pgrp *
-pgfind(pgid)
-	register pid_t pgid;
-{
-	register struct pgrp *pgrp;
-
-	for (pgrp = PGRPHASH(pgid)->lh_first; pgrp != 0;
-	     pgrp = pgrp->pg_hash.le_next)
-		if (pgrp->pg_id == pgid)
-			return (pgrp);
-	return (NULL);
-}
-
-/*
- * Move p to a new or existing process group (and session)
- */
-/* 中文：把进程 p 移入新的或已有的进程组（mksess 时新建会话），并调整作业控制资格 */
-/* EN: Move process p into a new or existing process group (creating a session if mksess) and fix job-control eligibility */
-int
-enterpgrp(p, pgid, mksess)
-	register struct process *p;
-	pid_t pgid;
-	int mksess;
-{
-	register struct pgrp *pgrp = pgfind(pgid);
-
-#ifdef DIAGNOSTIC
-	if (pgrp != NULL && mksess)	/* firewalls */
-		panic("enterpgrp: setsid into non-empty pgrp");
-	if (SESS_LEADER(p))
-		panic("enterpgrp: session leader attempted setpgrp");
-#endif
-	if (pgrp == NULL) {
-		pid_t savepid = p->p_pid;
-		struct process *np;
-		/*
-		 * new process group
-		 */
-#ifdef DIAGNOSTIC
-		if (p->p_pid != pgid)
-			panic("enterpgrp: new pgrp and pid != pgid");
-#endif
-		MALLOC(pgrp, struct pgrp *, sizeof(struct pgrp), M_PGRP,
-		    M_WAITOK);
-		if ((np = pfind(savepid)) == NULL || np != p)
-			return (ESRCH);
-		if (mksess) {
-			register struct session *sess;
-
-			/*
-			 * new session
-			 */
-			MALLOC(sess, struct session *, sizeof(struct session),
-			    M_SESSION, M_WAITOK);
-			sess->s_leader = p;
-			sess->s_count = 1;
-			sess->s_ttyvp = NULL;
-			sess->s_ttyp = NULL;
-			bcopy(p->p_session->s_login, sess->s_login,
-			    sizeof(sess->s_login));
-			p->p_flag &= ~P_CONTROLT;
-			pgrp->pg_session = sess;
-#ifdef DIAGNOSTIC
-			if (p != curproc)
-				panic("enterpgrp: mksession and p != curproc");
-#endif
-		} else {
-			pgrp->pg_session = p->p_session;
-			pgrp->pg_session->s_count++;
-		}
-		pgrp->pg_id = pgid;
-		LIST_INIT(&pgrp->pg_members);
-		LIST_INSERT_HEAD(PGRPHASH(pgid), pgrp, pg_hash);
-		pgrp->pg_jobc = 0;
-	} else if (pgrp == p->p_pgrp)
-		return (0);
+	int i;
 
 	/*
-	 * Adjust eligibility of affected pgrps to participate in job control.
-	 * Increment eligibility counts before decrementing, otherwise we
-	 * could reach 0 spuriously during the first call.
+	 * S413: the process table is shared by every CPU, and two forks can
+	 * run at the same time (fork itself serialises on the BKL, but a
+	 * future fine-grained split would not).  The lock makes the scan +
+	 * bzero + claim one step.  It is held only for the initialisation,
+	 * never across a page allocation inside the caller.
 	 */
-	fixjobc(p, pgrp, 1);
-	fixjobc(p, p->p_pgrp, 0);
+	qspin_lock(&proc_table_lock);
+	for (i = 0; i < NPROC; i++)
+		if (procs[i].uk_state == P_FREE) {
+			int fd;
 
-	LIST_REMOVE(p, p_pglist);
-	if (p->p_pgrp->pg_members.lh_first == 0)
-		pgdelete(p->p_pgrp);
-	p->p_pgrp = pgrp;
-	LIST_INSERT_HEAD(&pgrp->pg_members, p, p_pglist);
+			bzero(&procs[i], sizeof(procs[i]));
+			procs[i].uk_p_cwd[0] = '/';
+			procs[i].uk_p_cwd[1] = 0;
+			procs[i].uk_p_mmap_base = mmap_base;
+			for (fd = 0; fd < 3; fd++) {
+				procs[i].uk_fds[fd].used = 1;
+				procs[i].uk_fds[fd].type = FD_CONSOLE;
+				procs[i].uk_fds[fd].rw = (fd == 0) ? 1 : 2;
+				procs[i].uk_fds[fd].pipeidx = -1;
+				procs[i].uk_fds[fd].node = -1;
+			}
+			/* still P_FREE until the caller sets P_RUN: a second
+			 * allocator must not see this slot as free, so mark
+			 * it with a private state here. */
+			procs[i].uk_state = P_ALLOC;
+			qspin_unlock(&proc_table_lock);
+			return (&procs[i]);
+		}
+	qspin_unlock(&proc_table_lock);
 	return (0);
 }
 
-/*
- * remove process from process group
- */
-/* 中文：把进程从其进程组中移除，组空时删除该进程组 */
-/* EN: Remove a process from its process group, deleting the group when it becomes empty */
-int
-leavepgrp(p)
-	register struct process *p;
-{
 
-	LIST_REMOVE(p, p_pglist);
-	if (p->p_pgrp->pg_members.lh_first == 0)
-		pgdelete(p->p_pgrp);
-	p->p_pgrp = 0;
+/*
+ * S15: remember a short process name for /dev/ps ("comm").  The kernel does
+ * not keep argv around, so the executable's basename is the best we have.
+ */
+/* 中文：记录进程的可执行文件基名到 p_comm（用于 /dev/ps），内核不保留 argv */
+/* EN: Record the executable basename of a path into p_comm for /dev/ps; the kernel does not keep argv */
+void
+proc_setcomm(struct process *p, const char *path)
+{
+	const char *base, *s;
+	int i;
+
+	base = path;
+	for (s = path; *s; s++)
+		if (*s == '/')
+			base = s + 1;
+	bzero(p->uk_p_comm, sizeof(p->uk_p_comm));
+	for (i = 0; i < (int)sizeof(p->uk_p_comm) - 1 && base[i] != 0; i++)
+		p->uk_p_comm[i] = base[i];
+}
+
+
+/* 中文：按 pid 查找进程：找到返回进程指针，否则 0 */
+/* EN: Find a process by pid, returning its pointer or 0 */
+struct process *
+proc_find(int pid)
+{
+	int i;
+
+	for (i = 0; i < NPROC; i++)
+		if (procs[i].uk_state != P_FREE && procs[i].uk_pid == pid)
+			return (&procs[i]);
 	return (0);
 }
 
-/*
- * delete a process group
- */
-/* 中文：删除进程组，解除与控制终端的关联并递减会话引用计数 */
-/* EN: Delete a process group, detaching its controlling terminal and decrementing the session refcount */
-void
-pgdelete(pgrp)
-	register struct pgrp *pgrp;
-{
-
-	if (pgrp->pg_session->s_ttyp != NULL && 
-	    pgrp->pg_session->s_ttyp->t_pgrp == pgrp)
-		pgrp->pg_session->s_ttyp->t_pgrp = NULL;
-	LIST_REMOVE(pgrp, pg_hash);
-	if (--pgrp->pg_session->s_count == 0)
-		FREE(pgrp->pg_session, M_SESSION);
-	FREE(pgrp, M_PGRP);
-}
-
-static void orphanpg();
 
 /*
- * Adjust pgrp jobc counters when specified process changes process group.
- * We count the number of processes in each process group that "qualify"
- * the group for terminal job control (those with a parent in a different
- * process group of the same session).  If that count reaches zero, the
- * process group becomes orphaned.  Check both the specified process'
- * process group and that of its children.
- * entering == 0 => p is leaving specified group.
- * entering == 1 => p is entering specified group.
+ * 中文：S300 KP-7 桥接——返回进程 pid 的页目录物理地址（找不到返回 0）。
+ * EN: S300 KP-7 bridge: return the page-directory physical address of process
+ * pid (0 if not found).
  */
-/* 中文：进程进出进程组时调整相关进程组的作业控制计数，计数归零则标记该组为孤儿组 */
-/* EN: Adjust job-control counters when a process enters/leaves a group, orphaning groups whose count hits zero */
-void
-fixjobc(p, pgrp, entering)
-	register struct process *p;
-	register struct pgrp *pgrp;
-	int entering;
+unsigned
+proc_pd_by_pid(unsigned pid)
 {
-	register struct pgrp *hispgrp;
-	register struct session *mysession = pgrp->pg_session;
+	struct process *p = proc_find((int)pid);
 
-	/*
-	 * Check p's parent to see whether p qualifies its own process
-	 * group; if so, adjust count for p's process group.
-	 */
-	if ((hispgrp = p->p_pptr->p_pgrp) != pgrp &&
-	    hispgrp->pg_session == mysession)
-		if (entering)
-			pgrp->pg_jobc++;
-		else if (--pgrp->pg_jobc == 0)
-			orphanpg(pgrp);
-
-	/*
-	 * Check this process' children to see whether they qualify
-	 * their process groups; if so, adjust counts for children's
-	 * process groups.
-	 */
-	for (p = p->p_children.lh_first; p != 0; p = p->p_sibling.le_next)
-		if ((hispgrp = p->p_pgrp) != pgrp &&
-		    hispgrp->pg_session == mysession &&
-		    p->p_stat != SZOMB)
-			if (entering)
-				hispgrp->pg_jobc++;
-			else if (--hispgrp->pg_jobc == 0)
-				orphanpg(hispgrp);
+	return (p != 0 ? p->uk_pd : 0);
 }
 
-/* 
- * A process group has become orphaned;
- * if there are any stopped processes in the group,
- * hang-up all process in that group.
- */
-/* 中文：处理变成孤儿的进程组：若有停止的进程则向全组发送 SIGHUP 与 SIGCONT */
-/* EN: Handle an orphaned process group: if any member is stopped, send SIGHUP and SIGCONT to all members */
-static void
-orphanpg(pg)
-	struct pgrp *pg;
-{
-	register struct process *p;
 
-	for (p = pg->pg_members.lh_first; p != 0; p = p->p_pglist.le_next) {
-		if (p->p_stat == SSTOP) {
-			for (p = pg->pg_members.lh_first; p != 0;
-			    p = p->p_pglist.le_next) {
-				psignal(p, SIGHUP);
-				psignal(p, SIGCONT);
-			}
-			return;
-		}
+/* 中文：S300——当前进程的 pid（无用户进程上下文时返回 0） */
+/* EN: S300: pid of the current process (0 if no user process context). */
+unsigned
+proc_cur_pid(void)
+{
+
+	return (cur != 0 ? (unsigned)cur->uk_pid : 0);
+}
+
+
+/* 中文：统计指定 pid 的子进程数量 */
+/* EN: Count the number of child processes of a given pid */
+int
+proc_children(int pid)
+{
+	int i, n = 0;
+
+	for (i = 0; i < NPROC; i++)
+		if (procs[i].uk_state != P_FREE && procs[i].uk_ppid == pid)
+			n++;
+	return (n);
+}
+
+
+
+/* ---- S13: render the process table for the /dev/ps pseudo file ---- */
+
+/* 中文：把字符串 s 追加到缓冲区 buf 的偏移 o 处（留一字节余量），返回新偏移 */
+/* EN: Append string s to buffer buf at offset o (leaving one byte of slack), returning the new offset */
+static unsigned
+ps_str(char *buf, unsigned o, unsigned len, const char *s)
+{
+
+	while (*s && o + 1 < len)
+		buf[o++] = *s++;
+	return (o);
+}
+
+
+/* 中文：把无符号数 v 以十进制追加到缓冲区 buf 的偏移 o 处，返回新偏移 */
+/* EN: Append unsigned value v in decimal to buffer buf at offset o, returning the new offset */
+static unsigned
+ps_num(char *buf, unsigned o, unsigned len, unsigned v)
+{
+	char num[12];
+	int n = 0;
+
+	if (v == 0)
+		num[n++] = '0';
+	while (v > 0) {
+		num[n++] = '0' + (v % 10);
+		v /= 10;
 	}
+	while (n > 0 && o + 1 < len)
+		buf[o++] = num[--n];
+	return (o);
 }
 
-#ifdef DEBUG
-/* 中文：调试用，打印所有进程组及其成员进程的信息 */
-/* EN: Debug helper that prints all process groups and their member processes */
-pgrpdump()
+
+/* 中文：为 /dev/ps 生成进程表文本：逐进程列出 pid、ppid、pgrp、状态与 comm，NUL 结尾并返回长度 */
+/* EN: Render the process table text for /dev/ps: list pid, ppid, pgrp, state and comm per process, NUL-terminate and return the length */
+int
+proc_list_text(char *buf, unsigned len)
 {
-	register struct pgrp *pgrp;
-	register struct process *p;
-	register i;
+	unsigned o = 0;
+	int i;
 
-	for (i = 0; i <= pgrphash; i++) {
-		if (pgrp = pgrphashtbl[i].lh_first) {
-			printf("\tindx %d\n", i);
-			for (; pgrp != 0; pgrp = pgrp->pg_hash.le_next) {
-				printf("\tpgrp %x, pgid %d, sess %x, sesscnt %d, mem %x\n",
-				    pgrp, pgrp->pg_id, pgrp->pg_session,
-				    pgrp->pg_session->s_count,
-				    pgrp->pg_members.lh_first);
-				for (p = pgrp->pg_members.lh_first; p != 0;
-				    p = p->p_pglist.le_next) {
-					printf("\t\tpid %d addr %x pgrp %x\n", 
-					    p->p_pid, p, p->p_pgrp);
-				}
-			}
+	for (i = 0; i < NPROC; i++) {
+		const char *st;
+
+		if (procs[i].uk_state == P_FREE)
+			continue;
+		switch (procs[i].uk_state) {
+		case P_RUN:	st = "RUN"; break;
+		case P_BLOCKED:	st = "BLOCK"; break;
+		case P_ZOMBIE:	st = "ZOMB"; break;
+		case P_STOPPED:	st = "STOP"; break;
+		default:	st = "?"; break;
 		}
+		o = ps_num(buf, o, len, (unsigned)procs[i].uk_pid);
+		o = ps_str(buf, o, len, " ");
+		o = ps_num(buf, o, len, (unsigned)procs[i].uk_ppid);
+		o = ps_str(buf, o, len, " ");
+		o = ps_num(buf, o, len, (unsigned)procs[i].p_pgrp);
+		o = ps_str(buf, o, len, " ");
+		o = ps_str(buf, o, len, st);
+		o = ps_str(buf, o, len, " ");
+		o = ps_str(buf, o, len, procs[i].uk_p_comm);
+		o = ps_str(buf, o, len, "\n");
 	}
+	if (o < len)
+		buf[o] = 0;
+	return ((int)o);
 }
-#endif /* DEBUG */
+

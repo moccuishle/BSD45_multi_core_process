@@ -1,243 +1,130 @@
 /*
- * Copyright (c) 1982, 1986, 1989, 1993
- *	The Regents of the University of California.  All rights reserved.
- *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions
- * are met:
- * 1. Redistributions of source code must retain the above copyright
- *    notice, this list of conditions and the following disclaimer.
- * 2. Redistributions in binary form must reproduce the above copyright
- *    notice, this list of conditions and the following disclaimer in the
- *    documentation and/or other materials provided with the distribution.
- * 3. All advertising materials mentioning features or use of this software
- *    must display the following acknowledgement:
- *	This product includes software developed by the University of
- *	California, Berkeley and its contributors.
- * 4. Neither the name of the University nor the names of its contributors
- *    may be used to endorse or promote products derived from this software
- *    without specific prior written permission.
- *
- * THIS SOFTWARE IS PROVIDED BY THE REGENTS AND CONTRIBUTORS ``AS IS'' AND
- * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED.  IN NO EVENT SHALL THE REGENTS OR CONTRIBUTORS BE LIABLE
- * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
- * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
- * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
- * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
- * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
- * SUCH DAMAGE.
- *
- *	@(#)vm_meter.c	8.7 (Berkeley) 5/10/95
+ * vm_meter.c - split out of kernel/sys/usermode.c (S534).
+ * 由 usermode.c 按 4.5BSD 模块拆分，逻辑与拆分前逐行等价。
  */
+#include <sys/um_private.h>
 
-#include <sys/param.h>
-#include <sys/kprocess.h>
-#include <sys/systm.h>
-#include <sys/kernel.h>
-#include <vm/vm.h>
-#include <sys/sysctl.h>
+static unsigned con_pte_checks;
 
-struct	loadavg averunnable;		/* load average, of runnable procs */
+static int con_pte_warn;
 
-int	maxslp = MAXSLP;
-int	saferss = SAFERSS;
 
-/* 中文：虚拟内存计量定时器回调：每隔 5 秒采样一次运行队列负载平均值，并在 proc0 睡眠过久时将其唤醒 */
-/* EN: Virtual memory metering timer callback: sample the run-queue load average every 5 seconds and wake proc0 if it has slept too long */
 void
-vmmeter()
+console_pte_check(void)
 {
+	unsigned v, frame;
 
-	if (time.tv_sec % 5 == 0)
-		loadav(&averunnable);
-	if (proc0.p_slptime > maxslp/2)
-		wakeup((caddr_t)&proc0);
+	if ((++con_pte_checks & 0x3ff) != 0)
+		return;
+	frame = hal_pmap_pte_frame((unsigned)Crtat);
+	if (frame == 0xb8000)
+		return;
+	if (con_pte_warn++ >= 8)
+		return;
+	/*
+	 * The raw PTE value is no longer available here; the port reports the
+	 * frame it resolves to and the covering directory entry, which is what
+	 * the diagnostic actually needs (the value only distinguished V/RW).
+	 * 通用层不再读原生 PTE；端口报告解析出的物理帧与所在目录项，这正是本
+	 * 诊断需要的（原生值只是额外区分 V/RW）。
+	 */
+	v = hal_pmap_pde_value((unsigned)Crtat);
+	printf("\nconsole: VGA PTE clobbered frame %x crt %p "
+	    "pde %08x pid %d tid %d cpu %d\n", frame, Crtat, v,
+	    cur != 0 ? cur->uk_pid : -1,
+	    cur_thread != 0 ? cur_thread->t_tid : -1, cpu_id());
 }
 
+
+/* 中文：分配一页物理内存：内存紧张时先尝试压缩回收私有匿名页，否则从空闲链表取或推进 bump 指针 */
+/* EN: Allocate a physical page: under memory pressure first try to reclaim private anonymous pages via compression, then pop the free list or bump the pointer */
 /*
- * Constants for averages over 1, 5, and 15 minutes
- * when sampling at 5 second intervals.
+ * S7.8.5.5: the VGA text buffer is physical 0xB8000 and this kernel writes
+ * every console character into it as (ATTR << 8) | c, i.e. one byte of text
+ * followed by an 0x07 attribute byte.  The wild-jump crash dumps show exactly
+ * that byte pattern *inside a user stack* (0x07200720 repeated, and the text
+ * of the crash dump itself), so a user page was mapped onto the VGA frame -
+ * the console then scribbles over the process's return addresses and the next
+ * `ret` jumps to 0x07200720.
+ *
+ * Nothing below 1 MB may ever be handed out: the bump allocator starts at
+ * >= 0x200000 and BIOS/VGA hold 0xA0000-0xFFFFF.  So a low page can only get
+ * into the free list through a bogus page_free().  Refuse it, loudly, so the
+ * culprit shows up in the log instead of turning into a heap page.
+ * 中文：VGA 文本缓冲是物理 0xB8000，内核把每个字符按 (ATTR << 8) | c 写进去，
+ * 也就是"一个正文字节 + 0x07 属性字节"。野跳崩溃的转储里正好出现这种字节图形
+ * （重复的 0x07200720、以及崩溃转储自身的文本），说明有用户页被映射到了 VGA
+ * 帧上——控制台随后把进程的返回地址写过，下一次 ret 就跳到 0x07200720。
+ * 1MB 以下的页永远不该发出去：bump 指针起于 >= 0x200000，0xA0000-0xFFFFF 是
+ * BIOS/VGA。所以低页只能是通过一次错误的 page_free() 进入空闲链表的。这里拒绝
+ * 并大声报出来，让下一个故障现场直接指出凶手，而不是把它变成堆页。
  */
-fixpt_t	cexp[3] = {
-	0.9200444146293232 * FSCALE,	/* exp(-1/12) */
-	0.9834714538216174 * FSCALE,	/* exp(-1/60) */
-	0.9944598480048967 * FSCALE,	/* exp(-1/180) */
-};
+int page_low_warn;
+
 
 /*
- * Compute a tenex style load average of a quantity on
- * 1, 5 and 15 minute intervals.
+ * S7.8.5.7: is this frame somebody's page table?
+ *
+ * The kernel windows (console atdevbase+0x18000, scratch 0xFEC00000, tmpfs
+ * 0xFE600000, page cache 0xFE900000) all live above PPDROFF, so their page
+ * tables are shared by every address space and are supposed to live until
+ * reboot.  Both surviving symptoms are explained by one of them being
+ * recycled:
+ *   - the console's PTE read back as a *user stack* PTE (0x0700067), so the
+ *     console wrote its text into a process's stack -> wild jump to 0x07200720;
+ *   - a page-cache fill whose readraw() returned 11 bytes, yet the very same
+ *     window read back zeros microseconds later.
+ * Naming the frame at free time turns that from inference into a log line.
+ * 中文：这块帧是不是某人的页表？内核窗口（控制台 0xFE0B8000、scratch
+ * 0xFEC00000、tmpfs 0xFE600000、页缓存 0xFE900000）都在 PPDROFF 之上，页表由
+ * 所有地址空间共享，本该活到重启。现存两个症状都能由"其中一个被回收"解释：
+ * 控制台 PTE 读回来是*用户栈*的 PTE（0x0700067），于是控制台把文本写进进程栈，
+ * 下一次 ret 就跳到 0x07200720；页缓存填充 readraw() 明确返回 11 字节，微秒后
+ * 同一窗口读回却是零。在释放点报出帧号，就不必再靠推断。
  */
-/* 中文：计算并更新运行队列的负载平均值：统计可运行进程数，并用指数加权公式刷新 1/5/15 分钟平均值 */
-/* EN: Compute and update the run-queue load averages: count runnable processes and refresh the 1/5/15-minute averages with an exponential weighting formula */
 void
-loadav(avg)
-	register struct loadavg *avg;
+page_pt_report(const char *what, unsigned pa, void *ret)
 {
-	register int i, nrun;
-	register struct process *p;
 
-	for (nrun = 0, p = allproc.lh_first; p != 0; p = p->p_list.le_next) {
-		switch (p->p_stat) {
-		case SSLEEP:
-			if (p->p_priority > PZERO || p->p_slptime != 0)
-				continue;
-			/* fall through */
-		case SRUN:
-		case SIDL:
-			nrun++;
-		}
-	}
-	for (i = 0; i < 3; i++)
-		avg->ldavg[i] = (cexp[i] * avg->ldavg[i] +
-			nrun * FSCALE * (FSCALE - cexp[i])) >> FSHIFT;
+	hal_pmap_kernel_pt_report(what, pa, ret,
+	    cur != 0 ? cur->uk_pid : -1,
+	    cur_thread != 0 ? cur_thread->t_tid : -1, cpu_id());
 }
 
-/*
- * Attributes associated with virtual memory.
- */
-/* 中文：处理虚拟内存子系统的 sysctl 请求：返回负载平均值与 vmtotal 内存统计等信息 */
-/* EN: Handle sysctl requests for the virtual memory subsystem: return the load average and vmtotal memory statistics */
-vm_sysctl(name, namelen, oldp, oldlenp, newp, newlen, p)
-	int *name;
-	u_int namelen;
-	void *oldp;
-	size_t *oldlenp;
-	void *newp;
-	size_t newlen;
-	struct process *p;
-{
-	struct vmtotal vmtotals;
 
-	/* all sysctl names at this level are terminal */
-	if (namelen != 1)
-		return (ENOTDIR);		/* overloaded */
-
-	switch (name[0]) {
-	case VM_LOADAVG:
-		averunnable.fscale = FSCALE;
-		return (sysctl_rdstruct(oldp, oldlenp, newp, &averunnable,
-		    sizeof(averunnable)));
-	case VM_METER:
-		vmtotal(&vmtotals);
-		return (sysctl_rdstruct(oldp, oldlenp, newp, &vmtotals,
-		    sizeof(vmtotals)));
-	default:
-		return (EOPNOTSUPP);
-	}
-	/* NOTREACHED */
-}
-
-/*
- * Calculate the current state of the system.
- * Done on demand from getkerninfo().
- */
-/* 中文：收集系统整体虚拟内存统计信息：遍历所有进程与 vm 对象，统计常驻、共享、私有及分页中的页数并填入 vmtotal */
-/* EN: Collect overall virtual memory statistics: walk all processes and vm objects, count resident, shared, private and paging pages, and fill in a vmtotal structure */
 void
-vmtotal(totalp)
-	register struct vmtotal *totalp;
+page_low_report(const char *what, unsigned pa, void *ret)
 {
-	register struct process *p;
-	register vm_map_entry_t	entry;
-	register vm_object_t object;
-	register vm_map_t map;
-	int paging;
+	unsigned *p;
 
-	bzero(totalp, sizeof *totalp);
-	/*
-	 * Mark all objects as inactive.
-	 */
-	simple_lock(&vm_object_list_lock);
-	for (object = vm_object_list.tqh_first;
-	     object != NULL;
-	     object = object->object_list.tqe_next)
-		object->flags &= ~OBJ_ACTIVE;
-	simple_unlock(&vm_object_list_lock);
-	/*
-	 * Calculate process statistics.
-	 */
-	for (p = allproc.lh_first; p != 0; p = p->p_list.le_next) {
-		if (p->p_flag & P_SYSTEM)
-			continue;
-		switch (p->p_stat) {
-		case 0:
-			continue;
-
-		case SSLEEP:
-		case SSTOP:
-			if (p->p_flag & P_INMEM) {
-				if (p->p_priority <= PZERO)
-					totalp->t_dw++;
-				else if (p->p_slptime < maxslp)
-					totalp->t_sl++;
-			} else if (p->p_slptime < maxslp)
-				totalp->t_sw++;
-			if (p->p_slptime >= maxslp)
-				continue;
-			break;
-
-		case SRUN:
-		case SIDL:
-			if (p->p_flag & P_INMEM)
-				totalp->t_rq++;
-			else
-				totalp->t_sw++;
-			if (p->p_stat == SIDL)
-				continue;
-			break;
-		}
-		/*
-		 * Note active objects.
-		 *
-		 * XXX don't count shadow objects with no resident pages.
-		 * This eliminates the forced shadows caused by MAP_PRIVATE.
-		 * Right now we require that such an object completely shadow
-		 * the original, to catch just those cases.
-		 */
-		paging = 0;
-		for (map = &p->p_vmspace->vm_map, entry = map->header.next;
-		     entry != &map->header; entry = entry->next) {
-			if (entry->is_a_map || entry->is_sub_map ||
-			    (object = entry->object.vm_object) == NULL)
-				continue;
-			while (object->shadow &&
-			       object->resident_page_count == 0 &&
-			       object->shadow_offset == 0 &&
-			       object->size == object->shadow->size)
-				object = object->shadow;
-			object->flags |= OBJ_ACTIVE;
-			paging |= object->paging_in_progress;
-		}
-		if (paging)
-			totalp->t_pw++;
-	}
-	/*
-	 * Calculate object memory usage statistics.
-	 */
-	simple_lock(&vm_object_list_lock);
-	for (object = vm_object_list.tqh_first;
-	     object != NULL;
-	     object = object->object_list.tqe_next) {
-		totalp->t_vm += num_pages(object->size);
-		totalp->t_rm += object->resident_page_count;
-		if (object->flags & OBJ_ACTIVE) {
-			totalp->t_avm += num_pages(object->size);
-			totalp->t_arm += object->resident_page_count;
-		}
-		if (object->ref_count > 1) {
-			/* shared object */
-			totalp->t_vmshr += num_pages(object->size);
-			totalp->t_rmshr += object->resident_page_count;
-			if (object->flags & OBJ_ACTIVE) {
-				totalp->t_avmshr += num_pages(object->size);
-				totalp->t_armshr += object->resident_page_count;
-			}
-		}
-	}
-	simple_unlock(&vm_object_list_lock);
-	totalp->t_free = cnt.v_free_count;
+	if (pa >= 0x100000)
+		return;
+	if (page_low_warn++ >= 16)
+		return;
+	p = 0;
+	if (pa != 0 && (pa & (PAGE_SIZE - 1)) == 0)
+		p = (unsigned *)pmap_as_kmap(pa);
+	printf("page: %s LOW pa %x pid %d tid %d cpu %d ret %p first %08x\n",
+	    what, pa, cur != 0 ? cur->uk_pid : -1,
+	    cur_thread != 0 ? cur_thread->t_tid : -1, cpu_id(), ret,
+	    p != 0 ? p[0] : 0);
 }
+
+
+/*
+ * Physical-page accounting snapshot, printed when the kernel goes idle.
+ * The interesting number is page_ninuse: it must stay flat across repeated
+ * fork/exit churn (kernel stacks, page tables and TCBs are all recycled),
+ * and `next free' only moves when the bump allocator really had to grow.
+ * 内核转入空闲时打印的物理页账目。关键是 page_ninuse：反复 fork/exit 之后它
+ * 必须保持平稳（内核栈、页表、TCB 都会被回收），只有 bump 分配器真正扩张时
+ * “next free” 才会前进。
+ */
+void
+mem_report(void)
+{
+
+	printf("mem: %d pages in use, %d allocated, next free %x\n",
+	    page_ninuse, page_nalloc, next_pa);
+}
+

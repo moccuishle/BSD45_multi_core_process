@@ -1,293 +1,144 @@
 /*
- * Copyright (c) 1982, 1986, 1989, 1991, 1993
- *	The Regents of the University of California.  All rights reserved.
- * (c) UNIX System Laboratories, Inc.
- * All or some portions of this file are derived from material licensed
- * to the University of California by American Telephone and Telegraph
- * Co. or Unix System Laboratories, Inc. and are reproduced herein with
- * the permission of UNIX System Laboratories, Inc.
- *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions
- * are met:
- * 1. Redistributions of source code must retain the above copyright
- *    notice, this list of conditions and the following disclaimer.
- * 2. Redistributions in binary form must reproduce the above copyright
- *    notice, this list of conditions and the following disclaimer in the
- *    documentation and/or other materials provided with the distribution.
- * 3. All advertising materials mentioning features or use of this software
- *    must display the following acknowledgement:
- *	This product includes software developed by the University of
- *	California, Berkeley and its contributors.
- * 4. Neither the name of the University nor the names of its contributors
- *    may be used to endorse or promote products derived from this software
- *    without specific prior written permission.
- *
- * THIS SOFTWARE IS PROVIDED BY THE REGENTS AND CONTRIBUTORS ``AS IS'' AND
- * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED.  IN NO EVENT SHALL THE REGENTS OR CONTRIBUTORS BE LIABLE
- * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
- * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
- * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
- * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
- * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
- * SUCH DAMAGE.
- *
- *	@(#)kern_fork.c	8.8 (Berkeley) 2/14/95
+ * kern_fork.c - split out of kernel/sys/usermode.c (S534).
+ * 由 usermode.c 按 4.5BSD 模块拆分，逻辑与拆分前逐行等价。
  */
+#include <sys/um_private.h>
 
-#include <sys/param.h>
-#include <sys/systm.h>
-#include <sys/map.h>
-#include <sys/filedesc.h>
-#include <sys/kernel.h>
-#include <sys/malloc.h>
-#include <sys/kprocess.h>
-#include <sys/resourcevar.h>
-#include <sys/vnode.h>
-#include <sys/file.h>
-#include <sys/acct.h>
-#include <sys/ktrace.h>
 
-/* 中文：fork 系统调用入口，直接以非 vfork 方式调用 fork1 创建子进程 */
-/* EN: fork syscall entry that calls fork1 to create a child process without vfork semantics */
-/* ARGSUSED */
-fork(p, uap, retval)
-	struct process *p;
-	void *uap;
-	register_t *retval;
+/* 中文：fork 实现：分配子进程、COW 克隆地址空间、继承 fd/管道/工作目录、复制上下文，子进程返回 0，父进程返回子 pid */
+/* EN: fork implementation: allocate a child, COW-clone its address space, inherit fds/pipes/cwd, copy context; child returns 0, parent returns child pid */
+int
+do_fork(struct sysregs *r)
 {
+	struct process *p;
+	unsigned pd;
 
-	return (fork1(p, 0, retval));
+	if ((p = proc_alloc()) == 0)
+		return (-EAGAIN);
+	pd = copy_address_space_cow(cur->uk_pd);
+	if (pd == 0) {
+		p->uk_state = P_FREE;
+		return (-ENOMEM);
+	}
+	hal_address_space_activate(cur->uk_pd);		/* flush the parent's stale writable TLBs */
+	/*
+	 * S7.9.5: copy_address_space_cow() cleared PG_RW on every writable
+	 * parent PTE.  That sweep only flushed *this* CPU; a sibling thread of
+	 * the parent on another CPU would keep its writable translation and
+	 * write through to a page the child now also maps - fork() semantics
+	 * silently broken, and the COW refcount never split.  One broadcast.
+	 * 中文：copy_address_space_cow() 把父进程每个可写 PTE 的 PG_RW 都清掉了。
+	 * 那一趟只冲刷了**本核**；父进程在别的核上的兄弟线程仍持有可写翻译，会
+	 * 直接写进子进程也映射着的页——fork 语义被悄悄破坏，COW 引用计数也不再
+	 * 分裂。一次广播解决。
+	 */
+	smp_tlb_shootdown_all();
+	p->uk_state = P_RUN;
+	p->uk_pid = atomic_fetch_add(&next_pid, 1);
+	p->uk_ppid = cur->uk_pid;
+	p->uk_pd = pd;
+	(void)proc_add_thread(p, p->uk_pid);	p->uk_p_next_tid = TID_USER_BASE + p->uk_pid * TID_STRIDE;
+	p->uk_brk_mapped = cur->uk_brk_mapped;
+	bcopy(cur->uk_p_cwd, p->uk_p_cwd, sizeof(p->uk_p_cwd));
+	bcopy(cur->uk_p_comm, p->uk_p_comm, sizeof(p->uk_p_comm));
+	{
+		int i;
+
+		/*
+		 * §7.2.1 item 7: copy the table and take the references in one
+		 * fd_lock section.  A sibling thread of the parent may be in
+		 * close(2) right now (it drops the BKL), and the vnode whose
+		 * descriptor we just copied could reach ref 0 before our
+		 * vn_ref() -- which would resurrect a freed vnode.
+		 * 中文：拷贝 fd 表与取引用在同一段 fd_lock 内完成。父进程的兄弟
+		 * 线程此刻可能正在 close(2)（它会放掉 BKL），我们刚拷过来的那个
+		 * 描述符的 vnode 可能在 vn_ref() 之前就降到 ref 0，从而被复活。
+		 */
+		qspin_lock(fd_lock_of(cur));
+		for (i = 0; i < NFD; i++) {
+			qspin_lock(fd_slot_lock(cur, i));
+			p->uk_fds[i] = cur->uk_fds[i];
+			if (p->uk_fds[i].used && p->uk_fds[i].vp != 0)
+				vn_ref(p->uk_fds[i].vp);
+			qspin_unlock(fd_slot_lock(cur, i));
+		}
+		for (i = 0; i < NFD; i++)
+			if (p->uk_fds[i].used && p->uk_fds[i].type == FD_PIPE &&
+			    p->uk_fds[i].pipeidx >= 0)
+				pipe_addref(&pipes[p->uk_fds[i].pipeidx],
+				    p->uk_fds[i].rw);
+		qspin_unlock(fd_lock_of(cur));
+	}
+	p->uk_regs = *r;
+	tf_ret(&p->uk_regs) = 0;		/* the child returns 0 from fork() */
+	/*
+	 * S413: publish the child last.  The TCB was created KT_BLOCK, so no
+	 * CPU could dispatch it while uk_pd / uk_regs were still being filled;
+	 * flipping it to KT_RUNNABLE here is the single point where the child
+	 * becomes visible to every scheduler.
+	 * S413：最后才发布子进程。TCB 建出来是 KT_BLOCK，填 uk_pd / uk_regs 期间
+	 * 没有核能派发它；这里置 KT_RUNNABLE 是子进程对所有调度器可见的唯一时刻。
+	 */
+	if (p->uk_p_thread != 0) {
+		int tc = sched_place_cpu();
+
+		sched_runnable(p->uk_p_thread, tc);
+		sched_wake_cpu(tc);	/* S434: the child starts on `tc` */
+	}
+
+	return (p->uk_pid);
 }
 
-/* 中文：vfork 系统调用入口，以 isvfork=1 调用 fork1，使子进程共享父进程地址空间直到 exec/exit */
-/* EN: vfork syscall entry that calls fork1 with isvfork=1 so the child shares the parent's address space until exec/exit */
-/* ARGSUSED */
-vfork(p, uap, retval)
+
+/* 中文：vfork 实现：用 COW 私有拷贝共享地址空间，父进程阻塞直到子进程 exec/exit，子进程返回 0 */
+/* EN: vfork implementation: use a COW private copy of the shared address space, block the parent until the child execs/exits, child returns 0 */
+int
+do_vfork(struct sysregs *r)
+{
 	struct process *p;
-	void *uap;
-	register_t *retval;
-{
+	unsigned pd;
 
-	return (fork1(p, 1, retval));
-}
-
-int	nprocs = 1;		/* process 0 */
-
-/* 中文：fork/vfork 的核心实现：检查进程数与每用户限制、分配并初始化新 proc、挑选未用 PID、复制父进程资源，再由 vm_fork 复制地址空间 */
-/* EN: Core of fork/vfork: checks process limits, allocates and initializes a new proc, picks a free pid, copies parent resources, then calls vm_fork to clone the address space */
-fork1(p1, isvfork, retval)
-	register struct process *p1;
-	int isvfork;
-	register_t *retval;
-{
-	register struct process *p2;
-	register uid_t uid;
-	struct process *newproc;
-	struct process **hash;
-	int count;
-	static int nextpid, pidchecked = 0;
-
+	if ((p = proc_alloc()) == 0)
+		return (-EAGAIN);
 	/*
-	 * Although process entries are dynamically created, we still keep
-	 * a global limit on the maximum number we will create.  Don't allow
-	 * a nonprivileged user to use the last process; don't let root
-	 * exceed the limit. The variable nprocs is the current number of
-	 * processes, maxproc is the limit.
+	 * A strict vfork shares the address space, but our userland has no
+	 * way to protect the parent's stack frame while the child runs (the
+	 * child's own libc calls would clobber it).  A private copy plus the
+	 * "parent waits for exec/exit" rule is a safe superset.  The private
+	 * copy is COW, so vfork is cheap until either side writes.
 	 */
-	uid = p1->p_cred->p_ruid;
-	if ((nprocs >= maxproc - 1 && uid != 0) || nprocs >= maxproc) {
-		tablefull("proc");
-		return (EAGAIN);
+	pd = copy_address_space_cow(cur->uk_pd);
+	if (pd == 0) {
+		p->uk_state = P_FREE;
+		return (-ENOMEM);
+	}
+	hal_address_space_activate(cur->uk_pd);
+	p->uk_state = P_RUN;
+	p->uk_pid = atomic_fetch_add(&next_pid, 1);
+	p->uk_ppid = cur->uk_pid;
+	p->uk_pd = pd;
+	(void)proc_add_thread(p, p->uk_pid);
+	p->uk_p_next_tid = TID_USER_BASE + p->uk_pid * TID_STRIDE;
+	p->uk_brk_mapped = cur->uk_brk_mapped;
+	bcopy(cur->uk_p_cwd, p->uk_p_cwd, sizeof(p->uk_p_cwd));
+	bcopy(cur->uk_p_comm, p->uk_p_comm, sizeof(p->uk_p_comm));
+	bcopy(cur->uk_fds, p->uk_fds, sizeof(p->uk_fds));
+	p->uk_regs = *r;
+	tf_ret(&p->uk_regs) = 0;
+	p->uk_vfork_child = 1;
+	/* S413: same publish-last rule as do_fork(). */
+	if (p->uk_p_thread != 0) {
+		int tc = sched_place_cpu();
+
+		sched_runnable(p->uk_p_thread, tc);	/* S434: placement */
+		sched_wake_cpu(tc);
 	}
 
-	/*
-	 * Increment the count of procs running with this uid. Don't allow
-	 * a nonprivileged user to exceed their current limit.
-	 */
-	count = chgproccnt(uid, 1);
-	if (uid != 0 && count > p1->p_rlimit[RLIMIT_NPROC].rlim_cur) {
-		(void)chgproccnt(uid, -1);
-		return (EAGAIN);
-	}
-
-	/* Allocate new proc. */
-	MALLOC(newproc, struct process *, sizeof(struct process), M_PROC, M_WAITOK);
-
-	/*
-	 * Find an unused process ID.  We remember a range of unused IDs
-	 * ready to use (from nextpid+1 through pidchecked-1).
-	 */
-	nextpid++;
-retry:
-	/*
-	 * If the process ID prototype has wrapped around,
-	 * restart somewhat above 0, as the low-numbered procs
-	 * tend to include daemons that don't exit.
-	 */
-	if (nextpid >= PID_MAX) {
-		nextpid = 100;
-		pidchecked = 0;
-	}
-	if (nextpid >= pidchecked) {
-		int doingzomb = 0;
-
-		pidchecked = PID_MAX;
-		/*
-		 * Scan the active and zombie procs to check whether this pid
-		 * is in use.  Remember the lowest pid that's greater
-		 * than nextpid, so we can avoid checking for a while.
-		 */
-		p2 = allproc.lh_first;
-again:
-		for (; p2 != 0; p2 = p2->p_list.le_next) {
-			while (p2->p_pid == nextpid ||
-			    p2->p_pgrp->pg_id == nextpid) {
-				nextpid++;
-				if (nextpid >= pidchecked)
-					goto retry;
-			}
-			if (p2->p_pid > nextpid && pidchecked > p2->p_pid)
-				pidchecked = p2->p_pid;
-			if (p2->p_pgrp->pg_id > nextpid && 
-			    pidchecked > p2->p_pgrp->pg_id)
-				pidchecked = p2->p_pgrp->pg_id;
-		}
-		if (!doingzomb) {
-			doingzomb = 1;
-			p2 = zombproc.lh_first;
-			goto again;
-		}
-	}
-
-	nprocs++;
-	p2 = newproc;
-	p2->p_stat = SIDL;			/* protect against others */
-	p2->p_pid = nextpid;
-	LIST_INSERT_HEAD(&allproc, p2, p_list);
-	p2->p_forw = p2->p_back = NULL;		/* shouldn't be necessary */
-	LIST_INSERT_HEAD(PIDHASH(p2->p_pid), p2, p_hash);
-
-	/*
-	 * Make a proc table entry for the new process.
-	 * Start by zeroing the section of proc that is zero-initialized,
-	 * then copy the section that is copied directly from the parent.
-	 */
-	bzero(&p2->p_startzero,
-	    (unsigned) ((caddr_t)&p2->p_endzero - (caddr_t)&p2->p_startzero));
-	bcopy(&p1->p_startcopy, &p2->p_startcopy,
-	    (unsigned) ((caddr_t)&p2->p_endcopy - (caddr_t)&p2->p_startcopy));
-
-	/*
-	 * Duplicate sub-structures as needed.
-	 * Increase reference counts on shared objects.
-	 * The p_stats and p_sigacts substructs are set in vm_fork.
-	 */
-	p2->p_flag = P_INMEM;
-	if (p1->p_flag & P_PROFIL)
-		startprofclock(p2);
-	MALLOC(p2->p_cred, struct pcred *, sizeof(struct pcred),
-	    M_SUBPROC, M_WAITOK);
-	bcopy(p1->p_cred, p2->p_cred, sizeof(*p2->p_cred));
-	p2->p_cred->p_refcnt = 1;
-	crhold(p1->p_ucred);
-
-	/* bump references to the text vnode (for procfs) */
-	p2->p_textvp = p1->p_textvp;
-	if (p2->p_textvp)
-		VREF(p2->p_textvp);
-
-	p2->p_fd = fdcopy(p1);
-	/*
-	 * If p_limit is still copy-on-write, bump refcnt,
-	 * otherwise get a copy that won't be modified.
-	 * (If PL_SHAREMOD is clear, the structure is shared
-	 * copy-on-write.)
-	 */
-	if (p1->p_limit->p_lflags & PL_SHAREMOD)
-		p2->p_limit = limcopy(p1->p_limit);
-	else {
-		p2->p_limit = p1->p_limit;
-		p2->p_limit->p_refcnt++;
-	}
-
-	if (p1->p_session->s_ttyvp != NULL && p1->p_flag & P_CONTROLT)
-		p2->p_flag |= P_CONTROLT;
-	if (isvfork)
-		p2->p_flag |= P_PPWAIT;
-	LIST_INSERT_AFTER(p1, p2, p_pglist);
-	p2->p_pptr = p1;
-	LIST_INSERT_HEAD(&p1->p_children, p2, p_sibling);
-	LIST_INIT(&p2->p_children);
-
-#ifdef KTRACE
-	/*
-	 * Copy traceflag and tracefile if enabled.
-	 * If not inherited, these were zeroed above.
-	 */
-	if (p1->p_traceflag&KTRFAC_INHERIT) {
-		p2->p_traceflag = p1->p_traceflag;
-		if ((p2->p_tracep = p1->p_tracep) != NULL)
-			VREF(p2->p_tracep);
-	}
-#endif
-
-	/*
-	 * This begins the section where we must prevent the parent
-	 * from being swapped.
-	 */
-	p1->p_flag |= P_NOSWAP;
-	/*
-	 * Set return values for child before vm_fork,
-	 * so they can be copied to child stack.
-	 * We return parent pid, and mark as child in retval[1].
-	 * NOTE: the kernel stack may be at a different location in the child
-	 * process, and thus addresses of automatic variables (including retval)
-	 * may be invalid after vm_fork returns in the child process.
-	 */
-	retval[0] = p1->p_pid;
-	retval[1] = 1;
-	if (vm_fork(p1, p2, isvfork)) {
-		/*
-		 * Child process.  Set start time and get to work.
-		 */
-		(void) splclock();
-		p2->p_stats->p_start = time;
-		(void) spl0();
-		p2->p_acflag = AFORK;
-		return (0);
-	}
-
-	/*
-	 * Make child runnable and add to run queue.
-	 */
-	(void) splhigh();
-	p2->p_stat = SRUN;
-	setrunqueue(p2);
-	(void) spl0();
-
-	/*
-	 * Now can be swapped.
-	 */
-	p1->p_flag &= ~P_NOSWAP;
-
-	/*
-	 * Preserve synchronization semantics of vfork.  If waiting for
-	 * child to exec or exit, set P_PPWAIT on child, and sleep on our
-	 * proc (in case of exit).
-	 */
-	if (isvfork)
-		while (p2->p_flag & P_PPWAIT)
-			tsleep(p1, PWAIT, "ppwait", 0);
-
-	/*
-	 * Return child pid to parent process,
-	 * marking us as parent via retval[1].
-	 */
-	retval[0] = p2->p_pid;
-	retval[1] = 0;
+	/* the parent blocks until the child execs or exits */
+	cur->uk_regs = *r;
+	kthread_block_tcb(0);
+	cur->uk_vfork_wait = 1;
+	proc_sched();
 	return (0);
 }
+

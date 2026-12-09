@@ -253,4 +253,25 @@ void		 vm_map_startup __P((void));
 int		 vm_map_submap __P((vm_map_t,
 		    vm_offset_t, vm_offset_t, vm_map_t));
 #endif
+
+/* ================= split from kernel/sys/usermode.c (S534) ================= */
+unsigned switch_pd_for(struct process *p);
+void free_address_space(unsigned pdpa, const char *tag);
+unsigned user_pd_create(void);
+void user_map(unsigned pdpa, unsigned va, unsigned pa);
+int user_copy_noswitch(unsigned pdpa, unsigned va, void *kbuf, unsigned n, int touser);
+void user_map_prot(unsigned pdpa, unsigned va, unsigned pa, int prot);
+int user_map_if_absent(unsigned pdpa, unsigned va, unsigned pa, int prot);
+void user_unmap(unsigned pdpa, unsigned va);
+void user_map_shared(unsigned pdpa, unsigned va, unsigned pa, int prot);
+void user_unmap_shared(unsigned pdpa, unsigned va);
+void * user_scratch_window(unsigned pa);
+unsigned user_getpa(unsigned pdpa, unsigned va);
+struct kvma * vma_alloc(struct process *p);
+struct kvma * vma_find(struct process *p, unsigned addr);
+int vma_overlaps(struct process *p, unsigned start, unsigned len);
+unsigned copy_address_space_cow(unsigned srcpd);
+void user_layout_init(void);
+int pd_shared_with_other(unsigned pdpa, struct process *self);
+
 #endif /* _VM_MAP_ */

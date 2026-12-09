@@ -93,4 +93,9 @@ void		 vm_pageout __P((void));
 void		 vm_pageout_scan __P((void));
 void		 vm_pageout_page __P((vm_page_t, vm_object_t));
 void		 vm_pageout_cluster __P((vm_page_t, vm_object_t));
+
+/* ================= split from kernel/sys/usermode.c (S534) ================= */
+int reclaim_watermark(void);
+int zcomp_reclaim(int n);
+
 #endif

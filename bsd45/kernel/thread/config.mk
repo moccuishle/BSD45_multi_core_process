@@ -12,7 +12,7 @@ $(shell mkdir -p ${thread_OBJ_DIR})
 CPPFLAGS := $(CPPFLAGS) -I$(MAKEFILE_DIR_thread_mk)
 
 # C sources (explicit; 4.5BSD tree has legacy files that must not build)
-thread_CSRCS := kthread.c softirq.c
+thread_CSRCS := kthread.c softirq.c thread_sched.c thread_life.c
 thread_COBJS := $(patsubst %.c,$(thread_OBJ_DIR)/%.o,$(thread_CSRCS))
 # kswitch.s moved to arch/i386/ per asmble.md; no asm in this directory.
 thread_ASMSRC :=

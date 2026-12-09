@@ -1,1045 +1,658 @@
-/* 
- * Copyright (c) 1991, 1993
- *	The Regents of the University of California.  All rights reserved.
- *
- * This code is derived from software contributed to Berkeley by
- * The Mach Operating System project at Carnegie-Mellon University.
- *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions
- * are met:
- * 1. Redistributions of source code must retain the above copyright
- *    notice, this list of conditions and the following disclaimer.
- * 2. Redistributions in binary form must reproduce the above copyright
- *    notice, this list of conditions and the following disclaimer in the
- *    documentation and/or other materials provided with the distribution.
- * 3. All advertising materials mentioning features or use of this software
- *    must display the following acknowledgement:
- *	This product includes software developed by the University of
- *	California, Berkeley and its contributors.
- * 4. Neither the name of the University nor the names of its contributors
- *    may be used to endorse or promote products derived from this software
- *    without specific prior written permission.
- *
- * THIS SOFTWARE IS PROVIDED BY THE REGENTS AND CONTRIBUTORS ``AS IS'' AND
- * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED.  IN NO EVENT SHALL THE REGENTS OR CONTRIBUTORS BE LIABLE
- * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
- * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
- * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
- * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
- * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
- * SUCH DAMAGE.
- *
- *	@(#)vm_fault.c	8.5 (Berkeley) 1/9/95
- *
- *
- * Copyright (c) 1987, 1990 Carnegie-Mellon University.
- * All rights reserved.
- *
- * Authors: Avadis Tevanian, Jr., Michael Wayne Young
- * 
- * Permission to use, copy, modify and distribute this software and
- * its documentation is hereby granted, provided that both the copyright
- * notice and this permission notice appear in all copies of the
- * software, derivative works or modified versions, and any portions
- * thereof, and that both notices appear in supporting documentation.
- * 
- * CARNEGIE MELLON ALLOWS FREE USE OF THIS SOFTWARE IN ITS "AS IS" 
- * CONDITION.  CARNEGIE MELLON DISCLAIMS ANY LIABILITY OF ANY KIND 
- * FOR ANY DAMAGES WHATSOEVER RESULTING FROM THE USE OF THIS SOFTWARE.
- * 
- * Carnegie Mellon requests users of this software to return to
- *
- *  Software Distribution Coordinator  or  Software.Distribution@CS.CMU.EDU
- *  School of Computer Science
- *  Carnegie Mellon University
- *  Pittsburgh PA 15213-3890
- *
- * any improvements or extensions that they make and grant Carnegie the
- * rights to redistribute these changes.
+/*
+ * vm_fault.c - split out of kernel/sys/usermode.c (S534).
+ * 由 usermode.c 按 4.5BSD 模块拆分，逻辑与拆分前逐行等价。
  */
+#include <sys/um_private.h>
+
+/* static forward declarations (same file only) */
+static int demand_zero_addr(unsigned va);
+static int user_page_fault_locked(unsigned va, unsigned err);
+static void user_stack_dump(unsigned usp);
+static void user_fault_dump(unsigned pc, unsigned va, unsigned usp);
+
+unsigned	cow_faults;
+
+unsigned	cow_copies;
+
+unsigned	cow_shared;
+
 
 /*
- *	Page fault handling module.
+ * S410: set while a user page fault is being handled.
+ *
+ * page_alloc() reclaims by compressing private anonymous pages of the current
+ * process.  Doing that inside the fault path livelocks: the fault allocates a
+ * page (triggering reclaim), reclaim compresses the page the handler is about
+ * to write or the page the retried instruction is about to touch, the
+ * instruction faults again, and the two chase each other.  With 1000 children
+ * this wedged the machine at child 417 with CR2 pinned on one stack page.
+ * 用户缺页处理期间置位。page_alloc() 的回收会压缩当前进程的私有匿名页，若在
+ * 缺页路径里做，就会自锁：缺页分配一页（触发回收），回收又压缩了处理程序即将
+ * 写入的页或重试指令要访问的页，指令再次缺页，两者互相追逐。1000 个子进程时
+ * 机器就卡在第 417 个，CR2 固定在某一个栈页上。
  */
-
-#include <sys/param.h>
-#include <sys/systm.h>
-
-#include <vm/vm.h>
-#include <vm/vm_page.h>
-#include <vm/vm_pageout.h>
-
 /*
- *	vm_fault:
- *
- *	Handle a page fault occuring at the given address,
- *	requiring the given permissions, in the map specified.
- *	If successful, the page is inserted into the
- *	associated physical map.
- *
- *	NOTE: the given address should be truncated to the
- *	proper page address.
- *
- *	KERN_SUCCESS is returned if the page fault is handled; otherwise,
- *	a standard error specifying why the fault is fatal is returned.
- *
- *
- *	The map in question must be referenced, and remains so.
- *	Caller may hold no locks.
+ * S431: per CPU.  It used to be one global flag, which meant a fault on CPU
+ * A also silenced reclaim for a faulting CPU B - and, worse, CPU B clearing
+ * the flag when it finished re-enabled reclaim inside CPU A's handler, which
+ * is exactly the livelock described above.  Only the CPU that is actually
+ * inside its own fault handler may suppress its own reclaim.
+ * 改为每 CPU 一份。原来是全局标志：A 核缺页会让 B 核的缺页也失去保护；更糟的是
+ * B 核退出处理时把标志清掉，A 核的处理程序里回收又被放开，正是上面那种活锁。
+ * 只有真正处在自己缺页处理中的 CPU 才能抑制自己的回收。
  */
-/* 中文：处理给定地址和权限的缺页异常，沿影子链查找或分配物理页，必要时从 pager 读入、填零或写时复制，最后插入物理映射 */
-/* EN: Handle a page fault at the given address and permissions, searching the shadow chain to find or allocate a page, reading from pager, zero-filling or copy-on-write as needed, then entering it in the pmap */
+int in_fault_cpu[MAXCPU];
+
+
+/* 中文：按需填充 mmap 映射页：匿名映射分配零页，共享文件映射页缓存页本身，私有映射拷贝一份并解除页缓存引用 */
+/* EN: Demand-fill an mmap page: anonymous mappings get a zeroed page, shared file mappings map the cache page itself, private mappings copy it and drop the cache reference */
 int
-vm_fault(map, vaddr, fault_type, change_wiring)
-	vm_map_t	map;
-	vm_offset_t	vaddr;
-	vm_prot_t	fault_type;
-	boolean_t	change_wiring;
+mmap_fault(unsigned va)
 {
-	vm_object_t		first_object;
-	vm_offset_t		first_offset;
-	vm_map_entry_t		entry;
-	register vm_object_t	object;
-	register vm_offset_t	offset;
-	register vm_page_t	m;
-	vm_page_t		first_m;
-	vm_prot_t		prot;
-	int			result;
-	boolean_t		wired;
-	boolean_t		su;
-	boolean_t		lookup_still_valid;
-	boolean_t		page_exists;
-	vm_page_t		old_m;
-	vm_object_t		next_object;
+	struct kvma *v = vma_find(cur, va);
+	unsigned idx, pa;
+	unsigned char *src;
 
-	cnt.v_faults++;		/* needs lock XXX */
+	if (v == 0)
+		return (0);
+	idx = (v->off + (va - v->start)) / PAGE_SIZE;
+	if (v->vp == 0) {
+		/* anonymous mapping: zero page on first touch */
+		pa = page_alloc();
+		zero_page(pa);
+		/* S431: a concurrent touch of the same page may have won */
+		if (!user_map_if_absent(cur->uk_pd, va, pa, v->prot))
+			page_free(pa);
+		return (1);
+	}
+	pa = pagecache_get(v->vp, idx, &src);
+	if (pa == 0)
+		return (0);
+	if (v->flags & MAP_SHARED) {
+		/* shared file page: map the page-cache page itself */
+		user_map_prot(cur->uk_pd, va, pa, v->prot);
+		return (1);
+	}
+	/* private file page: copy the cache page into a process-owned page */
+	{
+		unsigned pa2 = page_alloc();
+		char *dst = pmap_as_kmap(pa2);
+
+		zero_page(pa2);
+		bcopy(src, dst, PAGE_SIZE);
+		/* S431: idempotent install; on a lost race drop our copy but
+		 * still give back the page-cache reference taken above. */
+		if (!user_map_if_absent(cur->uk_pd, va, pa2, v->prot))
+			page_free(pa2);
+		pagecache_unref(v->vp, idx);
+	}
+	return (1);
+}
+
+
+/* 中文：压缩页缺页重填：把 PG_ZCOMP 压缩槽的页解压回物理页，重装 PTE 并激活地址空间；失败返回 0 */
+/* EN: Refill a compressed-page fault: decompress a PG_ZCOMP slot back into a physical page, reinstall the PTE and activate the address space; returns 0 on failure */
+int
+zcomp_refault(unsigned va)
+{
+	struct pmap_pte p;
+	unsigned slot, pa;
+	char *dst;
+
+	/*
+	 * S431: check the compressed PTE and install the new one under the
+	 * pmap lock.  Without it two CPUs faulting the same slot could both
+	 * decompress it and the loser would overwrite the winner's PTE,
+	 * leaking a page and (because zcomp_load() frees the slot) losing the
+	 * data of the mapping that had just been made present.
+	 * 在 pmap 锁内检查压缩 PTE 并安装新 PTE。否则两个 CPU 同时缺页到同一个
+	 * 槽时会各解压一遍，后写者覆盖先写者的 PTE，泄漏一页；而 zcomp_load()
+	 * 已经释放了槽，刚变成 present 的那个映射的数据也随之丢失。
+	 */
+	pmap_as_lock();
+	if (!pmap_as_lookup(cur->uk_pd, va & ~(PAGE_SIZE - 1), &p)) {
+		pmap_as_unlock();
+		return (0);
+	}
+	if (p.present) {
+		/*
+		 * Already present and not COW: either another thread of this
+		 * process fixed it, or this is a protection fault (write to a
+		 * read-only page).  Keep the original verdict - "not handled" -
+		 * because claiming success here would retry the instruction,
+		 * and this port never shoots down TLB entries of other CPUs
+		 * (ipi_tlb stays 0), so a stale read-only entry would fault
+		 * again forever.
+		 * 已 present 且不是 COW：要么别的线程修好了，要么这是保护性错误
+		 * （写只读页）。维持原判"未处理"：报成功会重试指令，而本端口从不
+		 * 给别的核冲刷 TLB（ipi_tlb 恒为 0），过期的只读表项会让它一直
+		 * 缺页下去。
+		 */
+		pmap_as_unlock();
+		return (0);
+	}
+	if (!p.zcomp) {
+		pmap_as_unlock();
+		return (0);
+	}
+	slot = p.pa >> 12;
+	pa = page_alloc();
+	dst = pmap_as_kmap(pa);
+	if (zcomp_load(slot, dst) < 0) {
+		page_put(pa);
+		pmap_as_unmap(cur->uk_pd, va & ~(PAGE_SIZE - 1));
+		pmap_as_unlock();
+		return (0);
+	}
+	(void)pmap_as_replace(cur->uk_pd, va & ~(PAGE_SIZE - 1), pa,
+	    PROT_READ | PROT_WRITE);
+	pmap_as_unlock();
+	/*
+	 * S7.9.5: the slot just became a present page.  A sibling thread that
+	 * still caches "not present" for this address would refault and
+	 * decompress the same slot a second time - allocating and leaking a
+	 * second frame while both CPUs believe they own the page.  Flush the
+	 * other CPUs, not just this one.
+	 * 中文：这个槽刚变成 present 页。仍缓存着"不存在"的兄弟线程会再次缺页、
+	 * 把同一个槽解压第二遍——多分配并泄漏一张帧，而两个核都以为自己拥有这一页。
+	 * 要冲刷别的核，不只是本核。
+	 */
+	smp_tlb_shootdown(va & ~(PAGE_SIZE - 1));
+	if (hal_address_space_current() != cur->uk_pd)
+		hal_address_space_activate(cur->uk_pd);
+	return (1);
+}
+
+
 /*
- *	Recovery actions
+ * Demand-zero heap page: a not-present access below the current brk gets a
+ * fresh zero page mapped read/write.  Anything outside [heap_start, brk)
+ * is still an invalid access and becomes SIGSEGV.
+ * 按需零页：访问当前 brk 以下但尚未映射的地址时，分配并映射一个零页；
+ * 堆范围之外的访问仍是非法访问，最终投递 SIGSEGV。
  */
-#define	FREE_PAGE(m)	{				\
-	PAGE_WAKEUP(m);					\
-	vm_page_lock_queues();				\
-	vm_page_free(m);				\
-	vm_page_unlock_queues();			\
+/*
+ * Is this an address demand_page() may zero-fill?  Split out so callers can
+ * ask the question before touching anything.
+ * 这个地址是否属于 demand_page() 可以零填的范围？单独抽出来，方便调用方在动手
+ * 之前先判断。
+ */
+static int
+demand_zero_addr(unsigned va)
+{
+	unsigned page = va & ~(PAGE_SIZE - 1);
+
+	if (cur == 0)
+		return (0);
+	if (page >= USER_HEAP_START && page < cur->uk_brk_mapped)
+		return (1);		/* heap */
+	if (page >= USER_STACK_TOP - USER_STACK_SIZE && page < USER_STACK_TOP)
+		return (1);		/* main 2 MB stack (S411) */
+	if (page >= UTHREAD_STACK_BASE &&
+	    page < UTHREAD_STACK_BASE + UTHREAD_STACKS * UTHREAD_STACK_SIZE)
+		return (1);		/* per-thread 2 MB stack (S411) */
+	return (0);
 }
 
-#define	RELEASE_PAGE(m)	{				\
-	PAGE_WAKEUP(m);					\
-	vm_page_lock_queues();				\
-	vm_page_activate(m);				\
-	vm_page_unlock_queues();			\
+
+/* 中文：按需零页缺页处理：堆或栈范围内的未映射访问分配一个零页映射并激活地址空间，范围外返回 0 */
+/* EN: Handle demand-zero faults: map a fresh zeroed page for unmapped heap/stack accesses and activate the address space, returning 0 outside those ranges */
+int
+demand_page(unsigned va)
+{
+	unsigned page = va & ~(PAGE_SIZE - 1);
+	unsigned pa;
+
+	if (!demand_zero_addr(va))
+		return (0);
+	pa = page_alloc();
+	zero_page(pa);
+	if (!user_map_if_absent(cur->uk_pd, page, pa,
+	    PROT_READ | PROT_WRITE)) {
+		page_free(pa);		/* S431: lost a race, drop our copy */
+	}
+	hal_address_space_activate(cur->uk_pd);
+	return (1);
 }
 
-#define	UNLOCK_MAP	{				\
-	if (lookup_still_valid) {			\
-		vm_map_lookup_done(map, entry);		\
-		lookup_still_valid = FALSE;		\
-	}						\
+
+/*
+ * Write fault on a COW page: if we are the last user just make it
+ * writable, otherwise allocate and copy.  Returns 1 when handled.
+ *
+ * S431: read the COW PTE, take ownership and install the result as one pmap
+ * critical section.  Two threads of the same process faulting on one shared
+ * page used to be serialized by the BKL; the pmap lock keeps that ordering.
+ * The loser sees a PTE that is already private, and reports "not handled" -
+ * unchanged from before, because this port never shoots down another CPU's
+ * TLB entry and claiming success could retry a stale read-only mapping
+ * forever.
+ * 把"读 COW PTE、取得所有权、写回结果"合成一段 pmap 临界区。后到者看到 PTE
+ * 已经私有，仍按"未处理"返回——本端口不给别的核冲刷 TLB，报成功可能让过期的
+ * 只读映射无限重试。
+ */
+int
+cow_fault(unsigned va)
+{
+	struct pmap_pte p;
+	unsigned pa, npa;
+	char *s, *d;
+
+	pmap_as_lock();
+	if (!pmap_as_lookup(cur->uk_pd, va & ~(PAGE_SIZE - 1), &p)) {
+		pmap_as_unlock();
+		return (0);
+	}
+	if (p.present && !p.cow) {
+		/*
+		 * Present and not COW: either another thread of this process
+		 * already fixed it, or this is a write to a read-only page.
+		 * Keep the original verdict ("not handled"); claiming success
+		 * would retry the instruction, and this port never shoots down
+		 * another CPU's TLB entry (ipi_tlb stays 0), so a stale
+		 * read-only entry would fault forever.
+		 * 已 present 且不是 COW：要么别的线程已修好，要么这是写只读页。
+		 * 维持原判"未处理"：报成功会重试指令，而本端口不给别的核冲刷 TLB
+		 * （ipi_tlb 恒为 0），过期的只读表项会让它一直缺页。
+		 */
+		pmap_as_unlock();
+		return (0);
+	}
+	if (!p.present) {
+		pmap_as_unlock();
+		return (0);
+	}
+	pa = p.pa;
+	cow_faults++;
+	if (page_ref_get(pa) <= 1) {
+		/* sole owner: keep the page, drop the COW marker */
+		pmap_as_make_writable(cur->uk_pd, va & ~(PAGE_SIZE - 1));
+	} else {
+		npa = page_alloc();
+		s = pmap_as_kmap(pa);
+		d = pmap_as_kmap_alt(npa);
+		bcopy(s, d, PAGE_SIZE);
+		page_put(pa);
+		(void)pmap_as_replace(cur->uk_pd, va & ~(PAGE_SIZE - 1),
+		    npa, PROT_READ | PROT_WRITE);
+		cow_copies++;
+	}
+	pmap_as_unlock();
+	/*
+	 * S7.9.5: the entry changed from read-only-COW to writable, or to a
+	 * private copy.  A sibling thread of this process may be running this
+	 * very page on another CPU with the old translation cached; without a
+	 * shootdown it keeps writing through the stale read-only entry, which
+	 * either faults forever or - worse - writes into the frame this CPU just
+	 * handed to the child.  Reloading CR3 locally only fixes this CPU.
+	 * 中文：这一项从"只读-COW"变成可写，或换成了私有副本。本进程的兄弟线程
+	 * 可能正在另一个核上跑同一页，TLB 里还是旧翻译；不冲刷它就会一直用过期
+	 * 的只读项，要么反复缺页，要么更糟——写进本核刚交给子进程的那张帧。
+	 * 只在本核重载 CR3 只修了本核。
+	 */
+	smp_tlb_shootdown(va & ~(PAGE_SIZE - 1));
+	if (hal_address_space_current() != cur->uk_pd)
+		hal_address_space_activate(cur->uk_pd);
+	return (1);
 }
 
-#define	UNLOCK_THINGS	{				\
-	object->paging_in_progress--;			\
-	vm_object_unlock(object);			\
-	if (object != first_object) {			\
-		vm_object_lock(first_object);		\
-		FREE_PAGE(first_m);			\
-		first_object->paging_in_progress--;	\
-		vm_object_unlock(first_object);		\
-	}						\
-	UNLOCK_MAP;					\
-}
 
-#define	UNLOCK_AND_DEALLOCATE	{			\
-	UNLOCK_THINGS;					\
-	vm_object_deallocate(first_object);		\
-}
+/* 中文：用户态缺页入口：非 present 页交给压缩重填/按需零页/mmap 缺页处理，COW 写故障则独占或复制页，返回是否处理成功 */
+/* EN: User page-fault entry: route not-present faults to zcomp/demand-zero/mmap handlers and handle COW write faults by taking ownership or copying, returning whether handled */
+static int user_page_fault_locked(unsigned, unsigned);
 
-    RetryFault: ;
+
+static unsigned pf_single, pf_multi;	/* S473: fault buckets, see S471 block */
+
+int
+user_page_fault(unsigned va, unsigned err)
+{
+	int r;
 
 	/*
-	 *	Find the backing store object and offset into
-	 *	it to begin the search.
+	 * S410: mark the fault path so page_alloc() does not try to reclaim
+	 * (compress) pages out from under the handler.  See in_fault.
+	 * S410：标记缺页路径，避免 page_alloc() 在处理过程中压缩页面（见 in_fault）。
 	 */
-
-	if ((result = vm_map_lookup(&map, vaddr, fault_type, &entry,
-			&first_object, &first_offset,
-			&prot, &wired, &su)) != KERN_SUCCESS) {
-		return(result);
-	}
-	lookup_still_valid = TRUE;
-
-	if (wired)
-		fault_type = prot;
-
-	first_m = NULL;
-
-   	/*
-	 *	Make a reference to this object to
-	 *	prevent its disposal while we are messing with
-	 *	it.  Once we have the reference, the map is free
-	 *	to be diddled.  Since objects reference their
-	 *	shadows (and copies), they will stay around as well.
-	 */
-
-	vm_object_lock(first_object);
-
-	first_object->ref_count++;
-	first_object->paging_in_progress++;
-
 	/*
-	 *	INVARIANTS (through entire routine):
-	 *
-	 *	1)	At all times, we must either have the object
-	 *		lock or a busy page in some object to prevent
-	 *		some other thread from trying to bring in
-	 *		the same page.
-	 *
-	 *		Note that we cannot hold any locks during the
-	 *		pager access or when waiting for memory, so
-	 *		we use a busy page then.
-	 *
-	 *		Note also that we aren't as concerned about
-	 *		more than one thead attempting to pager_data_unlock
-	 *		the same page at once, so we don't hold the page
-	 *		as busy then, but do record the highest unlock
-	 *		value so far.  [Unlock requests may also be delivered
-	 *		out of order.]
-	 *
-	 *	2)	Once we have a busy page, we must remove it from
-	 *		the pageout queues, so that the pageout daemon
-	 *		will not grab it away.
-	 *
-	 *	3)	To prevent another thread from racing us down the
-	 *		shadow chain and entering a new page in the top
-	 *		object before we do, we must keep a busy page in
-	 *		the top object while following the shadow chain.
-	 *
-	 *	4)	We must increment paging_in_progress on any object
-	 *		for which we have a busy page, to prevent
-	 *		vm_object_collapse from removing the busy page
-	 *		without our noticing.
+	 * S413: a page fault edits page tables, the zcomp cache and the COW
+	 * tables - all still single-writer structures, and page_alloc() reaches
+	 * malloc() through pmap_enter() (which only masks interrupts, never
+	 * takes an SMP lock).  Take the BKL like a syscall; nesting is counted,
+	 * so a fault inside a syscall (ucopyin) is free.  P3 (faults off the
+	 * BKL) has to wait until that allocator path is SMP-safe - see §7.3.
+	 * S413：缺页要改页表、zcomp 缓存和 COW 表，且 page_alloc() 经 pmap_enter()
+	 * 会走到 malloc()（后者只关中断、没有 SMP 锁）。所以和系统调用一样进
+	 * BKL；嵌套会计数，系统调用内部缺页不额外加锁。P3（缺页离开 BKL）必须
+	 * 等那条分配路径 SMP 安全之后再做，见 §7.3。
 	 */
-
 	/*
-	 *	Search for the page at object/offset.
+	 * S473: split the load by whether the faulting process has a sibling
+	 * thread.  Single-threaded is the only subset a BKL-free path could
+	 * take without first proving cross-CPU PTE invalidation, so the ratio
+	 * of these two counters bounds what P3 could ever buy.
+	 * 中文：按"缺页进程是否有兄弟线程"分桶。只有单线程这一子集才能在未证明
+	 * 跨核 PTE 失效之前做成免 BKL，所以这两个计数的比值就是 P3 的收益上界。
 	 */
-
-	object = first_object;
-	offset = first_offset;
-
-	/*
-	 *	See whether this page is resident
-	 */
-
-	while (TRUE) {
-		m = vm_page_lookup(object, offset);
-		if (m != NULL) {
-			/*
-			 *	If the page is being brought in,
-			 *	wait for it and then retry.
-			 */
-			if (m->flags & PG_BUSY) {
-#ifdef DOTHREADS
-				int	wait_result;
-
-				PAGE_ASSERT_WAIT(m, !change_wiring);
-				UNLOCK_THINGS;
-				thread_block();
-				wait_result = current_thread()->wait_result;
-				vm_object_deallocate(first_object);
-				if (wait_result != THREAD_AWAKENED)
-					return(KERN_SUCCESS);
-				goto RetryFault;
-#else
-				PAGE_ASSERT_WAIT(m, !change_wiring);
-				UNLOCK_THINGS;
-				cnt.v_intrans++;
-				thread_block();
-				vm_object_deallocate(first_object);
-				goto RetryFault;
-#endif
-			}
-
-			/*
-			 *	Remove the page from the pageout daemon's
-			 *	reach while we play with it.
-			 */
-
-			vm_page_lock_queues();
-			if (m->flags & PG_INACTIVE) {
-				TAILQ_REMOVE(&vm_page_queue_inactive, m, pageq);
-				m->flags &= ~PG_INACTIVE;
-				cnt.v_inactive_count--;
-				cnt.v_reactivated++;
-			} 
-
-			if (m->flags & PG_ACTIVE) {
-				TAILQ_REMOVE(&vm_page_queue_active, m, pageq);
-				m->flags &= ~PG_ACTIVE;
-				cnt.v_active_count--;
-			}
-			vm_page_unlock_queues();
-
-			/*
-			 *	Mark page busy for other threads.
-			 */
-			m->flags |= PG_BUSY;
-			break;
-		}
-
-		if (((object->pager != NULL) &&
-				(!change_wiring || wired))
-		    || (object == first_object)) {
-
-			/*
-			 *	Allocate a new page for this object/offset
-			 *	pair.
-			 */
-
-			m = vm_page_alloc(object, offset);
-
-			if (m == NULL) {
-				UNLOCK_AND_DEALLOCATE;
-				VM_WAIT;
-				goto RetryFault;
-			}
-		}
-
-		if (object->pager != NULL && (!change_wiring || wired)) {
-			int rv;
-
-			/*
-			 *	Now that we have a busy page, we can
-			 *	release the object lock.
-			 */
-			vm_object_unlock(object);
-
-			/*
-			 *	Call the pager to retrieve the data, if any,
-			 *	after releasing the lock on the map.
-			 */
-			UNLOCK_MAP;
-			cnt.v_pageins++;
-			rv = vm_pager_get(object->pager, m, TRUE);
-
-			/*
-			 *	Reaquire the object lock to preserve our
-			 *	invariant.
-			 */
-			vm_object_lock(object);
-
-			/*
-			 *	Found the page.
-			 *	Leave it busy while we play with it.
-			 */
-			if (rv == VM_PAGER_OK) {
-				/*
-				 *	Relookup in case pager changed page.
-				 *	Pager is responsible for disposition
-				 *	of old page if moved.
-				 */
-				m = vm_page_lookup(object, offset);
-
-				cnt.v_pgpgin++;
-				m->flags &= ~PG_FAKE;
-				m->flags |= PG_CLEAN;
-				pmap_clear_modify(VM_PAGE_TO_PHYS(m));
-				break;
-			}
-
-			/*
-			 * IO error or page outside the range of the pager:
-			 * cleanup and return an error.
-			 */
-			if (rv == VM_PAGER_ERROR || rv == VM_PAGER_BAD) {
-				FREE_PAGE(m);
-				UNLOCK_AND_DEALLOCATE;
-				return(KERN_PROTECTION_FAILURE); /* XXX */
-			}
-			/*
-			 * rv == VM_PAGER_FAIL:
-			 *
-			 * Page does not exist at this object/offset.
-			 * Free the bogus page (waking up anyone waiting
-			 * for it) and continue on to the next object.
-			 *
-			 * If this is the top-level object, we must
-			 * leave the busy page to prevent another
-			 * thread from rushing past us, and inserting
-			 * the page in that object at the same time
-			 * that we are.
-			 */
-			if (object != first_object) {
-				FREE_PAGE(m);
-				/* note that `m' is not used after this */
-			}
-		}
-
-		/*
-		 * We get here if the object has no pager (or unwiring)
-		 * or the pager doesn't have the page.
-		 */
-		if (object == first_object)
-			first_m = m;
-
-		/*
-		 *	Move on to the next object.  Lock the next
-		 *	object before unlocking the current one.
-		 */
-
-		offset += object->shadow_offset;
-		next_object = object->shadow;
-		if (next_object == NULL) {
-			/*
-			 *	If there's no object left, fill the page
-			 *	in the top object with zeros.
-			 */
-			if (object != first_object) {
-				object->paging_in_progress--;
-				vm_object_unlock(object);
-
-				object = first_object;
-				offset = first_offset;
-				m = first_m;
-				vm_object_lock(object);
-			}
-			first_m = NULL;
-
-			vm_page_zero_fill(m);
-			cnt.v_zfod++;
-			m->flags &= ~PG_FAKE;
-			break;
-		}
-		else {
-			vm_object_lock(next_object);
-			if (object != first_object)
-				object->paging_in_progress--;
-			vm_object_unlock(object);
-			object = next_object;
-			object->paging_in_progress++;
-		}
-	}
-
-	if ((m->flags & (PG_ACTIVE | PG_INACTIVE | PG_BUSY)) != PG_BUSY)
-		panic("vm_fault: active, inactive or !busy after main loop");
-
-	/*
-	 *	PAGE HAS BEEN FOUND.
-	 *	[Loop invariant still holds -- the object lock
-	 *	is held.]
-	 */
-
-	old_m = m;	/* save page that would be copied */
-
-	/*
-	 *	If the page is being written, but isn't
-	 *	already owned by the top-level object,
-	 *	we have to copy it into a new page owned
-	 *	by the top-level object.
-	 */
-
-	if (object != first_object) {
-	    	/*
-		 *	We only really need to copy if we
-		 *	want to write it.
-		 */
-
-	    	if (fault_type & VM_PROT_WRITE) {
-
-			/*
-			 *	If we try to collapse first_object at this
-			 *	point, we may deadlock when we try to get
-			 *	the lock on an intermediate object (since we
-			 *	have the bottom object locked).  We can't
-			 *	unlock the bottom object, because the page
-			 *	we found may move (by collapse) if we do.
-			 *
-			 *	Instead, we first copy the page.  Then, when
-			 *	we have no more use for the bottom object,
-			 *	we unlock it and try to collapse.
-			 *
-			 *	Note that we copy the page even if we didn't
-			 *	need to... that's the breaks.
-			 */
-
-		    	/*
-			 *	We already have an empty page in
-			 *	first_object - use it.
-			 */
-
-			vm_page_copy(m, first_m);
-			first_m->flags &= ~PG_FAKE;
-
-			/*
-			 *	If another map is truly sharing this
-			 *	page with us, we have to flush all
-			 *	uses of the original page, since we
-			 *	can't distinguish those which want the
-			 *	original from those which need the
-			 *	new copy.
-			 *
-			 *	XXX If we know that only one map has
-			 *	access to this page, then we could
-			 *	avoid the pmap_page_protect() call.
-			 */
-
-			vm_page_lock_queues();
-			vm_page_activate(m);
-			vm_page_deactivate(m);
-			pmap_page_protect(VM_PAGE_TO_PHYS(m), VM_PROT_NONE);
-			vm_page_unlock_queues();
-
-			/*
-			 *	We no longer need the old page or object.
-			 */
-			PAGE_WAKEUP(m);
-			object->paging_in_progress--;
-			vm_object_unlock(object);
-
-			/*
-			 *	Only use the new page below...
-			 */
-
-			cnt.v_cow_faults++;
-			m = first_m;
-			object = first_object;
-			offset = first_offset;
-
-			/*
-			 *	Now that we've gotten the copy out of the
-			 *	way, let's try to collapse the top object.
-			 */
-			vm_object_lock(object);
-			/*
-			 *	But we have to play ugly games with
-			 *	paging_in_progress to do that...
-			 */
-			object->paging_in_progress--;
-			vm_object_collapse(object);
-			object->paging_in_progress++;
-		}
-		else {
-		    	prot &= ~VM_PROT_WRITE;
-			m->flags |= PG_COPYONWRITE;
-		}
-	}
-
-	if (m->flags & (PG_ACTIVE|PG_INACTIVE))
-		panic("vm_fault: active or inactive before copy object handling");
-
-	/*
-	 *	If the page is being written, but hasn't been
-	 *	copied to the copy-object, we have to copy it there.
-	 */
-    RetryCopy:
-	if (first_object->copy != NULL) {
-		vm_object_t copy_object = first_object->copy;
-		vm_offset_t copy_offset;
-		vm_page_t copy_m;
-
-		/*
-		 *	We only need to copy if we want to write it.
-		 */
-		if ((fault_type & VM_PROT_WRITE) == 0) {
-			prot &= ~VM_PROT_WRITE;
-			m->flags |= PG_COPYONWRITE;
-		}
-		else {
-			/*
-			 *	Try to get the lock on the copy_object.
-			 */
-			if (!vm_object_lock_try(copy_object)) {
-				vm_object_unlock(object);
-				/* should spin a bit here... */
-				vm_object_lock(object);
-				goto RetryCopy;
-			}
-
-			/*
-			 *	Make another reference to the copy-object,
-			 *	to keep it from disappearing during the
-			 *	copy.
-			 */
-			copy_object->ref_count++;
-
-			/*
-			 *	Does the page exist in the copy?
-			 */
-			copy_offset = first_offset
-				- copy_object->shadow_offset;
-			copy_m = vm_page_lookup(copy_object, copy_offset);
-			if (page_exists = (copy_m != NULL)) {
-				if (copy_m->flags & PG_BUSY) {
-#ifdef DOTHREADS
-					int	wait_result;
-
-					/*
-					 *	If the page is being brought
-					 *	in, wait for it and then retry.
-					 */
-					PAGE_ASSERT_WAIT(copy_m, !change_wiring);
-					RELEASE_PAGE(m);
-					copy_object->ref_count--;
-					vm_object_unlock(copy_object);
-					UNLOCK_THINGS;
-					thread_block();
-					wait_result = current_thread()->wait_result;
-					vm_object_deallocate(first_object);
-					if (wait_result != THREAD_AWAKENED)
-						return(KERN_SUCCESS);
-					goto RetryFault;
-#else
-					/*
-					 *	If the page is being brought
-					 *	in, wait for it and then retry.
-					 */
-					PAGE_ASSERT_WAIT(copy_m, !change_wiring);
-					RELEASE_PAGE(m);
-					copy_object->ref_count--;
-					vm_object_unlock(copy_object);
-					UNLOCK_THINGS;
-					thread_block();
-					vm_object_deallocate(first_object);
-					goto RetryFault;
-#endif
-				}
-			}
-
-			/*
-			 *	If the page is not in memory (in the object)
-			 *	and the object has a pager, we have to check
-			 *	if the pager has the data in secondary
-			 *	storage.
-			 */
-			if (!page_exists) {
-
-				/*
-				 *	If we don't allocate a (blank) page
-				 *	here... another thread could try
-				 *	to page it in, allocate a page, and
-				 *	then block on the busy page in its
-				 *	shadow (first_object).  Then we'd
-				 *	trip over the busy page after we
-				 *	found that the copy_object's pager
-				 *	doesn't have the page...
-				 */
-				copy_m = vm_page_alloc(copy_object,
-								copy_offset);
-				if (copy_m == NULL) {
-					/*
-					 *	Wait for a page, then retry.
-					 */
-					RELEASE_PAGE(m);
-					copy_object->ref_count--;
-					vm_object_unlock(copy_object);
-					UNLOCK_AND_DEALLOCATE;
-					VM_WAIT;
-					goto RetryFault;
-				}
-
-			 	if (copy_object->pager != NULL) {
-					vm_object_unlock(object);
-					vm_object_unlock(copy_object);
-					UNLOCK_MAP;
-
-					page_exists = vm_pager_has_page(
-							copy_object->pager,
-							(copy_offset + copy_object->paging_offset));
-
-					vm_object_lock(copy_object);
-
-					/*
-					 * Since the map is unlocked, someone
-					 * else could have copied this object
-					 * and put a different copy_object
-					 * between the two.  Or, the last
-					 * reference to the copy-object (other
-					 * than the one we have) may have
-					 * disappeared - if that has happened,
-					 * we don't need to make the copy.
-					 */
-					if (copy_object->shadow != object ||
-					    copy_object->ref_count == 1) {
-						/*
-						 *	Gaah... start over!
-						 */
-						FREE_PAGE(copy_m);
-						vm_object_unlock(copy_object);
-						vm_object_deallocate(copy_object);
-							/* may block */
-						vm_object_lock(object);
-						goto RetryCopy;
-					}
-					vm_object_lock(object);
-
-					if (page_exists) {
-						/*
-						 *	We didn't need the page
-						 */
-						FREE_PAGE(copy_m);
-					}
-				}
-			}
-			if (!page_exists) {
-				/*
-				 *	Must copy page into copy-object.
-				 */
-				vm_page_copy(m, copy_m);
-				copy_m->flags &= ~PG_FAKE;
-
-				/*
-				 * Things to remember:
-				 * 1. The copied page must be marked 'dirty'
-				 *    so it will be paged out to the copy
-				 *    object.
-				 * 2. If the old page was in use by any users
-				 *    of the copy-object, it must be removed
-				 *    from all pmaps.  (We can't know which
-				 *    pmaps use it.)
-				 */
-				vm_page_lock_queues();
-				pmap_page_protect(VM_PAGE_TO_PHYS(old_m),
-						  VM_PROT_NONE);
-				copy_m->flags &= ~PG_CLEAN;
-				vm_page_activate(copy_m);	/* XXX */
-				vm_page_unlock_queues();
-
-				PAGE_WAKEUP(copy_m);
-			}
-			/*
-			 *	The reference count on copy_object must be
-			 *	at least 2: one for our extra reference,
-			 *	and at least one from the outside world
-			 *	(we checked that when we last locked
-			 *	copy_object).
-			 */
-			copy_object->ref_count--;
-			vm_object_unlock(copy_object);
-			m->flags &= ~PG_COPYONWRITE;
-		}
-	}
-
-	if (m->flags & (PG_ACTIVE | PG_INACTIVE))
-		panic("vm_fault: active or inactive before retrying lookup");
-
-	/*
-	 *	We must verify that the maps have not changed
-	 *	since our last lookup.
-	 */
-
-	if (!lookup_still_valid) {
-		vm_object_t	retry_object;
-		vm_offset_t	retry_offset;
-		vm_prot_t	retry_prot;
-
-		/*
-		 *	Since map entries may be pageable, make sure we can
-		 *	take a page fault on them.
-		 */
-		vm_object_unlock(object);
-
-		/*
-		 *	To avoid trying to write_lock the map while another
-		 *	thread has it read_locked (in vm_map_pageable), we
-		 *	do not try for write permission.  If the page is
-		 *	still writable, we will get write permission.  If it
-		 *	is not, or has been marked needs_copy, we enter the
-		 *	mapping without write permission, and will merely
-		 *	take another fault.
-		 */
-		result = vm_map_lookup(&map, vaddr,
-				fault_type & ~VM_PROT_WRITE, &entry,
-				&retry_object, &retry_offset, &retry_prot,
-				&wired, &su);
-
-		vm_object_lock(object);
-
-		/*
-		 *	If we don't need the page any longer, put it on the
-		 *	active list (the easiest thing to do here).  If no
-		 *	one needs it, pageout will grab it eventually.
-		 */
-
-		if (result != KERN_SUCCESS) {
-			RELEASE_PAGE(m);
-			UNLOCK_AND_DEALLOCATE;
-			return(result);
-		}
-
-		lookup_still_valid = TRUE;
-
-		if ((retry_object != first_object) ||
-				(retry_offset != first_offset)) {
-			RELEASE_PAGE(m);
-			UNLOCK_AND_DEALLOCATE;
-			goto RetryFault;
-		}
-
-		/*
-		 *	Check whether the protection has changed or the object
-		 *	has been copied while we left the map unlocked.
-		 *	Changing from read to write permission is OK - we leave
-		 *	the page write-protected, and catch the write fault.
-		 *	Changing from write to read permission means that we
-		 *	can't mark the page write-enabled after all.
-		 */
-		prot &= retry_prot;
-		if (m->flags & PG_COPYONWRITE)
-			prot &= ~VM_PROT_WRITE;
-	}
-
-	/*
-	 * (the various bits we're fiddling with here are locked by
-	 * the object's lock)
-	 */
-
-	/* XXX This distorts the meaning of the copy_on_write bit */
-
-	if (prot & VM_PROT_WRITE)
-		m->flags &= ~PG_COPYONWRITE;
-
-	/*
-	 *	It's critically important that a wired-down page be faulted
-	 *	only once in each map for which it is wired.
-	 */
-
-	if (m->flags & (PG_ACTIVE | PG_INACTIVE))
-		panic("vm_fault: active or inactive before pmap_enter");
-
-	vm_object_unlock(object);
-
-	/*
-	 *	Put this page into the physical map.
-	 *	We had to do the unlock above because pmap_enter
-	 *	may cause other faults.   We don't put the
-	 *	page back on the active queue until later so
-	 *	that the page-out daemon won't find us (yet).
-	 */
-
-	pmap_enter(map->pmap, vaddr, VM_PAGE_TO_PHYS(m), prot, wired);
-
-	/*
-	 *	If the page is not wired down, then put it where the
-	 *	pageout daemon can find it.
-	 */
-	vm_object_lock(object);
-	vm_page_lock_queues();
-	if (change_wiring) {
-		if (wired)
-			vm_page_wire(m);
+	if (cur != 0) {
+		if (cur->uk_p_nthreads <= 1)
+			pf_single++;
 		else
-			vm_page_unwire(m);
+			pf_multi++;
 	}
-	else
-		vm_page_activate(m);
-	vm_page_unlock_queues();
-
-	/*
-	 *	Unlock everything, and return
-	 */
-
-	PAGE_WAKEUP(m);
-	UNLOCK_AND_DEALLOCATE;
-
-	return(KERN_SUCCESS);
-
+	smp_bkl_enter();
+	in_fault = 1;
+	r = user_page_fault_locked(va, err);
+	in_fault = 0;
+	smp_bkl_exit();
+	return (r);
 }
 
+
 /*
- *	vm_fault_wire:
+ * S471: fault-type profile, for sizing P3 (page faults off the BKL) instead of
+ * guessing which handler dominates.  Counters only - no behaviour change.
  *
- *	Wire down a range of virtual addresses in a map.
+ * Why this exists: P3 was attempted twice (§7.3, S430) and both attempts ended
+ * in triple faults, because the fault handlers reach page_alloc() -> pmap_enter()
+ * -> malloc(), which is only "interrupts masked", not SMP-safe.  Before touching
+ * the locking again we need to know what the faults actually are: a COW fault
+ * needs the COW table and a copy, a zero-fill needs a page from the allocator,
+ * a zcomp refault needs the decompressor - they have very different prerequisites.
+ *
+ * 中文：缺页类型画像，用来给 P3（缺页离开 BKL）定量，而不是靠猜。只加计数、不改行为。
+ * P3 在 §7.3/S430 试过两次都以 triple fault 收场，因为处理路径经 page_alloc() →
+ * pmap_enter() → malloc()，而那条分配路径只关中断、不是 SMP 安全的。再动锁之前要
+ * 先知道缺页到底是什么：COW 要 COW 表与一次拷贝，零页填充要向分配器要页，
+ * zcomp 重缺页要解压器——三者前置条件完全不同。
  */
-/* 中文：锁定映射中一段虚拟地址范围，通知物理映射系统该范围不可缺页，并逐页模拟缺页把页装入并建立映射 */
-/* EN: Wire down a range of virtual addresses in a map, informing the pmap the range may not fault, then simulating a fault page by page to load and map each page */
+static unsigned pf_notuser, pf_present_ro, pf_zcomp, pf_demand, pf_mmap, pf_cow;
+
+/*
+ * S473: how much of the fault load could even be *considered* for a BKL-free
+ * path.  A fault taken by a single-threaded process cannot race with another
+ * CPU in the same address space (only one CPU can be in that pd at a time), so
+ * it is the only subset that could be made safe without solving cross-CPU PTE
+ * invalidation first.  A multi-threaded process needs the full shootdown
+ * audit.  Splitting the counts here turns "is P3 worth it" into a number.
+ * 中文：S473——把缺页按"单线程进程 / 多线程进程"分桶。单线程进程的缺页不可能与
+ * 另一个核在同一地址空间竞争（同一 pd 同时只可能有一个核在跑），这是唯一
+ * 不需要先解决跨核 PTE 失效就能做安全子集的部分；多线程进程则必须等完整的
+ * shootdown 审计。分桶之后"P3 值不值得做"就是一个数字问题。
+ */
+
+void
+cow_print(void)
+{
+
+	printf("cow: shared %d faults %d copies %d\n",
+	    cow_shared, cow_faults, cow_copies);
+	printf("pf: notuser %u present_ro %u zcomp %u demand %u mmap %u cow %u "
+	    "single %u multi %u\n",
+	    pf_notuser, pf_present_ro, pf_zcomp, pf_demand, pf_mmap, pf_cow,
+	    pf_single, pf_multi);
+}
+
+
+static int
+user_page_fault_locked(unsigned va, unsigned err)
+{
+
+	if (cur == 0)
+		return (0);
+	if ((err & 4) == 0) {		/* not a user access */
+		pf_notuser++;
+		return (0);
+	}
+	if ((err & 1) == 0) {		/* not present: compressed/heap/stack/mmap */
+		if (zcomp_refault(va)) {
+			pf_zcomp++;
+			return (1);
+		}
+		if (demand_page(va)) {
+			pf_demand++;
+			return (1);
+		}
+		if (mmap_fault(va & ~(PAGE_SIZE - 1))) {
+			pf_mmap++;
+			return (1);
+		}
+		return (0);
+	}
+	if ((err & 7) != 7) {		/* present + write + user */
+		pf_present_ro++;
+		return (0);
+	}
+	pf_cow++;
+	return (cow_fault(va));
+}
+
+
+/*
+ * A user-mode exception (SIGSEGV/SIGFPE/SIGILL/...).  os.md mechanism 1:
+ * the application dies, the kernel survives.  The faulting process is
+ * terminated with the signal recorded in p_termsig so wait4() reports
+ * WIFSIGNALED; the scheduler then runs another thread.
+ */
+/* 中文：用户态异常（SIGSEGV 等）处理：记录 p_termsig、终止该进程所有线程并调用 proc_exit，保证应用死而内核存活 */
+/* EN: Handle a user-mode exception: record p_termsig, terminate all threads and call proc_exit so the app dies but the kernel survives */
+/*
+ * S7.8.5: defined with the user_ok() walkers further down; the fault dump
+ * below needs it and sits above them in the file.
+ * 中文：与下面的 user_ok() 遍历器定义在一起；故障转储在文件中位置更靠上，故前置声明。
+ */
+int user_pte_val(unsigned pdpa, unsigned va, struct pmap_pte *p,
+    const char *who);
+
+
+/*
+ * S7.8.5.4: read what the user stack actually holds at the fault.
+ *
+ * The wild jump has two very different causes and the fault tuple alone
+ * cannot separate them: either one slot (a saved return address) was
+ * overwritten, or the whole page was replaced by another page's contents
+ * (which is also how `ls /bin` loses its argv in the same boot - the shell
+ * reads its own variables out of a page that now belongs to someone else).
+ * Printing the dwords around the user esp answers that: one bad slot means a
+ * stray store, a page full of one repeated value means the page was reused
+ * underneath.  Reading is safe here because the directory entry was just
+ * checked present, and the window is closed with preemption off so the CR3
+ * cannot change under the read.
+ * 中文：把用户栈在故障时刻的真实内容打出来。野跳有两种完全不同的成因，单看
+ * 故障三元组分不开：要么某个槽（保存的返回地址）被单独写坏，要么整页被换成了
+ * 别人的页内容（同一批坏启动里 `ls /bin` 丢 argv 也是这个形态——shell 从一块已经
+ * 属于别人的页里读自己的变量）。打印用户 esp 附近的若干双字即可分辨：单个坏槽
+ * = 一次野写；整页都是同一个重复值 = 页在脚下被回收复用。因为页目录项刚验过
+ * present，读是安全的；禁用抢占保证读的期间 CR3 不会被换走。
+ */
+static void
+user_stack_dump(unsigned usp)
+{
+	unsigned a, base;
+	struct pmap_pte p;
+	int i, n = 24, printed = 0;
+
+	if (usp < USER_LOAD || usp >= 0xC0000000)
+		return;
+	base = usp & ~3u;
+	printf("  fault dump user esp %08x:", base);
+	preempt_disable();
+	for (i = 0; i < n; i++) {
+		a = base + i * 4;
+
+		if ((i == 0 || (a & (PAGE_SIZE - 1)) == 0) &&
+		    (!user_pte_val(cur->uk_pd, a, &p, "faultdump.stack") ||
+		    !p.present)) {
+			printf(" [%08x unmapped]", a);
+			break;
+		}
+		printf(" %08x", *(volatile unsigned *)a);
+		printed++;
+	}
+	preempt_enable();
+	if (printed > 0)
+		printf("\n");
+}
+
+
+/*
+ * S7.8.5: fault-site dump.  "sig 11 eip 7200720" alone cannot say whether the
+ * user page was replaced, never mapped, or mapped to the wrong frame, and the
+ * difference decides where to look next.  Print the live PTE and the page
+ * reference count for the three addresses that matter: the faulting va, the
+ * faulting eip and the top of the user stack.
+ * 中文：故障现场转储。只看到 "sig 11 eip 7200720" 无法判断用户页是被替换、从未
+ * 映射，还是映射到了错误的物理帧，而这三者的下一步完全不同。这里打印三个地址
+ * 的活 PTE 与页引用计数：出错的 va、出错的 eip、用户栈顶。
+ */
+static void
+user_fault_dump(unsigned pc, unsigned va, unsigned usp)
+{
+	static const char *what[3] = { "va", "pc", "stack" };
+	unsigned addr[3];
+	struct pmap_pte p;
+	int i;
+
+	/*
+	 * S7.8.5: which directory are we even looking at?  "no page table"
+	 * for the *stack top* means the directory lost its user entries (or
+	 * cur->uk_pd points somewhere else).  The port prints the directory
+	 * frame, how many user PDEs are present, the entries that matter and
+	 * the CR3 the CPU is actually running on.
+	 * 中文：先确认看的是哪个页目录。连*用户栈顶*都没有页表，意味着目录里的用户项
+	 * 没了（或者 cur->uk_pd 指到了别处）。端口打印目录物理帧、现有用户 PDE 个数、
+	 * 关键项，以及 CPU 当前真正的 CR3。
+	 */
+	pmap_as_debug_dump(cur->uk_pd, pc, va, usp);
+
+	addr[0] = va;
+	addr[1] = pc;
+	/*
+	 * The stack page is the one holding usp, NOT 0xbfffff00: the user
+	 * stack grows down from 0xc0000000, so a live usp of 0xbfbffe14 lives
+	 * in PDE 0x2fe while 0x2ff is legitimately absent.  Dumping 0x2ff
+	 * always said "no page table" and hid the real page.
+	 * 中文：要看的是 usp 所在页，不是 0xbfffff00：用户栈从 0xc0000000 向下长，
+	 * 活的 usp（0xbfbffe14）落在 PDE 0x2fe，0x2ff 本来就该缺。一直打 0x2ff
+	 * 只会得到 "no page table"，把真正的页挡住了。
+	 */
+	addr[2] = usp != 0 ? usp : 0xbfffff00;
+	for (i = 0; i < 3; i++) {
+		unsigned a = addr[i] & ~(PAGE_SIZE - 1);
+
+		if (!pmap_as_lookup(cur->uk_pd, a, &p)) {
+			printf("  fault dump %-5s %08x: no page table\n",
+			    what[i], addr[i]);
+			continue;
+		}
+		if (!p.present) {
+			printf("  fault dump %-5s %08x: PTE %08x not present\n",
+			    what[i], addr[i], p.raw);
+			continue;
+		}
+		printf("  fault dump %-5s %08x: PTE %08x frame %x ref %d%s%s\n",
+		    what[i], addr[i], p.raw, p.pa,
+		    page_ref_get(p.pa),
+		    p.writable ? " rw" : " ro",
+		    p.cow ? " cow" : "");
+	}
+	user_stack_dump(usp);
+}
+
+
+void
+user_fault(int sig, unsigned pc, unsigned va, unsigned usp, unsigned err)
+{
+	int i;
+
+	if (cur == 0) {
+		printf("\nfault in kernel context: sig %d pc %x va %x\n",
+		    sig, pc, va);
+		for (;;)
+			hal_cpu_halt();
+	}
+	/*
+	 * S438: name the thread, not just the process.  pthmain has three
+	 * threads with one pid, and "pid 2 sig 11 eip 1" says nothing about
+	 * which of them jumped to address 1 - or whether the CPU believed it
+	 * was running a TCB that another CPU had already resumed.  The TCB
+	 * dump that follows answers exactly that.
+	 * 中文：要指出线程而不只是进程。pthmain 有三个线程共用一个 pid，
+	 * "pid 2 sig 11 eip 1" 完全看不出是哪一个跳到了地址 1——也看不出这颗 CPU
+	 * 是不是在跑一个已经被别的核恢复过的 TCB。后面的 TCB 转储正是回答这个的。
+	 */
+	printf("\nuser fault: pid %d tid %d sig %d pc %x va %x "
+	    "(cpu %d state %d oncpu %d rq %d)\n",
+	    cur->uk_pid,
+	    cur_thread != 0 ? cur_thread->t_tid : -1, sig, pc, va,
+	    cpu_id(),
+	    cur_thread != 0 ? cur_thread->t_state : -1,
+	    cur_thread != 0 ? cur_thread->t_oncpu : -1,
+	    cur_thread != 0 ? cur_thread->t_runq_cpu : -1);
+	/*
+	 * S462-diagnostic: the decisive split for the intermittent sig 11.
+	 * `err` says whether this was a not-present fetch fault (P=0 -> the
+	 * CPU's live page directory lacks the mapping) or a present write
+	 * fault (P=1/W=1 -> the cow_fault path).  `live_pd vs ukpd` says
+	 * whether the faulting CPU is running with the process's own address
+	 * space: if they differ, the TCB was resumed on a core whose CR3 still
+	 * points at the old/other directory (the S459 exec-vs-migration
+	 * window), and the PTE "present RO" printed below belongs to a
+	 * directory the faulting instruction never used.
+	 */
+	{
+		unsigned livepd = hal_address_space_current();
+
+		printf("  fault diag: err %x  live_cr3 %x  ukpd %x  "
+		    "root==ukpd %d\n", err, livepd, cur->uk_pd,
+		    livepd == cur->uk_pd);
+	}
+	kthread_dump_all("user fault");
+	user_fault_dump(pc, va, usp);
+	cur->uk_p_termsig = sig;
+	/* a thread-fatal signal ends the whole process (os.md 9.2/9.4) */
+	for (i = 0; i < nkthread; i++) {
+		struct kthread *t = &kthreads[i];
+
+		if (t->t_used && t->t_proc == cur && t->t_tid != cur->uk_pid) {
+			sched_unrunnable(t, KT_ZOMBIE);
+			t->t_exitcode = 128 + sig;
+		}
+	}
+	proc_exit(0);
+}
+
+
+
+
+/*
+ * S7.8.5: read ONE user PTE and return its translated value, never a window
+ * pointer.
+ *
+ * The old helper mapped the page table into SCRATCH_PT and returned a
+ * pointer into that per-CPU window; a clock tick between the map and the
+ * dereference let the next thread repoint the window, so the resumed walker
+ * read a PTE out of an unrelated page table.  A misread "not present" is not
+ * harmless - user_ok() then calls demand_page(), which installs a fresh zero
+ * page over a live user page: argv strings turn into zeros (`ls /bin` exec'd
+ * with argc 0) and a later return through that page jumps into whatever the
+ * page now holds (the shell died at eip 7200720, a page-free-list pointer).
+ * The port's lookup now keeps preemption off across map+read itself and only
+ * a value leaves it.
+ * 中文：S7.8.5：只读取一个用户 PTE 的翻译值，绝不把窗口指针带出去。
+ *
+ * 旧辅助函数把页表映射进 SCRATCH_PT 并返回每 CPU 窗口内的指针；时钟中断在
+ * "映射"与"解引用"之间切走遍历者，恢复后读到的是别的页表里的 PTE。误判成
+ * "不存在"并非无害——user_ok() 随后 demand_page() 会在活着的用户页上装一张
+ * 新零页：argv 变成 0（`ls /bin` 以 argc 0 执行），之后从该页返回就跳到页里
+ * 现在的内容（shell 死在 eip 7200720，一个页空闲链指针）。现在端口的 lookup
+ * 自己在映射+读期间关抢占，只把值带出来。
+ */
 int
-vm_fault_wire(map, start, end)
-	vm_map_t	map;
-	vm_offset_t	start, end;
-{
-	register vm_offset_t	va;
-	register pmap_t		pmap;
-	int			rv;
-
-	pmap = vm_map_pmap(map);
-
-	/*
-	 *	Inform the physical mapping system that the
-	 *	range of addresses may not fault, so that
-	 *	page tables and such can be locked down as well.
-	 */
-
-	pmap_pageable(pmap, start, end, FALSE);
-
-	/*
-	 *	We simulate a fault to get the page and enter it
-	 *	in the physical map.
-	 */
-
-	for (va = start; va < end; va += PAGE_SIZE) {
-		rv = vm_fault(map, va, VM_PROT_NONE, TRUE);
-		if (rv) {
-			if (va != start)
-				vm_fault_unwire(map, start, va);
-			return(rv);
-		}
-	}
-	return(KERN_SUCCESS);
-}
-
-
-/*
- *	vm_fault_unwire:
- *
- *	Unwire a range of virtual addresses in a map.
- */
-/* 中文：解除映射中一段虚拟地址范围的锁定，逐页解除物理映射布线并释放页锁定，再通知物理映射系统该范围可缺页 */
-/* EN: Unwire a range of virtual addresses in a map, removing each page's pmap wiring and unwiring the pages, then informing the pmap the range may fault */
-void
-vm_fault_unwire(map, start, end)
-	vm_map_t	map;
-	vm_offset_t	start, end;
+user_pte_val(unsigned pdpa, unsigned va, struct pmap_pte *p, const char *who)
 {
 
-	register vm_offset_t	va, pa;
-	register pmap_t		pmap;
-
-	pmap = vm_map_pmap(map);
-
-	/*
-	 *	Since the pages are wired down, we must be able to
-	 *	get their mappings from the physical map system.
-	 */
-
-	vm_page_lock_queues();
-
-	for (va = start; va < end; va += PAGE_SIZE) {
-		pa = pmap_extract(pmap, va);
-		if (pa == (vm_offset_t) 0) {
-			panic("unwire: page not in pmap");
-		}
-		pmap_change_wiring(pmap, va, FALSE);
-		vm_page_unwire(PHYS_TO_VM_PAGE(pa));
-	}
-	vm_page_unlock_queues();
-
-	/*
-	 *	Inform the physical mapping system that the range
-	 *	of addresses may fault, so that page tables and
-	 *	such may be unwired themselves.
-	 */
-
-	pmap_pageable(pmap, start, end, TRUE);
-
+	(void)who;
+	return (pmap_as_lookup(pdpa, va, p));
 }
 
-/*
- *	Routine:
- *		vm_fault_copy_entry
- *	Function:
- *		Copy all of the pages from a wired-down map entry to another.
- *
- *	In/out conditions:
- *		The source and destination maps must be locked for write.
- *		The source map entry must be wired down (or be a sharing map
- *		entry corresponding to a main map entry that is wired down).
- */
-
-/* 中文：把已锁定映射项中的所有页复制到另一个映射项，为目标项分配新对象与物理页并逐页复制后建立物理映射 */
-/* EN: Copy all pages from a wired-down map entry into another, allocating a new object and pages for the destination entry and entering each in the pmap */
-void
-vm_fault_copy_entry(dst_map, src_map, dst_entry, src_entry)
-	vm_map_t	dst_map;
-	vm_map_t	src_map;
-	vm_map_entry_t	dst_entry;
-	vm_map_entry_t	src_entry;
-{
-
-	vm_object_t	dst_object;
-	vm_object_t	src_object;
-	vm_offset_t	dst_offset;
-	vm_offset_t	src_offset;
-	vm_prot_t	prot;
-	vm_offset_t	vaddr;
-	vm_page_t	dst_m;
-	vm_page_t	src_m;
-
-#ifdef	lint
-	src_map++;
-#endif
-
-	src_object = src_entry->object.vm_object;
-	src_offset = src_entry->offset;
-
-	/*
-	 *	Create the top-level object for the destination entry.
-	 *	(Doesn't actually shadow anything - we copy the pages
-	 *	directly.)
-	 */
-	dst_object = vm_object_allocate(
-			(vm_size_t) (dst_entry->end - dst_entry->start));
-
-	dst_entry->object.vm_object = dst_object;
-	dst_entry->offset = 0;
-
-	prot  = dst_entry->max_protection;
-
-	/*
-	 *	Loop through all of the pages in the entry's range, copying
-	 *	each one from the source object (it should be there) to the
-	 *	destination object.
-	 */
-	for (vaddr = dst_entry->start, dst_offset = 0;
-	     vaddr < dst_entry->end;
-	     vaddr += PAGE_SIZE, dst_offset += PAGE_SIZE) {
-
-		/*
-		 *	Allocate a page in the destination object
-		 */
-		vm_object_lock(dst_object);
-		do {
-			dst_m = vm_page_alloc(dst_object, dst_offset);
-			if (dst_m == NULL) {
-				vm_object_unlock(dst_object);
-				VM_WAIT;
-				vm_object_lock(dst_object);
-			}
-		} while (dst_m == NULL);
-
-		/*
-		 *	Find the page in the source object, and copy it in.
-		 *	(Because the source is wired down, the page will be
-		 *	in memory.)
-		 */
-		vm_object_lock(src_object);
-		src_m = vm_page_lookup(src_object, dst_offset + src_offset);
-		if (src_m == NULL)
-			panic("vm_fault_copy_wired: page missing");
-
-		vm_page_copy(src_m, dst_m);
-
-		/*
-		 *	Enter it in the pmap...
-		 */
-		vm_object_unlock(src_object);
-		vm_object_unlock(dst_object);
-
-		pmap_enter(dst_map->pmap, vaddr, VM_PAGE_TO_PHYS(dst_m),
-				prot, FALSE);
-
-		/*
-		 *	Mark it no longer busy, and put it on the active list.
-		 */
-		vm_object_lock(dst_object);
-		vm_page_lock_queues();
-		vm_page_activate(dst_m);
-		vm_page_unlock_queues();
-		PAGE_WAKEUP(dst_m);
-		vm_object_unlock(dst_object);
-	}
-
-}

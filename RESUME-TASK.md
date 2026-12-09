@@ -33,7 +33,7 @@
    # 期望：install: SUCCESS + *** DISK BOOT OK ***
    bash tools/all_tests.sh    # 26 套；固定 24 PASS + 2 个已知失效
    ```
-5. **从哪继续**：直接看下面“二、下一步”（当前是 S533）。历史细节在归档里查，
+5. **从哪继续**：直接看下面“二、下一步”（当前是 S534）。历史细节在归档里查，
    不要把任何“历史参考 / 开工清单”当作入口。
 
 > 生成物 `bsd45/build/`、`bsd45/out/`、`bsd45/hdd/BSD45.JLFS`、`BSD45.FFS`、
@@ -41,7 +41,12 @@
 
 ### 一、当前状态
 
-- 最新提交：S533 收尾（amd64 四级页表 walker 落地 `pte`/`pte_frame`；
+- 最新提交：S534（`kernel/sys/usermode.c` 11005 行按 4.5BSD 模块全量拆分：
+  vm 系列 → `kernel/vm/vm_?.c|h`，kern 系列 → `kernel/sys/kern_?.c|h`，
+  thread 系列 → `kernel/thread/thread_?.c|h`，vfs 系列 → `kernel/fs/vfs_?.c|h`，
+  共享宏/私有类型/跨模块状态集中在 `kernel/include/sys/um_private.h`；
+  `usermode.c` 已删除，见下方 S534 小节）。
+  上一提交 S533 收尾（amd64 四级页表 walker 落地 `pte`/`pte_frame`；
   mkjlfs 三实现补二级间接，单文件上限 4 MiB → 4 GiB；mkdiskjlfs.py 对齐
   262144/192 MiB，mkdiskjlfs.ps1 补 BOM，见下方 S533 收尾小节）。
   上一提交 S533 A4（amd64 完整用户态：LP64 libc/工具链、信号与寄存器
@@ -522,9 +527,46 @@
   - 回归：i386 `test`（sig/s10 iso+tmpfs/done/`[user exit 0]`）、amd64
     `test` 全过；ARM/MIPS `objects built`；耦合门禁 9 项 PASS。
 
-### 二、下一步（S533 已完成）
+- **S534（usermode.c 按 4.5BSD 模块全量拆分，2026-12-10）**：
+  - 拆分规则（用户指定，按前缀归模块）：
+    - `kernel/vm/`：`vm_init.c`、`vm_page.c`、`vm_map.c`、`vm_fault.c`、
+      `vm_mmap.c`、`vm_glue.c`、`vm_meter.c`、`vm_kern.c`、`vm_pageout.c`
+      （页分配/COW 引用计数/地址空间映射/缺页/缺页回收全部归 VM）。
+    - `kernel/sys/`：`kern_exec.c`、`kern_fork.c`、`kern_exit.c`、
+      `kern_sig.c`、`kern_proc.c`、`kern_lock.c`、`kern_clock.c`、
+      `kern_syscall.c`、`kern_tty.c`（原来 11005 行里的进程/信号/exec/
+      BKL/时钟/系统调用/控制台部分）。
+    - `kernel/thread/`：`thread_sched.c`（运行队列、工作窃取、proc_sched、
+      sched_tick、estcpu/SMT）、`thread_life.c`（thread_create/join/exit、
+      kthread_block_tcb、proc_wake）。
+    - `kernel/fs/`：`vfs_fd.c`（fd 表/close）、`vfs_pipe.c`（pipe + kipc
+      唤醒）、`vfs_aio.c`（aio + io_uring）、`vfs_lookup.c`（ramfs /
+      isofile / open_resolve）、`vfs_page.c`（vfs_page_*）、`vfs_stat.c`
+      （fill_stat）。
+    - `kernel/include/sys/um_private.h`：唯一私有公共头，承载原文件顶层
+      宏、`struct file/sched_cpu/pipe/aio_slot/uring_ring/elf64_phdr`、
+      共享变量的 `extern` 以及各模块头的汇总 include。
+  - 符号处理：165 个跨文件函数由 `static` 提升为外部链接并在所属模块头
+    声明（头文件原型不再带 `static`，避免 GCC 继承内部链接把函数优化掉）；
+    同文件内仍 `static` 的函数在 .c 顶部生成前置声明；共享状态（procs、
+    sched_cpu、page_lock、pipes、aios、kern_*、smp_bkl_* 等）一处定义、
+    其余 `extern`。`console_fg_pgrp` 原有两个 tentative 定义，拆分为
+    `kern_tty.c` 单一定义。
+  - 构建：`build_kernel.ps1`/`build_kernel.sh` 源清单替换为 26 个新 .c；
+    `kernel/{sys,thread,fs,vm}/config.mk` 同步更新。legacy 4.5BSD 参考
+    `kernel/vm/{device_pager,swap_pager,vm_object,vm_pager,vm_swap,vm_unix,
+    vm_user,vnode_pager}.c` 与 `kernel/sys/{kern_descrip,kern_synch,
+    kern_time,syscalls,sys_generic,init_sysent,tty}.c` 直接删除；
+    `usermode.c` 删除。
+  - 验证（Windows，只构建 i386）：`build_kernel.ps1` 68 C + 5 asm 全部
+    编译链接通过（`build/bsd45.elf`）；`build_iso.ps1` 出 ISO；
+    `tools/test_s3/proc/cow/mmap/pthread/sig/cache/s10/tools` 全部 PASS；
+    `tools/check-x86-coupling.sh` 9 项 PASS。ARM/amd64/MIPS 的输出需在
+    Ubuntu 用 `build_kernel.sh`/`make arch=...`（Windows 脚本只支持 i386）。
 
-S533（A1-A4 + 收尾）全部完成，暂无阻塞项。可选的后续项：
+### 二、下一步（S534 已完成）
+
+S534（usermode.c 模块化拆分）完成，暂无阻塞项。可选的后续项：
 
 1. amd64 的 `hal_pmap_bootstrap_alloc()` 仍返回 0，monitor `map` 命令在
    amd64 不可用（`pte`/`pte_frame` 已可用）；需要时用 `pmap_as_kern_map`

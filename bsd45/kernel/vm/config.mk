@@ -12,7 +12,8 @@ $(shell mkdir -p ${vm_OBJ_DIR})
 CPPFLAGS := $(CPPFLAGS) -I$(MAKEFILE_DIR_vm_mk)
 
 # C sources (explicit; 4.5BSD tree has legacy files that must not build)
-vm_CSRCS := zcomp.c pagecache.c
+vm_CSRCS := zcomp.c pagecache.c \
+	vm_init.c vm_page.c vm_map.c vm_fault.c vm_mmap.c vm_glue.c vm_meter.c vm_kern.c vm_pageout.c
 vm_COBJS := $(patsubst %.c,$(vm_OBJ_DIR)/%.o,$(vm_CSRCS))
 vm_ASMSRC := 
 vm_ASMOBJS := $(patsubst %.s,$(vm_OBJ_DIR)/%.o,$(patsubst %.asm,$(vm_OBJ_DIR)/%.o,$(vm_ASMSRC)))

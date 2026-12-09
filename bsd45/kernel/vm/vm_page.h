@@ -239,4 +239,20 @@ void		 vm_page_wire __P((vm_page_t));
 boolean_t	 vm_page_zero_fill __P((vm_page_t));
 
 #endif /* KERNEL */
+
+/* ================= split from kernel/sys/usermode.c (S534) ================= */
+void page_alloc_set_floor(unsigned pa);
+unsigned page_index(unsigned pa);
+unsigned page_ref_get(unsigned pa);
+void page_ref_inc(unsigned pa);
+void page_put(unsigned pa);
+unsigned page_alloc(void);
+void page_free(unsigned pa);
+unsigned phy_page_alloc(void);
+void phy_page_free(unsigned pa);
+void phy_page_put(unsigned pa);
+void phy_page_ref_inc(unsigned pa);
+unsigned phy_page_ref_get(unsigned pa);
+void zero_page(unsigned pa);
+
 #endif /* !_VM_PAGE_ */

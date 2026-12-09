@@ -12,7 +12,8 @@ $(shell mkdir -p ${fs_OBJ_DIR})
 CPPFLAGS := $(CPPFLAGS) -I$(MAKEFILE_DIR_fs_mk)
 
 # C sources (explicit; 4.5BSD tree has legacy files that must not build)
-fs_CSRCS := isofs.c tmpfs.c aio.c vfs_bio.c vfs_cache.c vfs.c
+fs_CSRCS := isofs.c tmpfs.c aio.c vfs_bio.c vfs_cache.c vfs.c \
+	vfs_fd.c vfs_pipe.c vfs_aio.c vfs_lookup.c vfs_page.c vfs_stat.c
 fs_COBJS := $(patsubst %.c,$(fs_OBJ_DIR)/%.o,$(fs_CSRCS))
 fs_ASMSRC := 
 fs_ASMOBJS := $(patsubst %.s,$(fs_OBJ_DIR)/%.o,$(patsubst %.asm,$(fs_OBJ_DIR)/%.o,$(fs_ASMSRC)))

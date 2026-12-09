@@ -1,105 +1,42 @@
-/* 
- * Copyright (c) 1991, 1993
- *	The Regents of the University of California.  All rights reserved.
- *
- * This code is derived from software contributed to Berkeley by
- * The Mach Operating System project at Carnegie-Mellon University.
- *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions
- * are met:
- * 1. Redistributions of source code must retain the above copyright
- *    notice, this list of conditions and the following disclaimer.
- * 2. Redistributions in binary form must reproduce the above copyright
- *    notice, this list of conditions and the following disclaimer in the
- *    documentation and/or other materials provided with the distribution.
- * 3. All advertising materials mentioning features or use of this software
- *    must display the following acknowledgement:
- *	This product includes software developed by the University of
- *	California, Berkeley and its contributors.
- * 4. Neither the name of the University nor the names of its contributors
- *    may be used to endorse or promote products derived from this software
- *    without specific prior written permission.
- *
- * THIS SOFTWARE IS PROVIDED BY THE REGENTS AND CONTRIBUTORS ``AS IS'' AND
- * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED.  IN NO EVENT SHALL THE REGENTS OR CONTRIBUTORS BE LIABLE
- * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
- * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
- * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
- * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
- * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
- * SUCH DAMAGE.
- *
- *	@(#)vm_init.c	8.1 (Berkeley) 6/11/93
- *
- *
- * Copyright (c) 1987, 1990 Carnegie-Mellon University.
- * All rights reserved.
- *
- * Authors: Avadis Tevanian, Jr., Michael Wayne Young
- * 
- * Permission to use, copy, modify and distribute this software and
- * its documentation is hereby granted, provided that both the copyright
- * notice and this permission notice appear in all copies of the
- * software, derivative works or modified versions, and any portions
- * thereof, and that both notices appear in supporting documentation.
- * 
- * CARNEGIE MELLON ALLOWS FREE USE OF THIS SOFTWARE IN ITS "AS IS" 
- * CONDITION.  CARNEGIE MELLON DISCLAIMS ANY LIABILITY OF ANY KIND 
- * FOR ANY DAMAGES WHATSOEVER RESULTING FROM THE USE OF THIS SOFTWARE.
- * 
- * Carnegie Mellon requests users of this software to return to
- *
- *  Software Distribution Coordinator  or  Software.Distribution@CS.CMU.EDU
- *  School of Computer Science
- *  Carnegie Mellon University
- *  Pittsburgh PA 15213-3890
- *
- * any improvements or extensions that they make and grant Carnegie the
- * rights to redistribute these changes.
+/*
+ * vm_init.c - split out of kernel/sys/usermode.c (S534).
+ * 由 usermode.c 按 4.5BSD 模块拆分，逻辑与拆分前逐行等价。
  */
+#include <sys/um_private.h>
+
+unsigned short	*page_ref;	/* one refcount per physical page */
+
+unsigned	page_ref_pages;		/* entries actually mapped */
+
 
 /*
- *	Initialize the Virtual Memory subsystem.
+ * Size and map the COW refcount table for this machine.  Called once from
+ * main() right after page_alloc_set_floor(), i.e. before the first user
+ * page can be shared.  The window is 1 MB (4 GB of RAM, the 32-bit limit);
+ * the table costs one byte per page, so a 512 MB guest maps 128 KB and a
+ * 4 GB guest maps the full 1 MB.  Pages allocated while the table is being
+ * set up are not refcounted (page_ref is still 0), which is exactly right:
+ * they are permanent kernel tables and are never COW-shared.
+ * 按本机内存为 COW 引用计数表定容并映射。由 main() 在 page_alloc_set_floor()
+ * 之后调用一次，早于任何用户页被共享。窗口 1MB（覆盖 4GB，即 32 位上限），
+ * 表每页 1 字节：512MB guest 映射 128KB，4GB guest 恰好用满 1MB。建表期间分配
+ * 的页不做引用计数（此时 page_ref 仍为 0），这正是期望行为——它们是永不共享
+ * 的内核表。
  */
-
-#include <sys/param.h>
-
-#include <vm/vm.h>
-#include <vm/vm_page.h>
-#include <vm/vm_kern.h>
-
-/*
- *	vm_init initializes the virtual memory system.
- *	This is done only by the first cpu up.
- *
- *	The start and end address of physical memory is passed in.
- */
-
-/* 中文：初始化虚拟内存系统（仅由第一个 CPU 执行），参数为物理内存的起止地址。 */
-/* EN: Initialize the virtual memory system (only by the first CPU), given the start and end addresses of physical memory. */
-void vm_mem_init()
+void
+page_ref_init(void)
 {
-	extern vm_offset_t	avail_start, avail_end;
-	extern vm_offset_t	virtual_avail, virtual_end;
+	unsigned pages, bytes;
 
-	/*
-	 *	Initializes resident memory structures.
-	 *	From here on, all physical memory is accounted for,
-	 *	and we use only virtual addresses.
-	 */
-	vm_set_page_size();
-	vm_page_startup(&avail_start, &avail_end);
-
-	/*
-	 * Initialize other VM packages
-	 */
-	vm_object_init(virtual_end - VM_MIN_KERNEL_ADDRESS);
-	vm_map_startup();
-	kmem_init(virtual_avail, virtual_end);
-	pmap_init(avail_start, avail_end);
-	vm_pager_init();
+	pages = (physmem > 0) ? (unsigned)physmem : (0x4000000u >> 12);
+	if (pages > PAGE_REF_MAX)
+		pages = PAGE_REF_MAX;
+	bytes = pages * (unsigned)sizeof(unsigned short);
+	bytes = (bytes + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
+	(void)kern_table_alloc(PAGE_REF_VA, bytes);
+	page_ref_pages = pages;
+	page_ref = (unsigned short *)(unsigned long)PAGE_REF_VA;
+	printf("usermode: COW refcount %d pages (%d KB, 16-bit) at %x\n",
+	    pages, bytes / 1024, PAGE_REF_VA);
 }
+
