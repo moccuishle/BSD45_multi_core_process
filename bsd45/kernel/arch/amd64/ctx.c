@@ -15,6 +15,7 @@
 
 #include <machine/segments.h>
 #include <machine/frame.h>
+#include <machine/pte.h>
 #include <machine/sigframe.h>
 #include <machine/tss.h>
 
@@ -488,31 +489,148 @@ hal_kthread_stack_init(unsigned long *top, void (*entry)(void))
 	return ((unsigned long)sp);
 }
 
-/* pmap introspection: the four-level walker is not implemented yet. */
+/*
+ * S533 wrap-up: walk the live four-level tables starting at CR3.
+ *
+ * The generic hooks take a 32-bit VA, but on amd64 the kernel direct map is
+ * at KERNBASE+pa (>4 GiB) and the kernel windows (KVA_*) live there too.
+ * Truncation keeps the low 32 bits; sign-extending bit 31 restores the
+ * canonical address because user VAs stop at 0xC0000000 (bit 31 clear) and
+ * every kernel window we map has bit 31 set in its low half.  Keeping the
+ * sign extension here means the generic layer and the other ports stay
+ * unchanged.
+ * 中文：从 CR3 走四级表。通用钩子收 32 位 VA，而 amd64 的内核直接映射在
+ * KERNBASE+pa（>4GiB），内核窗口（KVA_*）也在那里。截断保留低 32 位，按
+ * bit31 符号扩展即可还原规范地址：用户 VA 上限 0xC0000000（bit31 为 0），
+ * 而我们会用到的内核窗口低 32 位 bit31 恒为 1。这个扩展只放在本文件，
+ * 通用层与其他端口不用动。
+ */
+static unsigned long
+amd64_canon(unsigned va)
+{
+
+	if (va & 0x80000000u)
+		return (0xffffffff00000000UL | (unsigned long)va);
+	return ((unsigned long)va);
+}
+
+/*
+ * Return the leaf entry covering va and its level: 1 = PTE, 2 = 2 MiB PDE,
+ * 3 = 1 GiB PDPTE, 0 = absent.  Large-page entries carry the frame base in
+ * bits 51:21 / 51:30, so the caller needs the level to add the offset.
+ */
+static unsigned long
+amd64_walk(unsigned va, int *levelp)
+{
+	unsigned long a = amd64_canon(va);
+	volatile unsigned long *l4, *l3, *l2, *l1;
+	unsigned long e;
+
+	*levelp = 0;
+	l4 = (volatile unsigned long *)(KERNBASE + (cpu_read_cr3() & PG_FRAME));
+	e = l4[(a >> 39) & 0x1ff];
+	if ((e & PG_V) == 0)
+		return (0);
+	l3 = (volatile unsigned long *)(KERNBASE + (e & PG_FRAME));
+	e = l3[(a >> 30) & 0x1ff];
+	if ((e & PG_V) == 0)
+		return (0);
+	if ((e & PG_PS) != 0) {
+		*levelp = 3;
+		return (e);
+	}
+	l2 = (volatile unsigned long *)(KERNBASE + (e & PG_FRAME));
+	e = l2[(a >> 21) & 0x1ff];
+	if ((e & PG_V) == 0)
+		return (0);
+	if ((e & PG_PS) != 0) {
+		*levelp = 2;
+		return (e);
+	}
+	l1 = (volatile unsigned long *)(KERNBASE + (e & PG_FRAME));
+	e = l1[(a >> 12) & 0x1ff];
+	if ((e & PG_V) == 0)
+		return (0);
+	*levelp = 1;
+	return (e);
+}
+
+/* Page frame containing va, large-page aware. */
+static unsigned long
+amd64_leaf_frame(unsigned va, unsigned long e, int level)
+{
+	unsigned long a = amd64_canon(va);
+
+	if (level == 3)
+		return ((e & PG_FRAME) | (a & 0x3fffffffUL));
+	if (level == 2)
+		return ((e & PG_FRAME) | (a & 0x1fffffUL));
+	return (e & PG_FRAME);
+}
+
 void
 hal_pmap_boot_report(void)
 {
-	printf("pmap: amd64 four-level tables, walker not implemented\n");
+	unsigned long cr3 = cpu_read_cr3() & PG_FRAME;
+	volatile unsigned long *l4 =
+	    (volatile unsigned long *)(KERNBASE + cr3);
+
+	printf("pmap: amd64 4-level cr3 %x pml4[0] %x pml4[511] %x\n",
+	    (unsigned)cr3, (unsigned)l4[0], (unsigned)l4[511]);
 }
 
 void
 hal_pmap_print_pte(unsigned va)
 {
-	printf("%x: no pte decoder on amd64 yet\n", va);
+	unsigned long e, phys;
+	int level;
+
+	e = amd64_walk(va, &level);
+	if (level == 0) {
+		printf("%x: no page table\n", va);
+		return;
+	}
+	phys = amd64_leaf_frame(va, e, level);
+	printf("%x: %s %x pfn %x%s%s%s\n", va,
+	    level == 3 ? "pdpt" : (level == 2 ? "pde" : "pte"),
+	    (unsigned)e, (unsigned)(phys >> PGSHIFT),
+	    (e & PG_V) ? " V" : "",
+	    (e & PG_RW) ? " RW" : " RO",
+	    (e & PG_U) ? " U" : " K");
 }
 
 unsigned
 hal_pmap_pte_frame(unsigned va)
 {
-	(void)va;
-	return (0);
+	unsigned long e;
+	int level;
+
+	e = amd64_walk(va, &level);
+	if (level == 0)
+		return (0);
+	return ((unsigned)amd64_leaf_frame(va, e, level));
 }
 
+/* The PD entry (2 MiB granularity) that covers va, or 0 when absent. */
 unsigned
 hal_pmap_pde_value(unsigned va)
 {
-	(void)va;
-	return (0);
+	unsigned long a = amd64_canon(va);
+	volatile unsigned long *l4, *l3, *l2;
+	unsigned long e;
+
+	l4 = (volatile unsigned long *)(KERNBASE + (cpu_read_cr3() & PG_FRAME));
+	e = l4[(a >> 39) & 0x1ff];
+	if ((e & PG_V) == 0)
+		return (0);
+	l3 = (volatile unsigned long *)(KERNBASE + (e & PG_FRAME));
+	e = l3[(a >> 30) & 0x1ff];
+	if ((e & PG_V) == 0)
+		return (0);
+	if ((e & PG_PS) != 0)
+		return ((unsigned)e);
+	l2 = (volatile unsigned long *)(KERNBASE + (e & PG_FRAME));
+	return ((unsigned)l2[(a >> 21) & 0x1ff]);
 }
 
 void *

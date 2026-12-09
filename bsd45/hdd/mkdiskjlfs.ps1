@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     mkdiskjlfs.ps1 - 在宿主机上组装一个"已安装好"的 BSD45 虚拟磁盘（PowerShell 版）
                  功能等价于 mkdiskjlfs.py，产出字节级完全一致。

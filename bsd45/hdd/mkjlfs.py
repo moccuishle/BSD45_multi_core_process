@@ -274,6 +274,7 @@ def main():
     next_ino = 3
     file_data = []                           # (frag_no, bytes)
     indir_data = []                          # (frag_no, [block pointers])
+    dindir_data = []                         # (frag_no, [indirect-block frags])
     next_frag = dblkno
 
     def alloc_frag():
@@ -319,32 +320,51 @@ def main():
         name = parts[-1]
         ino = holder[0]
         holder[0] += 1
-        # Allocate whole 4096-byte blocks.  First NDADDR via di_db[], the
-        # rest through one single-indirect block in di_ib[0].
+        # Allocate whole 4096-byte blocks: NDADDR via di_db[], the next
+        # NINDIR through di_ib[0] (single indirect), the rest through
+        # di_ib[1] (double indirect: one block of single-indirect blocks).
         nblocks = (len(data) + BSIZE - 1) // BSIZE
         if nblocks == 0:
             nblocks = 1                      # keep at least one data block
-        if nblocks > 12 + NINDIR:
-            print(f'{dest} is {len(data)} bytes; mkfs supports at most 4 MiB '
-                  f'per file', file=sys.stderr)
+        if nblocks > 12 + NINDIR + NINDIR * NINDIR:
+            print(f'{dest} is {len(data)} bytes; mkfs supports at most '
+                  f'4 GiB per file', file=sys.stderr)
             return 2
         direct = [alloc_frag() for _ in range(min(nblocks, 12))]
         indirect = []
         indir_frag = 0
-        if nblocks > 12:
+        dindir = []                          # sub single-indirect blocks
+        dindir_frag = 0
+        dsub_ptrs = []                       # data blocks per sub block
+        rest = nblocks - 12
+        if rest > 0:
+            n1 = min(rest, NINDIR)
             indir_frag = alloc_frag()        # the indirect block itself
-            extra = [alloc_frag() for _ in range(nblocks - 12)]
-            indirect = extra
-            indir_data.append((indir_frag, extra))
-        for i, blk in enumerate(direct):
+            indirect = [alloc_frag() for _ in range(n1)]
+            indir_data.append((indir_frag, indirect))
+            rest -= n1
+        while rest > 0:
+            if dindir_frag == 0:
+                dindir_frag = alloc_frag()
+            sub = alloc_frag()
+            n = min(rest, NINDIR)
+            ptrs = [alloc_frag() for _ in range(n)]
+            indir_data.append((sub, ptrs))
+            dindir.append(sub)
+            dsub_ptrs.append(ptrs)
+            rest -= n
+        if dindir_frag:
+            dindir_data.append((dindir_frag, dindir))
+        # Logical block order: direct, single-indirect data, then each
+        # double-indirect sub block's data.
+        blocks = direct + indirect + [b for p in dsub_ptrs for b in p]
+        for i, blk in enumerate(blocks):
             chunk = data[i * BSIZE:(i + 1) * BSIZE]
-            file_data.append((blk * DEV_BSIZE, chunk))
-        for i, blk in enumerate(indirect):
-            chunk = data[(12 + i) * BSIZE:(13 + i) * BSIZE]
             file_data.append((blk * DEV_BSIZE, chunk))
         nodes[dest] = {'ino': ino, 'type': IFREG, 'size': len(data),
                        'direct': direct, 'indirect': indirect,
-                       'indir_frag': indir_frag, 'nblocks': nblocks}
+                       'indir_frag': indir_frag, 'dindir_frag': dindir_frag,
+                       'nblocks': nblocks}
         nodes[parent]['children'].append((name, IFREG, ino))
 
     next_ino = holder[0]
@@ -379,6 +399,12 @@ def main():
         for i, blk in enumerate(ptrs[:NINDIR]):
             struct.pack_into('<i', arr, i * 4, blk)
         image[indir_frag * DEV_BSIZE:indir_frag * DEV_BSIZE + BSIZE] = arr
+    # ---- write double-indirect blocks (arrays of sub-block frags) --------
+    for dindir_frag, ptrs in dindir_data:
+        arr = bytearray(BSIZE)
+        for i, blk in enumerate(ptrs[:NINDIR]):
+            struct.pack_into('<i', arr, i * 4, blk)
+        image[dindir_frag * DEV_BSIZE:dindir_frag * DEV_BSIZE + BSIZE] = arr
 
     # ---- write file data --------------------------------------------------
     for off, data in file_data:
@@ -403,8 +429,9 @@ def main():
             direct = node['direct']
             indirect = node['indirect']
             nblocks = node['nblocks'] * FRAG
-        # di_ib[0] is the fragment number of the single-indirect block
-        indir_ptrs = [node.get('indir_frag', 0)] if node.get('indir_frag', 0) else []
+        # di_ib[0] = single indirect, di_ib[1] = double indirect
+        indir_ptrs = [v for v in (node.get('indir_frag', 0),
+                                  node.get('dindir_frag', 0)) if v]
         din = build_dinode(mode_for(node),
                            2 if node['type'] == IFDIR else 1,
                            node['size'], nblocks, direct, indir_ptrs)
@@ -428,6 +455,20 @@ def main():
     for frag in range(dblkno):
         cg[CG_FRAGMAP + frag // 8] |= 1 << (frag % 8)
     cg[CG_INOMAP] |= 1                          # inode 1 reserved
+
+    def cg_mark_frag(frag):
+        if dblkno <= frag < total_frags:
+            cg[CG_FRAGMAP + frag // 8] |= 1 << (frag % 8)
+
+    def cg_mark_block(frag):
+        """Mark one indirect block and every pointer it holds."""
+        if not dblkno <= frag < total_frags:
+            return
+        cg_mark_frag(frag)
+        for i in range(NINDIR):
+            cg_mark_frag(struct.unpack_from(
+                '<I', image, frag * DEV_BSIZE + 4 * i)[0])
+
     for ino in range(2, ipg + 1):
         off = iblkno * DEV_BSIZE + (ino - 1) * INOSIZE
         din = image[off:off + INOSIZE]
@@ -436,17 +477,16 @@ def main():
             continue
         cg[CG_INOMAP + (ino - 1) // 8] |= 1 << ((ino - 1) % 8)
         for i in range(12):                      # di_db[0..11]
-            frag = struct.unpack_from('<I', din, 40 + 4 * i)[0]
-            if dblkno <= frag < total_frags:
-                cg[CG_FRAGMAP + frag // 8] |= 1 << (frag % 8)
-        indir = struct.unpack_from('<I', din, 88)[0]
-        if dblkno <= indir < total_frags:
-            cg[CG_FRAGMAP + indir // 8] |= 1 << (indir % 8)
+            cg_mark_frag(struct.unpack_from('<I', din, 40 + 4 * i)[0])
+        cg_mark_block(struct.unpack_from('<I', din, 88)[0])   # di_ib[0]
+        dindir = struct.unpack_from('<I', din, 92)[0]         # di_ib[1]
+        if dblkno <= dindir < total_frags:
+            cg_mark_frag(dindir)
             for i in range(NINDIR):
-                frag = struct.unpack_from(
-                    '<I', image, indir * DEV_BSIZE + 4 * i)[0]
-                if dblkno <= frag < total_frags:
-                    cg[CG_FRAGMAP + frag // 8] |= 1 << (frag % 8)
+                sub = struct.unpack_from(
+                    '<I', image, dindir * DEV_BSIZE + 4 * i)[0]
+                if dblkno <= sub < total_frags:
+                    cg_mark_block(sub)
     image[csaddr * DEV_BSIZE:csaddr * DEV_BSIZE + cg_size] = cg
 
     if len(image) != args.size:

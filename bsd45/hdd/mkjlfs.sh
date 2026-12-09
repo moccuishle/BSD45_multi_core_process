@@ -197,6 +197,8 @@ expand_vars() {
 declare -a NODE_PATH NODE_TYPE NODE_INO NODE_CHILDREN
 declare -a NODE_SIZE NODE_FRAG NODE_DIRECT NODE_INDIRECT
 declare -a NODE_INDIR_FRAG NODE_NBLOCKS NODE_SRC
+declare -a NODE_DINDIR_FRAG NODE_DINDIR_PTRS
+declare -a DINDIR_BLOCKS DINDIR_ENTRIES   # "frag:ptrs" for double indirect
 NNODE=0
 
 node_add() {
@@ -209,6 +211,8 @@ node_add() {
     NODE_DIRECT[$NNODE]=""
     NODE_INDIRECT[$NNODE]=""
     NODE_INDIR_FRAG[$NNODE]=0
+    NODE_DINDIR_FRAG[$NNODE]=0
+    NODE_DINDIR_PTRS[$NNODE]=""
     NODE_NBLOCKS[$NNODE]=0
     NODE_SRC[$NNODE]=""
     NNODE=$((NNODE + 1))
@@ -332,8 +336,8 @@ for spec in "${SPECS[@]}"; do
     size=$(stat -c %s "$src")
     nblocks=$(( (size + BSIZE - 1) / BSIZE ))
     ((nblocks == 0)) && nblocks=1
-    if ((nblocks > 12 + NINDIR)); then
-        printf 'mkjlfs.sh: %s is %d bytes; mkfs supports at most 4 MiB per file\n' \
+    if ((nblocks > 12 + NINDIR + NINDIR * NINDIR)); then
+        printf 'mkjlfs.sh: %s is %d bytes; mkfs supports at most 4 GiB per file\n' \
             "$src" "$size" >&2
         exit 2
     fi
@@ -346,13 +350,40 @@ for spec in "${SPECS[@]}"; do
     done
     declare -a indirect=()
     indir_frag=0
-    if ((nblocks > 12)); then
+    declare -a dindir=()
+    declare -a dindir_ptrs=()
+    dindir_frag=0
+    rest=$((nblocks - 12))
+    if ((rest > 0)); then
+        n1=$((rest < NINDIR ? rest : NINDIR))
         indir_frag=$next_frag
         next_frag=$((next_frag + FRAG))
-        for ((i = 12; i < nblocks; i++)); do
+        for ((i = 0; i < n1; i++)); do
             indirect+=("$next_frag")
             next_frag=$((next_frag + FRAG))
         done
+        rest=$((rest - n1))
+    fi
+    while ((rest > 0)); do
+        if ((dindir_frag == 0)); then
+            dindir_frag=$next_frag
+            next_frag=$((next_frag + FRAG))
+        fi
+        sub=$next_frag
+        next_frag=$((next_frag + FRAG))
+        n=$((rest < NINDIR ? rest : NINDIR))
+        declare -a sp=()
+        for ((i = 0; i < n; i++)); do
+            sp+=("$next_frag")
+            next_frag=$((next_frag + FRAG))
+        done
+        dindir+=("$sub")
+        DINDIR_ENTRIES+=("$sub:${sp[*]}")
+        dindir_ptrs+=("${sp[@]}")
+        rest=$((rest - n))
+    done
+    if ((dindir_frag > 0)); then
+        DINDIR_BLOCKS+=("$dindir_frag:${dindir[*]}")
     fi
 
     ni=$NNODE
@@ -361,6 +392,8 @@ for spec in "${SPECS[@]}"; do
     NODE_DIRECT[$ni]="${direct[*]}"
     NODE_INDIRECT[$ni]="${indirect[*]}"
     NODE_INDIR_FRAG[$ni]=$indir_frag
+    NODE_DINDIR_FRAG[$ni]=$dindir_frag
+    NODE_DINDIR_PTRS[$ni]="${dindir_ptrs[*]}"
     NODE_NBLOCKS[$ni]=$nblocks
     NODE_SRC[$ni]="$src"
     pidx=$(node_index "$parent")
@@ -443,13 +476,10 @@ for ((i = 0; i < NNODE; i++)); do
 done
 
 # ------------------------------------------- write indirect pointer blocks
-for ((i = 0; i < NNODE; i++)); do
-    [[ "${NODE_TYPE[i]}" == "f" ]] || continue
-    ifr=${NODE_INDIR_FRAG[$i]}
-    ((ifr == 0)) && continue
-    declare -a ptrs=()
-    read -ra ptrs <<< "${NODE_INDIRECT[$i]}"
-    arrhex=""
+write_ptr_block() {   # <frag> <space separated pointer list>
+    local ifr="$1"; shift
+    local -a ptrs=("$@")
+    local arrhex="" need j
     for ((j = 0; j < ${#ptrs[@]} && j < NINDIR; j++)); do
         le_hex "${ptrs[j]}" 4
         arrhex+="$LE"
@@ -459,6 +489,30 @@ for ((i = 0; i < NNODE; i++)); do
         arrhex+=${ZEROS:0:$need}
     fi
     write_hex_buf "$arrhex" "$((ifr * DEV_BSIZE))" "$OUT"
+}
+
+for ((i = 0; i < NNODE; i++)); do
+    [[ "${NODE_TYPE[i]}" == "f" ]] || continue
+    ifr=${NODE_INDIR_FRAG[$i]}
+    if ((ifr > 0)); then
+        declare -a ptrs=()
+        read -ra ptrs <<< "${NODE_INDIRECT[$i]}"
+        write_ptr_block "$ifr" "${ptrs[@]}"
+    fi
+done
+# double indirect: first each sub block's pointer array, then the block that
+# holds the sub block fragment numbers.
+for ent in "${DINDIR_ENTRIES[@]}"; do
+    f=${ent%%:*}; pstr=${ent#*:}
+    declare -a ptrs=()
+    read -ra ptrs <<< "$pstr"
+    write_ptr_block "$f" "${ptrs[@]}"
+done
+for ent in "${DINDIR_BLOCKS[@]}"; do
+    f=${ent%%:*}; pstr=${ent#*:}
+    declare -a ptrs=()
+    read -ra ptrs <<< "$pstr"
+    write_ptr_block "$f" "${ptrs[@]}"
 done
 
 # ------------------------------------------------------------ write file data
@@ -480,12 +534,13 @@ for ((i = 0; i < NNODE; i++)); do
     [[ "${NODE_TYPE[i]}" == "f" ]] || continue
     src="${NODE_SRC[i]}"
     sz=${NODE_SIZE[i]}
-    declare -a direct=() indirect=()
+    declare -a direct=() indirect=() dptrs=()
     read -ra direct <<< "${NODE_DIRECT[i]}"
     read -ra indirect <<< "${NODE_INDIRECT[i]}"
+    read -ra dptrs <<< "${NODE_DINDIR_PTRS[i]}"
     # Coalesce consecutive blocks: one dd per run instead of one per 4 KB.
     # sh.elf is ~170 blocks, and a process spawn costs 0.25-0.5 s on MSYS2.
-    blist=("${direct[@]}" "${indirect[@]}")
+    blist=("${direct[@]}" "${indirect[@]}" "${dptrs[@]}")
     bidx=0 run_start=0 run_blk=-1 run_n=0
     for blk in "${blist[@]}"; do
         if (( run_n > 0 && blk == run_blk + run_n * FRAG )); then
@@ -534,12 +589,17 @@ build_dinode_hex() {
         hex_set_le DIN $((40 + j * 4)) "$v" 4
     done
 
-    # di_ib[0] holds the fragment number of the single-indirect block.
+    # di_ib[0] = single indirect, di_ib[1] = double indirect.
     v=0
     if [[ "${NODE_TYPE[i]}" != "d" ]] && (( ${NODE_INDIR_FRAG[i]} > 0 )); then
         v=${NODE_INDIR_FRAG[i]}
     fi
     hex_set_le DIN 88 "$v" 4
+    v=0
+    if [[ "${NODE_TYPE[i]}" != "d" ]] && (( ${NODE_DINDIR_FRAG[i]} > 0 )); then
+        v=${NODE_DINDIR_FRAG[i]}
+    fi
+    hex_set_le DIN 92 "$v" 4
 
     hex_set_le DIN 104 "$nblocks" 4  # di_blocks
     hex_set_le DIN 108 1 4           # di_gen
@@ -667,6 +727,25 @@ for ((ino = 2; ino <= ipg; ino++)); do
             hex_get_le "$ib" $((j * 4)) 4; frag=$HEXV
             if ((frag >= dblkno && frag < total_frags)); then
                 hex_set_bit CG "$((CG_FRAGMAP + frag / 8))" "$((frag % 8))"
+            fi
+        done
+    fi
+    # di_ib[1]: double indirect -> sub blocks -> data blocks
+    hex_get_le "$din" 92 4; dindir=$HEXV
+    if ((dindir >= dblkno && dindir < total_frags)); then
+        hex_set_bit CG "$((CG_FRAGMAP + dindir / 8))" "$((dindir % 8))"
+        db=$(dd if="$OUT" bs=1 skip="$((dindir * DEV_BSIZE))" count="$BSIZE" status=none | xxd -p -c "$BSIZE" | tr -d '\n')
+        for ((j = 0; j < NINDIR; j++)); do
+            hex_get_le "$db" $((j * 4)) 4; sub=$HEXV
+            if ((sub >= dblkno && sub < total_frags)); then
+                hex_set_bit CG "$((CG_FRAGMAP + sub / 8))" "$((sub % 8))"
+                sb=$(dd if="$OUT" bs=1 skip="$((sub * DEV_BSIZE))" count="$BSIZE" status=none | xxd -p -c "$BSIZE" | tr -d '\n')
+                for ((k = 0; k < NINDIR; k++)); do
+                    hex_get_le "$sb" $((k * 4)) 4; frag=$HEXV
+                    if ((frag >= dblkno && frag < total_frags)); then
+                        hex_set_bit CG "$((CG_FRAGMAP + frag / 8))" "$((frag % 8))"
+                    fi
+                done
             fi
         done
     fi

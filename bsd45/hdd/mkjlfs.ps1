@@ -332,6 +332,7 @@ $nodes['/'] = @{ ino = 2; type = $IFDIR; children = [System.Collections.ArrayLis
 $next_ino = 3
 $file_data  = [System.Collections.ArrayList]::new()   # @{ off; data }
 $indir_data = [System.Collections.ArrayList]::new()   # @{ frag; ptrs }
+$dindir_data = [System.Collections.ArrayList]::new()  # @{ frag; ptrs } double indirect
 $script:next_frag = $dblkno
 
 function alloc_frag {
@@ -366,8 +367,8 @@ foreach ($ent in $entries) {
 
     $nblocks = [int][math]::Floor(($data.Length + $BSIZE - 1) / $BSIZE)
     if ($nblocks -eq 0) { $nblocks = 1 }
-    if ($nblocks -gt (12 + $NINDIR)) {
-        [Console]::Error.WriteLine(("mkjlfs.ps1: {0} is {1} bytes; mkfs supports at most 4 MiB per file" -f $dest, $data.Length))
+    if ($nblocks -gt (12 + $NINDIR + $NINDIR * $NINDIR)) {
+        [Console]::Error.WriteLine(("mkjlfs.ps1: {0} is {1} bytes; mkfs supports at most 4 GiB per file" -f $dest, $data.Length))
         exit 2
     }
 
@@ -375,26 +376,38 @@ foreach ($ent in $entries) {
     for ($k = 0; $k -lt [math]::Min($nblocks, 12); $k++) { $direct += (alloc_frag) }
     $indirect = @()
     $indir_frag = 0
-    if ($nblocks -gt 12) {
+    $dindir = @()
+    $dindir_frag = 0
+    $dsub = @()                 # 每个二级间接子块的指针数组
+    $rest = $nblocks - 12
+    if ($rest -gt 0) {
+        $n1 = [math]::Min($rest, $NINDIR)
         $indir_frag = alloc_frag
         $extra = @()
-        for ($k = 0; $k -lt ($nblocks - 12); $k++) { $extra += (alloc_frag) }
+        for ($k = 0; $k -lt $n1; $k++) { $extra += (alloc_frag) }
         $indirect = $extra
         [void]$indir_data.Add(@{ frag = $indir_frag; ptrs = $extra })
+        $rest -= $n1
     }
-    for ($k = 0; $k -lt $direct.Count; $k++) {
-        $blk = $direct[$k]
+    while ($rest -gt 0) {
+        if ($dindir_frag -eq 0) { $dindir_frag = alloc_frag }
+        $sub = alloc_frag
+        $n = [math]::Min($rest, $NINDIR)
+        $ptrs = @()
+        for ($k = 0; $k -lt $n; $k++) { $ptrs += (alloc_frag) }
+        [void]$indir_data.Add(@{ frag = $sub; ptrs = $ptrs })
+        $dindir += $sub
+        $dsub += ,$ptrs
+        $rest -= $n
+    }
+    if ($dindir_frag -ne 0) {
+        [void]$dindir_data.Add(@{ frag = $dindir_frag; ptrs = $dindir })
+    }
+    $blocks = @($direct) + @($indirect)
+    foreach ($p in $dsub) { $blocks += $p }
+    for ($k = 0; $k -lt $blocks.Count; $k++) {
+        $blk = $blocks[$k]
         $start = $k * $BSIZE
-        $len = [math]::Min($BSIZE, $data.Length - $start)
-        if ($len -gt 0) {
-            $chunk = New-Object byte[] $len
-            [System.Buffer]::BlockCopy($data, $start, $chunk, 0, $len)
-            [void]$file_data.Add(@{ off = ($blk * $DEV_BSIZE); data = $chunk })
-        }
-    }
-    for ($k = 0; $k -lt $indirect.Count; $k++) {
-        $blk = $indirect[$k]
-        $start = (12 + $k) * $BSIZE
         $len = [math]::Min($BSIZE, $data.Length - $start)
         if ($len -gt 0) {
             $chunk = New-Object byte[] $len
@@ -404,7 +417,8 @@ foreach ($ent in $entries) {
     }
     $nodes[$dest] = @{ ino = $ino; type = $IFREG; size = $data.Length;
                        direct = $direct; indirect = $indirect;
-                       indir_frag = $indir_frag; nblocks = $nblocks }
+                       indir_frag = $indir_frag; dindir_frag = $dindir_frag;
+                       nblocks = $nblocks }
     [void]$nodes[$parent]['children'].Add(@($name, $IFREG, $ino))
 }
 $next_ino = $holder[0]
@@ -442,8 +456,16 @@ foreach ($path in @($nodes.Keys)) {
     $node.size = $blob.Length
 }
 
-# ---------------- 写间接块（单间接指针数组）----------------
+# ---------------- 写间接块（单间接 + 二级间接的子块）----------------
 foreach ($id in $indir_data) {
+    $arr = New-Object byte[] $BSIZE
+    $ptrs = $id.ptrs
+    $lim = [math]::Min($ptrs.Count, $NINDIR)
+    for ($k = 0; $k -lt $lim; $k++) { Write-I32 $arr ($k * 4) $ptrs[$k] }
+    [System.Buffer]::BlockCopy($arr, 0, $image, ($id.frag * $DEV_BSIZE), $BSIZE)
+}
+# 二级间接块：内容为各子块（单间接块）的 fragment 号
+foreach ($id in $dindir_data) {
     $arr = New-Object byte[] $BSIZE
     $ptrs = $id.ptrs
     $lim = [math]::Min($ptrs.Count, $NINDIR)
@@ -471,7 +493,9 @@ foreach ($path in @($nodes.Keys)) {
         $indirect = $node.indirect
         $nblocks = $node.nblocks * $FRAG
     }
-    $indir_ptrs = if ($node.indir_frag) { @($node.indir_frag) } else { @() }
+    $indir_ptrs = @()
+    if ($node.indir_frag)  { $indir_ptrs += $node.indir_frag }   # di_ib[0]
+    if ($node.dindir_frag) { $indir_ptrs += $node.dindir_frag }  # di_ib[1]
     if ($node.type -eq $IFDIR) {
         $mode = $IFDIR -bor 493      # 0o755
         $nlink = 2
@@ -534,6 +558,34 @@ for ($ino = 2; $ino -le $ipg; $ino++) {
             if ($frag -ge $dblkno -and $frag -lt $totalFrags) {
                 $p = $CG_FRAGMAP + [int][math]::Floor($frag / 8)
                 $cg[$p] = $cg[$p] -bor (1 -shl ($frag % 8))
+            }
+        }
+    }
+    # di_ib[1]：二级间接块 -> 子块（单间接）-> 数据块
+    $q = 92
+    $dindir = [int]$image[$ioff + $q] -bor ([int]$image[$ioff + $q + 1] -shl 8) -bor `
+              ([int]$image[$ioff + $q + 2] -shl 16) -bor ([int]$image[$ioff + $q + 3] -shl 24)
+    if ($dindir -ge $dblkno -and $dindir -lt $totalFrags) {
+        $p = $CG_FRAGMAP + [int][math]::Floor($dindir / 8)
+        $cg[$p] = $cg[$p] -bor (1 -shl ($dindir % 8))
+        $dbase = $dindir * $DEV_BSIZE
+        for ($i = 0; $i -lt $NINDIR; $i++) {
+            $q = $dbase + 4 * $i
+            $sub = [int]$image[$q] -bor ([int]$image[$q + 1] -shl 8) -bor `
+                   ([int]$image[$q + 2] -shl 16) -bor ([int]$image[$q + 3] -shl 24)
+            if ($sub -ge $dblkno -and $sub -lt $totalFrags) {
+                $p = $CG_FRAGMAP + [int][math]::Floor($sub / 8)
+                $cg[$p] = $cg[$p] -bor (1 -shl ($sub % 8))
+                $sbase = $sub * $DEV_BSIZE
+                for ($j = 0; $j -lt $NINDIR; $j++) {
+                    $q = $sbase + 4 * $j
+                    $frag = [int]$image[$q] -bor ([int]$image[$q + 1] -shl 8) -bor `
+                            ([int]$image[$q + 2] -shl 16) -bor ([int]$image[$q + 3] -shl 24)
+                    if ($frag -ge $dblkno -and $frag -lt $totalFrags) {
+                        $p = $CG_FRAGMAP + [int][math]::Floor($frag / 8)
+                        $cg[$p] = $cg[$p] -bor (1 -shl ($frag % 8))
+                    }
+                }
             }
         }
     }

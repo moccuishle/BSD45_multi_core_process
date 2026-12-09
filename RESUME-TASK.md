@@ -41,14 +41,16 @@
 
 ### 一、当前状态
 
-- 最新提交：S533 A4（amd64 完整用户态：LP64 libc/工具链、信号与寄存器
+- 最新提交：S533 收尾（amd64 四级页表 walker 落地 `pte`/`pte_frame`；
+  mkjlfs 三实现补二级间接，单文件上限 4 MiB → 4 GiB；mkdiskjlfs.py 对齐
+  262144/192 MiB，mkdiskjlfs.ps1 补 BOM，见下方 S533 收尾小节）。
+  上一提交 S533 A4（amd64 完整用户态：LP64 libc/工具链、信号与寄存器
   上下文修正、SSE 初始化；`test` 与交互 `/bin/sh` 在 amd64 实跑通过，
-  i386 回归不变，见下方 S533 A4 小节）。上一提交 S533 A3（amd64 ELF64
-  加载器 + 8 字节初始栈 + ring3 实跑）；再上 S533 A2（64 位 IDT、异常
-  入口桩、int 0x80 门）与 S533 A1（长模式 GDT/TSS）；S532（四端口
-  Windows 回归 + amd64 的 ATAPI/isofs 修复：内核窗口与栈指针 64 位化；
-  `build_iso.ps1 -Arch amd64`；S529 的 2048 B PIO 读回全 0 已定位为
-  `pmap_as_kern_map` 截断 64 位 VA）。
+  i386 回归不变）；再上 S533 A3（amd64 ELF64 加载器 + 8 字节初始栈 +
+  ring3 实跑）、S533 A2（64 位 IDT、异常入口桩、int 0x80 门）、S533 A1
+  （长模式 GDT/TSS）与 S532（四端口 Windows 回归 + amd64 的 ATAPI/isofs
+  修复：内核窗口与栈指针 64 位化；`build_iso.ps1 -Arch amd64`；S529 的
+  2048 B PIO 读回全 0 已定位为 `pmap_as_kern_map` 截断 64 位 VA）。
   推送用 `origin main` + `alloc main`（镜像仓是独立远端），见“四、仓库与提交签名”。
 - 统一构建入口：`make arch=x86|arm|amd64|mips`（Windows 走 PowerShell，
   Ubuntu 走 bash），每个端口使用独立对象目录 `build/obj-<arch>`。
@@ -494,15 +496,41 @@
     /bin/sh，201336 B ELF64）；i386 `test` 回归 `done` + `[user exit 0]`；
     ARM/MIPS 对象构建通过；耦合门禁 9 项 PASS。
 
-### 二、下一步（S533 收尾）
+- **S533 收尾（amd64 pmap walker + JLFS 双间接，2026-12-10）**：
+  - amd64 pmap 自省（`kernel/arch/amd64/ctx.c`）：
+    - `amd64_canon()` 把通用层的 32 位 VA 按 bit31 符号扩展回规范地址
+      （用户 VA < 0xC0000000 bit31=0；内核直接映射/KVA 窗口低位 bit31=1），
+      四级 walker 全部读当前 CR3，通用层零改动。
+    - `hal_pmap_print_pte()` 按叶级输出 `pte`/`pde`/`pdpt`，支持 2 MiB /
+      1 GiB 大页（PN 加回 VA 偏移）；`hal_pmap_pte_frame()` 同步支持大页，
+      tmpfs 快照与 `console_pte_check` 因此拿到正确帧（VGA=0xb8000）。
+    - `hal_pmap_pde_value()` 返回覆盖该 VA 的 PD 项；
+      `hal_pmap_boot_report()` 打印 cr3 与 pml4[0]/pml4[511]。
+    - 验证：amd64 ISO 上 `pte 800b8000` → `pde e3 pfn b8 V RW K`；
+      `pte 80200000` → pfn 200；`pte 400000` → pfn 400（boot 低半区恒等映射）。
+  - JLFS 双间接（`hdd/mkjlfs.py`、`mkjlfs.sh`、`mkjlfs.ps1` 三实现同步）：
+    - 数据块按 di_db[0..11] → di_ib[0]（1024 块）→ di_ib[1]（一级子块
+      数组，每个子块再 1024 块）分配；inode 写 di_ib[1]，CG 位图标记
+      双间接块、子块与其数据块。单文件上限 4 MiB → 4 GiB。
+    - 验证：同一 spec（含 5 MiB `/big`）三实现镜像 SHA256 完全一致
+      （5B56EA97…）；`mkdiskjlfs.ps1` 装盘后 QEMU 启动、`shell` 内
+      `wc /big` = `24 17 5242880`，`grep XXMARKER /big` 命中全部 8 个
+      4.6 MiB 处标记（单间接覆盖不到的区间）。
+  - 磁盘镜像脚本：`mkdiskjlfs.py` 的 KERNEL_LBA 8192 → 262144、盘大小
+    64 → 192 MiB，与 .sh/.ps1 一致；`mkdiskjlfs.ps1` 原为无 BOM 的 UTF-8
+    中文注释，PowerShell 5 解析报错（line 45），已重写为 UTF-8 BOM。
+  - 回归：i386 `test`（sig/s10 iso+tmpfs/done/`[user exit 0]`）、amd64
+    `test` 全过；ARM/MIPS `objects built`；耦合门禁 9 项 PASS。
 
-**A1、A2、A3、A4 已完成**（见上方 S533 A1/A2/A3/A4）。amd64 已有完整
-LP64 用户态（test + 交互 `/bin/sh`）并通过回归。
+### 二、下一步（S533 已完成）
 
-1. amd64 的 `pmap` 自省仍是占位（`walker not implemented`），可补四级
-   页表 walker 供 `pte`/故障转储使用。
-2. 遗留：`mkjlfs` 三实现仍限单文件 4 MiB，项目含大文件时需给 mkfs 补二级
-   间接；`mkdisk.*`（FFS 3 MiB 路径）仍用 LBA 8192，未随 JLFS 安装路径改动。
+S533（A1-A4 + 收尾）全部完成，暂无阻塞项。可选的后续项：
+
+1. amd64 的 `hal_pmap_bootstrap_alloc()` 仍返回 0，monitor `map` 命令在
+   amd64 不可用（`pte`/`pte_frame` 已可用）；需要时用 `pmap_as_kern_map`
+   加一块专用 KVA 窗口实现。
+2. `mkdisk.*`（FFS 3 MiB 小镜像路径）保持 LBA 8192，属按设计的小盘专用；
+   大镜像走 `mkdiskjlfs.*`（262144 / 192 MiB）。
 
 ### 三、构建与验证（判据）
 

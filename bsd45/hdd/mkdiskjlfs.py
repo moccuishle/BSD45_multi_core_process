@@ -6,9 +6,10 @@ path can be tested without running the ISO install every time:
 
     LBA 0           512-byte MBR boot sector (boot/i386/stage1_hdd.s)
     LBA 1..8        stage2 ELF loader (build/stage2.bin, 4096 bytes)
-    LBA 8192        raw kernel ELF (build/bsd45.elf)
-    LBA 0..6144     the JLFS image (its first 8 KiB is the boot block, so
-                    the MBR/stage2 writes above are harmless)
+    LBA 0..         JLFS image (64 MiB by default; first 8 KiB is its boot
+                    block, so the MBR/stage2 writes above are harmless)
+    LBA 262144      raw kernel ELF (build/bsd45.elf), 128 MiB, after the
+                    JLFS image - same as the guest `install` command
 
 Usage: mkdiskjlfs.py -o build/testdisk.raw
 """
@@ -21,9 +22,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 WS = os.path.dirname(HERE)
 
 SECSZ = 512
-KERNEL_LBA = 8192
+KERNEL_LBA = 262144
 STAGE2_SECS = 8
-DISK_SIZE = 64 * 1024 * 1024
+DISK_SIZE = 192 * 1024 * 1024
 
 
 def read(path):
