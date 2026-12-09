@@ -232,6 +232,47 @@ _cpu_restore_flags:
 	msr	cpsr_c, r0
 	bx	lr
 
+/* ---- generic timer + GIC accessors (arch/arm/timer.c) ------------------ */
+/*
+ * CNTFRQ / CNTP accessors.  Keeping the CP15 accesses here leaves timer.c
+ * free of inline assembly (asmble.md).
+ * 中文：CNTFRQ / CNTP 访问器。把 CP15 操作留在这里，timer.c 里不写内联汇编。
+ */
+	.global	_arm_cntfrq
+	.type	_arm_cntfrq,%function
+_arm_cntfrq:
+	mrc	p15, 0, r0, c14, c0, 0		/* CNTFRQ */
+	bx	lr
+	.size	_arm_cntfrq, .-_arm_cntfrq
+
+/* void arm_timer_start(unsigned tval) - CNTP_TVAL = tval, CNTP_CTL = enable */
+	.global	_arm_timer_start
+	.type	_arm_timer_start,%function
+_arm_timer_start:
+	mcr	p15, 0, r0, c14, c2, 0		/* CNTP_TVAL */
+	mov	r0, #1
+	mcr	p15, 0, r0, c14, c2, 1		/* CNTP_CTL: ENABLE, no IMASK */
+	isb
+	bx	lr
+	.size	_arm_timer_start, .-_arm_timer_start
+
+/* void arm_timer_next(unsigned tval) - reload CNTP_TVAL (clears the IRQ) */	.global	_arm_timer_next
+	.type	_arm_timer_next,%function
+_arm_timer_next:
+	mcr	p15, 0, r0, c14, c2, 0		/* CNTP_TVAL */
+	isb
+	bx	lr
+	.size	_arm_timer_next, .-_arm_timer_next
+
+/* void arm_gic_eoi(unsigned intid) - write GICC_EOIR (0x08010010) */
+	.global	_arm_gic_eoi
+	.type	_arm_gic_eoi,%function
+_arm_gic_eoi:
+	ldr	r1, =0x08010010
+	str	r0, [r1]
+	bx	lr
+	.size	_arm_gic_eoi, .-_arm_gic_eoi
+
 /* ---- x86-only symbol stubs (S526) -------------------------------------- */
 /*
  * Generic code still names a handful of i386 port hooks (timer.c calls

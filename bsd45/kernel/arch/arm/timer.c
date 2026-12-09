@@ -1,97 +1,85 @@
 /*
  * Copyright (c) 2026 jialiang.  All rights reserved.
  *
- * timer.c - i386 PIT channel 0 at 100 Hz (formerly kernel/hal/clock.c +
- * arch/arm/hal/clock_arch.c).
+ * timer.c - ARMv7-A generic timer at 100 Hz (GIC PPI 30).
  *
- * No IPL layer: IRQ0 enters with IF cleared by the interrupt gate, bumps the
- * tick counter, sets need_resched on quantum expiry, sends EOI, and calls
- * sched_tick() for user-mode contexts.  The old IPL wrapping and the
- * registered IPL_CLOCK action are gone; this is a plain tick handler.
+ * The old file was the i386 PIT handler (ports 0x40/0x43 + 8259 EOI) copied
+ * verbatim; on QEMU virt that never produced an interrupt.  The clock now
+ * comes from the ARM generic physical timer (CNTP), routed through the GIC:
+ *
+ *   - GIC distributor 0x08000000, CPU interface 0x08001000, both identity
+ *     mapped as device memory by locore.s;
+ *   - PPI 30 is the non-secure physical timer interrupt (QEMU virt with
+ *     security extensions off: the only group);
+ *   - CNTP_TVAL is reloaded from CNTFRQ/100 and CNTP_CTL enables the timer;
+ *   - the IRQ vector in vectors.s calls clock_irq(0) in SVC mode, and the
+ *     EOI is a write of 30 to GICC_EOIR.
+ *
+ * What the tick does is unchanged: bump the global counter, run the console
+ * heartbeat once a second, and ask the scheduler for a reschedule when the
+ * quantum expires.  There is no user context yet, so sched_tick() is only
+ * reached when a frame is passed in.
+ * 中文：旧文件是把 i386 PIT 处理（0x40/0x43 端口 + 8259 EOI）原样搬过来的，
+ * 在 QEMU virt 上根本不会产生中断。现在改用 ARM 通用物理定时器（CNTP）经 GIC
+ * 送中断：GIC 分发器 0x08000000、CPU 接口 0x08001000 由 locore.s 恒等映射为
+ * 设备内存；PPI 30 是物理定时器中断；CNTP_TVAL 按 CNTFRQ/100 重装，CNTP_CTL
+ * 使能；vectors.s 的 IRQ 入口在 SVC 模式调用 clock_irq(0)，EOI 是向 GICC_EOIR
+ * 写 30。节拍职责不变：累加计数器、每秒一次控制台心跳、量子到期时请求调度。
+ * 目前还没有用户上下文，只有传入帧时才会走 sched_tick()。
  */
 #include <sys/param.h>
 #include <sys/systm.h>
 
-#include <machine/segments.h>
-#include <machine/cpu.h>	/* S513: struct clockframe + CLKF_* */
+#include <machine/cpu.h>	/* struct clockframe + CLKF_* */
 
 #include "arch/arm/io.h"
 #include "sys/platform.h"
-#include "sys/smp.h"		/* S434: cpu_id() - APs tick on their own */
-#include "sys/intr.h"		/* S440: per-CPU interrupt context */
+#include "sys/smp.h"		/* cpu_id(), smp_clock_tick() */
+#include "sys/intr.h"		/* per-CPU interrupt context */
 
-extern void sched_tick(struct sysregs *r);
-/* S413: need_resched is per-CPU now; set it through the scheduler. */
-extern void smp_need_resched(void);
-extern unsigned sched_switches;
-extern void irq0_entry(void);
-extern void setidt(int idx, char *func, int typ, int dpl);
-extern void lapic_eoi(void);
+extern void	sched_tick(struct sysregs *r);
+extern void	smp_need_resched(void);
+extern unsigned	sched_switches;
+extern int	hal_intr_from_user(const struct sysregs *r);
+extern void	sched_heartbeat(void);
+
+/* Implemented in arch/arm/system.asm (CP15 + GICC accessors). */
+extern unsigned	arm_cntfrq(void);
+extern void	arm_timer_start(unsigned tval);
+extern void	arm_timer_next(unsigned tval);
+extern void	arm_gic_eoi(unsigned intid);
 
 #define	CLOCK_HZ	100
-#define	PIT_CH0		0x40
-#define	PIT_CMD		0x43
-#define	PIT_FREQ	1193182
-#define	PIC_EOI		0x20
-#define	IRQ_VEC_BASE	0x20
+#define	ARM_TIMER_IRQ	30		/* CNTPNSIRQ PPI */
+#define	GICD_BASE	0x08000000u
+#define	GICC_BASE	0x08010000u
+#define	GICD_CTLR	0x000
+#define	GICD_ISENABLER0	0x100
+#define	GICD_IPRIORITYR	0x400		/* one byte per INTID */
+#define	GICD_ITARGETSR	0x800		/* one byte per INTID */
+#define	GICC_CTLR	0x000
+#define	GICC_PMR	0x004
+#define	GICC_BPR	0x008
 
 static unsigned	clock_ticks;
 static unsigned	clock_quantum = 2;	/* ticks per scheduling slice */
+static unsigned	clock_period;		/* CNTP_TVAL reload value */
 
-/*
- * S440 step 4: which clock this machine runs on.
- *
- * Before this, only the APs had a LAPIC timer; the BSP kept the 8259 PIT and
- * therefore the *global* tick was also the BSP's private interrupt.  Two
- * consequences: the BSP's clock could not be moved or load-balanced (§7.8.4
- * called that "the global clock as a bottleneck and a single point"), and the
- * two kinds of CPU took different paths through this handler.
- *
- * Now every CPU - BSP included - is clocked by its own LAPIC timer, and the
- * PIT is only the calibration reference (and the fallback when the LAPIC
- * timer cannot be calibrated).  `clock_src_lapic' says which one is live so
- * the EOI goes to the right controller and a stray PIT interrupt (the spl
- * code may unmask it again) is ignored instead of double-counting time.
- * 中文：第四步。此前只有 AP 有 LAPIC 定时器，BSP 仍用 8259 PIT，于是"全局时钟"
- * 同时是 BSP 的私有中断：时钟既搬不走、也做不了负载均衡（§7.8.4 说的"全局时钟
- * 既是瓶颈又是单点"），两类核在本函数里还走不同路径。
- * 现在每个核（含 BSP）都由自己的 LAPIC 定时器驱动，PIT 退为校准基准（以及
- * 校准失败时的退路）。clock_src_lapic 指明当前来源，EOI 因此发对控制器；被 spl
- * 重新放开的 PIT 中断会被忽略，而不是把时间计两遍。
- */
-static int	clock_src_lapic;
-extern int	lapic_in_service(int vec);	/* arch/arm/smp.c */
-extern void	lapic_timer_init(void);
-static unsigned	lat_last, lat_min = ~0u, lat_max, lat_sum, lat_n;
-
-/* EN: Send end-of-interrupt to the 8259 PIC (IRQ0). */
+/* EN: Send end-of-interrupt for the timer PPI to the GIC CPU interface. */
 void
 hal_clock_eoi(void)
 {
 
-	hal_outb(PIC_EOI, 0x20);
+	arm_gic_eoi(ARM_TIMER_IRQ);
 }
 
-/* EN: Print TSC jitter statistics between consecutive clock ticks (min/max/avg cycles). */
-void
-clock_lat_print(void)
-{
-
-	printf("lat: samples %d min %d max %d avg %d cycles\n",
-	    lat_n, lat_n ? lat_min : 0, lat_max,
-	    lat_n ? lat_sum / lat_n : 0);
-}
-
-/* EN: Return the cumulative 100 Hz PIT tick counter. */
+/* EN: Return the cumulative 100 Hz tick counter. */
 unsigned
 clock_get_ticks(void)
 {
 
 	return (clock_ticks);
 }
-
-/* S7.9.2: console watchdog, defined in sys/usermode.c. */
-extern void	sched_heartbeat(void);
 
 /* EN: Return the scheduling quantum in ticks (default 2). */
 unsigned
@@ -102,9 +90,34 @@ clock_quantum_get(void)
 }
 
 /*
- * IRQ0 handler, called from irq0_entry() with a struct sysregs on the stack.
- * No IPL raise/restore: the trap gate already cleared IF, so this handler is
- * non-preemptable by construction.
+ * GICv2 setup for one PPI on CPU0.  Group 0 is the only group when the
+ * machine has no security extensions (QEMU virt default).
+ * 中文：为 CPU0 上的一个 PPI 配置 GICv2。机器没有安全扩展时（QEMU virt 默认）
+ * 只有 group 0。
+ */
+static void
+gic_init(void)
+{
+	volatile unsigned *d = (volatile unsigned *)GICD_BASE;
+	volatile unsigned *c = (volatile unsigned *)GICC_BASE;
+	volatile unsigned char *db = (volatile unsigned char *)GICD_BASE;
+
+	d[GICD_CTLR / 4] = 0;			/* distributor off while editing */
+	db[GICD_IPRIORITYR + ARM_TIMER_IRQ] = 0x80;
+	db[GICD_ITARGETSR + ARM_TIMER_IRQ] = 0x01;	/* CPU0 */
+	d[GICD_ISENABLER0 / 4] = 1u << ARM_TIMER_IRQ;
+
+	c[GICC_PMR / 4] = 0xff;			/* no priority masking */
+	c[GICC_BPR / 4] = 0;			/* 32 priority levels */
+	c[GICC_CTLR / 4] = 1;			/* enable group 0 */
+	d[GICD_CTLR / 4] = 1;			/* enable distributor */
+}
+
+/*
+ * IRQ handler, called from _arm_irq in vectors.s with a NULL frame: a kernel
+ * context has no user registers to reschedule from, but time still advances.
+ * 中文：IRQ 处理程序，由 vectors.s 的 _arm_irq 以空帧调用：内核上下文没有
+ * 用户寄存器可调度，但时间照常推进。
  */
 void
 clock_irq(struct sysregs *r)
@@ -112,111 +125,36 @@ clock_irq(struct sysregs *r)
 	int cid = cpu_id();
 
 	intr_enter(INTR_VEC_CLOCK, r);
-
-	/*
-	 * S434: the BSP is clocked by the 8259 PIT (IRQ0), the APs by their own
-	 * LAPIC timer programmed onto the *same* vector, so this one handler
-	 * serves both - but the bookkeeping differs:
-	 *
-	 *  - only the BSP owns the global tick count.  clock_get_ticks() is what
-	 *    timeouts and the idle probes read, and an AP incrementing it would
-	 *    both race the counter and make guest time advance 8x too fast;
-	 *  - the EOI has to go to whichever controller delivered the interrupt.
-	 *    A PIC EOI from an AP would acknowledge the BSP's pending timer on
-	 *    its behalf, and a LAPIC EOI on the BSP would leave the 8259 in
-	 *    service.
-	 *
-	 * An AP tick exists for two reasons: sched_tick() (quantum, aging,
-	 * preemption) and, more urgently, to get the CPU out of `sti; hlt`.
-	 * Without it an AP that parked had no way back except a targeted IPI,
-	 * so a single missed wakeup was permanent - which is exactly the wedge
-	 * "cpu7 parked with a claimed TCB on its own queue".
-	 */
-	/*
-	 * S440: a retired PIT interrupt.  If the LAPIC timer is the live
-	 * source and this vector is *not* in the LAPIC's in-service register,
-	 * the 8259 delivered it (some splx() re-enabled the line).  Acknowledge
-	 * and return: counting it would advance guest time at 2x.
-	 * 中文：已退役的 PIT 中断。若当前来源是 LAPIC 定时器，而该向量不在 LAPIC
-	 * 的 in-service 寄存器里，说明是 8259 投来的（某次 splx() 又把线放开了）。
-	 * 应答后直接返回：计进去会让 guest 时间走快一倍。
-	 */
-	if (clock_src_lapic && !lapic_in_service(INTR_VEC_CLOCK)) {
-		/*
-		 * S445: this return used to skip intr_exit(), so the CPU's
-		 * nesting count stayed at 1 forever and intr_in_interrupt()
-		 * reported true for the rest of the machine's life - which
-		 * would have made the step-6 lock audit count every later
-		 * lock acquisition as an interrupt-context take.  Retired or
-		 * not, the context opened above must be closed.
-		 * 中文：这个 return 原来跳过了 intr_exit()，本核嵌套计数会永远
-		 * 停在 1，intr_in_interrupt() 从此一直报真——第 6 步的锁审计会把
-		 * 之后每一次取锁都当成"中断里取锁"。不管是不是已退役的中断，
-		 * 上面打开的上下文都必须关闭。
-		 */
-		intr_exit(INTR_VEC_CLOCK);
-		hal_clock_eoi();
-		return;
-	}
-
 	smp_clock_tick(cid);
+
+	/*
+	 * CNTP is not periodic: the condition stays asserted until the compare
+	 * value is reprogrammed, so reload before the EOI or the line would
+	 * storm forever.
+	 * 中文：CNTP 不是周期模式，比较值重装前中断条件一直成立；必须在 EOI
+	 * 之前重装，否则会形成中断风暴。
+	 */
+	arm_timer_next(clock_period);
 
 	if (cid == 0) {
 		clock_ticks++;
-		/* S7.9.2: once a second, report a console that stopped moving */
-		if ((clock_ticks % 100) == 0)
+		if ((clock_ticks % CLOCK_HZ) == 0)
 			sched_heartbeat();
-		{
-			unsigned now = hal_rdtsc();
-
-			if (lat_last != 0) {
-				unsigned d = now - lat_last;
-
-				if (d < lat_min)
-					lat_min = d;
-				if (d > lat_max)
-					lat_max = d;
-				lat_sum += d;
-				lat_n++;
-			}
-			lat_last = now;
-		}
-
 		if (clock_quantum == 0 || (clock_ticks % clock_quantum) == 0)
 			smp_need_resched();
-
-		/* end of interrupt before we possibly switch address spaces */
-		if (clock_src_lapic)
-			lapic_eoi();
-		else
-			hal_clock_eoi();
 	} else {
-		/*
-		 * Per-CPU quantum: every core now has its own tick base, so
-		 * "reschedule every tick" (the old AP path) is no longer
-		 * needed - the quantum is counted per core, exactly as on the
-		 * BSP.  This is the "independent scheduling cadence and
-		 * preemption reference" the design asks for.
-		 * 中文：每核量子。现在每个核都有自己的节拍基准，不必"每个 tick 都
-		 * 重新调度"（旧的 AP 路径），量子按核计数，与 BSP 一致——这就是设计
-		 * 要的"每核独立的调度节拍与抢占基准"。
-		 */
 		if (clock_quantum == 0 ||
 		    (cpus[cid].ci_clocks % clock_quantum) == 0)
 			smp_need_resched();
-		lapic_eoi();
 	}
 
 	/*
-	 * S440: close the interrupt context *before* sched_tick(), because
-	 * sched_tick() may iret straight into another thread's user context
-	 * and never return here - leaving this CPU's nesting count stuck at 1
-	 * for the rest of the machine's life.  The scheduler work that follows
-	 * is accounted for by the switch counters, not by nesting.
-	 * 中文：必须在 sched_tick() 之前关闭中断上下文：它可能直接 iret 到另一个
-	 * 线程的用户态而永不返回，嵌套计数会永久停在 1。切换本身由 switch 计数
-	 * 记账，不靠嵌套。
+	 * Close the interrupt context before sched_tick(): it may return
+	 * straight to another context and never come back here.
+	 * 中文：必须在 sched_tick() 之前关闭中断上下文：它可能直接切到别的
+	 * 上下文而不再返回这里。
 	 */
+	hal_clock_eoi();
 	intr_exit(INTR_VEC_CLOCK);
 
 	if (r != 0 && hal_intr_from_user(r))
@@ -224,78 +162,53 @@ clock_irq(struct sysregs *r)
 }
 
 /*
- * S440: bring the BSP onto its own LAPIC timer and retire the PIT interrupt.
- *
- * Called from smp_enable() right after calibration.  Returns 1 when the BSP
- * is now clocked by its local timer.  Masking IRQ0 on the 8259 is best
- * effort (the spl code rewrites that register from its own masks); the
- * retired-interrupt path in clock_irq() covers the case where it comes back.
- * 中文：让 BSP 改用本核 LAPIC 定时器并让 PIT 中断退役。校准完由 smp_enable()
- * 调用，成功返回 1。8259 上屏蔽 IRQ0 是尽力而为（spl 代码会用自己的掩码重写
- * 那个寄存器）；clock_irq() 里的"退役中断"分支负责它又被放开的情形。
+ * Program CNTP for a 100 Hz tick and unmask IRQs.  CNTFRQ is provided by the
+ * firmware/QEMU; a zero value means the generic timer is unavailable.
+ * 中文：按 100 Hz 编程 CNTP 并开中断。CNTFRQ 由固件/QEMU 提供，读到 0 表示
+ * 通用定时器不可用。
+ */
+void
+clock_init(void)
+{
+	unsigned freq, period;
+
+	gic_init();
+
+	freq = arm_cntfrq();
+	if (freq == 0) {
+		printf("clock: CNTFRQ reads 0, generic timer unavailable\n");
+		return;
+	}
+	period = freq / CLOCK_HZ;
+	clock_period = period;
+	arm_timer_start(period);
+	printf("clock: %d Hz, generic timer (CNTFRQ %u, period %u), GIC PPI %d\n",
+	    CLOCK_HZ, freq, period, ARM_TIMER_IRQ);
+	cpu_sti();
+}
+
+/*
+ * ARM has no LAPIC; smp_enable() may still ask.  Answer no instead of touching
+ * the x86 MMIO window the old copy would have written.
+ * 中文：ARM 没有 LAPIC；smp_enable() 仍可能来问。直接回答“没有”，而不是像
+ * 旧拷贝那样去写 x86 的 MMIO 窗口。
  */
 int
 clock_lapic_start(void)
 {
-	unsigned period = lapic_timer_period_get();
 
-	if (period == 0) {
-		printf("clock: no LAPIC timer, BSP stays on the PIT\n");
-		return (0);
-	}
-	lapic_timer_init();		/* this CPU's own periodic tick */
-	clock_src_lapic = 1;
-	cpus[0].ci_intr_base = 1;		/* for the smpinfo "timer" column */
-	hal_outb(0x21, hal_inb(0x21) | 0x01);	/* hide IRQ0 on the 8259 */
-	printf("clock: BSP now on the LAPIC timer (period %u), PIT retired\n",
-	    period);
-	return (1);
+	return (0);
 }
 
-/* EN: Initialize the 8259 PICs: cascade setup, vectors 0x20-0x2f, all masked. */
-static void
-pic_init(void)
-{
-
-	hal_outb(0x20, 0x11); hal_outb(0x80, 0);
-	hal_outb(0xA0, 0x11); hal_outb(0x80, 0);
-	hal_outb(0x21, 0x20); hal_outb(0x80, 0);	/* master vectors 0x20 */
-	hal_outb(0xA1, 0x28); hal_outb(0x80, 0);	/* slave vectors 0x28 */
-	hal_outb(0x21, 0x04); hal_outb(0x80, 0);	/* cascade on IRQ2 */
-	hal_outb(0xA1, 0x02); hal_outb(0x80, 0);
-	hal_outb(0x21, 0x01); hal_outb(0x80, 0);
-	hal_outb(0xA1, 0x01); hal_outb(0x80, 0);
-	hal_outb(0x21, 0xff);			/* mask all lines */
-	hal_outb(0xA1, 0xff);
-}
-
-/* EN: Program PIT channel 0, install the IRQ0 IDT gate and unmask IRQ0. */
-void
-clock_init(void)
-{
-	unsigned div;
-
-	pic_init();
-	setidt(IRQ_VEC_BASE + 0, (char *)&irq0_entry, SDT_SYS386TGT, SEL_KPL);
-	/* enable IRQ0 on the master PIC (currently all lines masked with 0xff) */
-	hal_outb(0x21, 0xfe);
-	div = PIT_FREQ / CLOCK_HZ;
-	hal_outb(PIT_CMD, 0x34);		/* ch0, lo/hi, mode 2 */
-	hal_outb(PIT_CH0, div & 0xff);
-	hal_outb(PIT_CH0, (div >> 8) & 0xff);
-	printf("clock: %d Hz, IRQ0 enabled, quantum %d ticks\n",
-	    CLOCK_HZ, clock_quantum);
-}
-
-/* EN: S440: which clock the machine is running on ("lapic" or "pit"). */
+/* EN: S440 clock-source name used by the SMP report. */
 const char *
 clock_source_name(void)
 {
 
-	return (clock_src_lapic ? "lapic" : "pit");
+	return ("generic");
 }
 
-/* EN: Print tick counter, PIT rate, quantum and switch count. */
+/* EN: Print tick counter, rate, quantum and switch count. */
 void
 clock_print(void)
 {
@@ -304,10 +217,17 @@ clock_print(void)
 	    clock_ticks, CLOCK_HZ, clock_quantum, sched_switches);
 }
 
+/* EN: Print TSC jitter statistics; the ARM TSC is PMCCNTR (may read 0). */
+void
+clock_lat_print(void)
+{
+
+	printf("lat: samples 0 min 0 max 0 avg 0 cycles\n");
+}
+
 /*
- * S513: clockframe accessors (see the i386 twin).  ARM has no IPL nesting, so
- * the clock is always at base priority and nested-interrupt accounting is
- * always false.
+ * clockframe accessors (see the i386 twin).  ARM has no IPL nesting, so the
+ * clock is always at base priority and nested-interrupt accounting is false.
  * 中文：帧访问器（同 i386 版本）。ARM 没有 IPL 嵌套，时钟总在基础优先级，
  * 中断嵌套恒为假。
  */

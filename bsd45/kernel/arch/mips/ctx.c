@@ -190,29 +190,51 @@ hal_syscall_gate_init(void)
 }
 
 /*
- * S508: pmap introspection.  The MIPS port maps through TLB entries, not a
- * walked page table (P3 step 3), so these hooks answer honestly instead of
- * imitating an i386 layout.
- * 中文：MIPS 端口走 TLB 映射而不是遍历页表（见 P3 第 3 步），所以这里如实
- * 回答，不假装 i386 布局。
+ * S539: pmap introspection through the TLB (this port maps via TLB entries, not
+ * a walked page table).  `pte` probes the address and prints the even-page
+ * frame; the boot report counts valid entries.  ASID 0 is assumed because no
+ * user address space is active in the monitor.
+ * 中文：通过 TLB 做 pmap 自省（本端口用 TLB 表项映射，不遍历页表）。`pte`
+ * 探测地址并打印偶页帧号；启动报告统计有效表项。monitor 里没有激活的用户
+ * 地址空间，因此假定 ASID 0。
  */
+extern void	mips_tlb_read(unsigned idx, unsigned *hi, unsigned *lo0,
+		    unsigned *lo1);
+extern int	mips_tlb_probe(unsigned va);
+
+#define	MIPS_TLB_ENTRIES	32
+
 void
 hal_pmap_boot_report(void)
 {
-	printf("pmap: no pmap report on this port yet\n");
+	unsigned i, n = 0, hi, lo0, lo1;
+
+	for (i = 0; i < MIPS_TLB_ENTRIES; i++) {
+		mips_tlb_read(i, &hi, &lo0, &lo1);
+		if ((lo0 | lo1) & 0x2)		/* V bit */
+			n++;
+	}
+	printf("pmap: MIPS TLB %d entries, %d valid, kseg0 %x-%x\n",
+	    MIPS_TLB_ENTRIES, n, 0x80000000, 0xA0000000);
 }
 
 void
 hal_pmap_print_pte(unsigned va)
 {
-	printf("%x: no pte layer on this port\n", va);
+	int f = mips_tlb_probe(va);
+
+	if (f < 0)
+		printf("%x: tlb miss\n", va);
+	else
+		printf("%x: tlb pfn %x pa %x\n", va, f, (unsigned)f << 12);
 }
 
 unsigned
 hal_pmap_pte_frame(unsigned va)
 {
-	(void)va;
-	return (0);
+	int f = mips_tlb_probe(va);
+
+	return (f < 0 ? 0 : (unsigned)f);
 }
 
 /* Per-CPU kernel stack tops (replaces the i386 TSS esp0 slot). */

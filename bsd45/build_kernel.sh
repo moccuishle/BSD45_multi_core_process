@@ -208,6 +208,7 @@ fi
 
 sources=(
 	"asm:$arch_locore"
+	"asm:$src/arch/$ARCH/vectors.s"
 	"c:$arch_pmap"
 	"c:$arch_machdep"
 	"c:$arch_cons"

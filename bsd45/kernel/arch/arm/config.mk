@@ -16,7 +16,7 @@ arch_arm_CSRCS := smp.c atomic.c ctx.c timer.c trap.c pmap_as.c
 arch_arm_COBJS := $(patsubst %.c,$(arch_arm_OBJ_DIR)/%.o,$(arch_arm_CSRCS))
 
 # All kernel assembly lives under arch/ (asmble.md)
-arch_arm_ASMSRC := locore.s usermode_asm.s kswitch.s system.asm smp_ipi.s
+arch_arm_ASMSRC := locore.s usermode_asm.s vectors.s kswitch.s system.asm smp_ipi.s
 arch_arm_ASMOBJS := $(patsubst %.s,$(arch_arm_OBJ_DIR)/%.o,$(arch_arm_ASMSRC))
 
 arch_arm_OBJS := $(arch_arm_COBJS) $(arch_arm_ASMOBJS)

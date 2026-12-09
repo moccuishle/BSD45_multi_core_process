@@ -388,6 +388,93 @@ _pmap_map:
 	nop
 	.end	_pmap_map
 
+/* ---- CP0 Count/Compare clock (arch/mips/timer.c) ------------------------ */
+/*
+ * void mips_timer_start(unsigned period)
+ *   Compare = Count + period; Status.IM7 | Status.IE.
+ * 中文：Compare = Count + period，并打开 Status.IM7 与 Status.IE。
+ */
+	.globl	_mips_timer_start
+	.ent	_mips_timer_start
+_mips_timer_start:
+	mfc0	$t0, $9			/* Count */
+	addu	$t0, $t0, $a0
+	mtc0	$t0, $11		/* Compare */
+	mfc0	$t1, $12		/* Status */
+	ori	$t1, $t1, 0x8001	/* IM7 (bit 15) | IE (bit 0) */
+	mtc0	$t1, $12
+	nop
+	jr	$ra
+	nop
+	.end	_mips_timer_start
+
+/*
+ * void mips_timer_next(unsigned period)
+ *   Compare += period.  The write also clears Cause.IP7.
+ * 中文：Compare += period；这次写入同时清掉 Cause.IP7。
+ */
+	.globl	_mips_timer_next
+	.ent	_mips_timer_next
+_mips_timer_next:
+	mfc0	$t0, $11
+	addu	$t0, $t0, $a0
+	mtc0	$t0, $11
+	nop
+	jr	$ra
+	nop
+	.end	_mips_timer_next
+
+/* ---- TLB introspection (arch/mips/ctx.c) -------------------------------- */
+/*
+ * void mips_tlb_read(unsigned idx, unsigned *hi, unsigned *lo0, unsigned *lo1)
+ *   Read one TLB entry without disturbing Random.
+ * 中文：读取一个 TLB 表项，不影响 Random。
+ */
+	.globl	_mips_tlb_read
+	.ent	_mips_tlb_read
+_mips_tlb_read:
+	mtc0	$a0, $0			/* Index */
+	nop
+	tlbr
+	nop
+	mfc0	$t0, $10		/* EntryHi */
+	sw	$t0, 0($a1)
+	mfc0	$t0, $2			/* EntryLo0 */
+	sw	$t0, 0($a2)
+	mfc0	$t0, $3			/* EntryLo1 */
+	sw	$t0, 0($a3)
+	jr	$ra
+	nop
+	.end	_mips_tlb_read
+
+/*
+ * int mips_tlb_probe(unsigned va)
+ *   -1 if the address is not in the TLB, else the frame number of the even
+ *   page (EntryLo0.PFN).  ASID is preserved by the caller's EntryHi write.
+ * 中文：地址不在 TLB 中返回 -1，否则返回偶页的物理帧号（EntryLo0.PFN）。
+ */
+	.globl	_mips_tlb_probe
+	.ent	_mips_tlb_probe
+_mips_tlb_probe:
+	mtc0	$a0, $10		/* EntryHi */
+	nop
+	tlbp
+	nop
+	mfc0	$t0, $0			/* Index */
+	bltz	$t0, 1f
+	nop
+	tlbr
+	nop
+	mfc0	$v0, $2			/* EntryLo0 */
+	srl	$v0, $v0, 6
+	andi	$v0, $v0, 0x000fffff
+	jr	$ra
+	nop
+1:	li	$v0, -1
+	jr	$ra
+	nop
+	.end	_mips_tlb_probe
+
 	.data
 	.align	4
 	.globl	_IdlePTD

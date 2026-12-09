@@ -197,29 +197,53 @@ hal_syscall_gate_init(void)
 }
 
 /*
- * S508: pmap introspection.  The ARM port has no page-table walker wired into
- * the common build yet (the ARMv7-A short-descriptor pmap is P3 step 3), so
- * these hooks answer honestly instead of imitating an i386 layout.
- * 中文：ARM 端口还没有接入通用构建的页表遍历（ARMv7-A 短描述符 pmap 属于
- * P3 第 3 步），所以这里如实回答，不假装 i386 布局。
+ * S539: pmap introspection over the short-descriptor L1 table that locore.s
+ * builds (1 MB sections).  There is no two-level walker yet, so `pte` shows
+ * the section descriptor and `pte_frame` returns its physical frame number.
+ * 中文：基于 locore.s 建立的短描述符 L1 表（1MB 段）做 pmap 自省。还没有
+ * 二级页表遍历，因此 `pte` 显示段描述符，`pte_frame` 返回其物理帧号。
  */
+extern unsigned	l1table[];		/* locore.s .bss, 16 KiB aligned */
+
+#define	L1_IDX(va)	(((va) >> 20) & 0xfff)
+#define	L1_IS_SECTION(d)	(((d) & 3) == 2)
+
 void
 hal_pmap_boot_report(void)
 {
-	printf("pmap: no pmap report on this port yet\n");
+	unsigned base = 0xC0000000u;
+	unsigned i, n = 0;
+
+	for (i = L1_IDX(base); i < L1_IDX(base) + 32; i++)
+		if (L1_IS_SECTION(l1table[i]))
+			n++;
+	printf("pmap: ARM L1 @ %x (TTBR0 %x), 1MB sections\n",
+	    (unsigned)l1table, cpu_read_cr3());
+	printf("pmap: kernel %x-%x sections %d/32; PL011 pa %x; GIC pa %x\n",
+	    base, base + 32 * 1024 * 1024, n,
+	    l1table[0x090] & 0xfff00000u, l1table[0x080] & 0xfff00000u);
 }
 
 void
 hal_pmap_print_pte(unsigned va)
 {
-	printf("%x: no pte layer on this port\n", va);
+	unsigned idx = L1_IDX(va);
+	unsigned d = l1table[idx];
+
+	if (L1_IS_SECTION(d))
+		printf("%x: l1[%x] section pa=%x ap=%x c=%x b=%x\n",
+		    va, idx, d & 0xfff00000u, (d >> 10) & 3,
+		    (d >> 3) & 1, (d >> 2) & 1);
+	else
+		printf("%x: l1[%x] not a section (%x)\n", va, idx, d);
 }
 
 unsigned
 hal_pmap_pte_frame(unsigned va)
 {
-	(void)va;
-	return (0);
+	unsigned d = l1table[L1_IDX(va)];
+
+	return (L1_IS_SECTION(d) ? ((d & 0xfff00000u) >> 12) : 0);
 }
 
 /*========================================================================

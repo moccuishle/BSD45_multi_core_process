@@ -107,3 +107,25 @@ trap(struct trapframe *frame)
 	for (;;)
 		;
 }
+
+/*
+ * Kernel-mode exception report, called from the vector table in vectors.s.
+ * The vectors save r0-r12/lr and pass the fault status registers; there is no
+ * user frame to deliver a signal to, so this path only reports and halts.
+ * 中文：内核态异常上报，由 vectors.s 的向量表调用。向量入口已保存 r0-r12/lr
+ * 并传入故障状态寄存器；这里没有用户帧可交付信号，只上报并停机。
+ */
+void
+arm_fault(unsigned type, unsigned fsr, unsigned far, unsigned pc)
+{
+	static const char *names[] = {
+		"reset/unknown", "undefined", "svc", "prefetch abort",
+		"data abort", "reserved", "fiq"
+	};
+	const char *name = type < 7 ? names[type] : "unknown";
+
+	console_emergency();
+	printf("\n\n*** kernel %s (arm) pc=%x far=%x fsr=%x\n",
+	    name, pc, far, fsr);
+	printf("system halted.\n");
+}

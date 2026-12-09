@@ -43,7 +43,7 @@ start:
 	blo	1b
 
 	/* r10 = physical address of the L1 table */
-	ldr	r10, =l1table
+	ldr	r10, =_l1table
 	sub	r10, r10, r9
 
 	/* map 32MB at 0xC0000000 -> PA 0x40000000, sections, AP=11, write-back */
@@ -80,6 +80,17 @@ start:
 	mov	r5, #0x090
 	str	r4, [r10, r5, lsl #2]
 
+	/* identity-map the GIC (distributor 0x08000000, CPU interface
+	 * 0x08010000): one 1MB device section covers both.
+	 * 中文：恒等映射 GIC（分发器 0x08000000、CPU 接口 0x08010000），
+	 * 一个 1MB 设备段即可覆盖两者。
+	 */
+	ldr	r4, =0x08000000
+	ldr	r3, =0x0C06
+	orr	r4, r4, r3
+	mov	r5, #0x080
+	str	r4, [r10, r5, lsl #2]
+
 	/* drop stale TLB and I-cache lines left by the boot loader */
 	mov	r0, #0
 	mcr	p15, 0, r0, c8, c7, 0		/* TLBIALL */
@@ -104,6 +115,13 @@ start:
 	ldr	r0, =3f
 	bx	r0
 3:
+	/* install the exception vector table; VBAR takes a virtual address and
+	 * the MMU is already on by now.
+	 * 中文：安装异常向量表。VBAR 需要虚拟地址，此时 MMU 已经打开。
+	 */
+	ldr	r0, =_arm_vectors
+	mcr	p15, 0, r0, c12, c0, 0		/* VBAR = &_arm_vectors */
+	isb
 	/* kernel stack (8-byte aligned for AAPCS); the stack grows down, so
 	 * start at the *top* of tmpstk - using the base symbol would run the
 	 * stack straight through the L1 table and BSS below it.
@@ -140,8 +158,8 @@ start:
 
 	.bss
 	.align	14
-	.globl	l1table
-l1table:
+	.globl	_l1table
+_l1table:
 	.space	16384
 
 	.align	3

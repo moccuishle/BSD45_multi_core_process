@@ -88,7 +88,16 @@ void
 intr_local_restore(unsigned flags)
 {
 
-	if (flags & 0x80)		/* CPSR I bit */
+	/*
+	 * CPSR.I is inverted against the x86 IF bit: I=1 means masked.  The
+	 * caller had interrupts enabled only when I was clear, so re-enable in
+	 * that case and leave a nested disable alone.  Copying the i386 test
+	 * (`flags & IF') here left every console print masked forever.
+	 * 中文：CPSR.I 与 x86 的 IF 位含义相反：I=1 表示关闭。只有保存时 I=0
+	 * （原本开着）才重新开中断，嵌套的关闭保持关闭。照抄 i386 的
+	 * `flags & IF` 会让每次控制台打印之后中断永久关闭。
+	 */
+	if ((flags & 0x80) == 0)	/* CPSR I clear: IRQs were enabled */
 		__asm __volatile("cpsie i" : : : "memory");
 }
 

@@ -41,7 +41,10 @@
 
 ### 一、当前状态
 
-- 最新提交：S538（`kernel/arch/*/x86.asm` 全部改名为 `system.asm`，
+- 最新提交：S539（ARM/MIPS 内核态中断/时钟打通：ARM 向量表+GIC+
+  generic timer 已编译并在 QEMU virt 实测；MIPS 按用户要求只改代码，
+  未编译/未测试，见下方 S539 小节）。
+  上一提交 S538（`kernel/arch/*/x86.asm` 全部改名为 `system.asm`，
   构建脚本/配置/文档引用同步更新，见下方 S538 小节）。
   上一提交 S537（7 个 4.5BSD VFS 参考实现合并为
   `kernel/fs/vfs_bsd45_reference.c`，内容原样保留、不参与编译，见下方
@@ -631,9 +634,40 @@
   - 验证：`build_kernel.ps1` 全量构建链接通过；`tools/test_s3.ps1` PASS；
     `tools/check-x86-coupling.sh` 9 项 PASS。
 
-### 二、下一步（S538 已完成）
+- **S539（ARM/MIPS 内核态：中断与时钟链路，2026-12-10）**：
+  - 背景：两端口 `timer.c` 都是 i386 PIT（0x40/0x43 + 8259 EOI）的
+    原样拷贝；ARM 没有装异常向量表（VBAR 未设），MIPS 通用异常向量只
+    打印停机，monitor 里时钟不走。
+  - ARM（已编译 + QEMU virt 测试）：
+    - 新增 `kernel/arch/arm/vectors.s`：8 项向量表、SRSDB/RFEIA 的 IRQ
+      入口（切 SVC 用被打断的内核栈，clock_irq(0)），abort/SVC/undef
+      上报后停机；`config.mk` 与 `build_kernel.sh` 纳入构建。
+    - `locore.s`：恒等映射 GIC 段（0x08000000）、安装 VBAR。
+    - `timer.c` 重写：GICv2（分发器 0x08000000、CPU 接口
+      0x08010000）、PPI 30、CNTP_TVAL=CNTFRQ/100、每次中断重装、
+      GICC_EOIR 应答；`system.asm` 增加 CNTFRQ/CNTP/GICC 访问器。
+    - 修复 `smp.c: intr_local_restore()` 照抄 i386 `flags & IF` 的错误：
+      CPSR.I 是反相语义，导致每次 printf 后中断永久关闭（时钟停走）。
+    - `ctx.c`：基于 L1 段的 pmap 报告与 `pte`；`trap.c` 增加内核态
+      异常上报 `arm_fault()`。
+    - 新增 `tools/test_arm.ps1`、`tools/test_arm.sh` 与 `make test-arm`：
+      校验 banner/help/mem/map/pte，并采样两次 `clock` 证明 tick 递增。
+    - 实测：`clock: 197 -> 443`（约 100Hz）；无 abort/TRAP。
+  - MIPS（按用户要求只交付代码，未编译、未测试）：
+    - `locore.s` 通用向量：ExcCode==0 且 Cause.IP7 时保存调用者保存
+      寄存器与 hi/lo，调用 `clock_irq(0)` 后 eret；其余原因保持上报停机。
+    - `timer.c` 重写：CP0 Count/Compare（COUNT_HZ 100MHz 假设）、
+      `Status.IM7|IE`、Compare 重装即应答；无 8259/GT64120 依赖。
+    - `ctx.c`：基于 TLB 的 pmap 报告/`pte`（`mips_tlb_read`/
+      `mips_tlb_probe` 在 `system.asm`）。
+  - 回归：i386 `build_kernel.ps1` + `tools/test_s3.ps1` PASS；
+    `tools/check-x86-coupling.sh` 9 项 PASS。
 
-S538（arch 汇编统一改名 system.asm）完成，暂无阻塞项。可选的后续项：
+### 二、下一步（S539 已完成）
+
+S539（ARM/MIPS 中断/时钟）完成。MIPS 代码尚未编译验证，后续在 Ubuntu
+上跑 `make arch=mips` / `make test-mips` 时需先确认 CP0 节拍频率
+（`COUNT_HZ`）与 TLB 自省代码。可选的后续项：
 
 1. amd64 的 `hal_pmap_bootstrap_alloc()` 仍返回 0，monitor `map` 命令在
    amd64 不可用（`pte`/`pte_frame` 已可用）；需要时用 `pmap_as_kern_map`

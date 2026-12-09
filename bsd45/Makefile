@@ -36,7 +36,7 @@ else
 HOST_OS := unix
 endif
 
-.PHONY: all x86 arm amd64 mips link-arm link-amd64 test-mips check
+.PHONY: all x86 arm amd64 mips link-arm link-amd64 test-arm test-mips check
 
 all: $(ARCH)
 
@@ -80,6 +80,13 @@ ifeq ($(HOST_OS),windows)
 	CROSS_LINK=1 powershell -NoProfile -ExecutionPolicy Bypass -File tools/build_cross.ps1 -Arch amd64
 else
 	CROSS_LINK=1 bash tools/build_cross.sh amd64
+endif
+
+test-arm:
+ifeq ($(HOST_OS),windows)
+	powershell -NoProfile -ExecutionPolicy Bypass -File tools/test_arm.ps1
+else
+	bash tools/test_arm.sh
 endif
 
 test-mips:
