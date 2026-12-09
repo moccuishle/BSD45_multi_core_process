@@ -41,12 +41,13 @@
 
 ### 一、当前状态
 
-- 最新提交：S533 A2（amd64 64 位 IDT：256 门、异常入口桩、int 0x80 门；
-  全部改动在 `kernel/arch/amd64/`，通用层零改动，见下方 S533 A2 小节）。
-  上一提交 S533 A1（长模式 GDT/TSS）。再上 S532（四端口 Windows 回归 +
-  amd64 的 ATAPI/isofs 修复：内核窗口与栈指针 64 位化；`build_iso.ps1
-  -Arch amd64`；S529 的 2048 B PIO 读回全 0 已定位为 `pmap_as_kern_map`
-  截断 64 位 VA，见 S532 小节）。
+- 最新提交：S533 A3（amd64 ELF64 加载器 + 8 字节初始栈 + ring3 实跑；
+  通用层只经 `hal_exec_ptr_size()` 问宽度，其余改动在 `kernel/arch/`、
+  `build_iso.ps1` 与 `libexec/hello64.s`，见下方 S533 A3 小节）。
+  上一提交 S533 A2（64 位 IDT、异常入口桩、int 0x80 门）；再上 S533 A1
+  （长模式 GDT/TSS）与 S532（四端口 Windows 回归 + amd64 的 ATAPI/isofs
+  修复：内核窗口与栈指针 64 位化；`build_iso.ps1 -Arch amd64`；S529 的
+  2048 B PIO 读回全 0 已定位为 `pmap_as_kern_map` 截断 64 位 VA）。
   推送用 `origin main` + `alloc main`（镜像仓是独立远端），见“四、仓库与提交签名”。
 - 统一构建入口：`make arch=x86|arm|amd64|mips`（Windows 走 PowerShell，
   Ubuntu 走 bash），每个端口使用独立对象目录 `build/obj-<arch>`。
@@ -410,18 +411,51 @@
     两条组帧路径都对；i386 全量构建+链接 exit 0；ARM/MIPS 对象构建 exit 0；
     耦合门禁 9 项 PASS（`git status` 仅 6 个 `kernel/arch/amd64/` 文件）。
 
+- **S533 A3（amd64 ELF64 加载器 + 8 字节初始栈 + ring3 实跑，2026-12-10）**：
+  - 目标：A2 之后已能进 ring3 的机制齐备，但装载器只认 ELF32、初始栈只有
+    4 字节槽，`enter_user` 也按 64 位寄存器读 32 位实参。本步让 amd64 真正
+    跑起 ELF64 用户程序。
+  - 实现（通用层不含指令集判断；端口差异只经由一个宽度钩子）：
+    - `include/sys/platform.h`：新增 `unsigned hal_exec_ptr_size(void)`——
+      端口用户态指针宽度（4 或 8），同时决定初始栈槽宽；通用层只问宽度，
+      不出现任何 ISA 名字。
+    - 各端口 `ctx.c`：i386/arm/mips/riscv/vax/tahoe/sparc 返回 4，
+      amd64 返回 8。
+    - `sys/usermode.c`：`load_elf` 改为按 `EI_CLASS` 分派到 `load_elf32` /
+      `load_elf64`，并要求与端口宽度一致（不一致打印 class 拒绝）；把按页
+      映射抽成 `map_segment()` 供两类共用（含 `off < poff` 的显式拒绝，
+      避免无符号回绕）；新增 `struct elf64_phdr` 与 64 位程序头解析
+      （偏移/大小/入口都按 64 位读，段地址超 4GB 拒绝）；`build_args` 按
+      `hal_exec_ptr_size()` 生成 `[argc][argv..][NULL][envp..][NULL]`，
+      指针块整体下对齐（8 字节槽时 16 字节入口对齐）；`build_image` 失败
+      返回 0，`exec_image` 回 `-ENOEXEC`、`start_prog` 打印拒绝（不再跳到 0）。
+    - `arch/amd64/usermode_asm.s`：`enter_user` / `resume_user` 的 32 位实参
+      改为经 32 位寄存器装载（SysV 不保证高半部分，原实现会把高半垃圾写进
+      CR3/RSP）；`enter_user` 追加 DS/ES=0x2b 使 ring3 初始状态一致；同时修正
+      `resume_user` 的 eax 偏移（88，原 80 取到的是 ecx）。
+    - `arch/amd64/x86.asm`：`cpu_load_cr3` 同样改 `movl %edi,%eax`，否则
+      调度切换地址空间时 CR3 会带高半垃圾。
+    - `libexec/hello64.s`（新增）：最小 ELF64 用户程序，读初始栈 argc、
+      `int 0x80` write("hello from ELF64 user mode, argc=N")、exit(0)。
+    - `build_iso.ps1`：`-Arch amd64` 时用 clang+ld.lld 把 `hello64.s` 链接到
+      `0x08048000` 并作为 `/TEST.ELF` 覆盖 32 位测试程序（i386 路径不变）。
+  - 验证：amd64 `exec /test` 输出 `exec /test: entry 8048000 pd 5dc000` 后
+    串口出现 `hello from ELF64 user mode, argc=1`（ELF64 装载、8 字节参数块、
+    iretq 进 ring3、int 0x80 全部生效），进程 exit 后无 TRAP/panic；i386
+    ISO 内 `test` 仍跑完整测试套件（`s10: tmpfs rewrite 50x bad=0`、`done`、
+    `[user exit 0]`），证明 ELF32/4 字节栈路径未被重构破坏；i386 构建链接
+    exit 0；ARM/MIPS 对象 exit 0；耦合门禁 9 项 PASS。
+
 ### 二、下一步（S533，amd64 完整用户态端口）
 
-**A1、A2 已完成**（见上方 S533 A1/A2）。后续按 A3→A4 推进：
+**A1、A2、A3 已完成**（见上方 S533 A1/A2/A3）。剩余 A4 与收尾：
 
-1. A3：ELF64 加载器 + 8 字节 argv/栈布局 + `enter_user`，先用最小 ELF64
-   汇编测试（int80 write/exit）验证；ELF 类别/字长选择走端口钩子，通用
-   `sys/usermode.c` 不出现指令集判断。
-2. A4：64 位 libc/工具/回归（`build_sh.ps1` 增加 amd64 ELF64 目标），
-   跑 usermode/test/proctest 等。
-3. amd64 的 `pmap` 自省仍是占位（`walker not implemented`），可补四级
+1. A4：64 位 libc/工具/回归（`build_sh.ps1` 增加 amd64 ELF64 目标），
+   跑 usermode/test/proctest 等；`resume_user` 目前只恢复 eax 与 iret 帧，
+   多进程/抢占分支需要补齐其余 GPR（A2 的 `struct sysregs` 已存全）。
+2. amd64 的 `pmap` 自省仍是占位（`walker not implemented`），可补四级
    页表 walker 供 `pte`/故障转储使用。
-4. 遗留：`mkjlfs` 三实现仍限单文件 4 MiB，项目含大文件时需给 mkfs 补二级
+3. 遗留：`mkjlfs` 三实现仍限单文件 4 MiB，项目含大文件时需给 mkfs 补二级
    间接；`mkdisk.*`（FFS 3 MiB 路径）仍用 LBA 8192，未随 JLFS 安装路径改动。
 
 ### 三、构建与验证（判据）

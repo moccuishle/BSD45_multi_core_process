@@ -3809,68 +3809,198 @@ mmap_teardown(struct process *p)
 	p->uk_p_mmap_base = mmap_base;
 }
 
-/* 中文：把 ELF 映像的 PT_LOAD 段按程序头逐页映射到指定页目录，设置保护权限并回写入口地址 */
-/* EN: Map the ELF image's PT_LOAD segments page by page into a page directory with proper protections, writing back the entry address */
-static void
-load_elf(unsigned pdpa, const unsigned char *img, unsigned len, unsigned *entry)
+/*
+ * Map one PT_LOAD segment.  Both ELF classes reduce to the same page loop: a
+ * segment is page-congruent but not necessarily page-aligned (ld -m elf_i386
+ * gives .data a p_vaddr like 0x080550e0), so pages start at the page holding
+ * p_vaddr and the file bytes land at their in-page offset.
+ * 中文：映射一个 PT_LOAD 段。两种 ELF 类别都归结为同一个按页循环：段是页同余
+ * 但不一定页对齐（ld -m elf_i386 的 .data 会有 0x080550e0 这样的 p_vaddr），
+ * 所以从包含 p_vaddr 的那一页开始映射，文件字节落进页内偏移。
+ */
+static int
+map_segment(unsigned pdpa, const unsigned char *img, unsigned off,
+    unsigned vaddr, unsigned filesz, unsigned memsz, unsigned flags)
+{
+	unsigned prot = PROT_READ |
+	    ((flags & 2) ? PROT_WRITE : 0) |
+	    ((flags & 1) ? PROT_EXEC : 0);
+	unsigned poff = vaddr & (PAGE_SIZE - 1);
+	unsigned base = vaddr - poff;
+	unsigned fbase, n;
+
+	if (off < poff) {
+		printf("exec: segment off %x below vaddr page offset %x\n",
+		    off, poff);
+		return (0);
+	}
+	fbase = off - poff;		/* file offset of vaddr's page */
+	for (n = 0; n < memsz + poff; n += PAGE_SIZE) {
+		unsigned pa = page_alloc();
+		char *dst;
+		unsigned chunk = memsz + poff - n;
+		unsigned pos = fbase + n;	/* file offset of this page */
+		unsigned fend = off + filesz;	/* segment's file end */
+
+		if (chunk > PAGE_SIZE)
+			chunk = PAGE_SIZE;
+		zero_page(pa);
+		dst = pmap_as_kmap(pa);
+		if (pos < fend) {
+			unsigned c = fend - pos;
+
+			if (c > chunk)
+				c = chunk;
+			bcopy(img + pos, dst, c);
+		}
+		user_map_prot(pdpa, base + n, pa, prot);
+	}
+	return (1);
+}
+
+/* 中文：把 ELF32 映像的 PT_LOAD 段逐页映射到指定页目录并回写入口地址 */
+/* EN: Map an ELF32 image's PT_LOAD segments into the page directory and write back the entry point */
+static int
+load_elf32(unsigned pdpa, const unsigned char *img, unsigned len, unsigned *entry)
 {
 	const unsigned *eh = (const unsigned *)img;
 	unsigned phoff = eh[7];
 	unsigned phnum = *(const unsigned short *)(img + 0x2c);
 	unsigned i;
 
+	(void)len;
 	*entry = eh[6];
 	for (i = 0; i < phnum; i++) {
 		const unsigned *ph = (const unsigned *)(img + phoff + i * 32);
 		unsigned type = ph[0], off = ph[1], vaddr = ph[2];
 		unsigned filesz = ph[4], memsz = ph[5];
-		unsigned prot = PROT_READ |
-		    ((ph[6] & 2) ? PROT_WRITE : 0) |
-		    ((ph[6] & 1) ? PROT_EXEC : 0);
-		unsigned poff = vaddr & (PAGE_SIZE - 1);
-		unsigned base = vaddr - poff;
-		unsigned fbase = off - poff;	/* file offset of vaddr's page */
-		unsigned n;
 
 		if (type != 1)
 			continue;
-		/*
-		 * A PT_LOAD segment is page-congruent but not necessarily
-		 * page-aligned: ld -m elf_i386 gives .data a p_vaddr like
-		 * 0x080550e0 (the PE/objcopy path happens to align it, which
-		 * is why this only showed up on the Linux build).  Map whole
-		 * pages from the page containing p_vaddr and let the file
-		 * bytes land at their in-page offset.
-		 */
-		for (n = 0; n < memsz + poff; n += PAGE_SIZE) {
-			unsigned pa = page_alloc();
-			char *dst;
-			unsigned chunk = memsz + poff - n;
-			unsigned pos = fbase + n;	/* file offset of this page */
-			unsigned fend = off + filesz;	/* segment's file end */
-
-			if (chunk > PAGE_SIZE)
-				chunk = PAGE_SIZE;
-			zero_page(pa);
-			dst = pmap_as_kmap(pa);
-			if (pos < fend) {
-				unsigned c = fend - pos;
-
-				if (c > chunk)
-					c = chunk;
-				bcopy(img + pos, dst, c);
-			}
-			user_map_prot(pdpa, base + n, pa, prot);
-		}
+		if (!map_segment(pdpa, img, off, vaddr, filesz, memsz, ph[6]))
+			return (0);
 	}
+	return (1);
+}
+
+/*
+ * S533/A3: the 64-bit program header (Elf64_Phdr).  Field widths are what
+ * makes this a separate parser; the mapping itself is map_segment().
+ * 中文：64 位程序头（Elf64_Phdr）。字段宽度是独立解析器的原因；映射本身仍走
+ * map_segment()。
+ */
+struct elf64_phdr {
+	unsigned	p_type;
+	unsigned	p_flags;
+	unsigned long	p_offset;
+	unsigned long	p_vaddr;
+	unsigned long	p_paddr;
+	unsigned long	p_filesz;
+	unsigned long	p_memsz;
+	unsigned long	p_align;
+};
+
+/* 中文：把 ELF64 映像的 PT_LOAD 段逐页映射到指定页目录并回写入口地址 */
+/* EN: Map an ELF64 image's PT_LOAD segments into the page directory and write back the entry point */
+static int
+load_elf64(unsigned pdpa, const unsigned char *img, unsigned len, unsigned *entry)
+{
+	const struct elf64_phdr *ph;
+	unsigned long e_entry = *(const unsigned long *)(img + 0x18);
+	unsigned long phoff = *(const unsigned long *)(img + 0x20);
+	unsigned phentsize = *(const unsigned short *)(img + 0x36);
+	unsigned phnum = *(const unsigned short *)(img + 0x38);
+	unsigned i;
+
+	if ((e_entry >> 32) != 0) {
+		printf("exec: ELF64 entry %x%08x above 4GB\n",
+		    (unsigned)(e_entry >> 32), (unsigned)e_entry);
+		return (0);
+	}
+	if (phnum == 0 || phnum > 32 ||
+	    phentsize < sizeof(struct elf64_phdr) ||
+	    phoff + (unsigned long)phnum * phentsize > len) {
+		printf("exec: bad ELF64 program headers\n");
+		return (0);
+	}
+	*entry = (unsigned)e_entry;
+	for (i = 0; i < phnum; i++) {
+		unsigned long vaddr, filesz, memsz, off;
+
+		ph = (const struct elf64_phdr *)(img + phoff +
+		    (unsigned long)i * phentsize);
+		if (ph->p_type != 1)
+			continue;
+		vaddr = ph->p_vaddr;
+		filesz = ph->p_filesz;
+		memsz = ph->p_memsz;
+		off = ph->p_offset;
+		if (((vaddr | filesz | memsz | off) >> 32) != 0) {
+			printf("exec: ELF64 segment above 4GB\n");
+			return (0);
+		}
+		if (!map_segment(pdpa, img, (unsigned)off, (unsigned)vaddr,
+		    (unsigned)filesz, (unsigned)memsz, ph->p_flags))
+			return (0);
+	}
+	return (1);
+}
+
+/*
+ * Pick the parser from the image's EI_CLASS and insist that it matches what
+ * this port's user mode can actually run (hal_exec_ptr_size(): 4 or 8).  The
+ * class byte belongs to the ELF format, not to an instruction set, so generic
+ * code still names no machine.
+ * 中文：按映像的 EI_CLASS 选解析器，并要求它与本端口用户态真正能跑的一致
+ * （hal_exec_ptr_size()：4 或 8）。类别字节属于 ELF 格式而非指令集，通用层
+ * 仍然不出现机器名字。
+ */
+static int
+load_elf(unsigned pdpa, const unsigned char *img, unsigned len, unsigned *entry)
+{
+	unsigned cls;
+
+	*entry = 0;
+	if (len < 64 || img[0] != 0x7f || img[1] != 'E' ||
+	    img[2] != 'L' || img[3] != 'F') {
+		printf("exec: not an ELF image\n");
+		return (0);
+	}
+	cls = img[4];			/* EI_CLASS */
+	if (cls == 2 && hal_exec_ptr_size() == 8)
+		return (load_elf64(pdpa, img, len, entry));
+	if (cls == 1 && hal_exec_ptr_size() == 4)
+		return (load_elf32(pdpa, img, len, entry));
+	printf("exec: ELF class %u does not match this port's %u-byte userland\n",
+	    cls, hal_exec_ptr_size());
+	return (0);
+}
+
+/*
+ * EN: Store one initial-stack word.  argv/envp slots are one pointer wide,
+ * which is the port's business (4 or 8 bytes); user VAs always fit in 32
+ * bits here, so the high half is zero.
+ * 中文：写入一个初始栈字。argv/envp 槽是一个指针宽，宽度属于端口（4 或 8
+ * 字节）；本树的用户 VA 都在 32 位内，高半部分写 0。
+ */
+static void
+stk_put(char *pg, unsigned off, unsigned val, unsigned w)
+{
+
+	*(unsigned *)(pg + off) = val;
+	if (w == 8)
+		*(unsigned *)(pg + off + 4) = 0;
 }
 
 /*
  * Lay out argc/argv/envp on a fresh page mapped at USER_ARG_PAGE.
- * Returns the user ESP to start with.
+ * Returns the user ESP to start with.  The slot width comes from the port, so
+ * an ELF64 userland gets 8-byte words and 16-byte entry alignment while the
+ * 32-bit ports keep their 4-byte layout.
+ * 中文：在新用户栈上布局 argc/argv/envp 与指针数组，映射参数页并返回初始 ESP。
+ * 槽宽来自端口：ELF64 用户态得到 8 字节字与 16 字节入口对齐，32 位端口保持
+ * 4 字节布局。
  */
-/* 中文：在新用户栈上布局 argc/argv/envp 与指针数组，映射参数页并返回初始 ESP */
-/* EN: Lay out argc/argv/envp and pointer arrays on a fresh user stack, map the argument page and return the initial ESP */
 static unsigned
 build_args(unsigned pdpa, char **argv, int argc, char **envp, int envc)
 {
@@ -3878,6 +4008,8 @@ build_args(unsigned pdpa, char **argv, int argc, char **envp, int envc)
 	char *pg;
 	unsigned esp = USER_STACK_TOP;
 	unsigned aptr[MAXARG], eptr[MAXENV];
+	unsigned w = hal_exec_ptr_size();
+	unsigned off, nslots;
 	int i, n;
 
 	zero_page(pa);
@@ -3895,22 +4027,33 @@ build_args(unsigned pdpa, char **argv, int argc, char **envp, int envc)
 		bcopy(argv[i], pg + (esp - USER_ARG_PAGE), n);
 		aptr[i] = esp;
 	}
-	esp &= ~3;
+	/*
+	 * Pointer block: [argc][argv..][NULL][envp..][NULL].  It goes below the
+	 * strings and is aligned down as a whole, so argc lands on the ABI's
+	 * entry alignment (16 for ELF64, 4 for ELF32) without moving the
+	 * strings above it.
+	 * 中文：指针块 [argc][argv..][NULL][envp..][NULL] 放在字符串下方并整体
+	 * 向下对齐，使 argc 落在 ABI 的入口对齐上（ELF64 为 16，ELF32 为 4），
+	 * 上面的字符串不动。
+	 */
+	nslots = 1 + argc + 1 + envc + 1;
+	esp -= nslots * w;
+	esp &= ~((w == 8) ? 15u : 3u);
 
-	esp -= 4;
-	*(unsigned *)(pg + (esp - USER_ARG_PAGE)) = 0;		/* envp NULL */
-	for (i = envc - 1; i >= 0; i--) {
-		esp -= 4;
-		*(unsigned *)(pg + (esp - USER_ARG_PAGE)) = eptr[i];
+	off = esp - USER_ARG_PAGE;
+	stk_put(pg, off, (unsigned)argc, w);
+	off += w;
+	for (i = 0; i < argc; i++) {
+		stk_put(pg, off, aptr[i], w);
+		off += w;
 	}
-	esp -= 4;
-	*(unsigned *)(pg + (esp - USER_ARG_PAGE)) = 0;		/* argv NULL */
-	for (i = argc - 1; i >= 0; i--) {
-		esp -= 4;
-		*(unsigned *)(pg + (esp - USER_ARG_PAGE)) = aptr[i];
+	stk_put(pg, off, 0, w);			/* argv NULL */
+	off += w;
+	for (i = 0; i < envc; i++) {
+		stk_put(pg, off, eptr[i], w);
+		off += w;
 	}
-	esp -= 4;
-	*(unsigned *)(pg + (esp - USER_ARG_PAGE)) = argc;
+	stk_put(pg, off, 0, w);			/* envp NULL */
 
 	user_map(pdpa, USER_ARG_PAGE, pa);
 	return (esp);
@@ -3924,7 +4067,8 @@ build_image(const unsigned char *img, unsigned len, unsigned *entry,
 {
 	unsigned pd = user_pd_create();
 
-	load_elf(pd, img, len, entry);
+	if (!load_elf(pd, img, len, entry))
+		return (0);
 	/*
 	 * The stack is demand-paged too: only the argument page is mapped
 	 * here; the first push below USER_STACK_TOP faults in a zero page.
@@ -8273,6 +8417,10 @@ exec_image(const char *path, unsigned uargv, unsigned uenvp, struct sysregs *r)
 	envp[envc++] = "PATH=/bin:/sbin";
 
 	pd = build_image(img, len, &entry, argv, argc, envp, envc, &esp);
+	if (pd == 0) {
+		printf("execve %s: image rejected\n", path);
+		return (-ENOEXEC);
+	}
 	/* S17: the old address space is replaced, drop its mmap references */
 	mmap_teardown(cur);
 	/*
@@ -10757,7 +10905,10 @@ start_prog(const char *path, const char *script)
 	envp[0] = "PATH=/bin:/sbin";
 
 	pd = build_image(img, len, &entry, argv, argc, envp, 1, &esp);
-
+	if (pd == 0) {
+		printf("start %s: image rejected\n", path);
+		return;
+	}
 
 	/* pid 1: the first user process, no parent */
 	bzero(procs, (unsigned)NPROC * (unsigned)sizeof(struct process));

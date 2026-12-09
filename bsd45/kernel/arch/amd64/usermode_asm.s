@@ -1,20 +1,23 @@
 /*
  * usermode_asm.s - AMD64 ring 3 entry, syscall stub and context resume.
  *
- * The 16-field struct sysregs from include/sys/platform.h is the shared
- * cross-architecture ABI (16 machine words).  Field order matches the i386
- * twin so generic C code needs no changes:
+ * struct sysregs is the shared cross-architecture ABI (17 machine words):
  *
- *   ds es edi esi ebp esp ebx edx ecx eax eip cs eflags uesp ss
+ *   ds es fs gs edi esi ebp esp ebx edx ecx eax eip cs eflags uesp ss
  *
+ * Field order matches the i386 twin so generic C code needs no changes.
  * Symbols carry a leading underscore because the C side is compiled with
  * -fleading-underscore (tools-find.sh), as in the i386 ELF build.
  * S533/A2: syscall and timer entry are IDT gates (int 0x80 and vector 0x20),
  * so they build the shared struct sysregs frame and iretq; the SYSCALL/SYSRET
  * fast path is not wired up on this port (no STAR/LSTAR setup).
+ * S533/A3: enter_user/resume_user take 32-bit arguments from generic code, so
+ * they load through the 32-bit registers (SysV leaves the upper halves
+ * undefined) and enter_user also installs the user data selectors.
  * 中文：系统调用与时钟入口是 IDT 门（int 0x80 与 0x20 号向量），因此构建共享的
  * struct sysregs 帧并 iretq；本端口尚未接通 SYSCALL/SYSRET 快路径（未设置
- * STAR/LSTAR）。
+ * STAR/LSTAR）。enter_user/resume_user 的实参来自通用层的 32 位值，故经 32 位
+ * 寄存器装载（SysV 不保证高半部分），enter_user 同时装好用户数据选择子。
  */
 	.text
 
@@ -23,9 +26,9 @@
 	.type	_enter_user,@function
 	.align	16
 _enter_user:
-	movq	%rdi, %rax		/* page table (CR3) */
-	movq	%rsi, %r11		/* entry RIP */
-	movq	%rdx, %r12		/* user RSP */
+	movl	%edi, %eax		/* page table (CR3); upper half zeroed */
+	movl	%esi, %r11d		/* entry RIP */
+	movl	%edx, %r12d		/* user RSP */
 	movq	%rax, %cr3
 	movl	$0x2b, %eax		/* user SS | RPL3 */
 	movl	$0x23, %ecx		/* user CS | RPL3 */
@@ -37,6 +40,9 @@ _enter_user:
 	pushq	%r10
 	pushq	%rcx
 	pushq	%r11
+	/* DS/ES = user data so the ring-3 code starts with a consistent state. */
+	movw	%ax, %ds
+	movw	%ax, %es
 	iretq
 	.size	_enter_user,.-_enter_user
 
@@ -95,18 +101,18 @@ _syscall_entry:
 	.type	_resume_user,@function
 	.align	16
 _resume_user:
-	movq	%rdi, %rax		/* pd */
+	movl	%edi, %eax		/* pd; upper half zeroed */
 	movq	%rsi, %r10		/* saved context */
 	pushq	128(%r10)		/* ss */
 	pushq	120(%r10)		/* uesp */
 	pushq	112(%r10)		/* eflags */
 	pushq	104(%r10)		/* cs */
 	pushq	96(%r10)		/* eip */
-	testq	%rax, %rax
+	testl	%eax, %eax
 	jz	1f
 	movq	%rax, %cr3
 1:
-	movq	80(%r10), %rax		/* user eax */
+	movq	88(%r10), %rax		/* user eax (tf_ret) */
 	iretq
 	.size	_resume_user,.-_resume_user
 

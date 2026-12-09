@@ -348,6 +348,17 @@ hal_user_stack_top(void)
 	return (0xBFC00000u);
 }
 
+/*
+ * S533/A3: userland pointer width for this port (ELF64, 8-byte stack slots).
+ * 中文：本端口用户态指针宽度（ELF64，8 字节栈槽）。
+ */
+unsigned
+hal_exec_ptr_size(void)
+{
+
+	return (8);
+}
+
 /* 中文：通过加载 CR3 控制寄存器来激活给定的页目录，切换当前地址空间 */
 /* EN: Activate a given page directory by loading it into control register CR3, switching the current address space */
 void

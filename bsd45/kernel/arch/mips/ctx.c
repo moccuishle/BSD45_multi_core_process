@@ -146,6 +146,15 @@ hal_user_stack_top(void)
 	return (0xBFC00000u);
 }
 
+/* S533/A3: ELF32 userland, 4-byte stack slots. */
+/* 中文：ELF32 用户态，4 字节栈槽。 */
+unsigned
+hal_exec_ptr_size(void)
+{
+
+	return (4);
+}
+
 /* Activate a page table root. */
 void
 hal_address_space_activate(unsigned pd)

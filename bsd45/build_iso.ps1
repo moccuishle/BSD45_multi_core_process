@@ -128,6 +128,17 @@ if (Test-Path $sh)    { Copy-Item $sh    "$isodir\bin\SH.ELF"   -Force }
 if (Test-Path $init)  { Copy-Item $init  "$isodir\sbin\INIT.ELF" -Force }
 if (Test-Path $hello) { Copy-Item $hello "$isodir\HELLO.ELF"    -Force }
 if (Test-Path $test)  { Copy-Item $test  "$isodir\TEST.ELF"     -Force }
+# S533/A3: on amd64 /test must be an ELF64 image, so override the 32-bit copy
+# above with the minimal ring-3 smoke test built from libexec/hello64.s.
+if ($Arch -eq "amd64") {
+    $t64o = "$bld\hello64.o"
+    $t64 = "$bld\hello64.elf"
+    & $CLANG --target=x86_64-linux-gnu -c -x assembler-with-cpp -o $t64o (Join-Path $ws "libexec\hello64.s")
+    if ($LASTEXITCODE) { throw "assemble hello64 failed" }
+    & $LLD -m elf_x86_64 "-Ttext=0x08048000" -e _start -o $t64 $t64o
+    if ($LASTEXITCODE) { throw "link hello64 failed" }
+    Copy-Item $t64 "$isodir\TEST.ELF" -Force
+}
 $ls = Join-Path $ws "out\userland\ls.elf"
 if (Test-Path $ls)    { Copy-Item $ls    "$isodir\bin\LS.ELF"     -Force }
 $mkdir = Join-Path $ws "out\userland\mkdir.elf"

@@ -49,6 +49,18 @@ void	hal_cpu_idle(void);		/* S432: sti+hlt for the idle loop */
 void	hal_syscall_gate_init(void);
 
 /*
+ * ---- user image word size (S533/A3) ----
+ * The loader understands both ELF classes, but only the port's own class can
+ * run in its user mode: this answers with that pointer size in bytes (4 or
+ * 8).  It also fixes the initial-stack slot width (argc/argv/envp are one
+ * pointer each), so generic code never names an instruction set.
+ * 中文：加载器同时理解两种 ELF 类别，但只有端口自己的类别能在其用户态运行：
+ * 本钩子回答该指针宽度（4 或 8），同时决定初始栈的槽宽（argc/argv/envp 各占
+ * 一个指针）。通用层因此不需要出现任何指令集名字。
+ */
+unsigned hal_exec_ptr_size(void);
+
+/*
  * ---- pmap introspection (the port's ctx.c) ----
  * The monitor's `pte` command, the boot banner and the pagecache window
  * check used to reach into kernel_pmap/pm_pdir/IdlePTD/PG_* themselves.

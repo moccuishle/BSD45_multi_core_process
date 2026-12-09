@@ -79,7 +79,17 @@ _hal_outsw:
 	.type	_cpu_load_cr3,@function
 	.align	16
 _cpu_load_cr3:
-	movq	%rdi, %cr3
+	/*
+	 * EN: hal_address_space_activate() takes an unsigned PD address, and
+	 * SysV leaves the upper 32 bits of a 32-bit argument undefined - load
+	 * through the 32-bit register so the whole of CR3 is the PD, not PD
+	 * plus whatever the caller left in the high half.
+	 * 中文：hal_address_space_activate() 的 PD 地址是 unsigned，SysV 对 32 位
+	 * 实参的高 32 位不作保证——经 32 位寄存器写入，CR3 才只含 PD，而不是 PD
+	 * 再加调用方留下的高半部分。
+	 */
+	movl	%edi, %eax
+	movq	%rax, %cr3
 	ret
 	.size	_cpu_load_cr3,.-_cpu_load_cr3
 
