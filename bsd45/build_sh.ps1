@@ -44,9 +44,14 @@ if ($Arch -eq "amd64") {
     $TCC = $CLANG
 }
 
-$usr   = Join-Path $ws "libc\arch\bsd"
-$shsrc = Join-Path $usr "bin\sh"
-$lc    = Join-Path $usr "lib\libc"
+# S553: 通用层在 libc/src（头文件 + 4.4BSD libc 源码 + 胶水），
+# 指令集相关在 libc/arch（汇编 + 机器头文件），程序源码在 userland/src。
+# 中文：目录按"通用 / 指令集 / 程序"三层分开，不再有 libc/arch/bsd 这种混合层。
+$libc  = Join-Path $ws "libc"
+$incs  = Join-Path $libc "src\include"
+$archinc = Join-Path $libc "arch\include"
+$shsrc = Join-Path $ws "userland\src\bin\sh"
+$lc    = Join-Path $libc "src\lib"
 $bld   = Join-Path $ws "build"
 if ($Arch -eq "amd64") { $bld = Join-Path $bld "amd64" }
 $incu  = Join-Path $bld "incu"
@@ -61,49 +66,41 @@ function Write-Step([string]$s) { Write-Host "== $s" }
 # ---------------------------------------------------------------- headers
 function Prepare-Headers {
     New-Item -ItemType Directory -Force -Path $incu | Out-Null
-    Copy-Item (Join-Path $ws "libc\include\stdarg.h") "$incu\stdarg.h" -Force
-    Copy-Item (Join-Path $ws "libc\include\ctype.h") "$incu\ctype.h" -Force
-    Copy-Item (Join-Path $ws "libc\include\histedit.h") "$incu\histedit.h" -Force
-    Copy-Item (Join-Path $ws "libc\include\pthread.h") "$incu\pthread.h" -Force
-    Copy-Item (Join-Path $ws "libc\include\uring.h") "$incu\uring.h" -Force
-    Copy-Item (Join-Path $ws "libc\include\syscall_arch.h") "$incu\syscall_arch.h" -Force
+    Copy-Item (Join-Path $incs "stdarg.h") "$incu\stdarg.h" -Force
+    Copy-Item (Join-Path $incs "ctype.h") "$incu\ctype.h" -Force
+    Copy-Item (Join-Path $incs "histedit.h") "$incu\histedit.h" -Force
+    Copy-Item (Join-Path $incs "pthread.h") "$incu\pthread.h" -Force
+    Copy-Item (Join-Path $incs "uring.h") "$incu\uring.h" -Force
+    Copy-Item (Join-Path $incs "syscall_arch.h") "$incu\syscall_arch.h" -Force
     # S551: 4.4BSD strtod.c includes "float.h".  Under -nostdinc the compiler's
     # own float.h has nothing to #include_next, so the machine view has to sit
     # on an -I path where the quoted include finds it first.
     # 中文：strtod.c 里有 "float.h"；-nostdinc 下编译器自带的 float.h 的
     # #include_next 无处可去，所以把机器视图放到 -I 路径上，让引号包含先命中它。
-    $machinc = "sys\i386\include"
-    if ($Arch -eq "amd64") { $machinc = "sys\amd64\include" }
-    Copy-Item (Join-Path $usr "$machinc\float.h") "$incu\float.h" -Force
+    $mach = "i386"
+    if ($Arch -eq "amd64") { $mach = "amd64" }
+    Copy-Item (Join-Path $archinc "$mach\float.h") "$incu\float.h" -Force
     if (Test-Path (Join-Path $incu "errno.h")) { return }
     Write-Step "preparing libc header view"
     New-Item -ItemType Directory -Force -Path "$incu\sys", "$incu\machine", "$incu\net" | Out-Null
-    Get-ChildItem (Join-Path $usr "include") -File -Filter *.h | Copy-Item -Destination $incu -Force
-    Get-ChildItem (Join-Path $usr "sys\sys") -File -Filter *.h | ForEach-Object {
+    Get-ChildItem $incs -File -Filter *.h | Copy-Item -Destination $incu -Force
+    Get-ChildItem (Join-Path $incs "sys") -File -Filter *.h | ForEach-Object {
         $dst = Join-Path $incu $_.Name
         if (!(Test-Path $dst)) { Copy-Item $_.FullName $dst -Force }
     }
-    Get-ChildItem (Join-Path $usr "sys\sys") -File -Filter *.h | Copy-Item -Destination "$incu\sys" -Force
+    Get-ChildItem (Join-Path $incs "sys") -File -Filter *.h | Copy-Item -Destination "$incu\sys" -Force
     # S533/A4: the machine view follows the target.  amd64 has its own LP64
     # headers; the 32-bit ports keep the i386 view with the hp300 overrides.
     # 中文：机器相关头文件随目标变化。amd64 用自己的 LP64 头；32 位端口保持
     # i386 视图与 hp300 覆盖。
-    $mach = "sys\i386\include"
-    if ($Arch -eq "amd64") { $mach = "sys\amd64\include" }
-    Get-ChildItem (Join-Path $usr $mach) -File -Filter *.h | Copy-Item -Destination "$incu\machine" -Force
-    Get-ChildItem (Join-Path $usr "sys\net") -File -Filter *.h | Copy-Item -Destination "$incu\net" -Force
+    Get-ChildItem (Join-Path $archinc $mach) -File -Filter *.h | Copy-Item -Destination "$incu\machine" -Force
+    Get-ChildItem (Join-Path $libc "src\net") -File -Filter *.h | Copy-Item -Destination "$incu\net" -Force
     if ($Arch -ne "amd64") {
-        Copy-Item (Join-Path $usr "sys\hp300\include\ansi.h") "$incu\machine\ansi.h" -Force
-        Copy-Item (Join-Path $usr "sys\hp300\include\limits.h") "$incu\machine\limits.h" -Force
-        Copy-Item (Join-Path $usr "sys\hp300\include\float.h") "$incu\machine\float.h" -Force
+        Copy-Item (Join-Path $archinc "hp300\ansi.h") "$incu\machine\ansi.h" -Force
+        Copy-Item (Join-Path $archinc "hp300\limits.h") "$incu\machine\limits.h" -Force
+        Copy-Item (Join-Path $archinc "hp300\float.h") "$incu\machine\float.h" -Force
     }
-    Copy-Item (Join-Path $usr "sys\sys\termios.h") "$incu\termios.h" -Force
-    Copy-Item (Join-Path $ws "libc\include\stdarg.h") "$incu\stdarg.h" -Force
-    Copy-Item (Join-Path $ws "libc\include\ctype.h") "$incu\ctype.h" -Force
-    Copy-Item (Join-Path $ws "libc\include\histedit.h") "$incu\histedit.h" -Force
-    Copy-Item (Join-Path $ws "libc\include\pthread.h") "$incu\pthread.h" -Force
-    Copy-Item (Join-Path $ws "libc\include\uring.h") "$incu\uring.h" -Force
-    Copy-Item (Join-Path $ws "libc\include\syscall_arch.h") "$incu\syscall_arch.h" -Force
+    Copy-Item (Join-Path $incs "sys\termios.h") "$incu\termios.h" -Force
 }
 Prepare-Headers
 
@@ -397,9 +394,10 @@ if ($Target -eq "sh") {
     foreach ($f in @("bltin\echo.c")) {
         $shItems += @{ Src = (Join-Path $shsrc $f); Out = "$obj\sh_" + ($f -replace '.*\\', '' -replace '\.c$', '.o'); Extra = @() }
     }
-    $printf = Join-Path $usr "usr.bin\printf\printf.c"
+    $printfdir = Join-Path $ws "userland\src\usr.bin\printf"
+    $printf = Join-Path $printfdir "printf.c"
     if (Test-Path $printf) {
-        $shItems += @{ Src = $printf; Out = "$obj\sh_printf.o"; Extra = @("-I", (Join-Path $usr "usr.bin\printf")) }
+        $shItems += @{ Src = $printf; Out = "$obj\sh_printf.o"; Extra = @("-I", $printfdir) }
     }
     $objs += Compile-CMany $shItems
 } elseif ($Target -eq "yacc") {

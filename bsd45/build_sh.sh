@@ -20,9 +20,12 @@ while [ $# -gt 0 ]; do
 	esac
 done
 
-usr="$ws/libc/arch/bsd"
-shsrc="$usr/bin/sh"
-lc="$usr/lib/libc"
+# S553: 通用层在 libc/src，指令集相关在 libc/arch，程序源码在 userland/src。
+libc="$ws/libc"
+incs="$libc/src/include"
+archinc="$libc/arch/include"
+shsrc="$ws/userland/src/bin/sh"
+lc="$libc/src/lib"
 bld="$ws/build"
 incu="$bld/incu"
 gen="$bld/shgen"
@@ -36,37 +39,30 @@ fail=0
 
 prepare_headers() {
 	mkdir -p "$incu/sys" "$incu/machine" "$incu/net"
-	cp -f "$ws/libc/include/stdarg.h" "$incu/stdarg.h"
-	cp -f "$ws/libc/include/ctype.h"  "$incu/ctype.h"
-	cp -f "$ws/libc/include/histedit.h" "$incu/histedit.h"
-	cp -f "$ws/libc/include/pthread.h" "$incu/pthread.h"
-	cp -f "$ws/libc/include/uring.h" "$incu/uring.h"
-	cp -f "$ws/libc/include/syscall_arch.h" "$incu/syscall_arch.h"
+	cp -f "$incs/stdarg.h" "$incu/stdarg.h"
+	cp -f "$incs/ctype.h"  "$incu/ctype.h"
+	cp -f "$incs/histedit.h" "$incu/histedit.h"
+	cp -f "$incs/pthread.h" "$incu/pthread.h"
+	cp -f "$incs/uring.h" "$incu/uring.h"
+	cp -f "$incs/syscall_arch.h" "$incu/syscall_arch.h"
+	cp -f "$archinc/i386/float.h" "$incu/float.h"
 	[ -f "$incu/errno.h" ] && return 0
 	step "preparing libc header view"
-	# Mirror build_sh.ps1 exactly: 4.5BSD usr/include, sys/sys (also at the
-	# top level, without overwriting), sys/i386/include -> machine/, sys/net,
-	# and the hp300 fallbacks for ansi/limits/float.
-	cp -f "$usr/include/"*.h "$incu/" 2>/dev/null
-	for h in "$usr/sys/sys/"*.h; do
+	# Mirror build_sh.ps1 exactly: libc/src/include (generic), libc/src/include/sys
+	# (also at the top level, without overwriting), libc/arch/include/i386 ->
+	# machine/, libc/src/net, and the hp300 fallbacks for ansi/limits/float.
+	cp -f "$incs/"*.h "$incu/" 2>/dev/null
+	for h in "$incs/sys/"*.h; do
 		dst="$incu/$(basename "$h")"
 		[ -e "$dst" ] || cp -f "$h" "$dst"
 	done
-	cp -f "$usr/sys/sys/"*.h "$incu/sys/" 2>/dev/null
-	cp -f "$usr/sys/i386/include/"*.h "$incu/machine/" 2>/dev/null
-	cp -f "$usr/sys/net/"*.h "$incu/net/" 2>/dev/null
-	cp -f "$usr/sys/hp300/include/ansi.h"   "$incu/machine/ansi.h"
-	cp -f "$usr/sys/hp300/include/limits.h" "$incu/machine/limits.h"
-	cp -f "$usr/sys/hp300/include/float.h"  "$incu/machine/float.h"
-	cp -f "$usr/sys/sys/termios.h" "$incu/termios.h"
-	# The 4.5BSD usr/include copies above overwrite these; put the project's
-	# versions back on top, exactly like build_sh.ps1 does.
-	cp -f "$ws/libc/include/stdarg.h" "$incu/stdarg.h"
-	cp -f "$ws/libc/include/ctype.h"  "$incu/ctype.h"
-	cp -f "$ws/libc/include/histedit.h" "$incu/histedit.h"
-	cp -f "$ws/libc/include/pthread.h" "$incu/pthread.h"
-	cp -f "$ws/libc/include/uring.h" "$incu/uring.h"
-	cp -f "$ws/libc/include/syscall_arch.h" "$incu/syscall_arch.h"
+	cp -f "$incs/sys/"*.h "$incu/sys/" 2>/dev/null
+	cp -f "$archinc/i386/"*.h "$incu/machine/" 2>/dev/null
+	cp -f "$libc/src/net/"*.h "$incu/net/" 2>/dev/null
+	cp -f "$archinc/hp300/ansi.h"   "$incu/machine/ansi.h"
+	cp -f "$archinc/hp300/limits.h" "$incu/machine/limits.h"
+	cp -f "$archinc/hp300/float.h"  "$incu/machine/float.h"
+	cp -f "$incs/sys/termios.h" "$incu/termios.h"
 }
 
 prepare_headers
@@ -354,8 +350,9 @@ if [ "$target" = "sh" ]; then
 		compile_bg "$gen/$f" "$obj/sh_${f%.c}.o"
 	done
 	compile_bg "$shsrc/bltin/echo.c" "$obj/sh_echo_builtin.o"
-	if [ -f "$usr/usr.bin/printf/printf.c" ]; then
-		compile_bg "$usr/usr.bin/printf/printf.c" "$obj/sh_printf.o" -I "$usr/usr.bin/printf"
+	printfdir="$ws/userland/src/usr.bin/printf"
+	if [ -f "$printfdir/printf.c" ]; then
+		compile_bg "$printfdir/printf.c" "$obj/sh_printf.o" -I "$printfdir"
 	fi
 	wait
 	for f in "${sh_c[@]}"; do

@@ -69,7 +69,7 @@ elf_i386` 能链），成功走 `native`，否则退到 `mingw`。两条路线�
    的汇编（`locore.s`、`icu.s`）和本项目的 `usermode_asm.s`、`crt0.s` 都按
    `_name` 引用。`native` 路线统一加 `-fleading-underscore`（`LEADUS`），
    `mingw` 路线留空 —— 两条路线的汇编符号就都是 `_name`。
-2. **入口符号**：`libc/src/hello.c` 的入口由 `_start` 改名 `start`
+2. **入口符号**：`libexec/hello.c` 的入口由 `_start` 改名 `start`
    （加下划线后正好是 `_start`，两种平台一致）。
 3. **64 位除法**：`native` 加 `-fleading-underscore` 后 gcc 引用 `___divdi3`，
    而 libgcc 只提供 `__divdi3`；`build_sh.sh` 改为链接 4.4BSD `kernel/lib` 的

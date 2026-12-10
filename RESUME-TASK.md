@@ -44,9 +44,22 @@
    `bash tools/all_tests.sh`（含已知失效项，以单项脚本结果为准）。
 
 4. **从哪继续**：看 §一“当前状态”第一行的最新提交，再看 §二“下一步”。
-   本入口修订于 S551；最新提交 S551（**yacc/flex 用真 libc 编成 guest
+   本入口修订于 S553；最新提交 S553（**libc 目录重组**：通用层收敛到
+   `libc/src`（include/lib/net + 胶水），指令集层收敛到 `libc/arch`
+   （x86/amd64 等汇编 + `arch/include/{i386,amd64,hp300}` 机器头），
+   4.5BSD 程序源码移到 `userland/src`；`libc/arch/bsd` 已删除，构建
+   脚本同步，sh/test/pcc 全量重建通过，详见 §S553）。
+   上一提交 S552（**pcc 源码迁入
+   `rootfs_overlay/usr/pcc`，ccom 用真 libc 编成 guest ELF32 装进
+   `/usr/bin/ccom`；实测 pcc 目前编不了 BSD45 内核**：按
+   `build_kernel.ps1` 清单取 65 个内核 C 文件，预处理后喂
+   `ccom.i386`，**0 个通过**；第一个阻塞是
+   `kernel/arch/i386/include/machine/types.h` 的 `long long`（pcc 没有
+   64 位整数），绕过它之后全部死在 ANSI 原型与 `const`/`volatile`/
+   `signed` 关键字上——pcc 是 K&R 编译器，详见 §S552）。
+   上一提交 S551（**yacc/flex 用真 libc 编成 guest
    可执行的 ELF32 并装进 rootfs `/usr/bin`**：`build_sh.ps1` 新增
-   `-Target yacc|flex`，目标库就是 `libc/arch/bsd/lib/libc` 这套 4.4BSD
+   `-Target yacc|flex`，目标库就是 `libc/src/lib` 这套 4.4BSD
    真库（string/stdlib/stdio/gen 子集 + `libc/src/libc_sys.c` 的
    `int 0x80` 胶水）；按链接错误补进 `gen/assert.c`、`stdio/mktemp.c`、
    `stdio/freopen.c`、`stdio/sscanf.c`、`stdio/vfscanf.c`、`stdlib/strtod.c`
@@ -99,9 +112,32 @@
 
 ### 一、当前状态
 
-- 最新提交：S551（**yacc/flex 用 4.4BSD 真 libc 编成 guest ELF32**）。
+- 最新提交：S553（**libc 目录重组**）。`libc/arch/bsd` 这层混合目录删掉：
+  `src/include`（公共 + sys + net 头，含项目自带 stdarg/ctype/...）、
+  `src/lib`（4.5BSD libc 源码）、`src/net`（4.5BSD 网络栈，参考用）、
+  `src/*.c` 胶水；机器头进 `arch/include/{i386,amd64,hp300}`，上游按 ISA
+  分的 `libc/{i386,mips,sparc,tahoe,vax,hp300}` 进 `arch/<isa>/libc`；
+  `bin/sh`、`usr.bin/printf` 移到 `userland/src`。`build_sh.ps1`/`.sh`
+  的 $incs/$archinc/$lc/$shsrc 与 Prepare-Headers 同步改写；
+  `libc/arch/bsd/{config.mk,README.md}`（空壳占位）删除。验证：删除
+  `build/incu` 后 `-Target test`、默认 `-Target sh`、`-Target pcc`
+  全量重建通过，`bash -n build_sh.sh` 通过。
+  上一提交：S552（**pcc 源码进 rootfs；ccom 编成 guest ELF32；pcc 编不了
+  内核**）。`third_party/pcc` 整体 `git mv` 到 `rootfs_overlay/usr/pcc`
+  （112 项，含 S548 新写的 `ccom.i386` 后端与 Reno `mip` 前端，tahoe/vax
+  后端原样保留），回归用例一并迁到 `usr/pcc/tests`；`tools/pcc/hbuild.ps1`
+  的 `$pcc` 指向新位置并新增 `-PrepareOnly`。`build_sh.ps1` 增
+  `-Target pcc`（真库子集 + `libc_sys.c`，补 `stdio/setbuf.c`），产物
+  `out/userland/ccom.elf`（248,932 字节，`elf32-i386` EXEC、入口
+  `0x08048000`）并自动装到 `rootfs_overlay/usr/bin/ccom`；
+  `build_iso.ps1` 另放 `/bin/CCOM.ELF`，JLFS layer-2 跳过 `ccom`。
+  内核评估：65 个 C 文件预处理后 0 个通过——`long long`（无 64 位类型）
+  是第一个阻塞，绕过之后全部死在 ANSI 原型/`const`/`volatile`/`signed`
+  （pcc 只认 K&R）。guest 实测 `/usr/bin/ccom /usr/pcc/tests/test.c
+  /tmp/test.s` 生成 391 行汇编，`exit 0` 正常。
+  更早提交：S551（**yacc/flex 用 4.4BSD 真 libc 编成 guest ELF32**）。
   `build_sh.ps1` 增 `-Target yacc|flex`，与 sh/工具共用同一套
-  `libc/arch/bsd/lib/libc` 真库子集（string/stdlib/stdio/gen）和
+  `libc/src/lib` 真库子集（string/stdlib/stdio/gen）和
   `libc/src/libc_sys.c` 的 `int 0x80` 胶水；补进 `gen/assert.c`、
   `stdio/mktemp.c`、`stdio/freopen.c`、`stdio/sscanf.c`、`stdio/vfscanf.c`、
   `stdlib/strtod.c`（真库 strtod 自带 `__dtoa`，`libc/src/dtoa.c` 替身退出
@@ -1020,6 +1056,117 @@
     的 cc1，还需用 BSD45 libc 交叉编译 + 目标 as/ld，属后续大工程。
   - 未改动内核/JLFS 代码，rootfs 打包保持可用。
 
+### S553：libc 目录重组（通用 → src，指令集 → arch，程序 → userland）
+
+- **问题**：`libc/arch/bsd` 这层名字叫 arch，实际装的是整棵 4.5BSD 用户态
+  源码（`include/`、`lib/libc/`、`sys/sys`、`sys/net`、`bin/sh`、
+  `usr.bin/printf`），把"通用"和"指令集相关"混在一起；真正的指令集胶水
+  却在 `libc/arch/{x86,amd64,...}`，项目头文件又散在 `libc/include`。
+- **新布局**（`libc/arch/bsd` 已删除）：
+  ```
+  libc/
+    src/                    通用层
+      include/              公共头 + sys/ + net/ + arpa/ + protocols/
+                            （含项目自带 stdarg.h/ctype.h/histedit.h/
+                             pthread.h/uring.h/syscall_arch.h）
+      lib/                  4.5BSD libc 实现（string/stdlib/stdio/gen/…）
+      net/                  4.5BSD 网络栈源码与头（参考用，构建只取 *.h）
+      hostgen/、libc_sys.c、pthread.c、errlst.c、ctype_table.c、
+      quad32.c、histedit_stub.c、dtoa.c
+    arch/                   指令集相关
+      x86/ amd64/ arm/ mips/ riscv/ vax/ unix/
+                            crt0.s、syscall.asm、jmp.s、pthread.asm、
+                            chkstk_ms.s、config.mk
+      x86/libc/ mips/libc/ sparc/libc/ tahoe/libc/ vax/libc/ hp300/libc/
+                            上游按 ISA 分的 DEFS.h/SYS.h/_errfix
+      include/i386/ amd64/ hp300/
+                            机器头（原 arch/bsd/sys/<mach>/include）
+    docs/
+  userland/src/
+      bin/sh                Bourne shell 源码（原 arch/bsd/bin/sh）
+      usr.bin/printf        printf(1)（原 arch/bsd/usr.bin/printf）
+  ```
+- **移动**：1505 项 git rename。`arch/bsd/include` → `src/include`；
+  `arch/bsd/sys/sys` → `src/include/sys`；`arch/bsd/sys/net` → `src/net`；
+  `arch/bsd/lib/libc` → `src/lib`；上游 `libc/{i386,mips,sparc,tahoe,vax,hp300}`
+  子目录 → `arch/<isa>/libc`；`arch/bsd/sys/<mach>/include` →
+  `arch/include/<mach>`；`libc/include/*.h` 并入 `src/include`（BSD 的旧
+  ctype.h 被项目版替代，构建本来就用项目版）；`bin`、`usr.bin` →
+  `userland/src`。`arch/bsd/{config.mk,README.md}` 是空壳占位，随目录删除。
+- **脚本**：
+  - `build_sh.ps1`：`$usr` 拆成 `$libc`/`$incs`/`$archinc`，`$lc` →
+    `libc/src/lib`，`$shsrc` → `userland/src/bin/sh`，printf 源 →
+    `userland/src/usr.bin/printf`；Prepare-Headers 按新路径生成 include
+    视图（机器头取 `arch/include/<mach>`，hp300 覆盖不变，`float.h` 仍
+    来自机器视图）。
+  - `build_sh.sh`：同步同一套路径与 prepare_headers；`bash -n` 通过。
+  - `tools/gen_folder_readmes.py`：目录说明键改到新路径。
+  - `README.md`、`LINUX-BUILD.md`、`libc/arch/amd64/README.md` 更新引用。
+- **验证**：删掉 `build/incu` 强制重建头视图后，`-Target test`、默认
+  `-Target sh`（libc + sh + 全部工具，含 userland 里的 sh/printf）、
+  `-Target pcc` 三次全量构建全部通过；`ccom.elf` 仍 248,932 字节。
+- **注意**：`src/net` 是 4.5BSD 内核网络栈（bpf/route/if 等），只把
+  `*.h` 放进 include 视图，`.c` 不参与 libc 构建；`src/lib/net` 才是
+  libc 的 inet 系列函数。两者不要混。
+
+### S552：pcc 进 rootfs、ccom 编成 guest ELF32；pcc 编内核评估
+
+- **“这个 pcc 能编 BSD45 内核吗”：现在不能**（实测，不是推测）。
+  - 做法：按 `build_kernel.ps1` 的 `$c_sources` 清单取 65 个 C 源文件，
+    用 mingw cpp 按内核同一套 `-I`/`-DKERNEL`/`-DARCH_i386` 预处理
+    （`-U__GNUC__` 让 `cdefs.h` 删掉 `__attribute__`，另加
+    `-Dconst= -Dvolatile= -Dsigned= -D__signed=` 做宽容尝试），再喂
+    `build/pcc/ccom.i386/ccom.i386.exe`。结果：9 个预处理失败、
+    56 个编译失败、**0 个通过**。
+  - 第一个硬阻塞：所有文件都停在
+    `kernel/arch/i386/include/machine/types.h:35`
+    `typedef long long int64_t;`——pcc 没有 64 位整数类型
+    （`SZLONG=32`，类型表只有 INT/UNSIGNED/LONG/ULONG）。
+  - 绕过 `long long`（测试专用头副本改成 `long`）后，下一个阻塞是内核
+    头文件的 ANSI 原型：`sys/time.h`、`sys/ucred.h`、`sys/signal.h`、
+    `sys/systm.h` 的每条 `int foo(const char *, ...)` 都是 syntax error。
+    最小复现：单独一行 `int g(char *p);` 就报 syntax error；
+    `mip/cgram.y` 只有 K&R 定义，`mip/scan.c` 关键字表里也没有
+    `const`/`volatile`/`signed`。
+  - 还缺：真 varargs/`<stdarg.h>`（内核 printf）、inline asm/`__asm`
+    （atomic/pmap 等）、浮点（x87 后端未实现）、`__attribute__`
+    （cpp 侧可删，能绕过）。
+  - 结论：要让 pcc 编内核，等于把 pcc 升级成 ANSI C 编译器（原型、
+    const/volatile/signed、64 位整数、varargs、asm），属重写前端级别；
+    内核侧不需要为此改动，现阶段内核继续用 mingw gcc 交叉编。
+- **源码迁移**：`bsd45/third_party/pcc` → `bsd45/rootfs_overlay/usr/pcc`
+  （112 项 git 改名；含 `ccom.i386` 后端、Reno `mip` 前端、tahoe/vax
+  后端），回归用例 `tools/pcc/tests` 一并迁到 `usr/pcc/tests`，
+  `tests/run.ps1` 的 `$bsd45` 由“向上 2 层”改为“向上 3 层”。
+- **`tools/pcc/hbuild.ps1`**：`$pcc` 指向新位置；新增 `-PrepareOnly`，
+  只生成 `pcclocal.h`/`pcctokens`/`cgram.c`/`rodata.c` 就停，供
+  `build_sh.ps1` 的 guest 构建复用。
+- **`build_sh.ps1` 新增 `-Target pcc`**（`ValidateSet` 扩到
+  sh/test/yacc/flex/pcc）：编 18 个 pcc 文件（mip 前端 + ccom.i386 后端 +
+  生成的 cgram.c/rodata.c），`-DONEPASS -Dprivate=`，链接仍走
+  `ld -m i386pe -Ttext 0x08048000 -e _start` → `objcopy -O elf32-i386`；
+  按链接错误补 `stdio/setbuf.c` 进真库清单（原版源码，`code.c` 用它
+  给 stderr 设缓冲）。宿主版不需要 hostcompat.h（BSD 头里 `sigvec` 与
+  `NULL 0` 本来就在）。
+- **产物**：`out/userland/ccom.elf`（248,932 字节，`elf32-i386` EXEC、
+  入口 `0x08048000`），构建后自动 `Copy-Item` 到
+  `rootfs_overlay/usr/bin/ccom`；宿主 PE 版仍在
+  `build/pcc/ccom.i386/ccom.i386.exe`。
+- **打包**：`build_iso.ps1` 另把 `ccom.elf` 放 ISO `/bin/CCOM.ELF`；
+  `hdd/make_rootfs_jlfs.ps1` 的 layer-2 跳过 `ccom`（正式位置是 overlay
+  的 `/usr/bin`），与 yacc/flex 同规则。ISO 里 `/usr/pcc` 是完整源码树。
+- **验收**：
+  - 宿主：`usr/pcc/tests/run.ps1` 44 项仍全通过；
+    `hbuild.ps1 -Backend ccom.i386` 从新路径重建宿主 ccom 正常
+    （191,956 字节）。
+  - guest：ISO 启动 → `shell` → `/usr/bin/ccom /usr/pcc/tests/test.c
+    /tmp/test.s` → `head -5` 看到 `.data`、`.comm _g,4`、`.comm _gc,1`、
+    `.comm _gs,2`、`.comm _gu,4`；`wc /tmp/test.s` 为 391 行 / 4096 字节；
+    `exit 0` 正常 `[user exit 0]`。
+- **注意**：ccom 只吃已预处理的 C（且只认 K&R 语法）；guest 里没有 cpp，
+  也没有 `pcc` 驱动脚本（pcc→cpp→ccom→as→ld），所以 guest 里目前只能
+  编无 `#include` 的单文件，属后续工作。
+
 ### S551：yacc/flex 用真 libc 编成 guest ELF32
 
 - **纠正**：`rootfs_overlay/usr/bin` 里的东西是要打进 ISO、在 BSD45 里执行的，
@@ -1156,24 +1303,30 @@
   强转、嵌套结构、枚举、goto、静态局部、字符串数组（编译+汇编通过）。
 - 明确未支持：浮点、真实 varargs、位域 `++/--`、寄存器变量。
 
-### 二、下一步（S551 暂停点）
+### 二、下一步（S553 暂停点）
 
-S551 交付：yacc/flex 已经是真 libc 编出的 guest ELF32，ISO 与装机后的
-rootfs 都实测能跑。剩余：
+S553 交付：libc 目录已按"通用 → src、指令集 → arch、程序 → userland"
+重组，三种目标全量重建通过。剩余：
 
 1. **把真库补全成可用的 `libc.a`**：现在 `build_sh.ps1` 是按需清单，
-   目标文件直接参与链接；下一步把这些目标归档成 `libc/arch/bsd/lib/libc/obj/libc.a`
+   目标文件直接参与链接；下一步把这些目标归档成 `libc/src/lib/obj/libc.a`
    （`ar` 即可），并同步一份 `-Target libc`，让新工具不必再改清单。
-2. **`build_sh.sh` 与 `.ps1` 对齐**：bash 那边还没接 yacc/flex 目标，
+2. **`build_sh.sh` 与 `.ps1` 对齐**：bash 那边还没接 yacc/flex/pcc 目标，
    也仍在编 `libc/src/dtoa.c` 替身（与 `stdlib/strtod.c` 冲突）。
    在 Linux 上构建前必须先同步，否则两套路径产物不一致。
-3. **gcc-2.3.3 的 guest 化**：`cpp.exe`/`cc1.exe` 只是宿主 PE，装不进
-   rootfs；要 guest 原生 `cc1`/`cpp`，得用这套 libc 交叉编译 gcc-2.3.3
-   并补 i386 as/ld（`as`/`ld` 也还是宿主 binutils）。
-4. **pcc i386 收尾**：浮点（x87 + FCON/DCON 常量池）、真实 varargs
-   （`<varargs.h>` 的 va_dcl 走 cdecl 栈）、位域 `++/--`（现在是 cerror）、
-   `switch` 的大表（现仅二分/顺序比较链）、寄存器变量（当前
-   MINRVAR>MAXRVAR 关闭）。接进 BSD45 链路后可用 pcc 编 guest 程序。
+3. **guest 编译链补齐**：`ccom` 只吃预处理后的 K&R C，还缺 guest 的
+   `cpp`（gcc-2.3.3 的 `cpp.exe` 仍是宿主 PE）与 `pcc` 驱动脚本
+   （cpp→ccom→as→ld）；`as`/`ld` 也还是宿主 binutils。
+4. **pcc 收尾（想编内核必须先做前 3 项）**：
+   - ANSI C 前端：函数原型（含无名参数）、`const`/`volatile`/`signed`
+     关键字（`cgram.y` + `scan.c` 关键字表）——这是编内核的硬门槛；
+   - `long long`/64 位整数（`types.h` 的 `int64_t` 直接卡死全部内核文件）；
+   - 真 varargs/`<stdarg.h>`（内核 printf）、inline asm/`__asm`、浮点
+     （x87 + FCON/DCON 常量池）；
+   - 位域 `++/--`（现在是 cerror）、`switch` 大表（现仅二分/顺序比较链）、
+     寄存器变量（当前 `MINRVAR>MAXRVAR` 关闭）。
+   即使全做完，内核仍建议继续用 gcc 交叉编（`build_kernel.ps1`），
+   pcc 定位是 guest 里的自举编译器。
 5. **ISO 的深目录限制**：`-iso-level 1`（6 层）会丢 `usr/C++ 3.0.3/source/...`
    里 7 层以上的目录；要么改 `-iso-level 2/3`（内核 `fs/isofs.c` 的 8.3
    名字约定要跟着改），要么让 ISO 只带运行时子集、源码树交给 JLFS rootfs。
@@ -1458,9 +1611,10 @@ bash tools/all_tests.sh        # 17 套，预期最后两行：suites failed: 0 
 | 内容 | 位置 |
 |---|---|
 | 4.5BSD sys 树（内核源码） | `bsd45/kernel/` |
-| `/bin/sh` 用的 4.5BSD 用户态源码 | `bsd45/libc/arch/bsd/` |
+| `/bin/sh` 用的 4.5BSD 用户态源码 | `bsd45/userland/src/bin/sh/` |
 | 用户态工具（`main()` 程序） | `bsd45/libexec/` |
-| libc 子集与 syscall 粘合 | `bsd45/libc/src/` |
+| libc 子集与 syscall 粘合 | `bsd45/libc/src/`（通用层 + 胶水） |
+| libc 指令集相关（汇编/机器头） | `bsd45/libc/arch/` |
 | 内核 VFS/驱动/进程层 | `bsd45/kernel/fs/`、`driver/`、`other/` |
 | 测试驱动 | `bsd45/tools/run_qemu_test.{ps1,sh}`、`all_tests.sh` |
 | 缓存/mmap 设计（S17） | `docs/cache-mmap.md` |
