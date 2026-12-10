@@ -44,11 +44,12 @@
    `bash tools/all_tests.sh`（含已知失效项，以单项脚本结果为准）。
 
 4. **从哪继续**：看 §一“当前状态”第一行的最新提交，再看 §二“下一步”。
-   本入口修订于 S546；最新提交 S546（cfront 3.0.3 源码解压到
-   `rootfs_overlay/usr/C++ 3.0.3/`，rootfs 打包验证通过；编译待用户
-   上传 C 编译器）。
-   上一提交 S545（i386 rootfs 修正：core→sys、去 README.TXT、内核不再
-   另存裸副本，改为从 JLFS 文件 `/sbin/bsd45.elf` 的连续数据区间直接启动）。
+   本入口修订于 S547；最新提交 S547（从 4.4BSD-Lite2 抽取 gcc-2.3.3
+   到 `bsd45/third_party/gcc-2.3.3`；JLFS 目录只有 4 KiB/约 204 项，
+   gcc 的 config/（346 项）与根目录（301 项）放不进 rootfs，暂存
+   third_party；宿主 cc1 构建已到 __builtin_va_alist 兼容问题）。
+   上一提交 S546（cfront 3.0.3 源码解压到 rootfs_overlay/usr，打包验证
+   通过；编译等 C 编译器）。
 
 5. **提交约定（必须）**：每阶段同时推 `origin main` 与 `alloc main`；
    commit 签名固定两行：
@@ -62,15 +63,14 @@
 
 ### 一、当前状态
 
-- 最新提交：S546（`cfront_3_0_3.tgz` 解压到
-  `rootfs_overlay/usr/C++ 3.0.3/`，1322 个文件 / 5.8 MiB；rootfs 打包
-  验证 1383 条目 / 1522 inodes / payload 13,578,240 B。编译尚未开始：
-  cfront 3.0.3 是自举编译器，包内 scratch/src 为空，`src/*.c` 是旧式
-  C++，等待用户上传 C 编译器后继续，见下方 S546 小节）。
-  上一提交：S545（i386 rootfs 修正：`rootfs_overlay/core`→`sys`，
-  打包不再带 `README.TXT`；内核不再在裸 LBA 262144 另存副本，改为
-  mkjlfs 保证文件数据块连续并输出 `/BSD45.KBT`，install 把该区间写进
-  MBR 清单，stage1 直接从 `/sbin/bsd45.elf` 的数据块启动）。
+- 最新提交：S547（从 4.4BSD-Lite2 抽取 gcc-2.3.3 到
+  `bsd45/third_party/gcc-2.3.3`；Reno 的 pcc 只有 tahoe/vax 后端，唯一
+  能生成 i386 的是 gcc-2.3.3。JLFS 目录上限 4 KiB（约 204 项），gcc 的
+  config/ 346 项、根 301 项放不进 rootfs，故暂存 third_party 以保持
+  ISO 构建可用；宿主 cc1 构建已完成 configure + insn 生成，卡在
+  `__builtin_va_alist`（14 处/8 文件）等 1990 年代编译器依赖）。
+  上一提交：S546（cfront 3.0.3 源码解压到 rootfs_overlay/usr，打包验证
+  通过；编译待 C 编译器）。
   上一提交 S544（i386 安装镜像改成真正的 rootfs：`rootfs_overlay/` 的
   文件夹层级成为 JLFS 根，`/bin` 放全部 libexec 程序，`/sbin` 放 init
   与内核；`build_iso.ps1`/`build_iso.sh` 的 i386 分支改用它）。
@@ -916,17 +916,47 @@
     继续：先生成 incl 头 -> 编出 scratch cfront -> 再考虑目标平台
     （宿主 PE 或 BSD45 i386 ELF）。
 
-### 二、下一步（S546 暂停点）
+- **S547（抽取 gcc-2.3.3 作 C 编译器，JLFS 目录上限暴露，2026-12-11）**：
+  - 归档盘点：`reno-src-main.zip` 的 `libexec/pcc` 只有 tahoe/vax 后端，
+    无 i386；`libexec/gcc/gcc-1.36.utah.tar.Z` 是压缩源码无二进制；
+    `4.4BSD-Lite2.tar.gz` 的 `contrib/gcc-2.3.3` 是唯一能生成 i386 的
+    C 编译器，故选它。
+  - 已解压 `4.4BSD-Lite2/usr/src/contrib/gcc-2.3.3` -> 
+    `bsd45/third_party/gcc-2.3.3`（655 文件 / 19.4 MiB，objc/ 因
+    Windows 上 `Object.h`/`object.h` 大小写冲突未取）。
+  - 为什么暂不放 `rootfs_overlay/usr`：JLFS 目录固定 4 KiB 块
+    （`jlfs_dirlookup`/`jlfs_readdir_op` 的 size>4096 直接 -EIO，
+    mkjlfs 也报 "directory too big"），上限约 204 项；gcc 的
+    `config/` 有 346 项、根目录 301 项，打包直接失败（实测
+    `make_rootfs_jlfs.ps1` 报 `/usr/gcc-2.3.3: directory too big`）。
+    移出后 rootfs 恢复：1383 条目 / 1522 inodes / payload 13,578,240 B。
+  - 宿主构建进展（MSYS2 mingw32 gcc 16 + GNU make 4.4.1，target
+    i386-unknown-bsd）：
+    1. `./configure --target=i386-bsd --host=i386-pc-bsd` 成功，链接
+       `config/xm-i386.h`、`tm.h=i386bsd.h`、`md=i386.md`；
+    2. `genattr`/`genemit` 等生成器已编译并运行，生成 `insn-attr.h`；
+    3. 卡点：gcc-2.3.3 用 `__builtin_va_alist`/`va_dcl`（现代 GCC 已
+       删除），`tree.c`、`emit-rtl.c`、`expr.c`、`final.c`、`combine.c`、
+       `gcc.c`、`genattrtab.c`、`mips-tfile.c` 共 14 处、8 个文件；
+       另有 `<machine/ansi.h>`、`<sys/resource.h>`、`SIGPIPE` 等 BSD
+       头差异（已用 `build/gcc233/stubinc` 补桩）。
+  - 结论：需要把 14 处旧 varargs 改成 stdarg 才能继续；产物先是宿主
+    PE32 的 cc1（target i386-bsd），不是 guest ELF。要得到 guest 可执行
+    的 cc1，还需用 BSD45 libc 交叉编译 + 目标 as/ld，属后续大工程。
+  - 未改动内核/JLFS 代码，rootfs 打包保持可用。
 
-S546：cfront 源码已进 `rootfs_overlay/usr` 并验证可打包；编译等用户
-上传 C 编译器。当前最新提交是 S546。下一步：
+### 二、下一步（S547 暂停点，需用户选择）
 
-1. 收到编译器后先确认它能否接受 cfront 的旧式 C++（或是否自带
-   scratch C）；能则按 `make scratch` 路径引导第一个 cfront，产物按
-   用户选择放 `rootfs_overlay/usr/bin`（宿主版或 i386 ELF 版）。
-2. 若做成 guest i386 版，需要额外确认 BSD45 libc 是否具备
-   `system/exec/fork` 等，以及 guest 内是否要有配套 C 编译器。
-3. 其余待办同 S545（soak 3 小时档、amd64 rootfs、`mkdisk` 小盘）。
+S547：gcc-2.3.3 已抽到 `third_party`，JLFS 4 KiB 目录上限挡住"整棵源码
+进 rootfs"；宿主 cc1 构建卡在 14 处 `__builtin_va_alist`。待用户定：
+
+1. 源码怎么进 rootfs：扩展 JLFS 为多块目录（内核 + mkjlfs，改动最大但
+   一劳永逸）/ 只放 i386 精简子集（删 config 非 i386、C++ 前端、文档，
+   每目录 < 204 项）/ 打成 tar.gz 单文件放进 usr。
+2. 编译目标：先打补丁编宿主 cc1（PE32，验证源码可编）再谈 guest 交叉，
+   还是直接做 guest i386 ELF 移植。
+
+其余待办同 S545（soak 3 小时档、amd64 rootfs、`mkdisk` 小盘）。
    大镜像走 `mkdiskjlfs.*`（262144 / 192 MiB）。
 4. ARM 上启动早期仍会打印一次 `console: VGA PTE clobbered frame 40000`
    （MIPS 同款 `frame 0`）；这是通用 pccon 探针对"本端口没有 VGA 映射"
