@@ -247,6 +247,8 @@ $sizeVal  = [long](64 * 1024 * 1024)
 $ipg      = 128
 $specFile = $null
 $posFiles = @()
+$bootDest = $null
+$bootOut  = $null
 
 $argv = @($args)
 $i = 0
@@ -260,6 +262,10 @@ while ($i -lt $argv.Count) {
         $i++; $ipg = [int]$argv[$i]
     } elseif ($a -eq '--spec-file') {
         $i++; $specFile = [string]$argv[$i]
+    } elseif ($a -eq '--boot-info-dest') {
+        $i++; $bootDest = [string]$argv[$i]
+    } elseif ($a -eq '--boot-info-out') {
+        $i++; $bootOut = [string]$argv[$i]
     } else {
         $posFiles += $a
     }
@@ -334,6 +340,8 @@ $file_data  = [System.Collections.ArrayList]::new()   # @{ off; data }
 $indir_data = [System.Collections.ArrayList]::new()   # @{ frag; ptrs }
 $dindir_data = [System.Collections.ArrayList]::new()  # @{ frag; ptrs } double indirect
 $script:next_frag = $dblkno
+# S545: dest -> @{ lba; size } for --boot-info-dest（数据块连续区间的起点）
+$extents = @{}
 
 function alloc_frag {
     $f = $script:next_frag
@@ -372,39 +380,60 @@ foreach ($ent in $entries) {
         exit 2
     }
 
+    # S545: allocate every data block first, in logical order, so a file
+    # occupies one contiguous run; indirect blocks come after it.  The boot
+    # path reads /sbin/bsd45.elf straight from its JLFS extent, so the run
+    # must be contiguous (see --boot-info-dest).
+    # 中文：先按逻辑顺序分配全部数据块，使一个文件占据一段连续区间，
+    # 间接块放在其后。启动路径直接从 /sbin/bsd45.elf 的 JLFS 区间读，
+    # 所以这段必须连续（见 --boot-info-dest）。
+    $dataBlocks = @()
+    for ($k = 0; $k -lt $nblocks; $k++) { $dataBlocks += (alloc_frag) }
+    for ($k = 1; $k -lt $dataBlocks.Count; $k++) {
+        if ($dataBlocks[$k] -ne ($dataBlocks[$k - 1] + $FRAG)) {
+            [Console]::Error.WriteLine("mkjlfs.ps1: internal: $dest data blocks are not contiguous")
+            exit 2
+        }
+    }
     $direct = @()
-    for ($k = 0; $k -lt [math]::Min($nblocks, 12); $k++) { $direct += (alloc_frag) }
+    $nd = [math]::Min($nblocks, 12)
+    for ($k = 0; $k -lt $nd; $k++) { $direct += $dataBlocks[$k] }
     $indirect = @()
     $indir_frag = 0
     $dindir = @()
     $dindir_frag = 0
     $dsub = @()                 # 每个二级间接子块的指针数组
+    $idx = $nd
     $rest = $nblocks - 12
     if ($rest -gt 0) {
         $n1 = [math]::Min($rest, $NINDIR)
-        $indir_frag = alloc_frag
-        $extra = @()
-        for ($k = 0; $k -lt $n1; $k++) { $extra += (alloc_frag) }
-        $indirect = $extra
-        [void]$indir_data.Add(@{ frag = $indir_frag; ptrs = $extra })
+        for ($k = 0; $k -lt $n1; $k++) { $indirect += $dataBlocks[$idx + $k] }
+        $idx += $n1
         $rest -= $n1
     }
     while ($rest -gt 0) {
-        if ($dindir_frag -eq 0) { $dindir_frag = alloc_frag }
-        $sub = alloc_frag
         $n = [math]::Min($rest, $NINDIR)
         $ptrs = @()
-        for ($k = 0; $k -lt $n; $k++) { $ptrs += (alloc_frag) }
-        [void]$indir_data.Add(@{ frag = $sub; ptrs = $ptrs })
-        $dindir += $sub
+        for ($k = 0; $k -lt $n; $k++) { $ptrs += $dataBlocks[$idx + $k] }
         $dsub += ,$ptrs
+        $idx += $n
         $rest -= $n
     }
-    if ($dindir_frag -ne 0) {
+    # metadata blocks after the contiguous data run
+    if ($indirect.Count -gt 0) {
+        $indir_frag = alloc_frag
+        [void]$indir_data.Add(@{ frag = $indir_frag; ptrs = $indirect })
+    }
+    foreach ($ptrs in $dsub) {
+        $sub = alloc_frag
+        [void]$indir_data.Add(@{ frag = $sub; ptrs = $ptrs })
+        $dindir += $sub
+    }
+    if ($dindir.Count -gt 0) {
+        $dindir_frag = alloc_frag
         [void]$dindir_data.Add(@{ frag = $dindir_frag; ptrs = $dindir })
     }
-    $blocks = @($direct) + @($indirect)
-    foreach ($p in $dsub) { $blocks += $p }
+    $blocks = $dataBlocks
     for ($k = 0; $k -lt $blocks.Count; $k++) {
         $blk = $blocks[$k]
         $start = $k * $BSIZE
@@ -415,6 +444,8 @@ foreach ($ent in $entries) {
             [void]$file_data.Add(@{ off = ($blk * $DEV_BSIZE); data = $chunk })
         }
     }
+    # boot extent: first data fragment (512-byte units), file size in bytes
+    $script:extents[$dest] = @{ lba = $dataBlocks[0]; size = $data.Length }
     $nodes[$dest] = @{ ino = $ino; type = $IFREG; size = $data.Length;
                        direct = $direct; indirect = $indirect;
                        indir_frag = $indir_frag; dindir_frag = $dindir_frag;
@@ -603,6 +634,23 @@ if ($script:next_frag -gt $totalFrags) {
 }
 
 [System.IO.File]::WriteAllBytes($outPath, $image)
+
+# S545: 启动区间（供 install 写 MBR 清单；内核直接从 JLFS 文件区间读，不再
+# 在裸 LBA 262144 另存一份副本）。格式：KBT1 <lba> <size>，lba 以 512B 扇区计。
+if ($bootDest) {
+    if (!$extents.ContainsKey($bootDest)) {
+        [Console]::Error.WriteLine("mkjlfs.ps1: --boot-info-dest $bootDest is not in the image")
+        exit 2
+    }
+    if (!$bootOut) {
+        [Console]::Error.WriteLine("mkjlfs.ps1: --boot-info-dest needs --boot-info-out")
+        exit 2
+    }
+    $e = $extents[$bootDest]
+    [System.IO.File]::WriteAllText($bootOut, ("KBT1 {0} {1}`n" -f $e.lba, $e.size),
+        (New-Object System.Text.UTF8Encoding($false)))
+}
+
 Write-Output "JLFS image: $outPath ($($image.Length) bytes)"
 Write-Output ("  superblock @8192  magic=0x{0:x6}  bsize={1} fsize={2}" -f $FS_MAGIC, $BSIZE, $FSIZE)
 Write-Output "  inodes: $($nodes.Count)/$ipg  inode_table@frag$iblkno  data@frag$dblkno"

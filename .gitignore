@@ -16,6 +16,7 @@
 bsd45/hdd/BSD45.JLFS
 bsd45/hdd/BSD45.FFS
 bsd45/hdd/BSD45.ROOTFS.JLFS
+bsd45/hdd/BSD45.ROOTFS.KBT
 tools/putty/
 
 # ---- local reference trees / archives ----

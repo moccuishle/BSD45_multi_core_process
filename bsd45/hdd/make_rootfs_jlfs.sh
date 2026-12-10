@@ -118,6 +118,8 @@ overlay_files() {
         rel="${f#"$tree"/}"
         case "$rel" in
             .git/*|*/.git/*) continue ;;
+            # README.TXT 只属于 ISO 运行态说明，不是 rootfs 内容。
+            README.TXT) continue ;;
         esac
         printf '%s\n' "$rel"
     done < <(find "$tree" -type f -print0)
@@ -187,7 +189,10 @@ for line in "${SPECS[@]}"; do
     printf '%s\n' "$line" >> "$spec"
 done
 
-bash "$HERE/mkjlfs.sh" -o "$OUT" -size "$SIZE" -ipg "$IPG" --spec-file "$spec"
+# S545: 内核不再另存裸副本；启动区间由 mkjlfs 报告，install 写进 MBR 清单。
+kbt="${OUT%.*}.KBT"
+bash "$HERE/mkjlfs.sh" -o "$OUT" -size "$SIZE" -ipg "$IPG" --spec-file "$spec" \
+    --boot-info-dest /sbin/bsd45.elf --boot-info-out "$kbt"
 rc=$?
 rm -f "$spec"
 [[ -n "$EMPTY_TMP" ]] && rm -f "$EMPTY_TMP"
@@ -196,8 +201,9 @@ if ((rc == 0)); then
     nfiles=$(printf '%s\n' "${SPECS[@]}" | grep -c '=' || true)
     printf 'rootfs: %s (%s bytes, %s entries, payload %s bytes)\n' \
         "$OUT" "$(stat -c %s "$OUT")" "$nfiles" "$payload"
-    printf '  layer2 userland: %d programs -> /bin, /sbin/init, /hello\n' \
+    printf '  layer2 userland: %d programs -> /bin, /sbin/init, /sbin/bsd45.elf, /hello\n' \
         "${#BASE[@]}"
     printf '  layer1 overlay : %s -> /\n' "$OVERLAY"
+    [[ -f "$kbt" ]] && printf '  boot extent    : %s (%s)\n' "$kbt" "$(cat "$kbt")"
 fi
 exit $rc

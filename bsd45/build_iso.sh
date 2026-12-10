@@ -147,6 +147,14 @@ if bash "$ws/hdd/make_rootfs_jlfs.sh" "$ws/hdd/BSD45.ROOTFS.JLFS"; then
 	if [ -f "$jlfs_img" ]; then
 		cp -f "$jlfs_img" "$isodir/BSD45.JLFS"
 		echo "BSD45.JLFS (rootfs): $(fsize "$jlfs_img") bytes"
+		# S545: 内核启动区间（/sbin/bsd45.elf 的连续数据块），install 写进 MBR。
+		kbt="${jlfs_img%.*}.KBT"
+		if [ ! -f "$kbt" ]; then
+			echo "ERROR: missing $kbt (kernel boot extent)" >&2
+			exit 1
+		fi
+		cp -f "$kbt" "$isodir/BSD45.KBT"
+		echo "BSD45.KBT: $(cat "$kbt")"
 	fi
 else
 	echo "ERROR: make_rootfs_jlfs.sh failed, BSD45.JLFS not shipped" >&2

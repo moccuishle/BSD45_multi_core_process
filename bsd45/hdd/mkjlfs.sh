@@ -133,6 +133,8 @@ OUT=""
 SIZE=$((64 * 1024 * 1024))
 IPG=128
 SPEC_FILE=""
+BOOT_DEST=""
+BOOT_OUT=""
 declare -a POSITIONAL=()
 
 while (($#)); do
@@ -141,6 +143,8 @@ while (($#)); do
         -size|--size) SIZE="$2"; shift 2 ;;
         -ipg|--ipg) IPG="$2"; shift 2 ;;
         --spec-file) SPEC_FILE="$2"; shift 2 ;;
+        --boot-info-dest) BOOT_DEST="$2"; shift 2 ;;
+        --boot-info-out) BOOT_OUT="$2"; shift 2 ;;
         -h|--help)
             sed -n '2,16p' "$0"
             exit 0
@@ -342,47 +346,66 @@ for spec in "${SPECS[@]}"; do
         exit 2
     fi
 
+    # S545: 先按逻辑顺序分配全部数据块，使一个文件占据一段连续区间，
+    # 间接块放在其后。启动路径直接从 /sbin/bsd45.elf 的 JLFS 区间读。
+    declare -a datablocks=()
+    for ((i = 0; i < nblocks; i++)); do
+        datablocks+=("$next_frag")
+        next_frag=$((next_frag + FRAG))
+    done
+    for ((i = 1; i < nblocks; i++)); do
+        if ((datablocks[i] != datablocks[i - 1] + FRAG)); then
+            printf 'mkjlfs.sh: internal: %s data blocks are not contiguous\n' "$dest" >&2
+            exit 2
+        fi
+    done
     declare -a direct=()
     nd=$((nblocks < 12 ? nblocks : 12))
     for ((i = 0; i < nd; i++)); do
-        direct+=("$next_frag")
-        next_frag=$((next_frag + FRAG))
+        direct+=("${datablocks[i]}")
     done
     declare -a indirect=()
     indir_frag=0
     declare -a dindir=()
     declare -a dindir_ptrs=()
     dindir_frag=0
+    idx=$nd
     rest=$((nblocks - 12))
     if ((rest > 0)); then
         n1=$((rest < NINDIR ? rest : NINDIR))
-        indir_frag=$next_frag
-        next_frag=$((next_frag + FRAG))
         for ((i = 0; i < n1; i++)); do
-            indirect+=("$next_frag")
-            next_frag=$((next_frag + FRAG))
+            indirect+=("${datablocks[idx + i]}")
         done
+        idx=$((idx + n1))
         rest=$((rest - n1))
     fi
+    declare -a subblocks=()
     while ((rest > 0)); do
-        if ((dindir_frag == 0)); then
-            dindir_frag=$next_frag
-            next_frag=$((next_frag + FRAG))
-        fi
-        sub=$next_frag
-        next_frag=$((next_frag + FRAG))
         n=$((rest < NINDIR ? rest : NINDIR))
         declare -a sp=()
         for ((i = 0; i < n; i++)); do
-            sp+=("$next_frag")
-            next_frag=$((next_frag + FRAG))
+            sp+=("${datablocks[idx + i]}")
         done
-        dindir+=("$sub")
-        DINDIR_ENTRIES+=("$sub:${sp[*]}")
-        dindir_ptrs+=("${sp[@]}")
+        idx=$((idx + n))
         rest=$((rest - n))
+        subblocks+=("${sp[*]}")
     done
-    if ((dindir_frag > 0)); then
+    # 元数据块（间接块、二级间接子块）排在连续数据区间之后
+    if ((${#indirect[@]} > 0)); then
+        indir_frag=$next_frag
+        next_frag=$((next_frag + FRAG))
+    fi
+    for pstr in "${subblocks[@]}"; do
+        sub=$next_frag
+        next_frag=$((next_frag + FRAG))
+        dindir+=("$sub")
+        DINDIR_ENTRIES+=("$sub:$pstr")
+        read -ra sp <<< "$pstr"
+        dindir_ptrs+=("${sp[@]}")
+    done
+    if ((${#dindir[@]} > 0)); then
+        dindir_frag=$next_frag
+        next_frag=$((next_frag + FRAG))
         DINDIR_BLOCKS+=("$dindir_frag:${dindir[*]}")
     fi
 
@@ -768,5 +791,27 @@ printf '  superblock @8192  magic=0x%06x  bsize=%d fsize=%d\n' \
     "$FS_MAGIC" "$BSIZE" "$FSIZE"
 printf '  inodes: %d/%d  inode_table@frag%d  data@frag%d\n' \
     "$NNODE" "$ipg" "$iblkno" "$dblkno"
+
+# S545: 启动区间（供 install 写 MBR 清单；内核直接从 JLFS 文件区间读）。
+# 格式：KBT1 <lba> <size>，lba 以 512B 扇区计。
+if [[ -n "$BOOT_DEST" ]]; then
+    if [[ -z "$BOOT_OUT" ]]; then
+        printf 'mkjlfs.sh: --boot-info-dest needs --boot-info-out\n' >&2
+        exit 2
+    fi
+    bidx=-1
+    for ((i = 0; i < NNODE; i++)); do
+        if [[ "${NODE_TYPE[i]}" == "f" && "${NODE_PATH[i]}" == "$BOOT_DEST" ]]; then
+            bidx=$i
+            break
+        fi
+    done
+    if ((bidx < 0)); then
+        printf 'mkjlfs.sh: --boot-info-dest %s is not in the image\n' "$BOOT_DEST" >&2
+        exit 2
+    fi
+    read -r blba _ <<< "${NODE_DIRECT[bidx]}"
+    printf 'KBT1 %s %s\n' "$blba" "${NODE_SIZE[bidx]}" > "$BOOT_OUT"
+fi
 
 exit 0

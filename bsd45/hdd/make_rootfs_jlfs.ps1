@@ -116,6 +116,8 @@ $ovRoot = (Resolve-Path $OVERLAY).Path.TrimEnd('\', '/')
 Get-ChildItem -LiteralPath $ovRoot -Recurse -File -Force | Sort-Object FullName | ForEach-Object {
     $rel = Get-RelPath $ovRoot $_.FullName
     if ($rel -match '(^|/)\.git/') { return }
+    # README.TXT 只属于 ISO 运行态说明，不是 rootfs 内容。
+    if ($rel -ieq 'README.TXT') { return }
     $dest = '/' + $rel
     [void]$over.Add(@{ dest = $dest; src = $_.FullName })
     $overHas[$dest] = $true
@@ -157,6 +159,8 @@ if (($payload + $reserve) -gt $SIZE) {
 }
 
 $specPath = [IO.Path]::GetTempFileName()
+# S545: 内核不再另存裸副本；启动区间由 mkjlfs 报告，install 写进 MBR 清单。
+$kbtPath = [IO.Path]::ChangeExtension($OUT, '.KBT')
 $rc = 2
 try {
     $lines = @()
@@ -164,7 +168,8 @@ try {
     [IO.File]::WriteAllText($specPath, (($lines -join "`n") + "`n"),
         (New-Object System.Text.UTF8Encoding($false)))
     & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $HERE 'mkjlfs.ps1') `
-        -o $OUT -size $SIZE -ipg $IPG --spec-file $specPath
+        -o $OUT -size $SIZE -ipg $IPG --spec-file $specPath `
+        --boot-info-dest '/sbin/bsd45.elf' --boot-info-out $kbtPath
     $rc = $LASTEXITCODE
 } finally {
     if (Test-Path $specPath) { Remove-Item -LiteralPath $specPath -Force -ErrorAction SilentlyContinue }
@@ -176,5 +181,8 @@ if ($rc -eq 0) {
         $OUT, (Get-Item $OUT).Length, $specs.Count, $payload)
     Write-Host ("  layer2 userland: {0} programs -> /bin, /sbin/init, /sbin/bsd45.elf, /hello" -f $base.Count)
     Write-Host ("  layer1 overlay : {0} -> /" -f $OVERLAY)
+    if (Test-Path $kbtPath) {
+        Write-Host ("  boot extent    : {0} ({1})" -f $kbtPath, (Get-Content $kbtPath -Raw).Trim())
+    }
 }
 exit $rc

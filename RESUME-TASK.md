@@ -44,15 +44,15 @@
    `bash tools/all_tests.sh`（含已知失效项，以单项脚本结果为准）。
 
 4. **从哪继续**：看 §一“当前状态”第一行的最新提交，再看 §二“下一步”。
-   本入口修订于 S544；最新提交 S544（i386 安装镜像改成真正的 rootfs：
+   本入口修订于 S545；最新提交 S545（i386 rootfs 修正：core→sys、
+   打包去掉 README.TXT、内核不再另存裸副本，改为从 JLFS 文件
+   `/sbin/bsd45.elf` 的连续数据区间直接启动）。
+   上一提交 S544（i386 安装镜像改成真正的 rootfs：
    `rootfs_overlay/` 的目录层级 + `/bin` 全部 libexec 程序 + `/sbin`
-   放 init 与内核副本，ISO 安装到虚拟盘后即为该 JLFS 根）。
+   放 init 与内核，ISO 安装到虚拟盘后即为该 JLFS 根）。
    上一提交 S543（纯 Windows 构建链下的 P1 压力测试：
    `tools/soak_p1.ps1` + qdrive 检查点主动查询，1000 循环 / 8 vCPU /
    3 GB，0.5–8.5 分钟 17 个检查点全部命中，零 TRAP/fault/gap）。
-   上一功能提交 S542（ARM/MIPS 的 monitor `map`
-   命令打通，两端口各有专用 `KVA_MON_MAP` 窗口；MIPS 首次编译修复
-   `system.asm` 的 `andi` 20 位掩码错误，`pte` 报告改查软件页表）。
 
 5. **提交约定（必须）**：每阶段同时推 `origin main` 与 `alloc main`；
    commit 签名固定两行：
@@ -66,10 +66,14 @@
 
 ### 一、当前状态
 
-- 最新提交：S544（i386 安装镜像改成真正的 rootfs：`rootfs_overlay/` 的
+- 最新提交：S545（i386 rootfs 修正：`rootfs_overlay/core`→`sys`，
+  打包不再带 `README.TXT`；内核不再在裸 LBA 262144 另存副本，改为
+  mkjlfs 保证文件数据块连续并输出 `/BSD45.KBT`，install 把该区间写进
+  MBR 清单，stage1 直接从 `/sbin/bsd45.elf` 的数据块启动，见下方
+  S545 小节）。
+  上一提交 S544（i386 安装镜像改成真正的 rootfs：`rootfs_overlay/` 的
   文件夹层级成为 JLFS 根，`/bin` 放全部 libexec 程序，`/sbin` 放 init
-  与内核副本 `bsd45.elf`；`build_iso.ps1`/`build_iso.sh` 的 i386 分支
-  改用它，见下方 S544 小节）。
+  与内核；`build_iso.ps1`/`build_iso.sh` 的 i386 分支改用它）。
   上一提交 S543（P1 压力测试，全程只用 Windows 构建链：gcc→PE→COFF→
   objcopy→ELF；新增 `tools/soak_p1.ps1` 与 qdrive 检查点探针，1000 循环
   混合负载跑 592 s，30–510 s 共 17 个检查点主动查询全部命中，零
@@ -856,14 +860,47 @@
       条目 / 4,059,136 B / 63 inodes；同时把 ELF 头检查从 `xxd` 改成
       `od`（MSYS2 默认没有 xxd，原脚本会静默失败）。
 
-### 二、下一步（S544 已完成）
+- **S545（i386 rootfs 修正：core→sys、去 README、内核从文件区间直接启动）**：
+  - `rootfs_overlay/core` 改名为 `rootfs_overlay/sys`（`git mv`，目录内只有
+    `.keep`；全仓库无其它引用）。
+  - `make_rootfs_jlfs.ps1`/`.sh` 打包时跳过根目录 `README.TXT`（它只属于
+    ISO 运行态说明，不进 rootfs）；镜像条目 54→53。
+  - **内核不再另存裸副本**：此前 install 把 `/BSD45.ELF` 流式写到裸
+    LBA 262144，同时 rootfs 里又有一份 `/sbin/bsd45.elf`，同一内核在盘上
+    存在两次，且启动读的是裸副本。现改为：
+    1. `mkjlfs.ps1`/`.sh` 调整分配顺序——先按逻辑顺序分配一个文件的全部
+       数据块（连续），间接块排在数据区间之后；并新增
+       `--boot-info-dest DEST --boot-info-out FILE`，输出
+       `KBT1 <lba> <bytes>`（lba 以 512B 扇区计）。
+    2. `make_rootfs_jlfs.*` 用它把 `/sbin/bsd45.elf` 的区间写到
+       `hdd/BSD45.ROOTFS.KBT`；`build_iso.*` 以 `BSD45.KBT` 放进 ISO 根。
+    3. `install.c` 不再流式写 `/bsd45.elf`；改为读 `/bsd45.kbt`，把
+       lba/字节数写进 MBR 的 `BDMF` 清单；容量检查改为只需容纳 JLFS 镜像。
+       stage1/stage2 与 ISO 运行态路径不变。
+  - 验证（Windows 构建链）：
+    - rootfs 镜像 67,108,864 B、62 inodes、53 条目、payload 4,055,040 B；
+      KBT = `KBT1 1184 277524`；
+    - `test_hdd_install.ps1` → `install: SUCCESS` + `DISK BOOT OK`；
+    - 装好的 `build\testdisk.raw` 里：MBR 清单 `BDMF` 位于偏移 312，
+      `lba=1184 len=277524 stage2=388`；磁盘 LBA 1184 起的 277,524 字节
+      与 `build/bsd45.elf` 逐字节相同；LBA 262144 起 4 KiB 全 0（确认没有
+      第二份裸内核）；
+    - 无 CD 从该盘启动：`ls /` = `bin etc home include sbin sys tmp usr`
+      + `hello`（无 `core`、无 `README.TXT`）；`ls /sbin` = `init`、
+      `bsd45.elf`；`ls /bin` 41 个程序；`/bin/pthread` → PASS；
+      `exit 0` → `[user exit 0]`；
+    - `tools/test_s3.ps1` → `S3: PASSED`（ISO 运行态无回归）。
+  - 说明：`mkjlfs.py`（legacy `make_install_jlfs.py` 路径）未改分配顺序；
+    i386 的 ISO 构建只用 ps1/sh 两条链，两条链均已更新。
 
-S544（i386 安装 rootfs）完成：装到虚拟盘的 JLFS 根就是
-`rootfs_overlay` 的层级，`/bin` 全部测试程序、`/sbin` init+内核副本。
-当前最新提交是 S544。可选后续项：
+### 二、下一步（S545 已完成）
+
+S545（i386 rootfs 修正）完成：`/` 下是 `bin etc home include sbin sys
+tmp usr`（+hello），`/sbin` 里就是启动用的内核文件本体，盘上不再有第二
+份内核。当前最新提交是 S545。可选后续项：
 
 1. 把同样的 rootfs 安装镜像推广到 amd64（需先有 amd64 的
-   `out/userland-amd64` 与内核 LBA/镜像布局约定），MIPS/ARM 暂不涉及。
+   `out/userland-amd64` 与内核启动区间约定），MIPS/ARM 暂不涉及。
 2. 把 soak 拉长到 §7.1 的 3 小时档（如 5000–10000 循环），并加入
    `proctest`/`ipctest`/`spin`/`cpubench` 等更重负载；`soak_p1.ps1`
    的 `-Loops`/`-Smp`/`-Mem` 已参数化，直接改参数即可。

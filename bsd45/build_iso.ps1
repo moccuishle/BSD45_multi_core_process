@@ -228,6 +228,11 @@ if ($Arch -eq "i386") {
     if (Test-Path $jlfsImg) {
         Copy-Item $jlfsImg "$isodir\BSD45.JLFS" -Force
         Write-Host ("BSD45.JLFS (rootfs): {0:N0} bytes" -f (Get-Item $jlfsImg).Length)
+        # S545: 内核启动区间（/sbin/bsd45.elf 的连续数据块），install 写进 MBR。
+        $kbt = [IO.Path]::ChangeExtension($jlfsImg, '.KBT')
+        if (!(Test-Path $kbt)) { throw "missing $kbt (kernel boot extent)" }
+        Copy-Item $kbt "$isodir\BSD45.KBT" -Force
+        Write-Host ("BSD45.KBT: {0}" -f (Get-Content $kbt -Raw).Trim())
     }
 }
 

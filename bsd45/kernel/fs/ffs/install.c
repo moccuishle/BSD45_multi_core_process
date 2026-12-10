@@ -4,22 +4,32 @@
  * Guest-side half of the Ubuntu-style install flow.  Booted from the live
  * ISO, the on-board monitor's `install` command:
  *   1. detects the VMware virtual ATA disk (primary master, LBA28);
- *   2. streams /BSD45.JLF (8.3 name for BSD45.JLFS) and /BSD45.ELF off the ISO;
- *   3. writes the FFS image, the boot stages and the kernel to the disk;
+ *   2. streams /BSD45.JLF (8.3 name for BSD45.JLFS) off the ISO;
+ *   3. writes the JLFS rootfs image, the boot stages and the patched MBR;
  *   4. prints "reboot, disconnect the ISO" for the next boot from disk.
  *
  * Disk layout (512-byte sectors, no partitions -- a "superfloppy" MBR):
  *
- *   LBA 0        MBR = stage1_hdd (patched with kernel LBA/size)
+ *   LBA 0        MBR = stage1_hdd (patched with the kernel boot extent)
  *   LBA 1..8     stage2, the 32-bit ELF loader (8 sectors reserved)
- *   LBA 16..     FFS superblock (image byte 8192) and the whole FFS image
- *   LBA 262144.. raw ELF kernel loaded by stage1 to 0x10000 (128 MiB)
+ *   LBA 16..     JLFS rootfs image (superblock at image byte 8192)
+ *
+ * S545: the kernel is no longer copied to a raw LBA.  It lives once, as the
+ * JLFS file /sbin/bsd45.elf, and the boot stages read its data extent
+ * directly.  mkjlfs allocates a file's data blocks as one contiguous run and
+ * reports it in /BSD45.KBT ("KBT1 <lba> <bytes>"); install patches that
+ * extent into the MBR manifest, exactly like a boot manager reading the
+ * kernel image out of the system directory.
+ * 中文：内核只以 JLFS 文件 /sbin/bsd45.elf 存在一次，不再另存裸副本。
+ * mkjlfs 让一个文件的数据块连续并把它写进 /BSD45.KBT（"KBT1 <lba> <字节数>"），
+ * install 把这个区间写进 MBR 清单，启动阶段直接从该区间读——等价于
+ * Windows 的引导管理器从系统目录里读内核镜像。
  *
  * mkffs.py leaves the first 8192 image bytes unused, so writing the whole
  * image from disk LBA 0 makes image byte N land at disk LBA N/512; the FFS
  * superblock at byte 8192 then sits at LBA 16 exactly where ffs.c reads it.
  * The MBR/stage2 overwrite image bytes 0..4607 (the unused FFS boot area).
- * A 64 MiB JLFS image ends at LBA 131072, well before the kernel.
+ * A 64 MiB JLFS image ends at LBA 131072.
  *
  * To stay independent of the pmap/VM layer, files are streamed one 2048-byte
  * ISO sector at a time through a small static buffer (no scratch VA window).
@@ -51,7 +61,6 @@ extern const unsigned int  stage2_bin_len;
 #define D_MBR_LBA	0
 #define D_STAGE2_LBA	1
 #define D_STAGE2_SECS	8
-#define D_KERNEL_LBA	262144	/* raw ELF kernel (128 MiB, after the 64 MiB JLFS image) */
 
 static unsigned char iso_sec[ISO_SECSZ];
 static unsigned char mbr[SECSZ];
@@ -110,22 +119,12 @@ emit_ffs(unsigned chunk, const unsigned char *sec)
 	    -1 : 0);
 }
 
-/* 中文：把一个内核区块写到磁盘的 D_KERNEL_LBA + chunk*4 处 */
-/* EN: Emit a kernel chunk to the disk at D_KERNEL_LBA + chunk*4. */
-static int
-emit_kernel(unsigned chunk, const unsigned char *sec)
-{
-
-	return (ata_write(D_KERNEL_LBA + chunk * ISO_SECS_PER_DISK,
-	    ISO_SECS_PER_DISK, sec) < 0 ? -1 : 0);
-}
-
-/* 中文：在 mbr 中查找并改写 "BDMF" 清单（内核 LBA、内核字节数、stage2 字节数），返回偏移，找不到返回 -1 */
-/* EN: Patch the "BDMF" manifest inside mbr (kernel LBA, kernel byte count, stage2 byte count);
+/* 中文：把内核启动区间（来自 /BSD45.KBT）写进 MBR 清单，返回偏移，找不到返回 -1 */
+/* EN: Patch the kernel boot extent (from /BSD45.KBT) into the MBR manifest;
  * returns offset or -1.
  */
 static int
-patch_manifest(unsigned klen)
+patch_manifest(unsigned klba, unsigned klen)
 {
 	int i, off = -1;
 
@@ -138,10 +137,10 @@ patch_manifest(unsigned klen)
 	}
 	if (off < 0)
 		return (-1);
-	mbr[off + 4 + 0] = (unsigned char)(D_KERNEL_LBA);
-	mbr[off + 4 + 1] = (unsigned char)(D_KERNEL_LBA >> 8);
-	mbr[off + 4 + 2] = (unsigned char)(D_KERNEL_LBA >> 16);
-	mbr[off + 4 + 3] = (unsigned char)(D_KERNEL_LBA >> 24);
+	mbr[off + 4 + 0] = (unsigned char)(klba);
+	mbr[off + 4 + 1] = (unsigned char)(klba >> 8);
+	mbr[off + 4 + 2] = (unsigned char)(klba >> 16);
+	mbr[off + 4 + 3] = (unsigned char)(klba >> 24);
 	mbr[off + 8 + 0] = (unsigned char)(klen);
 	mbr[off + 8 + 1] = (unsigned char)(klen >> 8);
 	mbr[off + 8 + 2] = (unsigned char)(klen >> 16);
@@ -153,12 +152,68 @@ patch_manifest(unsigned klen)
 	return (off);
 }
 
-/* 中文：install 命令主体：把 ISO 上的 FFS 镜像、stage2 引导程序、内核与 MBR 依次写入 VMware 虚拟磁盘，成功返回 0、失败返回 -1 */
-/* EN: The install command body. Returns 0 on success, -1 on failure. */
+/* 中文：解析 ISO 上的 /BSD45.KBT（"KBT1 <lba> <bytes>"），取得 /sbin/bsd45.elf
+ * 在磁盘上的连续数据区间；成功返回 0 */
+/* EN: Parse /BSD45.KBT on the ISO ("KBT1 <lba> <bytes>") to get the
+ * contiguous data extent of /sbin/bsd45.elf; returns 0 on success.
+ */
+static int
+read_kbt(unsigned *lba, unsigned *len)
+{
+	struct vnode *vp = 0;
+	unsigned char *p;
+	unsigned v, n;
+
+	if (vfs_namei("/bsd45.kbt", &vp) < 0 || vp == 0 || vp->type != VREG) {
+		printf("install: /bsd45.kbt: not found in ISO\n");
+		return (-1);
+	}
+	if (vp->size < 8 || vp->size > ISO_SECSZ) {
+		printf("install: /bsd45.kbt: bad size %d\n", vp->size);
+		vn_put(vp);
+		return (-1);
+	}
+	if (atapi_read(vp->lba, 1, iso_sec) < 0) {
+		printf("install: /bsd45.kbt: CD read error at lba %d\n", vp->lba);
+		vn_put(vp);
+		return (-1);
+	}
+	vn_put(vp);
+	p = iso_sec;
+	if (p[0] != 'K' || p[1] != 'B' || p[2] != 'T' || p[3] != '1') {
+		printf("install: /bsd45.kbt: bad magic\n");
+		return (-1);
+	}
+	n = 4;
+	while (n < ISO_SECSZ && (p[n] == ' ' || p[n] == '\t'))
+		n++;
+	v = 0;
+	while (n < ISO_SECSZ && p[n] >= '0' && p[n] <= '9')
+		v = v * 10 + (unsigned)(p[n++] - '0');
+	*lba = v;
+	while (n < ISO_SECSZ && (p[n] == ' ' || p[n] == '\t'))
+		n++;
+	v = 0;
+	while (n < ISO_SECSZ && p[n] >= '0' && p[n] <= '9')
+		v = v * 10 + (unsigned)(p[n++] - '0');
+	*len = v;
+	if (*len == 0) {
+		printf("install: /bsd45.kbt: zero kernel length\n");
+		return (-1);
+	}
+	return (0);
+}
+
+/* 中文：install 命令主体：把 ISO 上的 JLFS rootfs 镜像、stage2 引导程序与
+ * 打上内核启动区间的 MBR 依次写入虚拟磁盘，成功返回 0、失败返回 -1 */
+/* EN: The install command body: write the JLFS rootfs image, stage 2 and the
+ * MBR carrying the kernel boot extent to the virtual disk.  Returns 0 on
+ * success, -1 on failure. */
 int
 install_to_disk(void)
 {
-	unsigned cap, klen;
+	struct vnode *vp = 0;
+	unsigned cap, klen, klba, imglen;
 
 	printf("\ninstall: BSD45 ISO -> VMware virtual disk\n");
 
@@ -172,13 +227,21 @@ install_to_disk(void)
 	}
 	cap = ata_capacity();
 	printf("install: ATA disk %d sectors (%d MiB)\n", cap, cap / 2048);
-	if (cap < (D_KERNEL_LBA + 1024)) {
+	/* S545: the disk only has to hold the JLFS image; there is no second,
+	 * raw kernel copy 128 MiB in. */
+	if (vfs_namei("/bsd45.jlf", &vp) < 0 || vp == 0) {
+		printf("install: /bsd45.jlf: not found in ISO\n");
+		return (-1);
+	}
+	imglen = vp->size;
+	vn_put(vp);
+	if (cap < (imglen / SECSZ + 2048)) {
 		printf("install: disk too small (need >= %d sectors)\n",
-		    D_KERNEL_LBA + 1024);
+		    imglen / SECSZ + 2048);
 		return (-1);
 	}
 
-	/* ---- 1. JLFS image from the ISO -> disk LBA 0 (image byte N -> N/512) */
+	/* ---- 1. JLFS rootfs image -> disk LBA 0 (image byte N -> N/512) --- */
 	/* NOTE: iso_readdir() lowercases ISO names, so query paths are lowercase.
 	 * ISO9660 level 1 uses 8.3 names, so BSD45.JLFS is stored as BSD45.JLF. */
 	printf("install: writing /bsd45.jlf to disk ...\n");
@@ -188,7 +251,15 @@ install_to_disk(void)
 	}
 	printf("install: JLFS written (%d bytes)\n", streamed_len);
 
-	/* ---- 2. stage2 (ELF loader) -> disk LBA 1 ------------------------ */
+	/* ---- 2. kernel boot extent from the rootfs file ------------------ */
+	if (read_kbt(&klba, &klen) < 0) {
+		printf("install: cannot read the kernel boot extent\n");
+		return (-1);
+	}
+	printf("install: kernel = /sbin/bsd45.elf, lba %d, %d bytes\n",
+	    klba, klen);
+
+	/* ---- 3. stage2 (ELF loader) -> disk LBA 1 ------------------------ */
 	if (stage2_bin_len > sizeof(s2)) {
 		printf("install: stage2 too big\n");
 		return (-1);
@@ -202,28 +273,18 @@ install_to_disk(void)
 		return (-1);
 	}
 
-	/* ---- 3. raw ELF kernel -> disk LBA 8192 -------------------------- */
-	printf("install: writing /bsd45.elf to disk ...\n");
-	if (stream_iso_file("/bsd45.elf", emit_kernel) < 0) {
-		printf("install: cannot write /bsd45.elf\n");
-		return (-1);
-	}
-	klen = streamed_len;
-	printf("install: kernel written (%d bytes, %d sectors at LBA %d)\n",
-	    klen, (klen + SECSZ - 1) / SECSZ, D_KERNEL_LBA);
-
 	/* ---- 4. MBR / stage1_hdd with patched manifest -> LBA 0 ---------- */
 	if (stage1_hdd_bin_len != SECSZ) {
 		printf("install: bad stage1_hdd size %d\n", stage1_hdd_bin_len);
 		return (-1);
 	}
 	bcopy(stage1_hdd_bin, mbr, SECSZ);
-	if (patch_manifest(klen) < 0) {
+	if (patch_manifest(klba, klen) < 0) {
 		printf("install: manifest magic not found\n");
 		return (-1);
 	}
-	printf("install: writing MBR (kernel LBA %d, %d bytes) at LBA 0\n",
-	    D_KERNEL_LBA, klen);
+	printf("install: writing MBR (kernel extent LBA %d, %d bytes) at LBA 0\n",
+	    klba, klen);
 	if (ata_write(D_MBR_LBA, 1, mbr) < 0) {
 		printf("install: MBR write failed\n");
 		return (-1);
