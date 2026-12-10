@@ -44,7 +44,10 @@
    `bash tools/all_tests.sh`（含已知失效项，以单项脚本结果为准）。
 
 4. **从哪继续**：看 §一“当前状态”第一行的最新提交，再看 §二“下一步”。
-   本入口修订于 S543；最新提交 S543（纯 Windows 构建链下的 P1 压力测试：
+   本入口修订于 S544；最新提交 S544（i386 安装镜像改成真正的 rootfs：
+   `rootfs_overlay/` 的目录层级 + `/bin` 全部 libexec 程序 + `/sbin`
+   放 init 与内核副本，ISO 安装到虚拟盘后即为该 JLFS 根）。
+   上一提交 S543（纯 Windows 构建链下的 P1 压力测试：
    `tools/soak_p1.ps1` + qdrive 检查点主动查询，1000 循环 / 8 vCPU /
    3 GB，0.5–8.5 分钟 17 个检查点全部命中，零 TRAP/fault/gap）。
    上一功能提交 S542（ARM/MIPS 的 monitor `map`
@@ -63,7 +66,11 @@
 
 ### 一、当前状态
 
-- 最新提交：S543（P1 压力测试，全程只用 Windows 构建链：gcc→PE→COFF→
+- 最新提交：S544（i386 安装镜像改成真正的 rootfs：`rootfs_overlay/` 的
+  文件夹层级成为 JLFS 根，`/bin` 放全部 libexec 程序，`/sbin` 放 init
+  与内核副本 `bsd45.elf`；`build_iso.ps1`/`build_iso.sh` 的 i386 分支
+  改用它，见下方 S544 小节）。
+  上一提交 S543（P1 压力测试，全程只用 Windows 构建链：gcc→PE→COFF→
   objcopy→ELF；新增 `tools/soak_p1.ps1` 与 qdrive 检查点探针，1000 循环
   混合负载跑 592 s，30–510 s 共 17 个检查点主动查询全部命中，零
   TRAP/fault/gap，见下方 S543 小节）。
@@ -806,17 +813,63 @@
   - 结论：本阶段未发现功能 bug，内核代码未改动；`--gaplog` 无任何
     serial gap 记录。
 
-### 二、下一步（S543 已完成）
+- **S544（i386 安装 JLFS 改成真正的 rootfs，2026-12-11）**：
+  - 需求：ISO 把内核和 rootfs 装到虚拟硬盘后，JLFS 里的目录层级就是
+    `bsd45/rootfs_overlay` 的层级；`/bin` 放全部 libexec 程序，`/sbin`
+    放系统半边（init 与内核本体），路径仍按 Unix `/` 组织；只做 i386。
+  - 新增 `hdd/make_rootfs_jlfs.ps1`（Windows 端口）与
+    `hdd/make_rootfs_jlfs.sh`（Bash 版，本次随提交入库）。镜像根由
+    两层合并：
+    1. `rootfs_overlay/` 下的文件/目录原样进镜像（bin core etc home
+       include sbin tmp README.TXT），空目录用 `.keep` 占位（JLFS 没有
+       独立的空目录项，mkjlfs 只为文件建父目录）；
+    2. `out/userland/*.elf` → `/bin/<名字>`（41 个：aiotest、badptr、
+       cat、cowtest、cp、cpubench、crash、date、df、echo、false、
+       fdbench、grep、head、hello、ipctest、kill、ls、mkdir、mmaptest、
+       mount、mv、proctest、ps、pthmain、pthpreempt、pthread、rdstress、
+       rm、rmdir、schedtest、sh、sleep、spin、subtest、tail、true、
+       uname、uring、vmstat、wc），`init.elf` → `/sbin/init`，
+       `build/bsd45.elf` → `/sbin/bsd45.elf`（内核副本；启动仍从裸
+       LBA 262144 读，这份是 rootfs 成员），另保留 `/hello` 兼容
+       monitor 的 `run /hello`。
+    冲突时 overlay 层优先。
+  - 仅 i386：每个 ELF 载荷都校验 ELFCLASS32 + LSB + e_machine=EM_386，
+    amd64/mips 的 userland 会被拒绝；`ARCH` 非 i386 直接退出 2。
+  - 接线：`build_iso.ps1`/`build_iso.sh` 的 i386 分支不再调用
+    `make_install_jlfs.*`（旧的 24 项硬编码探针清单），改调
+    `make_rootfs_jlfs.*` 生成 `hdd/BSD45.ROOTFS.JLFS`，再以 ISO 名
+    `BSD45.JLFS` 放进 ISO 根（8.3 落到 `BSD45.JLF`，install 仍读它）。
+    `.gitignore` 增加 `bsd45/hdd/BSD45.ROOTFS.JLFS`。
+  - 验证（Windows 单一宿主）：
+    - `make_rootfs_jlfs.ps1` → 67,108,864 B、63 inodes、54 个条目、
+      payload 4,059,136 B；`build_iso.ps1` → ISO 134,496,256 B；
+    - `tools/test_hdd_install.ps1` → `install: SUCCESS` +
+      `*** DISK BOOT OK (FFS/JLFS root mounted) ***`；
+    - 从装好的虚拟盘启动（无 CD）后：
+      `ls /` = `bin core etc home include README.TXT sbin tmp usr`
+      （+`hello`）；`ls /bin` = 上述 41 个程序（含 `sh`、`pthread`）；
+      `ls /sbin` = `init`、`bsd45.elf`；`cat /etc/profile` 输出
+      overlay 的原文；`/bin/pthread` → `pthreadtest: PASS`；
+      `exit 0` → `[user exit 0]`；
+    - `tools/test_s3.ps1` → `S3: PASSED`（ISO 运行态无回归）；
+    - Bash 路径用 MSYS2 bash 跑通 `make_rootfs_jlfs.sh`：同样 54 个
+      条目 / 4,059,136 B / 63 inodes；同时把 ELF 头检查从 `xxd` 改成
+      `od`（MSYS2 默认没有 xxd，原脚本会静默失败）。
 
-S543（Windows 构建链 P1 压测）完成，1000 循环零故障。当前最新提交是
-S543。可选后续项：
+### 二、下一步（S544 已完成）
 
-1. 把 soak 拉长到 §7.1 的 3 小时档（如 5000–10000 循环），并加入
+S544（i386 安装 rootfs）完成：装到虚拟盘的 JLFS 根就是
+`rootfs_overlay` 的层级，`/bin` 全部测试程序、`/sbin` init+内核副本。
+当前最新提交是 S544。可选后续项：
+
+1. 把同样的 rootfs 安装镜像推广到 amd64（需先有 amd64 的
+   `out/userland-amd64` 与内核 LBA/镜像布局约定），MIPS/ARM 暂不涉及。
+2. 把 soak 拉长到 §7.1 的 3 小时档（如 5000–10000 循环），并加入
    `proctest`/`ipctest`/`spin`/`cpubench` 等更重负载；`soak_p1.ps1`
    的 `-Loops`/`-Smp`/`-Mem` 已参数化，直接改参数即可。
-2. `mkdisk.*`（FFS 3 MiB 小镜像路径）保持 LBA 8192，属按设计的小盘专用；
+3. `mkdisk.*`（FFS 3 MiB 小镜像路径）保持 LBA 8192，属按设计的小盘专用；
    大镜像走 `mkdiskjlfs.*`（262144 / 192 MiB）。
-3. ARM 上启动早期仍会打印一次 `console: VGA PTE clobbered frame 40000`
+4. ARM 上启动早期仍会打印一次 `console: VGA PTE clobbered frame 40000`
    （MIPS 同款 `frame 0`）；这是通用 pccon 探针对"本端口没有 VGA 映射"
    的如实告警，不影响启动与用例，如需可让探针在无 VGA 端口跳过。
 

@@ -214,17 +214,20 @@ foreach ($pair in @(
     $srcf = Join-Path $ws ("out\userland\{0}.elf" -f $pair[0])
     if (Test-Path $srcf) { Copy-Item $srcf ("$isodir\bin\{0}.ELF" -f $pair[1]) -Force }
 }
-# S-install: build the native-JLFS image that the in-guest `install` command
-# writes to the VMware virtual disk.  It is shipped on the ISO as BSD45.JLFS.
-# Pure-PowerShell port (hdd/make_install_jlfs.ps1 -> mkjlfs.ps1); no python.
-# amd64 currently boots the same ISO root without the installer image.
+# S544: build the i386 JLFS *rootfs* image that the in-guest `install`
+# command writes to the virtual disk.  Its content is the rootfs_overlay
+# hierarchy (bin core etc home include sbin tmp usr ...), /bin filled with
+# every libexec program and /sbin carrying init plus the kernel itself.
+# The old make_install_jlfs.ps1 packed a hard-coded 24-entry probe list.
+# 中文：安装镜像改成真正的 rootfs：目录层级取自 rootfs_overlay，/bin 是全部
+# 用户态程序，/sbin 放 init 与内核本体。旧脚本只打 24 项探针清单。
 if ($Arch -eq "i386") {
-    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $ws "hdd\make_install_jlfs.ps1") (Join-Path $ws "hdd\BSD45.JLFS")
-    if ($LASTEXITCODE -ne 0) { throw "make_install_jlfs.ps1 failed" }
-    $jlfsImg = Join-Path $ws "hdd\BSD45.JLFS"
+    $jlfsImg = Join-Path $ws "hdd\BSD45.ROOTFS.JLFS"
+    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $ws "hdd\make_rootfs_jlfs.ps1") $jlfsImg
+    if ($LASTEXITCODE -ne 0) { throw "make_rootfs_jlfs.ps1 failed" }
     if (Test-Path $jlfsImg) {
         Copy-Item $jlfsImg "$isodir\BSD45.JLFS" -Force
-        Write-Host ("BSD45.JLFS: {0:N0} bytes" -f (Get-Item $jlfsImg).Length)
+        Write-Host ("BSD45.JLFS (rootfs): {0:N0} bytes" -f (Get-Item $jlfsImg).Length)
     }
 }
 

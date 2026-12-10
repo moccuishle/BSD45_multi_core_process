@@ -137,17 +137,19 @@ for pair in "sh:bin/SH.ELF" "init:sbin/INIT.ELF" "hello:HELLO.ELF" "test:TEST.EL
 	[ -f "$ws/out/userland/$name.elf" ] && cp -f "$ws/out/userland/$name.elf" "$isodir/$dst"
 done
 
-# S-install: build the native-JLFS image that the in-guest `install` command
-# writes to the VMware virtual disk, and ship it on the ISO as BSD45.JLFS.
-# hdd/make_install_jlfs.sh -> mkjlfs.sh is a pure-Bash port; no python.
-if bash "$ws/hdd/make_install_jlfs.sh" "$ws/hdd/BSD45.JLFS"; then
-	jlfs_img="$ws/hdd/BSD45.JLFS"
+# S544: build the i386 JLFS *rootfs* image that the in-guest `install`
+# command writes to the virtual disk.  Its content is the rootfs_overlay
+# hierarchy (bin core etc home include sbin tmp usr ...), /bin filled with
+# every libexec program and /sbin carrying init plus the kernel itself.
+# The old make_install_jlfs.sh packed a hard-coded 24-entry probe list.
+if bash "$ws/hdd/make_rootfs_jlfs.sh" "$ws/hdd/BSD45.ROOTFS.JLFS"; then
+	jlfs_img="$ws/hdd/BSD45.ROOTFS.JLFS"
 	if [ -f "$jlfs_img" ]; then
 		cp -f "$jlfs_img" "$isodir/BSD45.JLFS"
-		echo "BSD45.JLFS: $(fsize "$jlfs_img") bytes"
+		echo "BSD45.JLFS (rootfs): $(fsize "$jlfs_img") bytes"
 	fi
 else
-	echo "ERROR: make_install_jlfs.sh failed, BSD45.JLFS not shipped" >&2
+	echo "ERROR: make_rootfs_jlfs.sh failed, BSD45.JLFS not shipped" >&2
 	exit 1
 fi
 
