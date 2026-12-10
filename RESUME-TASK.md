@@ -44,8 +44,9 @@
    `bash tools/all_tests.sh`（含已知失效项，以单项脚本结果为准）。
 
 4. **从哪继续**：看 §一“当前状态”第一行的最新提交，再看 §二“下一步”。
-   本入口修订于 S540；最新功能提交 S539（ARM 中断/时钟已实测，MIPS 只交
-   代码、未编译）。
+   本入口修订于 S541；最新功能提交 S541（amd64 monitor `map` 命令打通，
+   并修掉 `build_kernel.sh` 无条件加入 `vectors.s` 导致 amd64/mips/i386
+   走 shell 构建时报 “vectors.s (missing)” 的回归）。
 
 5. **提交约定（必须）**：每阶段同时推 `origin main` 与 `alloc main`；
    commit 签名固定两行：
@@ -59,7 +60,12 @@
 
 ### 一、当前状态
 
-- 最新提交：S540（重写“唯一恢复入口”：克隆地址/双远端、工具链、
+- 最新提交：S541（amd64 monitor `map` 命令：实现
+  `hal_pmap_bootstrap_alloc()`，用 `phy_page_alloc` + `pmap_as_kern_map`
+  映射到专用 `KVA_MON_MAP` 窗口；同时修掉 `build_kernel.sh` 无条件编译
+  `vectors.s` 使 amd64/mips/i386 的 shell 构建报 “vectors.s (missing)”
+  的回归，见下方 S541 小节）。
+  上一提交 S540（重写“唯一恢复入口”：克隆地址/双远端、工具链、
   构建与验收命令、继续入口、提交约定，见下方 S540 小节）。
   上一提交 S539（ARM/MIPS 内核态中断/时钟打通：ARM 向量表+GIC+
   generic timer 已编译并在 QEMU virt 实测；MIPS 按用户要求只改代码，
@@ -699,16 +705,39 @@
   - 删除旧入口里过时的 `test_hdd_install.ps1` 必过项与
     “26 套固定 24 PASS”的绝对数字，避免新机器误判。
 
-### 二、下一步（S540 已完成）
+- **S541（amd64 monitor `map` 打通 + shell 构建 vectors.s 回归修复，2026-12-11）**：
+  - amd64 `hal_pmap_bootstrap_alloc()` 不再是返回 0 的空实现
+    （`kernel/arch/amd64/ctx.c`）：逐页 `phy_page_alloc()`，经直接映射
+    `KERNBASE + pa` 清零后 `pmap_as_kern_map()` 映射到专用窗口，静态游标
+    递增使多次调用得到不同地址。
+  - 新增窗口常量 `KVA_MON_MAP = KERNBASE+0x0A000000`、
+    `KVA_MON_MAP_END = KERNBASE+0x0B000000`（`machine/kva.h`，位于
+    `KVA_PCACHE` 与 `KVA_PROC_TABLE` 之间的空闲段）；越界调用返回 0。
+  - 回归修复：`build_kernel.sh` 此前对所有端口无条件加入
+    `asm:$src/arch/$ARCH/vectors.s`，而只有 ARM 有该文件，导致
+    amd64/mips/i386 走 shell 构建时停在 “vectors.s (missing)”（S539 只
+    编了 ARM，未暴露）。改为 `[ -f ... ] && sources+=(...)` 条件加入。
+  - 验证（Windows 单一宿主）：
+    - 缺 clang/lld，按 S532 前置补装
+      `mingw-w64-ucrt-x86_64-clang` / `-lld`（23.1.7）；
+    - amd64 对象构建 + `CROSS_LINK=1` 链接：
+      `build/bsd45-amd64.elf`（248656 B，text 0x2b19b）；
+    - amd64 ISO（`build_iso.ps1 -Arch amd64`）在 QEMU 启动到
+      `BSD/386 monitor`，`map` 输出
+      `mapped page at 0xffffffff8a000000` / `pte new page frame: 5e1000` /
+      `readback 4f534442 444e4521` / `ok`；
+    - i386 `build_kernel.ps1` 通过（`build/bsd45.elf`，text 0x287b4）；
+    - ARM 对象 + 链接通过（`build/bsd45-arm.elf`，text 0x245d4）。
 
-S540（恢复入口重写）完成。当前最新功能提交是 S539：ARM 中断/时钟已
-实测，MIPS 只交代码、未编译。可选的后续项：
+### 二、下一步（S541 已完成）
 
-1. amd64 的 `hal_pmap_bootstrap_alloc()` 仍返回 0，monitor `map` 命令在
-   amd64 不可用（`pte`/`pte_frame` 已可用）；需要时用 `pmap_as_kern_map`
-   加一块专用 KVA 窗口实现。
-2. `mkdisk.*`（FFS 3 MiB 小镜像路径）保持 LBA 8192，属按设计的小盘专用；
+S541（amd64 monitor `map`）完成。当前最新功能提交是 S541。可选的后续项：
+
+1. `mkdisk.*`（FFS 3 MiB 小镜像路径）保持 LBA 8192，属按设计的小盘专用；
    大镜像走 `mkdiskjlfs.*`（262144 / 192 MiB）。
+2. ARM/MIPS 的 `hal_pmap_bootstrap_alloc()` 仍返回 0（monitor `map`
+   在这两个端口打印 “pmap bootstrap alloc failed”）；如需要，可仿照
+   amd64 用各自的 `pmap_as_kern_map()` 加专用窗口实现。
 
 ### 三、构建与验证（判据）
 

@@ -208,7 +208,6 @@ fi
 
 sources=(
 	"asm:$arch_locore"
-	"asm:$src/arch/$ARCH/vectors.s"
 	"c:$arch_pmap"
 	"c:$arch_machdep"
 	"c:$arch_cons"
@@ -290,6 +289,12 @@ sources=(
 # S528: the ARM port bridges the COM1 port window onto the QEMU virt PL011.
 if [ "$ARCH" = arm ]; then
 	sources+=("c:$src/arch/arm/uart.c")
+fi
+# S541: only ARM carries a separate arch/<port>/vectors.s today; the other
+# ports keep their exception entry in locore.s/system.asm.  Adding the file
+# unconditionally made amd64/mips/i386 fail with "vectors.s (missing)".
+if [ -f "$src/arch/$ARCH/vectors.s" ]; then
+	sources+=("asm:$src/arch/$ARCH/vectors.s")
 fi
 # S503: for the non-i386 ports arch_pmap/arch_machdep point at ctx.c/smp.c,
 # which are also listed explicitly below.  Deduplicate by path so those two

@@ -19,9 +19,13 @@
 #include <machine/sigframe.h>
 #include <machine/tss.h>
 
+#include <machine/kva.h>
+
 #include "arch/amd64/io.h"
 #include "sys/platform.h"
 #include "sys/smp.h"
+#include "sys/pmap_as.h"
+#include "sys/phy_page.h"
 #include "thread/kthread.h"
 
 /*
@@ -655,11 +659,39 @@ hal_pmap_pde_value(unsigned va)
 	return ((unsigned)l2[(a >> 21) & 0x1ff]);
 }
 
+/*
+ * S541: the monitor `map` command needs fresh RAM backed by a kernel VA.
+ * The amd64 port has no pmap_bootstrap_alloc(); allocate the pages one at a
+ * time and map each into a dedicated KVA window with pmap_as_kern_map().
+ * A cursor makes repeated calls return distinct addresses; the window is
+ * bounded so a runaway caller cannot walk into KVA_PROC_TABLE.
+ * 中文：monitor 的 map 命令需要"新物理页 + 内核虚拟地址"。amd64 没有
+ * pmap_bootstrap_alloc；这里逐页分配物理页，用 pmap_as_kern_map() 映射到
+ * 专用 KVA 窗口，游标递增使多次调用得到不同地址；窗口有上界，越界调用
+ * 不会走进 KVA_PROC_TABLE。
+ */
 void *
 hal_pmap_bootstrap_alloc(unsigned size)
 {
-	(void)size;
-	return (0);
+	static unsigned long cursor = KVA_MON_MAP;
+	unsigned long va;
+	unsigned pa, off;
+
+	size = (size + NBPG - 1) & ~(NBPG - 1);
+	if (size == 0)
+		size = NBPG;
+	if (cursor + size > KVA_MON_MAP_END)
+		return (0);
+	va = cursor;
+	for (off = 0; off < size; off += NBPG) {
+		pa = phy_page_alloc();
+		if (pa == 0)
+			return (0);
+		bzero((void *)(KERNBASE + (unsigned long)pa), NBPG);
+		pmap_as_kern_map(va + off, NBPG, pa);
+	}
+	cursor += size;
+	return ((void *)va);
 }
 
 void
