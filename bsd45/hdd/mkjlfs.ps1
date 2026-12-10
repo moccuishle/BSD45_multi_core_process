@@ -467,6 +467,9 @@ foreach ($path in @($nodes.Keys)) {
 }
 
 # ---------------- 写目录数据块 ----------------
+# 目录数据按普通文件的方式分配：一个目录项块（BSIZE）不够时连续分配多个块，
+# 超出 12 个直接块的部分走单间接块。旧版把目录塞进单个 fragment（4 KiB），
+# 于是任何超过约 204 项的目录都打包失败（gcc-2.3.3 顶层 301 项、config 346 项）。
 foreach ($path in @($nodes.Keys)) {
     $node = $nodes[$path]
     if ($node.type -ne $IFDIR) { continue }
@@ -476,14 +479,32 @@ foreach ($path in @($nodes.Keys)) {
         $de = [byte[]](dirent ([int]$c[2]) $dt ([string]$c[0]))
         $ms.Write($de, 0, $de.Length)
     }
-    if ($ms.Length -gt $BSIZE) {
-        [Console]::Error.WriteLine("mkjlfs.ps1: directory too big: $path")
-        exit 2
-    }
-    $fragNo = alloc_frag
     $blob = $ms.ToArray()
-    [System.Buffer]::BlockCopy($blob, 0, $image, ($fragNo * $DEV_BSIZE), $blob.Length)
-    $node.frag = $fragNo
+    $nblocks = [int][math]::Floor(($blob.Length + $BSIZE - 1) / $BSIZE)
+    if ($nblocks -eq 0) { $nblocks = 1 }
+    $dataBlocks = @()
+    for ($k = 0; $k -lt $nblocks; $k++) { $dataBlocks += (alloc_frag) }
+    $direct = @()
+    $nd = [math]::Min($nblocks, 12)
+    for ($k = 0; $k -lt $nd; $k++) { $direct += $dataBlocks[$k] }
+    $indirect = @()
+    $indir_frag = 0
+    if ($nblocks -gt 12) {
+        $ptrs = @()
+        for ($k = 12; $k -lt $nblocks; $k++) { $ptrs += $dataBlocks[$k] }
+        if ($ptrs.Count -gt $NINDIR) {
+            [Console]::Error.WriteLine("mkjlfs.ps1: directory too big: $path ($($blob.Length) bytes)")
+            exit 2
+        }
+        $indir_frag = alloc_frag
+        [void]$indir_data.Add(@{ frag = $indir_frag; ptrs = $ptrs })
+        $indirect = $ptrs
+    }
+    [System.Buffer]::BlockCopy($blob, 0, $image, ($dataBlocks[0] * $DEV_BSIZE), $blob.Length)
+    $node.direct = $direct
+    $node.indirect = $indirect
+    $node.indir_frag = $indir_frag
+    $node.nblocks = $nblocks
     $node.size = $blob.Length
 }
 
@@ -515,15 +536,10 @@ foreach ($path in @($nodes.Keys)) {
     $ino = $node.ino
     if ($ino -le 0 -or $ino -gt $ipg) { continue }
     $off = $iblkno * $DEV_BSIZE + ($ino - 1) * $INOSIZE
-    if ($node.type -eq $IFDIR) {
-        $direct = @($node.frag)
-        $indirect = @()
-        $nblocks = if ($node.size) { $FRAG } else { 0 }
-    } else {
-        $direct = $node.direct
-        $indirect = $node.indirect
-        $nblocks = $node.nblocks * $FRAG
-    }
+    # 目录与普通文件用同一套块映射字段（见上面“写目录数据块”）。
+    $direct = $node.direct
+    $indirect = $node.indirect
+    $nblocks = $node.nblocks * $FRAG
     $indir_ptrs = @()
     if ($node.indir_frag)  { $indir_ptrs += $node.indir_frag }   # di_ib[0]
     if ($node.dindir_frag) { $indir_ptrs += $node.dindir_frag }  # di_ib[1]

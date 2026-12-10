@@ -33,6 +33,20 @@ extern struct vnode *vn_alloc(void);
 #define IFREG       0100000
 #define MAXNAMLEN   255
 #define DIRSIZ(n)   (((n) + 8 + 3) & ~3)
+/* 目录数据在多块里：一个目录的字节数上限（3 块 = 12 KiB，约 600 项）。
+ * 旧实现只允许单块 4 KiB（约 204 项），gcc-2.3.3 源码顶层 301 项（5920 B）
+ * / config 346 项（6564 B）装不下。
+ *
+ * 缓冲区数量是硬约束：内核镜像的 .bss 决定 atdevbase，glue.c 在设备窗口
+ * （atdevbase..+1MB）撞上 KVA_SCRATCH_BASE 时直接 panic，余量只有几十 KB。
+ * 原来每个目录函数各有一个 4 KiB 静态缓冲区（共 7 份 = 28 KiB）；改成整个
+ * 文件共用两份 12 KiB 后总 BSS 反而少 4 KiB，容量却翻了三倍。这些函数之间
+ * 没有嵌套调用（缓冲区 load 之后只在本目录内扫描/写回），互斥粒度与
+ * 原来的“每个函数一份静态缓冲区”相同。 */
+#define JLFS_DIRBUF 12288
+
+static unsigned char jlfs_dirbuf[JLFS_DIRBUF];
+static unsigned char jlfs_dirbuf2[JLFS_DIRBUF];
 
 /* offsets inside struct fs */
 #define FS_IBLKNO   16
@@ -652,10 +666,10 @@ jlfs_dirlookup(const unsigned char din[INOSIZE], const char *name,
     unsigned *inop)
 {
     unsigned size = le32(din + 8);
-    static unsigned char dirbuf[4096];
+    unsigned char *dirbuf = jlfs_dirbuf;
     unsigned pos;
 
-    if (size > sizeof(dirbuf) || jlfs_readfile(din, 0, dirbuf, size) < 0)
+    if (size > JLFS_DIRBUF || jlfs_readfile(din, 0, dirbuf, size) < 0)
         return (-EIO);
     for (pos = 0; pos + 8 <= size; ) {
         unsigned ino = le32(dirbuf + pos);
@@ -675,11 +689,11 @@ jlfs_dirlookup(const unsigned char din[INOSIZE], const char *name,
 
 /* read all entries of directory dinode into dirbuf; return byte size. */
 static int
-jlfs_dirload(const unsigned char din[INOSIZE], unsigned char dirbuf[4096],
+jlfs_dirload(const unsigned char din[INOSIZE], unsigned char *dirbuf,
     unsigned *sizep)
 {
     unsigned size = le32(din + 8);
-    if (size > 4096)
+    if (size > JLFS_DIRBUF)
         return (-1);
     if (size == 0) {
         *sizep = 0;
@@ -691,9 +705,9 @@ jlfs_dirload(const unsigned char din[INOSIZE], unsigned char dirbuf[4096],
     return (0);
 }
 
-/* store dirbuf[0..size) as the directory data (single block in our images) */
+/* store dirbuf[0..size) as the directory data (grows to multiple blocks) */
 static int
-jlfs_dirstore(unsigned char din[INOSIZE], const unsigned char dirbuf[4096],
+jlfs_dirstore(unsigned char din[INOSIZE], const unsigned char *dirbuf,
     unsigned size)
 {
     unsigned frag = le32(din + 40);
@@ -713,7 +727,7 @@ static int
 jlfs_diradd(unsigned char din[INOSIZE], unsigned ino, unsigned char dtype,
     const char *name)
 {
-    static unsigned char dirbuf[4096];
+    unsigned char *dirbuf = jlfs_dirbuf;
     unsigned size, namlen, reclen;
 
     if (jlfs_dirload(din, dirbuf, &size) < 0)
@@ -722,7 +736,7 @@ jlfs_diradd(unsigned char din[INOSIZE], unsigned ino, unsigned char dtype,
     if (namlen == 0 || namlen > MAXNAMLEN)
         return (-ENAMETOOLONG);
     reclen = DIRSIZ(namlen);
-    if (size + reclen > 4096)
+    if (size + reclen > JLFS_DIRBUF)
         return (-ENOSPC);
     le32put(dirbuf + size, ino);
     le16put(dirbuf + size + 4, reclen);
@@ -739,7 +753,7 @@ jlfs_diradd(unsigned char din[INOSIZE], unsigned ino, unsigned char dtype,
 static int
 jlfs_dirremove(unsigned char din[INOSIZE], const char *name)
 {
-    static unsigned char dirbuf[4096];
+    unsigned char *dirbuf = jlfs_dirbuf;
     unsigned size, pos, prev;
 
     if (jlfs_dirload(din, dirbuf, &size) < 0)
@@ -776,7 +790,7 @@ jlfs_dirremove(unsigned char din[INOSIZE], const char *name)
 static int
 jlfs_dirrename(unsigned char din[INOSIZE], const char *old, const char *new)
 {
-    static unsigned char dirbuf[4096], tmp[4096];
+    unsigned char *dirbuf = jlfs_dirbuf, *tmp = jlfs_dirbuf2;
     unsigned size, pos;
 
     if (jlfs_dirload(din, dirbuf, &size) < 0)
@@ -830,7 +844,7 @@ jlfs_dirrename(unsigned char din[INOSIZE], const char *old, const char *new)
 static int
 jlfs_dirempty(const unsigned char din[INOSIZE])
 {
-    static unsigned char dirbuf[4096];
+    unsigned char *dirbuf = jlfs_dirbuf;
     unsigned size, pos;
     if (jlfs_dirload(din, dirbuf, &size) < 0)
         return (0);
@@ -917,13 +931,13 @@ static int
 jlfs_readdir_op(struct vnode *vp, unsigned *cookie, char *name, int *isdir)
 {
     unsigned char din[INOSIZE];
-    static unsigned char dirbuf[4096];
+    unsigned char *dirbuf = jlfs_dirbuf;
     unsigned size, pos = *cookie;
 
     if (vp->type != VDIR) return (-ENOTDIR);
     if (jlfs_inode(vp->lba, din) < 0) return (-EIO);
     size = le32(din + 8);
-    if (size == 0 || size > 4096 ||
+    if (size == 0 || size > JLFS_DIRBUF ||
         jlfs_readfile(din, 0, dirbuf, size) < 0)
         return (-EIO);
     while (pos + 8 <= size) {

@@ -487,15 +487,38 @@ for ((i = 0; i < NNODE; i++)); do
         blobhex+="$(dirent_hex "$c_ino" "$c_dt" "$c_name")"
     done
     bloblen=$(( ${#blobhex} / 2 ))
-    if ((bloblen > BSIZE)); then
-        printf 'directory too big: %s\n' "${NODE_PATH[i]}" >&2
-        exit 2
+    # 目录数据按普通文件方式分配：一个 4 KB 块装不下时连续分配多块，超过
+    # 12 个直接块的部分走单间接块（旧版把目录塞进单个 4 KB 块，超过约 204
+    # 项的目录直接打包失败）。
+    nblocks=$(( (bloblen + BSIZE - 1) / BSIZE ))
+    ((nblocks == 0)) && nblocks=1
+    declare -a dblks=()
+    for ((k = 0; k < nblocks; k++)); do
+        dblks+=("$next_frag")
+        next_frag=$((next_frag + FRAG))
+    done
+    declare -a direct=()
+    nd=$((nblocks < 12 ? nblocks : 12))
+    for ((k = 0; k < nd; k++)); do direct+=("${dblks[k]}"); done
+    declare -a indirect=()
+    indir_frag=0
+    if ((nblocks > 12)); then
+        rest=$((nblocks - 12))
+        if ((rest > NINDIR)); then
+            printf 'directory too big: %s (%d bytes)\n' "${NODE_PATH[i]}" "$bloblen" >&2
+            exit 2
+        fi
+        for ((k = 12; k < nblocks; k++)); do indirect+=("${dblks[k]}"); done
+        indir_frag=$next_frag
+        next_frag=$((next_frag + FRAG))
     fi
-    frag=$next_frag
-    next_frag=$((next_frag + FRAG))
-    NODE_FRAG[$i]=$frag
+    NODE_FRAG[$i]=${dblks[0]}
     NODE_SIZE[$i]=$bloblen
-    write_hex_buf "$blobhex" "$((frag * DEV_BSIZE))" "$OUT"
+    NODE_DIRECT[$i]="${direct[*]}"
+    NODE_INDIRECT[$i]="${indirect[*]}"
+    NODE_INDIR_FRAG[$i]=$indir_frag
+    NODE_NBLOCKS[$i]=$nblocks
+    write_hex_buf "$blobhex" "$(( ${dblks[0]} * DEV_BSIZE ))" "$OUT"
 done
 
 # ------------------------------------------- write indirect pointer blocks
@@ -515,7 +538,7 @@ write_ptr_block() {   # <frag> <space separated pointer list>
 }
 
 for ((i = 0; i < NNODE; i++)); do
-    [[ "${NODE_TYPE[i]}" == "f" ]] || continue
+    [[ "${NODE_TYPE[i]}" == "f" || "${NODE_TYPE[i]}" == "d" ]] || continue
     ifr=${NODE_INDIR_FRAG[$i]}
     if ((ifr > 0)); then
         declare -a ptrs=()
@@ -587,7 +610,7 @@ build_dinode_hex() {
         mode=$((040000 | 0755))
         nlink=2
         size=${NODE_SIZE[i]}
-        if ((size > 0)); then nblocks=$FRAG; else nblocks=0; fi
+        nblocks=$((NODE_NBLOCKS[i] * FRAG))
     else
         mode=$((0100000 | 0644))
         nlink=1
@@ -601,11 +624,7 @@ build_dinode_hex() {
 
     # di_db[12]
     declare -a dbl=()
-    if [[ "${NODE_TYPE[i]}" == "d" ]]; then
-        dbl=("${NODE_FRAG[i]}")
-    else
-        read -ra dbl <<< "${NODE_DIRECT[i]}"
-    fi
+    read -ra dbl <<< "${NODE_DIRECT[i]}"
     for ((j = 0; j < 12; j++)); do
         v=0
         ((j < ${#dbl[@]})) && v=${dbl[j]}
@@ -614,7 +633,7 @@ build_dinode_hex() {
 
     # di_ib[0] = single indirect, di_ib[1] = double indirect.
     v=0
-    if [[ "${NODE_TYPE[i]}" != "d" ]] && (( ${NODE_INDIR_FRAG[i]} > 0 )); then
+    if (( ${NODE_INDIR_FRAG[i]} > 0 )); then
         v=${NODE_INDIR_FRAG[i]}
     fi
     hex_set_le DIN 88 "$v" 4

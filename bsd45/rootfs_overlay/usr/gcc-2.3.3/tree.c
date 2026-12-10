@@ -1963,7 +1963,10 @@ build (enum tree_code code, ...)
 
   va_start (p, code);
 
-  code = va_arg (p, enum tree_code);
+  /* 4.4BSD-Lite2 把定义从 va_dcl 改成 ANSI 变参时，漏删了这行
+     `code = va_arg (p, enum tree_code);`——code 已是命名形参，再取一次
+     会把第一个操作数（tree 指针）当成 tree code，导致 make_node 崩溃。
+     同一问题在 build_nt / build_parse_node 里也有。 */
   t = make_node (code);
   length = tree_code_length[(int) code];
   TREE_TYPE (t) = va_arg (p, tree);
@@ -2079,7 +2082,7 @@ build_nt (enum tree_code code, ...)
 
   va_start (p, code);
 
-  code = va_arg (p, enum tree_code);
+  /* 同 build()：ANSI 化后 code 已是命名形参，不能再从 va_list 取一次。 */
   t = make_node (code);
   length = tree_code_length[(int) code];
 
@@ -2106,7 +2109,7 @@ build_parse_node (enum tree_code code, ...)
 
   va_start (p, code);
 
-  code = va_arg (p, enum tree_code);
+  /* 同 build()：ANSI 化后 code 已是命名形参，不能再从 va_list 取一次。 */
   t = make_node (code);
   length = tree_code_length[(int) code];
 

@@ -310,8 +310,15 @@ static char *alternative_name;
 
 rtx frame_pointer_rtx, stack_pointer_rtx, arg_pointer_rtx;
 
-static rtx attr_rtx ();
+/* 4.4BSD Lite2 源码：生成器自身用 ANSI 变参定义（attr_rtx/attr_printf），
+   但前置声明仍是 K&R 空参数表；C23 之前的现代编译器要求二者一致，
+   故此处给出与定义匹配的原型。 */
+static rtx attr_rtx (enum rtx_code, ...);
+#ifdef HAVE_VPRINTF
+static char *attr_printf (int, char *, ...);
+#else
 static char *attr_printf ();
+#endif
 static char *attr_string ();
 static rtx check_attr_test ();
 static rtx check_attr_value ();

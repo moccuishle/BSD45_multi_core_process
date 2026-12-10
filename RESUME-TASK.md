@@ -44,7 +44,16 @@
    `bash tools/all_tests.sh`（含已知失效项，以单项脚本结果为准）。
 
 4. **从哪继续**：看 §一“当前状态”第一行的最新提交，再看 §二“下一步”。
-   本入口修订于 S549；最新提交 S549（lex/yacc/bison/flex 归档盘点与产出：
+   本入口修订于 S550；最新提交 S550（**JLFS 目录改为多块 + gcc-2.3.3 进
+   rootfs 并编出宿主 cc1/cpp**：`hdd/mkjlfs.{ps1,sh,py}` 现在按普通文件
+   方式给目录分配多块（超过 12 块走单间接块），内核 `fs/jlfs/jlfs.c` 的
+   目录缓冲区改成一个文件共用两份 12 KiB（BSS 反而少 4 KiB，容量 4 KiB
+   →12 KiB，约 600 项）；gcc-2.3.3 源码从 `third_party/` 移到
+   `rootfs_overlay/usr/gcc-2.3.3`（顶层 301 项、config 346 项都能打包并在
+   guest 里 `ls` 出来），`tools/gcc233/hbuild.ps1` 用 mingw32 编出
+   `rootfs_overlay/usr/bin/{cc1.exe,cpp.exe}` 并跑通 cpp→cc1→i386 汇编。
+   修复了 4.4BSD-Lite2 源码里 3 处 ANSI 化残留 bug（见 §S550）。）
+   上一提交 S549（lex/yacc/bison/flex 归档盘点与产出：
    Reno `old/lex`、`old/yacc`、`pgrm/lex`（=flex 2.3.x）、`pgrm/yacc`，
    Lite2 `usr/src/usr.bin/yacc`、`usr/src/contrib/flex-2.5.2`，**两边都没有
    bison**（按约定跳过）；源码解压到 `rootfs_overlay/usr/{yacc,flex-2.5.2}`，
@@ -74,7 +83,22 @@
 
 ### 一、当前状态
 
-- 最新提交：S548（**照 Reno pcc 自己的框架新写 i386 后端**，不移植 VAX
+- 最新提交：S550（**JLFS 多块目录 + gcc-2.3.3 进 rootfs 并编出宿主
+  cc1/cpp**）。`hdd/mkjlfs.ps1` 的目录数据改成和普通文件一样分配多块
+  （>12 块走单间接块），`mkjlfs.sh`/`mkjlfs.py` 同步；内核
+  `fs/jlfs/jlfs.c` 把 6 个函数各自的 4 KiB 目录缓冲区并成文件级两份
+  12 KiB（BSS 28 KiB→24 KiB），目录上限 4 KiB→12 KiB（约 600 项）。
+  gcc-2.3.3 源码 `git mv` 到 `rootfs_overlay/usr/gcc-2.3.3`（顶层 301 项、
+  config 346 项），`tools/gcc233/hbuild.ps1` 从该目录同步到
+  `build/gcc233` 用 mingw32 编出 `cc1.exe`(2.36 MB)/`cpp.exe`(205 KB)，
+  装进 `rootfs_overlay/usr/bin`；`cpp.exe → cc1.exe` 编出 4.4BSD i386
+  汇编（`_main`、`.align 2,0x90`、`___main`）。回归：`test_s3`、
+  `test_hdd_install` 通过，安装到磁盘后 guest 里 `ls /usr/gcc-2.3.3`
+  （301 项）与 `ls /usr/gcc-2.3.3/config`（346 项）都正常。
+  上一提交：S549（lex/yacc/flex 盘点与产出，bison 两边都没有；源码进
+  `rootfs_overlay/usr/{yacc,flex-2.5.2}`，`usr/bin` 里放宿主
+  `yacc.exe`/`flex.exe`）。
+  上一提交：S548（**照 Reno pcc 自己的框架新写 i386 后端**，不移植 VAX
   代码：新增 `bsd45/third_party/pcc/ccom.i386/`（macdefs.h、mac2defs.h、
   table.c、code.c、local.c、local2.c、order.c、rel.c、stab.c），输出
   AT&T/GAS、cdecl、%ebp 帧指针；%eax/%ecx/%edx 参与分配，%ebx/%esi/%edi
@@ -967,6 +991,49 @@
     的 cc1，还需用 BSD45 libc 交叉编译 + 目标 as/ld，属后续大工程。
   - 未改动内核/JLFS 代码，rootfs 打包保持可用。
 
+### S550：JLFS 多块目录 + gcc-2.3.3 进 rootfs 并编出宿主 cc1/cpp
+
+- **JLFS 目录多块**（这是“源码进 rootfs”一直卡住的根因）：
+  - `hdd/mkjlfs.ps1`：目录数据不再塞进单个 fragment，而是按 `BSIZE`
+    算出块数、连续分配（`alloc_frag` 每次前进 `FRAG`=8 frags=4 KiB），
+    前 12 块写 `di_db[]`，超出部分写 `di_ib[0]` 单间接块；inode 里目录
+    与普通文件共用 `direct/indirect/nblocks` 字段。`mkjlfs.sh`、
+    `mkjlfs.py` 同步（`.ps1` 是本次执行验证过的路径；两个脚本实现相同，
+    未在本机执行）。
+  - 内核 `kernel/fs/jlfs/jlfs.c`：`JLFS_DIRBUF`=12288（3 块≈600 项），
+    6 个目录函数各自的 `static unsigned char dirbuf[4096]` 合并为
+    `jlfs_dirbuf` / `jlfs_dirbuf2` 两份文件级缓冲区。
+  - **BSS 是硬约束**：`glue.c` 里设备窗口 `atdevbase..+1MB` 与
+    `KVA_SCRATCH_BASE=0xFE300000` 相撞就 `panic: device window ...
+    overlaps scratch`，余量只有几十 KB。先试 7×16 KiB（_end 到
+    fe20ae28）立刻 panic，7×8 KiB 也 panic；改成 2×12 KiB 后 `_end`
+    回到 fe1f6000（与改动前一致），既通过又扩了容量。
+  - 验证：`hdd/BSD45.ROOTFS.JLFS` 打包 2166 项 / 39.6 MB 成功；装机后
+    guest 里 `ls /usr/gcc-2.3.3` 与 `ls /usr/gcc-2.3.3/config` 正常。
+- **gcc-2.3.3 源码归属**：`git mv third_party/gcc-2.3.3
+  rootfs_overlay/usr/gcc-2.3.3`（同一份内容，不再两边各存一份；构建脚本
+  改为从 rootfs 里同步）。
+- **宿主构建**：`tools/gcc233/hbuild.ps1`（mingw32 gcc + `-std=gnu89 -w
+  -Istubinc -DHAVE_VPRINTF -DNO_STAB_H`），源码同步到 `build/gcc233`
+  后原地 `make cc1` / `make cpp`；产物 `cc1.exe` 2.36 MB、`cpp.exe`
+  205 KB，装到 `rootfs_overlay/usr/bin`（**宿主 PE32**，与 yacc/flex 同样
+  处理）。`tools/gcc233/win32compat.c` 补 mingw 缺的 BSD/POSIX 符号
+  （index/rindex/bcmp/bcopy/bzero/getwd/sbrk/environ/errno/sys_nerr/
+  sys_errlist），并装一个异常过滤器在崩溃时打印 fault EIP + image base
+  （就是靠它定位到 `make_node` 崩在 .rdata 之外）。
+- **修掉的 3 处 4.4BSD-Lite2 源码 ANSI 化残留 bug**：
+  1. `tree.c` 的 `build()`/`build_nt()`/`build_parse_node()`：定义已改成
+     `(enum tree_code code, ...)`，却仍保留 `code = va_arg (p, enum
+     tree_code);`，把第一个操作数（tree 指针，如 0x15Fxxxxx）当 tree code，
+     于是 `TREE_CODE_CLASS` 读越界、`make_node` 段错误。
+  2. `combine.c` 的 `static rtx gen_rtx_combine ();` 与 ANSI 变参定义冲突。
+  3. `genattrtab.c` 的 `attr_rtx`/`attr_printf` 前置声明同样冲突。
+- **明确未做**：gcc 驱动 `gcc.c → gcc.exe` 依赖 fork/exec/wait 这套 POSIX
+  进程模型，mingw CRT 没有，本次不构建（`fatal()` 也仍在用 `va_dcl`）；
+  编译链路按 `cpp.exe → cc1.exe → 汇编器` 使用。产物是宿主 PE32，
+  guest 里还不能跑；要 guest 原生 cc1 仍需 BSD45 libc 交叉编译 + 目标
+  as/ld（与 S548 的 pcc i386 是同一条待办）。
+
 ### S549：lex / yacc / bison / flex 盘点与产出
 
 - 归档盘点：Reno 有 `old/lex`、`old/yacc`、`pgrm/lex`（flex 2.3.x 前身）、
@@ -1010,10 +1077,11 @@
   强转、嵌套结构、枚举、goto、静态局部、字符串数组（编译+汇编通过）。
 - 明确未支持：浮点、真实 varargs、位域 `++/--`、寄存器变量。
 
-### 二、下一步（S549 暂停点）
+### 二、下一步（S550 暂停点）
 
-S549 交付：pcc i386 后端（S548）已能编能跑；lex/yacc/flex 的宿主二进制
-已进 `rootfs_overlay/usr/bin`，bison 两份归档都没有（跳过）。剩余：
+S550 交付：JLFS 目录已能跨块（12 KiB/约 600 项），gcc-2.3.3 源码就在
+`rootfs_overlay/usr/gcc-2.3.3` 并能在 guest 里列出来；宿主 cc1/cpp 已编
+出来装进 `rootfs_overlay/usr/bin`。剩余：
 
 1. **pcc i386 收尾**：浮点（x87 + FCON/DCON 常量池）、真实 varargs
    （`<varargs.h>` 的 va_dcl 走 cdecl 栈）、位域 `++/--`（现在是 cerror）、
@@ -1023,11 +1091,17 @@ S549 交付：pcc i386 后端（S548）已能编能跑；lex/yacc/flex 的宿主
    `as --32 → ld -m i386pe -Ttext … → objcopy -O elf32-i386`，用 pcc 编
    一个 rootfs 小程序，在 QEMU 里实跑（现有回归只在 Windows 上跑
    PE32 版，没有进 guest）。yacc/flex 的 guest 版依赖同一条链路。
-3. 源码进 rootfs 的三种方案仍未定（多块 JLFS 目录 / i386 精简子集 /
-   tar 单文件），与 S547 相同。
-4. 其余待办同 S545（soak 3 小时档、amd64 rootfs、`mkdisk` 小盘）。
+3. **gcc-2.3.3 收尾**：(a) `gcc.c` 驱动要不要补——需要自己写一段
+   `_spawnv` 版 pexecute 并绕开 `va_dcl`，或者干脆不补、直接
+   `cpp.exe | cc1.exe` 用；(b) 目录上限 12 KiB，若以后要放更大的树，
+   要么把 `jlfs_dirbuf` 改为按需从内核堆分配，要么把设备窗口整体上移
+   （会动 `glue.c` 的 KVA 布局，风险更高）；(c) guest 原生 cc1 仍需
+   BSD45 libc 交叉编译 + i386 as/ld。
+4. `mkjlfs.sh` / `mkjlfs.py` 的多块目录改动与 `.ps1` 同构，但只在
+   Windows 上验证过 `.ps1`；在 Ubuntu 上打包大目录前应先跑一次确认。
+5. 其余待办同 S545（soak 3 小时档、amd64 rootfs、`mkdisk` 小盘）。
    大镜像走 `mkdiskjlfs.*`（262144 / 192 MiB）。
-5. ARM 上启动早期仍会打印一次 `console: VGA PTE clobbered frame 40000`
+6. ARM 上启动早期仍会打印一次 `console: VGA PTE clobbered frame 40000`
    （MIPS 同款 `frame 0`）；这是通用 pccon 探针对"本端口没有 VGA 映射"
    的如实告警，不影响启动与用例，如需可让探针在无 VGA 端口跳过。
 

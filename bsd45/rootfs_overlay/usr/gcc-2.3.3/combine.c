@@ -366,7 +366,9 @@ static int merge_outer_ops ();
 static rtx simplify_shift_const ();
 static int recog_for_combine ();
 static rtx gen_lowpart_for_combine ();
-static rtx gen_rtx_combine ();
+/* 定义是 ANSI 变参（VARARGS2 注释在现代编译器里已无意义），
+   前置声明必须与之一致，否则 "conflicting types"。 */
+static rtx gen_rtx_combine (enum rtx_code, enum machine_mode, ...);
 static rtx gen_binary ();
 static rtx gen_unary ();
 static enum rtx_code simplify_comparison ();

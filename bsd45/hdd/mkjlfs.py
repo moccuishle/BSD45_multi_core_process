@@ -385,12 +385,32 @@ def main():
         blob = bytearray()
         for name, dtype, ino in node['children']:
             blob += dirent(ino, DT_DIR if dtype == IFDIR else DT_REG, name)
-        if len(blob) > BSIZE:
-            print(f'directory too big: {path}', file=sys.stderr)
-            return 2
-        frag = alloc_frag()
-        image[frag * DEV_BSIZE:frag * DEV_BSIZE + len(blob)] = blob
-        node['frag'] = frag
+        # Directory data is allocated like a regular file: as many 4 KB
+        # blocks as it needs (up to 12 direct, the rest through di_ib[0]).
+        # The old code forced every directory into a single 4 KB block,
+        # which failed for trees with more than ~204 entries.
+        nblocks = (len(blob) + BSIZE - 1) // BSIZE
+        if nblocks == 0:
+            nblocks = 1
+        direct = [alloc_frag() for _ in range(min(nblocks, 12))]
+        indirect = []
+        indir_frag = 0
+        if nblocks > 12:
+            rest = nblocks - 12
+            if rest > NINDIR:
+                print(f'directory too big: {path} ({len(blob)} bytes)',
+                      file=sys.stderr)
+                return 2
+            indir_frag = alloc_frag()
+            indirect = [alloc_frag() for _ in range(rest)]
+            indir_data.append((indir_frag, indirect))
+        for i, blk in enumerate(direct + indirect):
+            chunk = blob[i * BSIZE:(i + 1) * BSIZE]
+            file_data.append((blk * DEV_BSIZE, chunk))
+        node['direct'] = direct
+        node['indirect'] = indirect
+        node['indir_frag'] = indir_frag
+        node['nblocks'] = nblocks
         node['size'] = len(blob)
 
     # ---- write indirect blocks (single-indirect pointer arrays) ----------
@@ -421,14 +441,9 @@ def main():
         if ino <= 0 or ino > ipg:
             continue
         off = iblkno * DEV_BSIZE + (ino - 1) * INOSIZE
-        if node['type'] == IFDIR:
-            direct = [node['frag']]
-            indirect = []
-            nblocks = FRAG if node['size'] else 0
-        else:
-            direct = node['direct']
-            indirect = node['indirect']
-            nblocks = node['nblocks'] * FRAG
+        direct = node['direct']
+        indirect = node['indirect']
+        nblocks = node['nblocks'] * FRAG
         # di_ib[0] = single indirect, di_ib[1] = double indirect
         indir_ptrs = [v for v in (node.get('indir_frag', 0),
                                   node.get('dindir_frag', 0)) if v]
