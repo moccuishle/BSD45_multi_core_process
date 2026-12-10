@@ -1,5 +1,5 @@
 <#
-  bsd45/tools/pcc/tests/run.ps1
+  bsd45/rootfs_overlay/usr/pcc/tests/run.ps1
 
   Build and run the ccom.i386 regression tests.  The functions under
   test are compiled by the pcc i386 backend, assembled with GAS and
@@ -13,9 +13,9 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$here  = $PSScriptRoot                                   # bsd45/tools/pcc/tests
-$pccd  = Split-Path -Parent $here                        # bsd45/tools/pcc
-$bsd45 = Split-Path -Parent (Split-Path -Parent $pccd)   # bsd45
+$here  = $PSScriptRoot                                   # .../usr/pcc/tests
+$pccd  = Split-Path -Parent $here                        # .../usr/pcc
+$bsd45 = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $pccd))
 $work  = Join-Path $bsd45 ("build\pcc\tests")
 $ccom  = Join-Path $bsd45 ("build\pcc\$Backend\$Backend.exe")
 

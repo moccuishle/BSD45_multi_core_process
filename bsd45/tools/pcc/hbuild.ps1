@@ -14,16 +14,20 @@
         the yyfix script, leaving only "extern" declarations behind.
 
   Usage:  powershell -File hbuild.ps1 -Backend ccom.vax
+          powershell -File hbuild.ps1 -Backend ccom.i386 -PrepareOnly
 #>
 param(
-    [Parameter(Mandatory = $true)][string]$Backend
+    [Parameter(Mandatory = $true)][string]$Backend,
+    # S552: stop after pcclocal.h/pcctokens/cgram.c/rodata.c.  build_sh.ps1
+    # needs those generated files to compile the guest ELF ccom.
+    [switch]$PrepareOnly
 )
 
 $ErrorActionPreference = 'Stop'
 
 $bsd45    = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)   # bsd45
 $builddir = Join-Path $bsd45 'build\pcc'
-$pcc      = Join-Path $bsd45 'third_party\pcc'
+$pcc      = Join-Path $bsd45 'rootfs_overlay\usr\pcc'
 $bdir     = Join-Path $pcc $Backend
 $out      = Join-Path $builddir $Backend
 $hostinc  = Join-Path $PSScriptRoot 'hostinc'
@@ -94,6 +98,11 @@ while ($i -lt $y.Count) {
 }
 Set-Content -Path (Join-Path $out 'cgram.c')  -Value $cgram  -Encoding ascii
 Set-Content -Path (Join-Path $out 'rodata.c') -Value $rodata -Encoding ascii
+
+if ($PrepareOnly) {
+    Write-Host ("prepared {0}" -f $out)
+    exit 0
+}
 
 # ------------------------------------------------------------------ compile
 $srcs = @('allo.c', 'code.c', 'common.c', 'local.c', 'local2.c', 'match.c',

@@ -192,6 +192,10 @@ $ycb = Join-Path $ud "yacc.elf"
 if (Test-Path $ycb) { Copy-Item $ycb "$isodir\bin\YACC.ELF" -Force }
 $fxb = Join-Path $ud "flex.elf"
 if (Test-Path $fxb) { Copy-Item $fxb "$isodir\bin\FLEX.ELF" -Force }
+# S552: pcc ccom.i386, the modified i386 backend, built against the libc subset.
+# 中文：改造后的 pcc i386 后端 ccom，同样用移植后的 libc 子集编成 ELF32。
+$ccb2 = Join-Path $ud "ccom.elf"
+if (Test-Path $ccb2) { Copy-Item $ccb2 "$isodir\bin\CCOM.ELF" -Force }
 $vsb = Join-Path $ud "vmstat.elf"
 if (Test-Path $vsb) { Copy-Item $vsb "$isodir\bin\VMSTAT.ELF" -Force }
 $sub = Join-Path $ud "subtest.elf"

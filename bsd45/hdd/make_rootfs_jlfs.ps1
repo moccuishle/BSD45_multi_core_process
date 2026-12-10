@@ -104,7 +104,8 @@ Get-ChildItem -LiteralPath $USERLAND -Filter '*.elf' -File -Force | Sort-Object 
     $b = [IO.Path]::GetFileNameWithoutExtension($_.Name)
     if ($b -eq 'init') { return }
     # S551: yacc/flex 的正式位置是 overlay 里的 /usr/bin，别在 /bin 再放一份副本。
-    if ($b -eq 'yacc' -or $b -eq 'flex') { return }
+    # S552: pcc 的 ccom 同理，正式位置是 /usr/bin/ccom。
+    if ($b -eq 'yacc' -or $b -eq 'flex' -or $b -eq 'ccom') { return }
     if (!(Add-Base ("/bin/" + $b) $_.FullName)) { exit 2 }
 }
 # /hello 保留：monitor 的 `run /hello` 路径还引用它
