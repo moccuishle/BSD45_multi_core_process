@@ -67,6 +67,20 @@ def main():
                     help="file to record long serial silences into")
     ap.add_argument("--gap-report", type=float, default=1.5,
                     help="record every silence longer than this many seconds")
+    # S543: soak checkpoints.  A long run only proves something if the guest
+    # is actually queried while it runs; otherwise a wedged kernel is
+    # indistinguishable from a slow one until the final summary.
+    # 中文：长跑必须在运行中间主动查一次状态，否则"卡死"和"很慢"要到最后
+    # 汇总才分得清。
+    ap.add_argument("--probe-at", default="",
+                    help="comma-separated wall-clock seconds (e.g. "
+                         "'30,60,90') at which to send --probe-cmd to the "
+                         "guest and write a status snapshot")
+    ap.add_argument("--probe-cmd", action="append", default=[],
+                    help="command sent at each probe point, repeatable "
+                         "(default: ps, vmstat, date)")
+    ap.add_argument("--probe-log", default="",
+                    help="file to append one status line per probe point")
     args = ap.parse_args()
     t_start = time.time()
 
@@ -202,10 +216,68 @@ def main():
     if not ok:
         print("qdrive: boot timeout (no monitor prompt)", file=sys.stderr)
     missed = 0
+
+    # S543: checkpoint probes ------------------------------------------------
+    probe_at = [float(x) for x in args.probe_at.split(",") if x.strip()]
+    probe_cmds = args.probe_cmd or ["ps", "vmstat", "date"]
+    probe_i = 0
+    in_shell = False
+
+    def snapshot(tag):
+        """Count what the serial log says so far and record one line.
+
+        Counts are cumulative over the whole run, so the delta between two
+        checkpoints shows whether the load is still making progress.  The
+        guest is queried first so the line is a state sample, not just a
+        log-tail read.
+        """
+        text = bytes(buf).decode("latin-1")
+        state = "in-shell" if in_shell else "monitor"
+        line = ("CHECK %-2s %7.1fs qemu=up bytes=%d state=%s "
+                "pthread=%d aiotest=%d TRAP=%d fault=%d triple=%d stack=%d "
+                "noprompt=%d" % (
+                    tag, time.time() - t_start, len(buf), state,
+                    text.count("pthreadtest: PASS"),
+                    text.count("aiotest: PASS"),
+                    text.count("TRAP"), text.count("user fault"),
+                    text.count("triple fault"), text.count("STACK OVERFLOW"),
+                    missed))
+        if args.probe_log:
+            with open(args.probe_log, "a", encoding="utf-8") as f:
+                f.write(line + "\n")
+        sys.stderr.write(line + "\n")
+        sys.stderr.flush()
+
+    def probe(tag):
+        out = []
+        for pc in probe_cmds:
+            if not in_shell:
+                break
+            mark = len(buf)
+            try:
+                sock.sendall(pc.encode() + b"\r")
+            except OSError:
+                return
+            pok = pump(args.sync_anchor.split("|"),
+                       min(hard, time.time() + args.max_wait), start=mark)
+            piece = bytes(buf[mark:]).decode("latin-1")
+            out.append("$ %s -> %s\n%s" % (pc, "ok" if pok else "NO PROMPT",
+                                           piece.strip()))
+        snapshot(tag)
+        if args.probe_log and out:
+            with open(args.probe_log, "a", encoding="utf-8") as f:
+                f.write("\n".join(out) + "\n")
+
     for spec in args.cmd:
+        while (probe_i < len(probe_at)
+               and time.time() - t_start >= probe_at[probe_i]):
+            probe("%d" % (probe_i + 1))
+            probe_i += 1
         # "command+SECONDS" waits that long after the command instead of the
         # global --gap (a 1000-process stress test needs minutes, `ps` doesn't)
         cmd, wait = spec, args.gap
+        if cmd.strip() == "shell":
+            in_shell = True
         fixed = False
         if "+" in spec:
             head, _, tail = spec.rpartition("+")
