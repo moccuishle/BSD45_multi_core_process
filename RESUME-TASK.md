@@ -44,8 +44,19 @@
    `bash tools/all_tests.sh`（含已知失效项，以单项脚本结果为准）。
 
 4. **从哪继续**：看 §一“当前状态”第一行的最新提交，再看 §二“下一步”。
-   本入口修订于 S547；最新提交 S547（从 4.4BSD-Lite2 抽取 gcc-2.3.3
-   到 `bsd45/third_party/gcc-2.3.3`；JLFS 目录只有 4 KiB/约 204 项，
+   本入口修订于 S549；最新提交 S549（lex/yacc/bison/flex 归档盘点与产出：
+   Reno `old/lex`、`old/yacc`、`pgrm/lex`（=flex 2.3.x）、`pgrm/yacc`，
+   Lite2 `usr/src/usr.bin/yacc`、`usr/src/contrib/flex-2.5.2`，**两边都没有
+   bison**（按约定跳过）；源码解压到 `rootfs_overlay/usr/{yacc,flex-2.5.2}`，
+   宿主 mingw32 编出 `rootfs_overlay/usr/bin/{yacc.exe,flex.exe}`，两者都用
+   来生成并跑通过一次真实语法/词法分析）。
+   上一提交 S548（**照 Reno pcc 框架新写 i386 后端**
+   `bsd45/third_party/pcc/ccom.i386`，AT&T/GAS + cdecl，`tools/pcc/
+   hbuild.ps1` 复刻 4.3BSD makefile 三步生成 pcclocal.h/cgram.c/rodata.c，
+   回归 `tools/pcc/tests/run.ps1` 的 44 项执行级用例全通过；未支持浮点/
+   真实 varargs/位域自增）。
+   上一提交 S547（从 4.4BSD-Lite2 抽取 gcc-2.3.3 到
+   `bsd45/third_party/gcc-2.3.3`；JLFS 目录只有 4 KiB/约 204 项，
    gcc 的 config/（346 项）与根目录（301 项）放不进 rootfs，暂存
    third_party；宿主 cc1 构建已到 __builtin_va_alist 兼容问题）。
    上一提交 S546（cfront 3.0.3 源码解压到 rootfs_overlay/usr，打包验证
@@ -63,7 +74,18 @@
 
 ### 一、当前状态
 
-- 最新提交：S547（从 4.4BSD-Lite2 抽取 gcc-2.3.3 到
+- 最新提交：S548（**照 Reno pcc 自己的框架新写 i386 后端**，不移植 VAX
+  代码：新增 `bsd45/third_party/pcc/ccom.i386/`（macdefs.h、mac2defs.h、
+  table.c、code.c、local.c、local2.c、order.c、rel.c、stab.c），输出
+  AT&T/GAS、cdecl、%ebp 帧指针；%eax/%ecx/%edx 参与分配，%ebx/%esi/%edi
+  仅内部暂存，无 B 寄存器/双重变址，不定义 FIELDOPS（位域读交给 canon
+  展开、写用 SFLD 读改写）。宿主构建装置 `bsd45/tools/pcc/hbuild.ps1`
+  复刻 4.3BSD makefile 三步（pcclocal.h/pcctokens、yacc 生成 cgram.c、
+  yyfix 拆 rodata.c）；回归 `bsd45/tools/pcc/tests/`：test.c 44 项全部
+  通过（真执行：pcc→GAS→宿主编译的 driver 链接运行），test2.c（函数
+  指针/强转/嵌套结构/枚举/goto/静态局部/字符串数组）编译+汇编通过。
+  尚未支持：浮点、可变参数的真实 va_dcl 约定、位域自增）。
+  上一提交：S547（从 4.4BSD-Lite2 抽取 gcc-2.3.3 到
   `bsd45/third_party/gcc-2.3.3`；Reno 的 pcc 只有 tahoe/vax 后端，唯一
   能生成 i386 的是 gcc-2.3.3。JLFS 目录上限 4 KiB（约 204 项），gcc 的
   config/ 346 项、根 301 项放不进 rootfs，故暂存 third_party 以保持
@@ -945,20 +967,67 @@
     的 cc1，还需用 BSD45 libc 交叉编译 + 目标 as/ld，属后续大工程。
   - 未改动内核/JLFS 代码，rootfs 打包保持可用。
 
-### 二、下一步（S547 暂停点，需用户选择）
+### S549：lex / yacc / bison / flex 盘点与产出
 
-S547：gcc-2.3.3 已抽到 `third_party`，JLFS 4 KiB 目录上限挡住"整棵源码
-进 rootfs"；宿主 cc1 构建卡在 14 处 `__builtin_va_alist`。待用户定：
+- 归档盘点：Reno 有 `old/lex`、`old/yacc`、`pgrm/lex`（flex 2.3.x 前身）、
+  `pgrm/yacc`；Lite2 有 `usr/src/usr.bin/yacc`、`usr/src/contrib/flex-2.5.2`
+  （含预生成 scan.c/skel.c/initscan.c，`parse.y` 需 yacc）。
+  **两份归档都没有 bison**，按约定跳过，不自行补。
+- 落地：yacc 用 Lite2 的 `usr.bin/yacc` 源（`rootfs_overlay/usr/yacc`），
+  flex 用 `rootfs_overlay/usr/flex-2.5.2` 整棵源。
+- 构建：`bsd45/build/yacc`（mingw32，123,486 B）、`bsd45/build/flex`
+  （13 个 .c + yacc 生成的 parse.c，210,385 B）；产物装到
+  `rootfs_overlay/usr/bin/{yacc.exe,flex.exe}`（**宿主 PE32**）。
+- 自测：yacc 生成并编过 flex 的 `parse.y`（38 KB y.tab.c）且 flex.exe 能用
+  它解析 `.l` 文件；flex 对示例 `.l` 生成 36 KB 扫描器，编译运行输出词数
+  正确（4）。flex 的 skeleton 已内建在 skel.c 里，运行时不依赖 flex.skl。
+- 注意：这两个是 Windows 宿主程序，不能直接在 guest 里跑；guest 侧要等
+  i386 目标工具链（与 S548 的 pcc i386 是两条线，可后续把 pcc 产物接到
+  `as --32 → ld -m i386pe → objcopy` 上再回来做 guest 版）。
 
-1. 源码怎么进 rootfs：扩展 JLFS 为多块目录（内核 + mkjlfs，改动最大但
-   一劳永逸）/ 只放 i386 精简子集（删 config 非 i386、C++ 前端、文档，
-   每目录 < 204 项）/ 打成 tar.gz 单文件放进 usr。
-2. 编译目标：先打补丁编宿主 cc1（PE32，验证源码可编）再谈 guest 交叉，
-   还是直接做 guest i386 ELF 移植。
 
-其余待办同 S545（soak 3 小时档、amd64 rootfs、`mkdisk` 小盘）。
+### S548：照 pcc 框架新写 i386 后端（ccom.i386）
+
+- 位置：`bsd45/third_party/pcc/ccom.i386/`（9 个机器相关文件全部重写，
+  pass1 仍是 `mip/`）。构建：`powershell -File bsd45/tools/pcc/hbuild.ps1
+  -Backend ccom.i386` → `bsd45/build/pcc/ccom.i386/ccom.i386.exe`（191 KB）。
+- 输出：AT&T/GAS、cdecl、`%ebp` 帧指针；帧在函数末尾分配（`jmp` 到
+  eobl2 的 `subl $N,%esp` 再跳回函数体），与原 pcc ONEPASS 结构一致。
+- 寄存器模型：只把 `%eax/%ecx/%edx` 交给分配器（`fregs=3`），
+  `%ebx/%esi/%edi` 只在单条机器序列里当暂存；不设 B 寄存器、不做双重
+  变址，`shumul()` 只对 `REG` 返回 `STARNM`（AT&T 只有 `(%reg)` 这一种
+  间接形式，其余由 `offstar()` 变 OREG）。
+- 与 VAX 的语义差异都在 local2.c 的 zzzcode 里解决：`X` 比较（左值先
+  进 `%ebx`，字节/半字先 `movsbl/movswl` 扩展）、`Y` AND-for-CC、
+  `B` 赋值型二元运算（mem-mem 经 `%ebx`）、`K` 移位（计数进 `%cl`）、
+  `Q` 除法（`cltd`/`xorl %edx` + `idivl/divl`，除数是立即数或在 `%edx`
+  时先挪到 `%ebx`）、`A/V` 转换（统一“扩展到 32 位再按目标宽度存回”，
+  覆盖 char/short 全部 C 转换）、`S` 结构复制（`rep movsb`）。
+- 结构返回值：改为 SysV 的隐藏首参（bfcode 里 `strftn` 时 `ARGINIT`
+  加一个 int，efcode 从 `8(%ebp)` 复制回缓冲并返回该地址）。
+- 回归：`bsd45/tools/pcc/tests/run.ps1`，test.c 44 项执行级全通过
+  （宿主编译的 driver 链接 pcc 产物后真跑），test2.c 覆盖函数指针、
+  强转、嵌套结构、枚举、goto、静态局部、字符串数组（编译+汇编通过）。
+- 明确未支持：浮点、真实 varargs、位域 `++/--`、寄存器变量。
+
+### 二、下一步（S549 暂停点）
+
+S549 交付：pcc i386 后端（S548）已能编能跑；lex/yacc/flex 的宿主二进制
+已进 `rootfs_overlay/usr/bin`，bison 两份归档都没有（跳过）。剩余：
+
+1. **pcc i386 收尾**：浮点（x87 + FCON/DCON 常量池）、真实 varargs
+   （`<varargs.h>` 的 va_dcl 走 cdecl 栈）、位域 `++/--`（现在是 cerror）、
+   `switch` 的大表（现仅二分/顺序比较链）、寄存器变量（当前
+   MINRVAR>MAXRVAR 关闭）。
+2. **接进 BSD45 链路**：把 `ccom.i386.exe` 的输出接到
+   `as --32 → ld -m i386pe -Ttext … → objcopy -O elf32-i386`，用 pcc 编
+   一个 rootfs 小程序，在 QEMU 里实跑（现有回归只在 Windows 上跑
+   PE32 版，没有进 guest）。yacc/flex 的 guest 版依赖同一条链路。
+3. 源码进 rootfs 的三种方案仍未定（多块 JLFS 目录 / i386 精简子集 /
+   tar 单文件），与 S547 相同。
+4. 其余待办同 S545（soak 3 小时档、amd64 rootfs、`mkdisk` 小盘）。
    大镜像走 `mkdiskjlfs.*`（262144 / 192 MiB）。
-4. ARM 上启动早期仍会打印一次 `console: VGA PTE clobbered frame 40000`
+5. ARM 上启动早期仍会打印一次 `console: VGA PTE clobbered frame 40000`
    （MIPS 同款 `frame 0`）；这是通用 pccon 探针对"本端口没有 VGA 映射"
    的如实告警，不影响启动与用例，如需可让探针在无 VGA 端口跳过。
 
