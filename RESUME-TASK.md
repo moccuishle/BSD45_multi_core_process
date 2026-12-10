@@ -44,12 +44,16 @@
    `bash tools/all_tests.sh`（含已知失效项，以单项脚本结果为准）。
 
 4. **从哪继续**：看 §一“当前状态”第一行的最新提交，再看 §二“下一步”。
-   本入口修订于 S553；最新提交 S553（**libc 目录重组**：通用层收敛到
-   `libc/src`（include/lib/net + 胶水），指令集层收敛到 `libc/arch`
-   （x86/amd64 等汇编 + `arch/include/{i386,amd64,hp300}` 机器头），
-   4.5BSD 程序源码移到 `userland/src`；`libc/arch/bsd` 已删除，构建
-   脚本同步，sh/test/pcc 全量重建通过，详见 §S553）。
-   上一提交 S552（**pcc 源码迁入
+   本入口修订于 S554；最新提交 S554（**libc 收敛为 arch/include/src
+   三个子目录**：所有 .h 进 `libc/include`（含 `machine/{i386,amd64,hp300}`），
+   `src` 只留 C 实现（`lib/`、`net/`、胶水），`arch` 只留各平台指令集依赖
+   （汇编、config.mk 与该 ISA 私有头）；`libc/src/include` 已上移，宿主
+   生成器移到 `tools/hostgen`，`libc/docs` 并入仓库根 `docs/`；
+   sh/test/pcc 全量重建通过，详见 §S554）。
+   上一提交 S553（**libc 目录重组**：`libc/arch/bsd` 混合层删除，
+   通用源码进 `libc/src`，机器头进 `arch/include`，程序源码进
+   `userland/src`）。
+   S552（**pcc 源码迁入
    `rootfs_overlay/usr/pcc`，ccom 用真 libc 编成 guest ELF32 装进
    `/usr/bin/ccom`；实测 pcc 目前编不了 BSD45 内核**：按
    `build_kernel.ps1` 清单取 65 个内核 C 文件，预处理后喂
@@ -57,7 +61,7 @@
    `kernel/arch/i386/include/machine/types.h` 的 `long long`（pcc 没有
    64 位整数），绕过它之后全部死在 ANSI 原型与 `const`/`volatile`/
    `signed` 关键字上——pcc 是 K&R 编译器，详见 §S552）。
-   上一提交 S551（**yacc/flex 用真 libc 编成 guest
+   S551（**yacc/flex 用真 libc 编成 guest
    可执行的 ELF32 并装进 rootfs `/usr/bin`**：`build_sh.ps1` 新增
    `-Target yacc|flex`，目标库就是 `libc/src/lib` 这套 4.4BSD
    真库（string/stdlib/stdio/gen 子集 + `libc/src/libc_sys.c` 的
@@ -112,7 +116,21 @@
 
 ### 一、当前状态
 
-- 最新提交：S553（**libc 目录重组**）。`libc/arch/bsd` 这层混合目录删掉：
+- 最新提交：S554（**libc 只有 arch/include/src**）。`libc/src/include` 整体
+  上移为 `libc/include`（公共头 + sys/ + net/ + arpa/ + protocols/ +
+  `machine/{i386,amd64,hp300}`，原来 `arch/include` 的机器头也并进来），
+  `libc/src` 只剩 C 实现（`lib/`、`net/`、`libc_sys.c` 等胶水），
+  `libc/arch` 只剩各平台指令集依赖（crt0/jmp/syscall/pthread 汇编、
+  config.mk、上游 ISA 私有头 DEFS.h/SYS.h）。宿主侧生成器
+  `libc/src/hostgen` 移到 `tools/hostgen`（mknodes/mkinit 的 shim 不属于
+  libc），`libc/docs/USERLAND-PLAN.md` 并入仓库根 `docs/`；
+  `libc/include/Makefile` 改名 `libc/Makefile.include`，
+  机器头目录里的 ctags `tags` 索引删除。`build_sh.ps1`/`.sh` 的
+  `$incs` 指向 `libc/include`、机器头取 `include/machine/<mach>`、
+  hostgen 取 `tools/hostgen`。验证：删 `build/incu` 后 `-Target test`、
+  默认 `-Target sh`、`-Target pcc` 全量重建通过；`bash -n` 通过；
+  `libc/include` 与 `libc/src` 下 0 个汇编文件。
+  上一提交：S553（**libc 目录重组**）。`libc/arch/bsd` 这层混合目录删掉：
   `src/include`（公共 + sys + net 头，含项目自带 stdarg/ctype/...）、
   `src/lib`（4.5BSD libc 源码）、`src/net`（4.5BSD 网络栈，参考用）、
   `src/*.c` 胶水；机器头进 `arch/include/{i386,amd64,hp300}`，上游按 ISA
@@ -122,7 +140,7 @@
   `libc/arch/bsd/{config.mk,README.md}`（空壳占位）删除。验证：删除
   `build/incu` 后 `-Target test`、默认 `-Target sh`、`-Target pcc`
   全量重建通过，`bash -n build_sh.sh` 通过。
-  上一提交：S552（**pcc 源码进 rootfs；ccom 编成 guest ELF32；pcc 编不了
+  S552（**pcc 源码进 rootfs；ccom 编成 guest ELF32；pcc 编不了
   内核**）。`third_party/pcc` 整体 `git mv` 到 `rootfs_overlay/usr/pcc`
   （112 项，含 S548 新写的 `ccom.i386` 后端与 Reno `mip` 前端，tahoe/vax
   后端原样保留），回归用例一并迁到 `usr/pcc/tests`；`tools/pcc/hbuild.ps1`
@@ -1056,6 +1074,54 @@
     的 cc1，还需用 BSD45 libc 交叉编译 + 目标 as/ld，属后续大工程。
   - 未改动内核/JLFS 代码，rootfs 打包保持可用。
 
+### S554：libc 收敛为 arch / include / src 三个子目录
+
+- **目标**：libc 内部只有三个子目录 —— `arch`（各平台指令集依赖）、
+  `include`（所有 libc 头文件）、`src`（C 源码实现）；`include` 与 `src`
+  里不允许出现任何汇编（只有 .h 与 .c）。
+- **结果布局**：
+  ```
+  libc/
+    Makefile.include          原 include/Makefile（上游装头规则）
+    include/                  所有头文件
+      *.h                     公共头 + 项目自带 stdarg/ctype/pthread/…（无汇编）
+      sys/ net/ arpa/ protocols/
+      machine/i386/ amd64/ hp300/   机器视图（原 arch/include/<mach>）
+    src/                      只有 C 实现
+      lib/                    4.5BSD libc（string/stdlib/stdio/gen/…，上游私有 .h
+                              与 man 页留在原目录，随实现走）
+      net/                    4.5BSD 网络栈 .c（参考用，不参与构建）
+      hostgen 已移走，根下是 libc_sys.c/pthread.c/errlst.c/ctype_table.c/
+      quad32.c/histedit_stub.c/dtoa.c
+    arch/                     各平台指令集依赖
+      x86/ amd64/ arm/ mips/ riscv/ vax/ unix/ sparc/ tahoe/ hp300/
+                              crt0/jmp/syscall/pthread/chkstk_ms 汇编 + config.mk
+                              + 上游 ISA 私有头 DEFS.h/SYS.h/_errfix 与 .s
+  ```
+- **移动**：`libc/src/include` 整体改名为 `libc/include`；
+  `libc/arch/include/{i386,amd64,hp300}` 并入 `libc/include/machine/`；
+  `src/net/*.h` → `include/net/`；`libc/src/hostgen` →
+  `bsd45/tools/hostgen`（宿主侧 mknodes/mkinit 的 shim，不属于 libc）；
+  `libc/docs/USERLAND-PLAN.md` → 仓库根 `docs/`；`include/Makefile` →
+  `libc/Makefile.include`；`include` 下的 ctags `tags` 索引删除。
+- **边界说明**：
+  - `include` 里只有 `.h`（含 `machine/<平台>` 机器头，仍不含汇编）；
+  - `src` 里只有 `.c`（`src/lib` 内上游私有头与 man 页随实现保留，
+    `#include "local.h"` 之类靠同目录解析，移走会破坏构建）；
+  - `arch/<isa>` 里的 `DEFS.h`/`SYS.h` 是该 ISA 汇编专用的私有头，
+    不是 libc 公共头，所以留在 arch。
+- **脚本**：`build_sh.ps1`/`.sh` 的 `$incs=libc/include`、
+  `$lc=libc/src/lib`，Prepare-Headers 的机器头取 `include/machine/<mach>`、
+  hp300 覆盖取 `include/machine/hp300`、`float.h` 取 `include/machine/<mach>`、
+  net 头取 `include/net`；hostgen 三条宿主构建命令改指 `tools/hostgen`。
+  `README.md`、`libc/arch/amd64/README.md`、`tools/gen_folder_readmes.py`
+  同步。
+- **验证**：删除 `build/incu` 强制重建头视图后，`-Target test`（111,056
+  字节）、默认 `-Target sh`（libc + sh + 全部工具，含 hostgen 从新位置
+  生成 mknodes/mkinit）、`-Target pcc`（ccom.elf 248,932 字节）全部通过；
+  `bash -n build_sh.sh` 通过；`libc/include` 与 `libc/src` 递归扫描
+  `*.s/*.S/*.asm` 数量为 0。
+
 ### S553：libc 目录重组（通用 → src，指令集 → arch，程序 → userland）
 
 - **问题**：`libc/arch/bsd` 这层名字叫 arch，实际装的是整棵 4.5BSD 用户态
@@ -1303,10 +1369,10 @@
   强转、嵌套结构、枚举、goto、静态局部、字符串数组（编译+汇编通过）。
 - 明确未支持：浮点、真实 varargs、位域 `++/--`、寄存器变量。
 
-### 二、下一步（S553 暂停点）
+### 二、下一步（S554 暂停点）
 
-S553 交付：libc 目录已按"通用 → src、指令集 → arch、程序 → userland"
-重组，三种目标全量重建通过。剩余：
+S554 交付：libc 只有 arch/include/src 三个子目录，include 与 src 内
+没有任何汇编，三种目标全量重建通过。剩余：
 
 1. **把真库补全成可用的 `libc.a`**：现在 `build_sh.ps1` 是按需清单，
    目标文件直接参与链接；下一步把这些目标归档成 `libc/src/lib/obj/libc.a`
@@ -1613,8 +1679,9 @@ bash tools/all_tests.sh        # 17 套，预期最后两行：suites failed: 0 
 | 4.5BSD sys 树（内核源码） | `bsd45/kernel/` |
 | `/bin/sh` 用的 4.5BSD 用户态源码 | `bsd45/userland/src/bin/sh/` |
 | 用户态工具（`main()` 程序） | `bsd45/libexec/` |
-| libc 子集与 syscall 粘合 | `bsd45/libc/src/`（通用层 + 胶水） |
-| libc 指令集相关（汇编/机器头） | `bsd45/libc/arch/` |
+| libc C 实现与 syscall 粘合 | `bsd45/libc/src/`（lib/、net/、胶水） |
+| libc 全部头文件 | `bsd45/libc/include/`（含 machine/<平台>） |
+| libc 指令集相关（汇编） | `bsd45/libc/arch/` |
 | 内核 VFS/驱动/进程层 | `bsd45/kernel/fs/`、`driver/`、`other/` |
 | 测试驱动 | `bsd45/tools/run_qemu_test.{ps1,sh}`、`all_tests.sh` |
 | 缓存/mmap 设计（S17） | `docs/cache-mmap.md` |

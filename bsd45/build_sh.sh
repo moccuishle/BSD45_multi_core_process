@@ -20,10 +20,9 @@ while [ $# -gt 0 ]; do
 	esac
 done
 
-# S553: 通用层在 libc/src，指令集相关在 libc/arch，程序源码在 userland/src。
+# S554: libc 只有 arch/include/src 三个子目录；include 与 src 不含汇编。
 libc="$ws/libc"
-incs="$libc/src/include"
-archinc="$libc/arch/include"
+incs="$libc/include"
 shsrc="$ws/userland/src/bin/sh"
 lc="$libc/src/lib"
 bld="$ws/build"
@@ -45,23 +44,23 @@ prepare_headers() {
 	cp -f "$incs/pthread.h" "$incu/pthread.h"
 	cp -f "$incs/uring.h" "$incu/uring.h"
 	cp -f "$incs/syscall_arch.h" "$incu/syscall_arch.h"
-	cp -f "$archinc/i386/float.h" "$incu/float.h"
+	cp -f "$incs/machine/i386/float.h" "$incu/float.h"
 	[ -f "$incu/errno.h" ] && return 0
 	step "preparing libc header view"
-	# Mirror build_sh.ps1 exactly: libc/src/include (generic), libc/src/include/sys
-	# (also at the top level, without overwriting), libc/arch/include/i386 ->
-	# machine/, libc/src/net, and the hp300 fallbacks for ansi/limits/float.
+	# Mirror build_sh.ps1 exactly: libc/include (all .h), include/sys (also at
+	# the top level, without overwriting), include/machine/i386 -> machine/,
+	# include/net, and the hp300 fallbacks for ansi/limits/float.
 	cp -f "$incs/"*.h "$incu/" 2>/dev/null
 	for h in "$incs/sys/"*.h; do
 		dst="$incu/$(basename "$h")"
 		[ -e "$dst" ] || cp -f "$h" "$dst"
 	done
 	cp -f "$incs/sys/"*.h "$incu/sys/" 2>/dev/null
-	cp -f "$archinc/i386/"*.h "$incu/machine/" 2>/dev/null
-	cp -f "$libc/src/net/"*.h "$incu/net/" 2>/dev/null
-	cp -f "$archinc/hp300/ansi.h"   "$incu/machine/ansi.h"
-	cp -f "$archinc/hp300/limits.h" "$incu/machine/limits.h"
-	cp -f "$archinc/hp300/float.h"  "$incu/machine/float.h"
+	cp -f "$incs/machine/i386/"*.h "$incu/machine/" 2>/dev/null
+	cp -f "$incs/net/"*.h "$incu/net/" 2>/dev/null
+	cp -f "$incs/machine/hp300/ansi.h"   "$incu/machine/ansi.h"
+	cp -f "$incs/machine/hp300/limits.h" "$incu/machine/limits.h"
+	cp -f "$incs/machine/hp300/float.h"  "$incu/machine/float.h"
 	cp -f "$incs/sys/termios.h" "$incu/termios.h"
 }
 
@@ -320,10 +319,10 @@ if [ "$target" = "sh" ]; then
 	[ -f "$gen/builtins.c" ] || { echo "mkbuiltins failed" >&2; fail=$((fail+1)); }
 
 	step "generating nodes/syntax/init"
-	hostflags=(-std=gnu89 -O1 -include "$ws/libc/src/hostgen/hostshim.h" -I "$shsrc")
-	"$HOSTCC" "${hostflags[@]}" -o "$gen/mknodes$HOSTEXE"  "$ws/libc/src/hostgen/mknodes.c" || fail=$((fail+1))
+	hostflags=(-std=gnu89 -O1 -include "$ws/tools/hostgen/hostshim.h" -I "$shsrc")
+	"$HOSTCC" "${hostflags[@]}" -o "$gen/mknodes$HOSTEXE"  "$ws/tools/hostgen/mknodes.c" || fail=$((fail+1))
 	"$HOSTCC" "${hostflags[@]}" -o "$gen/mksyntax$HOSTEXE" "$shsrc/mksyntax.c"              || fail=$((fail+1))
-	"$HOSTCC" "${hostflags[@]}" -o "$gen/mkinit$HOSTEXE"   "$shsrc/mkinit.c" "$ws/libc/src/hostgen/hoststub.c" || fail=$((fail+1))
+	"$HOSTCC" "${hostflags[@]}" -o "$gen/mkinit$HOSTEXE"   "$shsrc/mkinit.c" "$ws/tools/hostgen/hoststub.c" || fail=$((fail+1))
 	if [ -x "$gen/mknodes$HOSTEXE" ] && [ -x "$gen/mksyntax$HOSTEXE" ] && [ -x "$gen/mkinit$HOSTEXE" ]; then
 		( cd "$gen" && "./mknodes$HOSTEXE" nodetypes nodes.c.pat ) || true
 		( cd "$gen" && "./mksyntax$HOSTEXE" ) || true

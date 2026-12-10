@@ -181,11 +181,14 @@ bsd45/
     sys/legacy/             未参与构建的 conf/stand/tests 等 4.5BSD 源码
     driver/                 dev + 自有的 atapi.c、pccon.c
     net/                    net/netinet/netiso/netccitt/netns
-  libc/                     用户态 C 库
-    src/                    通用层：include/（公共与 sys 头）、lib/（4.5BSD libc 子集）、
-                            net/（4.5BSD 网络栈，参考用）、libc_sys.c 等胶水
-    arch/                   指令集相关：x86/、amd64/ 等（crt0/jmp/syscall/pthread
-                            汇编 + config.mk）；include/{i386,amd64,hp300}/ 机器头
+  libc/                     用户态 C 库（只有三个子目录）
+    include/                所有头文件：公共头、sys/、net/、arpa/、protocols/，
+                            以及 machine/{i386,amd64,hp300}/ 机器视图
+    src/                    C 实现：lib/（4.5BSD libc 子集）、net/（4.5BSD
+                            网络栈，参考用）、libc_sys.c 等胶水
+    arch/                   各平台指令集依赖：x86/、amd64/ 等（crt0/jmp/syscall/
+                            pthread 汇编 + config.mk），以及上游按 ISA 分的
+                            libc 汇编子目录；这里不放公共头
   userland/                 4.5BSD 程序源码（不在 libc 里）
     src/bin/sh              Bourne shell（编成 i386 ELF）
     src/usr.bin/printf      sh 内建 printf 的源码
@@ -195,8 +198,8 @@ bsd45/
     README.TXT              /readme.txt
   boot/                     每架构一份引导代码：i386/（stage1、stage2、
                             kernel.ld）、arm/、amd64/、mips/、riscv/
-  tools/                     clean、测试脚本、截图工具
-  libc/docs/                 USERLAND-PLAN.md
+  tools/                     clean、测试脚本、截图工具、hostgen（宿主侧生成器）
+  docs/                      USERLAND-PLAN.md 等设计文档（仓库根 docs/）
   vms/                       VMware 虚拟机定义
 
 `kernel/` 的每个目录（含子目录）都有一个 `config.mk`：
@@ -363,4 +366,4 @@ GCC 版本不必是 16.2.0：include 路径由 `gcc -print-file-name=include` �
 - 可写目录：`/tmp`（tmpfs，一页一个文件，支持 create/truncate/append/
   unlink/mkdir/rmdir）；
 - 仍然没有：页/vnode 回收、作业控制、`rm`/`cp` 等工具、真正的 mount 表。
-  路线见 [`bsd45/libc/docs/USERLAND-PLAN.md`](bsd45/libc/docs/USERLAND-PLAN.md)。
+  路线见 [`docs/USERLAND-PLAN.md`](../docs/USERLAND-PLAN.md)。

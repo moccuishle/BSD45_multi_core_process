@@ -44,12 +44,12 @@ if ($Arch -eq "amd64") {
     $TCC = $CLANG
 }
 
-# S553: 通用层在 libc/src（头文件 + 4.4BSD libc 源码 + 胶水），
-# 指令集相关在 libc/arch（汇编 + 机器头文件），程序源码在 userland/src。
-# 中文：目录按"通用 / 指令集 / 程序"三层分开，不再有 libc/arch/bsd 这种混合层。
+# S554: libc 只保留三个子目录 —— arch（各平台指令集依赖：汇编、config.mk）、
+# include（所有头文件，含 machine/<平台>）、src（C 实现：lib/、net/、胶水）。
+# include 与 src 里不允许出现任何汇编，只有 .h 与 .c。
+# 中文：程序源码在 userland/src；宿主侧生成工具在 tools/hostgen。
 $libc  = Join-Path $ws "libc"
-$incs  = Join-Path $libc "src\include"
-$archinc = Join-Path $libc "arch\include"
+$incs  = Join-Path $libc "include"
 $shsrc = Join-Path $ws "userland\src\bin\sh"
 $lc    = Join-Path $libc "src\lib"
 $bld   = Join-Path $ws "build"
@@ -79,7 +79,7 @@ function Prepare-Headers {
     # #include_next 无处可去，所以把机器视图放到 -I 路径上，让引号包含先命中它。
     $mach = "i386"
     if ($Arch -eq "amd64") { $mach = "amd64" }
-    Copy-Item (Join-Path $archinc "$mach\float.h") "$incu\float.h" -Force
+    Copy-Item (Join-Path $incs "machine\$mach\float.h") "$incu\float.h" -Force
     if (Test-Path (Join-Path $incu "errno.h")) { return }
     Write-Step "preparing libc header view"
     New-Item -ItemType Directory -Force -Path "$incu\sys", "$incu\machine", "$incu\net" | Out-Null
@@ -93,12 +93,12 @@ function Prepare-Headers {
     # headers; the 32-bit ports keep the i386 view with the hp300 overrides.
     # 中文：机器相关头文件随目标变化。amd64 用自己的 LP64 头；32 位端口保持
     # i386 视图与 hp300 覆盖。
-    Get-ChildItem (Join-Path $archinc $mach) -File -Filter *.h | Copy-Item -Destination "$incu\machine" -Force
-    Get-ChildItem (Join-Path $libc "src\net") -File -Filter *.h | Copy-Item -Destination "$incu\net" -Force
+    Get-ChildItem (Join-Path $incs "machine\$mach") -File -Filter *.h | Copy-Item -Destination "$incu\machine" -Force
+    Get-ChildItem (Join-Path $incs "net") -File -Filter *.h | Copy-Item -Destination "$incu\net" -Force
     if ($Arch -ne "amd64") {
-        Copy-Item (Join-Path $archinc "hp300\ansi.h") "$incu\machine\ansi.h" -Force
-        Copy-Item (Join-Path $archinc "hp300\limits.h") "$incu\machine\limits.h" -Force
-        Copy-Item (Join-Path $archinc "hp300\float.h") "$incu\machine\float.h" -Force
+        Copy-Item (Join-Path $incs "machine\hp300\ansi.h") "$incu\machine\ansi.h" -Force
+        Copy-Item (Join-Path $incs "machine\hp300\limits.h") "$incu\machine\limits.h" -Force
+        Copy-Item (Join-Path $incs "machine\hp300\float.h") "$incu\machine\float.h" -Force
     }
     Copy-Item (Join-Path $incs "sys\termios.h") "$incu\termios.h" -Force
 }
@@ -321,14 +321,14 @@ if ($Target -eq "sh") {
     if (!(Test-Path "$gen\builtins.c")) { Write-Host "mkbuiltins failed" -ForegroundColor Red; $fail++ }
 
     Write-Step "generating nodes/syntax/init"
-    $shim = Join-Path $ws "libc\src\hostgen\hostshim.h"
+    $shim = Join-Path $ws "tools\hostgen\hostshim.h"
     $hflags = @("-std=gnu89", "-O1", "-B", $ccb,
         "-include", $shim, "-I", $shsrc)
-    & $GCC @hflags -o "$gen\mknodes.exe" (Join-Path $ws "libc\src\hostgen\mknodes.c") 2>&1 |
+    & $GCC @hflags -o "$gen\mknodes.exe" (Join-Path $ws "tools\hostgen\mknodes.c") 2>&1 |
         Where-Object { $_ -match 'error' } | Select-Object -First 5
     & $GCC @hflags -o "$gen\mksyntax.exe" (Join-Path $shsrc "mksyntax.c") 2>&1 |
         Where-Object { $_ -match 'error' } | Select-Object -First 5
-    & $GCC @hflags -o "$gen\mkinit.exe" (Join-Path $shsrc "mkinit.c") (Join-Path $ws "libc\src\hostgen\hoststub.c") 2>&1 |
+    & $GCC @hflags -o "$gen\mkinit.exe" (Join-Path $shsrc "mkinit.c") (Join-Path $ws "tools\hostgen\hoststub.c") 2>&1 |
         Where-Object { $_ -match 'error' } | Select-Object -First 5
     if (!(Test-Path "$gen\mknodes.exe") -or !(Test-Path "$gen\mksyntax.exe") -or !(Test-Path "$gen\mkinit.exe")) {
         Write-Host "host tool build failed" -ForegroundColor Red
