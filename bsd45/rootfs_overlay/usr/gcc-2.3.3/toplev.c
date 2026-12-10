@@ -2770,7 +2770,10 @@ main (argc, argv, envp)
 
   signal (SIGFPE, float_signal);
 
+  /* mingw 的 <signal.h> 没有 SIGPIPE（POSIX 才有）；宿主构建时跳过。 */
+#ifdef SIGPIPE
   signal (SIGPIPE, pipe_closed);
+#endif
 
   decl_printable_name = decl_name;
   lang_expand_expr = (struct rtx_def *(*)()) do_abort;

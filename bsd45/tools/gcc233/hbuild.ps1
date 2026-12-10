@@ -1,4 +1,4 @@
-<#
+﻿<#
   bsd45/tools/gcc233/hbuild.ps1
 
   Host-side (mingw32) build harness for the 4.4BSD-Lite2 gcc-2.3.3 sources.
@@ -41,35 +41,31 @@ $env:PATH = "C:\msys64\mingw32\bin;C:\msys64\usr\bin;" + $env:PATH
 # --------------------------------------------------------------- sync source
 # 只同步源码（.c/.h/.y/.def/...）；构建产物（*.o *.exe Makefile config.h）
 # 留在 build 目录里，重复运行是增量的。
-Push-Location $src
-try {
-    $files = Get-ChildItem -Recurse -File -Force |
-             Where-Object { $_.Extension -in @('.c', '.h', '.y', '.in', '.def', '.gperf',
-                                               '.awk', '.texi', '.1', '.bat', '.com', '') -and
-                            $_.Name -notlike '*.o' -and $_.Name -notlike '*.exe' }
-    foreach ($f in $files) {
-        $rel = $f.FullName.Substring($src.Length).TrimStart('\')
-        $out = Join-Path $bld $rel
-        $dir = Split-Path -Parent $out
-        if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
-        if (-not (Test-Path $out) -or
-            ((Get-Item $out).LastWriteTimeUtc -lt $f.LastWriteTimeUtc)) {
-            Copy-Item $f.FullName $out -Force
-        }
-    }
-} finally { Pop-Location }
+# 源码树里本来就没有 .o/.exe，整棵覆盖即可。
+# 但要跳过 configure 生成的那几个文件：4.4BSD-Lite2 的源码树自带 BSD make 用的
+# Makefile（.if 语法）和 m68k-hp-bsd 的 config.h/config.status，覆盖回去会
+# 把 configure 的产物顶掉，下一轮 make 直接 "missing separator"。
+$generated = @('Makefile', 'makefile', 'config.h', 'hconfig.h', 'config.status',
+               'tconfig.h', 'tm.h', 'md', 'aux-output.c', '.bsd45-configured')
+foreach ($item in Get-ChildItem -LiteralPath $src -Force) {
+    if ($generated -contains $item.Name) { continue }
+    Copy-Item -LiteralPath $item.FullName -Destination $bld -Recurse -Force
+}
+if (-not (Test-Path (Join-Path $bld 'toplev.c'))) { throw "source copy failed: $bld" }
 
 Copy-Item (Join-Path $stage '*') $bld -Recurse -Force
 Write-Host ("gcc-2.3.3: sources synced from {0}" -f $src)
 
 # ---------------------------------------------------------------- configure
-if (-not (Test-Path (Join-Path $bld 'Makefile'))) {
+$marker = Join-Path $bld '.bsd45-configured'
+if (-not (Test-Path $marker)) {
     Push-Location $bld
     try {
         Write-Host 'configure --target=i386-bsd --host=i386-pc-bsd --build=i386-pc-bsd'
-        & sh ../configure --target=i386-bsd --host=i386-pc-bsd --build=i386-pc-bsd `
+        & sh ./configure --target=i386-bsd --host=i386-pc-bsd --build=i386-pc-bsd `
             --prefix=/tmp/gcc233
         if ($LASTEXITCODE -ne 0) { throw "configure failed ($LASTEXITCODE)" }
+        Set-Content -Path $marker -Value 'i386-bsd host build, see tools/gcc233/hbuild.ps1'
     } finally { Pop-Location }
 }
 
