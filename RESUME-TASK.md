@@ -90,7 +90,7 @@
   12 KiB（BSS 28 KiB→24 KiB），目录上限 4 KiB→12 KiB（约 600 项）。
   gcc-2.3.3 源码 `git mv` 到 `rootfs_overlay/usr/gcc-2.3.3`（顶层 301 项、
   config 346 项），`tools/gcc233/hbuild.ps1` 从该目录同步到
-  `build/gcc233` 用 mingw32 编出 `cc1.exe`(2.36 MB)/`cpp.exe`(205 KB)，
+  `build/gcc233` 用 mingw32 编出 `cc1.exe`(2.67 MB)/`cpp.exe`(207 KB)，
   装进 `rootfs_overlay/usr/bin`；`cpp.exe → cc1.exe` 编出 4.4BSD i386
   汇编（`_main`、`.align 2,0x90`、`___main`）。回归：`test_s3`、
   `test_hdd_install` 通过，安装到磁盘后 guest 里 `ls /usr/gcc-2.3.3`
@@ -1015,8 +1015,8 @@
   改为从 rootfs 里同步）。
 - **宿主构建**：`tools/gcc233/hbuild.ps1`（mingw32 gcc + `-std=gnu89 -w
   -Istubinc -DHAVE_VPRINTF -DNO_STAB_H`），源码同步到 `build/gcc233`
-  后原地 `make cc1` / `make cpp`；产物 `cc1.exe` 2.36 MB、`cpp.exe`
-  205 KB，装到 `rootfs_overlay/usr/bin`（**宿主 PE32**，与 yacc/flex 同样
+  后原地 `make cc1` / `make cpp`；产物 `cc1.exe` 2.67 MB、`cpp.exe`
+  207 KB，装到 `rootfs_overlay/usr/bin`（**宿主 PE32**，与 yacc/flex 同样
   处理）。`tools/gcc233/win32compat.c` 补 mingw 缺的 BSD/POSIX 符号
   （index/rindex/bcmp/bcopy/bzero/getwd/sbrk/environ/errno/sys_nerr/
   sys_errlist），并装一个异常过滤器在崩溃时打印 fault EIP + image base
@@ -1028,6 +1028,14 @@
      于是 `TREE_CODE_CLASS` 读越界、`make_node` 段错误。
   2. `combine.c` 的 `static rtx gen_rtx_combine ();` 与 ANSI 变参定义冲突。
   3. `genattrtab.c` 的 `attr_rtx`/`attr_printf` 前置声明同样冲突。
+- **构建脚本自身的两个坑**（S550b）：(1) 源码树自带 m68k-hp-bsd 的
+  `config.h` 以及 0 字节的 `tm.h`/`md`/`tconfig.h`/`aux-output.c` 占位符
+  （BSD 发行版里是软链），同步时必须跳过，否则第二轮 make 会变成 m68k
+  目标或拿 BSD makefile 报 `missing separator`；(2) hbuild.ps1 必须存成
+  **带 BOM 的 UTF-8**——PowerShell 5 按 ANSI 读无 BOM 脚本，中文注释的
+  字节会吞字，直接 `Unexpected token '}'`。另外 `toplev.c` 的
+  `signal(SIGPIPE, ...)` 加 `#ifdef`（mingw 没有 SIGPIPE）。
+  已做干净构建验证：删掉 `build/gcc233` 后从 configure 起完整通过。
 - **明确未做**：gcc 驱动 `gcc.c → gcc.exe` 依赖 fork/exec/wait 这套 POSIX
   进程模型，mingw CRT 没有，本次不构建（`fatal()` 也仍在用 `va_dcl`）；
   编译链路按 `cpp.exe → cc1.exe → 汇编器` 使用。产物是宿主 PE32，
