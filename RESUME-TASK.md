@@ -44,15 +44,11 @@
    `bash tools/all_tests.sh`（含已知失效项，以单项脚本结果为准）。
 
 4. **从哪继续**：看 §一“当前状态”第一行的最新提交，再看 §二“下一步”。
-   本入口修订于 S545；最新提交 S545（i386 rootfs 修正：core→sys、
-   打包去掉 README.TXT、内核不再另存裸副本，改为从 JLFS 文件
-   `/sbin/bsd45.elf` 的连续数据区间直接启动）。
-   上一提交 S544（i386 安装镜像改成真正的 rootfs：
-   `rootfs_overlay/` 的目录层级 + `/bin` 全部 libexec 程序 + `/sbin`
-   放 init 与内核，ISO 安装到虚拟盘后即为该 JLFS 根）。
-   上一提交 S543（纯 Windows 构建链下的 P1 压力测试：
-   `tools/soak_p1.ps1` + qdrive 检查点主动查询，1000 循环 / 8 vCPU /
-   3 GB，0.5–8.5 分钟 17 个检查点全部命中，零 TRAP/fault/gap）。
+   本入口修订于 S546；最新提交 S546（cfront 3.0.3 源码解压到
+   `rootfs_overlay/usr/C++ 3.0.3/`，rootfs 打包验证通过；编译待用户
+   上传 C 编译器）。
+   上一提交 S545（i386 rootfs 修正：core→sys、去 README.TXT、内核不再
+   另存裸副本，改为从 JLFS 文件 `/sbin/bsd45.elf` 的连续数据区间直接启动）。
 
 5. **提交约定（必须）**：每阶段同时推 `origin main` 与 `alloc main`；
    commit 签名固定两行：
@@ -66,11 +62,15 @@
 
 ### 一、当前状态
 
-- 最新提交：S545（i386 rootfs 修正：`rootfs_overlay/core`→`sys`，
+- 最新提交：S546（`cfront_3_0_3.tgz` 解压到
+  `rootfs_overlay/usr/C++ 3.0.3/`，1322 个文件 / 5.8 MiB；rootfs 打包
+  验证 1383 条目 / 1522 inodes / payload 13,578,240 B。编译尚未开始：
+  cfront 3.0.3 是自举编译器，包内 scratch/src 为空，`src/*.c` 是旧式
+  C++，等待用户上传 C 编译器后继续，见下方 S546 小节）。
+  上一提交：S545（i386 rootfs 修正：`rootfs_overlay/core`→`sys`，
   打包不再带 `README.TXT`；内核不再在裸 LBA 262144 另存副本，改为
   mkjlfs 保证文件数据块连续并输出 `/BSD45.KBT`，install 把该区间写进
-  MBR 清单，stage1 直接从 `/sbin/bsd45.elf` 的数据块启动，见下方
-  S545 小节）。
+  MBR 清单，stage1 直接从 `/sbin/bsd45.elf` 的数据块启动）。
   上一提交 S544（i386 安装镜像改成真正的 rootfs：`rootfs_overlay/` 的
   文件夹层级成为 JLFS 根，`/bin` 放全部 libexec 程序，`/sbin` 放 init
   与内核；`build_iso.ps1`/`build_iso.sh` 的 i386 分支改用它）。
@@ -893,18 +893,40 @@
   - 说明：`mkjlfs.py`（legacy `make_install_jlfs.py` 路径）未改分配顺序；
     i386 的 ISO 构建只用 ps1/sh 两条链，两条链均已更新。
 
-### 二、下一步（S545 已完成）
+- **S546（cfront 3.0.3 源码解压进 rootfs，编译待编译器，2026-12-11）**：
+  - 桌面的 `cfront_3_0_3.tgz`（1,442,863 B）解压到
+    `bsd45/rootfs_overlay/usr/`，得到 `usr/C++ 3.0.3/source/...`，
+    1322 个文件、5.8 MiB（含 src/ demo/ lib/ libSC/ tools/ man/ 等）。
+  - rootfs 打包验证：`make_rootfs_jlfs.ps1` 正常，1383 条目 / 1522
+    inodes / payload 13,578,240 B（< 64 MiB），KBT 自动跟随为
+    `KBT1 20008 277524`（源文件排在 base 层之前，内核区间随之后移，
+    安装仍从该区间启动）。
+  - 编译尚未开始。原因（已核实，不是猜测）：
+    1. cfront 3.0.3 是自举 C++ 编译器，`src/*.c` 是旧式 C++ 源码
+       （class/template/`::`/`//`），包内 `scratch/src/` 为空，
+       没有预生成的 C 版本；
+    2. `make scratch` 依赖 `CC` 驱动和已生成的 `incl` 头；
+       `incl-master/proto-headers/*.h` 里的 `#usedby/#os/#hide/#expand`
+       是 cfront 自己的头生成指令，直接喂现代 cpp 会报
+       `invalid preprocessing directive`；
+    3. `makefile` 默认 `OS=sunos4.1`、`SYS=BSD`，构建脚本依赖 Unix
+       sh/cpio；cfront 自身还要调用 `system/exec` 去跑 C 编译器。
+  - 结论：需要一个可用的旧式 C/C++ 编译器（或含预生成 scratch C 的
+    包）才能引导出第一个 cfront。用户表示稍后上传 C 编译器，收到后
+    继续：先生成 incl 头 -> 编出 scratch cfront -> 再考虑目标平台
+    （宿主 PE 或 BSD45 i386 ELF）。
 
-S545（i386 rootfs 修正）完成：`/` 下是 `bin etc home include sbin sys
-tmp usr`（+hello），`/sbin` 里就是启动用的内核文件本体，盘上不再有第二
-份内核。当前最新提交是 S545。可选后续项：
+### 二、下一步（S546 暂停点）
 
-1. 把同样的 rootfs 安装镜像推广到 amd64（需先有 amd64 的
-   `out/userland-amd64` 与内核启动区间约定），MIPS/ARM 暂不涉及。
-2. 把 soak 拉长到 §7.1 的 3 小时档（如 5000–10000 循环），并加入
-   `proctest`/`ipctest`/`spin`/`cpubench` 等更重负载；`soak_p1.ps1`
-   的 `-Loops`/`-Smp`/`-Mem` 已参数化，直接改参数即可。
-3. `mkdisk.*`（FFS 3 MiB 小镜像路径）保持 LBA 8192，属按设计的小盘专用；
+S546：cfront 源码已进 `rootfs_overlay/usr` 并验证可打包；编译等用户
+上传 C 编译器。当前最新提交是 S546。下一步：
+
+1. 收到编译器后先确认它能否接受 cfront 的旧式 C++（或是否自带
+   scratch C）；能则按 `make scratch` 路径引导第一个 cfront，产物按
+   用户选择放 `rootfs_overlay/usr/bin`（宿主版或 i386 ELF 版）。
+2. 若做成 guest i386 版，需要额外确认 BSD45 libc 是否具备
+   `system/exec/fork` 等，以及 guest 内是否要有配套 C 编译器。
+3. 其余待办同 S545（soak 3 小时档、amd64 rootfs、`mkdisk` 小盘）。
    大镜像走 `mkdiskjlfs.*`（262144 / 192 MiB）。
 4. ARM 上启动早期仍会打印一次 `console: VGA PTE clobbered frame 40000`
    （MIPS 同款 `frame 0`）；这是通用 pccon 探针对"本端口没有 VGA 映射"
