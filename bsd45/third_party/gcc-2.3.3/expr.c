@@ -29,7 +29,7 @@ the Free Software Foundation, 675 Mass Ave, Cambridge, MA 02139, USA.  */
 #include "insn-config.h"
 #include "recog.h"
 #include "output.h"
-#include "gvarargs.h"
+#include <stdarg.h>
 #include "typeclass.h"
 
 #define CEIL(x,y) (((x) + (y) - 1) / (y))
@@ -1941,16 +1941,13 @@ emit_push_insn (x, mode, type, size, align, partial, reg, extra,
    move memory references across the non-const call.  */
 
 void
-emit_library_call (va_alist)
-     va_dcl
+emit_library_call (rtx orgfun, int no_queue,
+		   enum machine_mode outmode, int nargs, ...)
 {
   va_list p;
   struct args_size args_size;
   register int argnum;
-  enum machine_mode outmode;
-  int nargs;
   rtx fun;
-  rtx orgfun;
   int inc;
   int count;
   rtx argblock = 0;
@@ -1959,14 +1956,10 @@ emit_library_call (va_alist)
 	       struct args_size offset; struct args_size size; };
   struct arg *argvec;
   int old_inhibit_defer_pop = inhibit_defer_pop;
-  int no_queue = 0;
   rtx use_insns;
 
-  va_start (p);
-  orgfun = fun = va_arg (p, rtx);
-  no_queue = va_arg (p, int);
-  outmode = va_arg (p, enum machine_mode);
-  nargs = va_arg (p, int);
+  fun = orgfun;
+  va_start (p, nargs);
 
   /* Copy all the libcall-arguments out of the varargs data
      and into a vector ARGVEC.

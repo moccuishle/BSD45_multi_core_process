@@ -74,7 +74,7 @@ the Free Software Foundation, 675 Mass Ave, Cambridge, MA 02139, USA.  */
    combine anyway.  */
 
 #include "config.h"
-#include "gvarargs.h"
+#include <stdarg.h>
 #include "rtl.h"
 #include "flags.h"
 #include "regs.h"
@@ -7495,21 +7495,16 @@ gen_lowpart_for_combine (mode, x)
 
 /*VARARGS2*/
 static rtx
-gen_rtx_combine (va_alist)
-     va_dcl
+gen_rtx_combine (enum rtx_code code, enum machine_mode mode, ...)
 {
   va_list p;
-  enum rtx_code code;
-  enum machine_mode mode;
   int n_args;
   rtx args[3];
   int i, j;
   char *fmt;
   rtx rt;
 
-  va_start (p);
-  code = va_arg (p, enum rtx_code);
-  mode = va_arg (p, enum machine_mode);
+  va_start (p, mode);
   n_args = GET_RTX_LENGTH (code);
   fmt = GET_RTX_FORMAT (code);
 

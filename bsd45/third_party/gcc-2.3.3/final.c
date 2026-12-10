@@ -44,7 +44,7 @@ the Free Software Foundation, 675 Mass Ave, Cambridge, MA 02139, USA.  */
    FUNCTION_EPILOGUE.  Those instructions never exist as rtl.  */
 
 #include "config.h"
-#include "gvarargs.h"
+#include <stdarg.h>
 #include "rtl.h"
 #include "regs.h"
 #include "insn-config.h"
@@ -2374,18 +2374,14 @@ output_addr_const (file, x)
    Also supported are %d, %x, %s, %e, %f, %g and %%.  */
 
 void
-asm_fprintf (va_alist)
-     va_dcl
+asm_fprintf (FILE *file, char *p, ...)
 {
   va_list argptr;
-  FILE *file;
   char buf[10];
-  char *p, *q, c;
+  char *q, c;
 
-  va_start (argptr);
+  va_start (argptr, p);
 
-  file = va_arg (argptr, FILE *);
-  p = va_arg (argptr, char *);
   buf[0] = '%';
 
   while (c = *p++)

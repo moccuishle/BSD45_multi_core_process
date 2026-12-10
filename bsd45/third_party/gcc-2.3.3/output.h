@@ -24,7 +24,11 @@ extern void output_asm_insn ();
 
 /* Output a string of assembler code, substituting numbers, strings
    and fixed syntactic prefixes.  */
+#ifdef BUFSIZ			/* stdio.h has been included */
+extern void asm_fprintf (FILE *, char *, ...);
+#else
 extern void asm_fprintf ();
+#endif
 
 /* Print an integer constant expression in assembler syntax.
    Addition and subtraction are the only arithmetic

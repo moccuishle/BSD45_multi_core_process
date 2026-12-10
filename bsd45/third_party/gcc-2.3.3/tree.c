@@ -37,7 +37,7 @@ the Free Software Foundation, 675 Mass Ave, Cambridge, MA 02139, USA.  */
 #include "tree.h"
 #include "function.h"
 #include "obstack.h"
-#include "gvarargs.h"
+#include <stdarg.h>
 #include <stdio.h>
 
 #define obstack_chunk_alloc xmalloc
@@ -1954,16 +1954,14 @@ stabilize_reference_1 (e)
    Constants, decls, types and misc nodes cannot be.  */
 
 tree
-build (va_alist)
-     va_dcl
+build (enum tree_code code, ...)
 {
   va_list p;
-  enum tree_code code;
   register tree t;
   register int length;
   register int i;
 
-  va_start (p);
+  va_start (p, code);
 
   code = va_arg (p, enum tree_code);
   t = make_node (code);
@@ -2072,16 +2070,14 @@ build1 (code, type, node)
    or even garbage if their values do not matter.  */
 
 tree
-build_nt (va_alist)
-     va_dcl
+build_nt (enum tree_code code, ...)
 {
   va_list p;
-  register enum tree_code code;
   register tree t;
   register int length;
   register int i;
 
-  va_start (p);
+  va_start (p, code);
 
   code = va_arg (p, enum tree_code);
   t = make_node (code);
@@ -2098,19 +2094,17 @@ build_nt (va_alist)
    on the temp_decl_obstack, regardless.  */
 
 tree
-build_parse_node (va_alist)
-     va_dcl
+build_parse_node (enum tree_code code, ...)
 {
   register struct obstack *ambient_obstack = expression_obstack;
   va_list p;
-  register enum tree_code code;
   register tree t;
   register int length;
   register int i;
 
   expression_obstack = &temp_decl_obstack;
 
-  va_start (p);
+  va_start (p, code);
 
   code = va_arg (p, enum tree_code);
   t = make_node (code);

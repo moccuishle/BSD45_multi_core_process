@@ -94,7 +94,7 @@ the Free Software Foundation, 675 Mass Ave, Cambridge, MA 02139, USA.  */
       EQ_ATTR rtx is true if !volatil and false if volatil.  */
 
 
-#include "gvarargs.h"
+#include <stdarg.h>
 #include "hconfig.h"
 #include "rtl.h"
 #include "insn-config.h"	/* For REGISTER_CONSTRAINTS */
@@ -468,11 +468,9 @@ attr_hash_add_string (hashcode, str)
 
 /*VARARGS1*/
 static rtx
-attr_rtx (va_alist)
-     va_dcl
+attr_rtx (enum rtx_code code, ...)
 {
   va_list p;
-  enum rtx_code code;
   register int i;		/* Array indices...			*/
   register char *fmt;		/* Current rtx's format...		*/
   register rtx rt_val;		/* RTX to return to caller...		*/
@@ -480,8 +478,7 @@ attr_rtx (va_alist)
   register struct attr_hash *h;
   struct obstack *old_obstack = rtl_obstack;
 
-  va_start (p);
-  code = va_arg (p, enum rtx_code);
+  va_start (p, code);
 
   /* For each of several cases, search the hash table for an existing entry.
      Use that entry if one is found; otherwise create a new RTL and add it
@@ -663,19 +660,14 @@ attr_rtx (va_alist)
 
 /*VARARGS2*/
 static char *
-attr_printf (va_alist)
-     va_dcl
+attr_printf (int len, char *fmt, ...)
 {
   va_list p;
-  register int len;
-  register char *fmt;
   register char *str;
 
   /* Print the string into a temporary location.  */
-  va_start (p);
-  len = va_arg (p, int);
   str = (char *) alloca (len);
-  fmt = va_arg (p, char *);
+  va_start (p, fmt);
   vsprintf (str, fmt, p);
   va_end (p);
 
