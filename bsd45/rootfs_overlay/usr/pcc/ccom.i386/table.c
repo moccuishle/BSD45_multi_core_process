@@ -313,14 +313,26 @@ AND,	FORCC,
 		0,	RESCC,
 		"ZY\n",
 
+/*
+ * The operand shape must be something adrput() can print (a register, a
+ * name, a constant, an offset base or "*(reg)").  With SANY a dereference
+ * that has no simple address - e.g. -p[i].m, which is
+ * -(*(i*8 + (ebp+16) + 4)) - matched and the action printed "movl AL,A1",
+ * after which adrput() reported "bad indirect" (cfront 2.0 print2.c).
+ * With the restricted shape pcc rewrites/orders the operand into a register
+ * first.  中文：操作数形状必须能由 adrput 打出来（寄存器/名字/常数/基址/
+ * *(reg)）。用 SANY 时，形如 -p[i].m（即 -(*(i*8+(ebp+16)+4))）这种没有简单
+ * 地址的解引用也会命中，动作里的 "movl AL,A1" 让 adrput 报 bad indirect
+ * （cfront 2.0 print2.c）。限制形状后 pcc 会先把操作数算进寄存器。
+ */
 UNARY MINUS,	INAREG|INTAREG|FORCC,
-	SANY,	TWORD,
+	SAREG|SNAME|SCON|SOREG|STARNM,	TWORD,
 	SANY,	TANY,
 		NAREG,	RESC1|RESCC,
 		"\tmovl\tAL,A1\n\tnegl\tA1\n",
 
 COMPL,	INAREG|INTAREG|FORCC,
-	SANY,	TWORD,
+	SAREG|SNAME|SCON|SOREG|STARNM,	TWORD,
 	SANY,	TANY,
 		NAREG,	RESC1|RESCC,
 		"\tmovl\tAL,A1\n\tnotl\tA1\n",

@@ -24,6 +24,21 @@ int	open(const char *, int, ...);
 int	close(int);
 void	exit(int);
 
+/* cfront 1.2 calls calloc() when it makes its name tables; the libc subset
+ * in the guest has only malloc, so build it here. */
+void	*memset(void *, int, unsigned);
+void	*malloc(unsigned);
+
+void *
+calloc(unsigned n, unsigned sz)
+	{
+	unsigned t = n * sz;
+	char *p = malloc(t);
+
+	if (p) memset(p, 0, t);
+	return p;
+	}
+
 /* ------------------------------------------------------------ the FILE */
 
 #define BUFSIZ		1024
@@ -465,6 +480,36 @@ sprintf(char *str, const char *fmt, ...)
 	va_end(ap);
 	*s.p = 0;
 	return (n);
+}
+
+/* cfront 2.0 uses printf() for its debug traces (dcl2.c, norm2.c) */
+int
+printf(const char *fmt, ...)
+{
+	struct sink s;
+	va_list ap;
+	int n;
+
+	s.f = &_iob[1];
+	s.p = 0;
+	va_start(ap, fmt);
+	n = vfmt(&s, fmt, ap);
+	va_end(ap);
+	return (n);
+}
+
+int
+strncmp(const char *a, const char *b, unsigned n)
+{
+	while (n--) {
+		if (*a != *b)
+			return ((unsigned char)*a - (unsigned char)*b);
+		if (*a == 0)
+			return (0);
+		a++;
+		b++;
+	}
+	return (0);
 }
 
 int

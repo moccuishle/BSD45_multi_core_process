@@ -13,6 +13,10 @@
 # usage:  powershell -ExecutionPolicy Bypass -File build_cfront.ps1
 param(
     [string]$CfrontSrc = "C:\Users\Administrator\Desktop\cfront\extract\cfront\scratch",
+    [string]$OutName = "cfront",
+    [switch]$NoLib,          # src/ only (a release whose lib/ overlaps src/)
+    [switch]$NoAllocRename,  # src/ uses the libc malloc/free instead of its own
+    [string]$Exclude = "",   # comma separated extra files to leave out
     [switch]$KeepObjects
 )
 
@@ -28,7 +32,7 @@ $gccinc = Get-GccInclude $bin
 $bld   = Join-Path $ws "build"
 $incu  = Join-Path $bld "incu"
 $shobj = Join-Path $bld "shobj"
-$obj   = Join-Path $bld "cfront"
+$obj   = Join-Path $bld ("cfront_" + $OutName)
 $asm   = Join-Path $obj "s"
 $ccom  = Join-Path $bld "pcc\ccom.i386\ccom.i386.exe"
 $outd  = Join-Path $ws "out\userland"
@@ -62,16 +66,20 @@ if (!(Test-Path (Join-Path $shobj "lc_strcmp.o")) -or
 # The released sources: src/ (the compiler) and lib/ (the C++ runtime pieces
 # cfront links into every program; only _new/_delete/... are of interest here).
 $srcFiles = @(Get-ChildItem (Join-Path $CfrontSrc "src\*.c"))
-$libFiles = @(Get-ChildItem (Join-Path $CfrontSrc "lib\*.c"))
+$libFiles = @()
+if (!$NoLib) { $libFiles = @(Get-ChildItem (Join-Path $CfrontSrc "lib\*.c")) }
 $files = $srcFiles + $libFiles
 if (!$files.Count) { throw "no cfront sources under $CfrontSrc" }
 
 # lib/exit..c defines exit() on top of _cleanup()/dtors()/_exit(); in the guest
 # exit() must be the libc one (crt0 calls it), and cfront's exit is reached
 # through cf_exit() in cfront_rt.c instead.
-$exclude = @("exit..c")
+$pat = 'exit\.\.c'
+if ($Exclude) { $pat = $pat + '|' + ($Exclude -replace '[,\s]+', '|') }
+$excludeRe = '^(' + $pat + ')$'
 
-Write-Step "compiling cfront 1.0 ($($files.Count) files) with pcc"
+Write-Step "compiling cfront ($($files.Count) files) with pcc"
+Write-Host ("== excluded: " + $excludeRe)
 $specs = @()
 foreach ($f in $files) {
     $base = $f.BaseName                       # "alloc." for alloc..c
@@ -103,16 +111,21 @@ if ($fail) { Write-Host "$fail file(s) failed" -ForegroundColor Red; exit 1 }
 # cfront carries its own malloc/free (over sbrk) and its own exit(); the guest
 # libc provides those too, so keep the compiler's copies under separate names.
 Write-Step "renaming malloc/free/exit in the cfront objects"
+$renArgs = @("--redefine-sym", "_exit=_cf_exit")
+if (!$NoAllocRename) {
+    $renArgs = @("--redefine-sym", "_malloc=_cf_malloc",
+                 "--redefine-sym", "_free=_cf_free") + $renArgs
+}
 $objs = @()
 foreach ($f in $files) {
-    if ($exclude -contains $f.Name) { continue }
+    if ($f.Name -match $excludeRe) { Write-Host ("== skip " + $f.Name); continue }
     $o = Join-Path $obj ($f.BaseName + "o")
     $r = Join-Path $obj ($f.BaseName + "ro")
-    & $OC --redefine-sym _malloc=_cf_malloc --redefine-sym _free=_cf_free `
-        --redefine-sym _exit=_cf_exit $o $r
+    & $OC @renArgs $o $r
     if (!(Test-Path $r)) { Write-Host "objcopy failed: $($f.Name)" -ForegroundColor Red; exit 1 }
     $objs += $r
 }
+Write-Host ("== objs: " + (($objs | ForEach-Object { Split-Path $_ -Leaf }) -join ' '))
 
 # ---------------------------------------------------------------- runtime glue
 Write-Step "compiling cfront_rt.c"
@@ -152,8 +165,8 @@ $libobjs = @(
     (Join-Path $shobj "chkstk_ms.o")
 )
 $all = @($libobjs) + @($objs) + @($rtobj)
-$pe  = Join-Path $obj "cfront.pe"
-$elf = Join-Path $outd "cfront.elf"
+$pe  = Join-Path $obj ($OutName + ".pe")
+$elf = Join-Path $outd ($OutName + ".elf")
 $ldflags = @("-m", "i386pe", "-Ttext", "0x08048000", "-e", "_start", "--subsystem", "console")
 $rc = Invoke-LdRsp -Ld $LD -LdFlags $ldflags -Out $pe -Objects $all -RspPath (Join-Path $obj "link.rsp")
 if ($rc -ne 0) { Write-Host "link failed" -ForegroundColor Red; exit 1 }
@@ -162,6 +175,6 @@ if ($LASTEXITCODE -ne 0) { Write-Host "objcopy failed" -ForegroundColor Red; exi
 Write-Host ("built {0} ({1:N0} bytes)" -f $elf, (Get-Item $elf).Length)
 
 # The guest copy lives with ccom/yacc/flex in rootfs_overlay/usr/bin.
-$dst = Join-Path $ws "rootfs_overlay\usr\bin\cfront"
+$dst = Join-Path $ws ("rootfs_overlay\usr\bin\" + $OutName)
 Copy-Item $elf $dst -Force
 Write-Host ("installed {0} ({1:N0} bytes)" -f $dst, (Get-Item $dst).Length)

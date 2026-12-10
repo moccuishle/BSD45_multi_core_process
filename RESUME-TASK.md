@@ -44,7 +44,13 @@
    `bash tools/all_tests.sh`（含已知失效项，以单项脚本结果为准）。
 
 4. **从哪继续**：看 §一“当前状态”第一行的最新提交，再看 §二“下一步”。
-   本入口修订于 S554；最新提交 S554（**libc 收敛为 arch/include/src
+   本入口修订于 S556；最新提交 S556（**cfront 1.0/1.2.1/2.0 源码库与
+   ELF 二进制入库**：三个版本在 `rootfs_overlay/usr/src/cfront` 与
+   `toolchains/cfront` 两处各存一份 `cxx/`+`c/`，`usr/bin/{cfront,cfront12,
+   cfront20}` 为 pcc 编出的 ELF，构建脚本 `build_cfront.ps1` /
+   `toolchains/cfront/build_pe.ps1`；PE 版仍崩，未入库；详见上方
+   “☆ cfront 自举”）。S555（pcc i386 后端修到能让 cfront 1.0 在 bsd45
+   内运行）。S554（**libc 收敛为 arch/include/src
    三个子目录**：所有 .h 进 `libc/include`（含 `machine/{i386,amd64,hp300}`），
    `src` 只留 C 实现（`lib/`、`net/`、胶水），`arch` 只留各平台指令集依赖
    （汇编、config.mk 与该 ISA 私有头）；`libc/src/include` 已上移，宿主
@@ -113,6 +119,66 @@
 
 > 生成物 `bsd45/build/`、`bsd45/out/`、`bsd45/hdd/BSD45.JLFS`、`BSD45.FFS`、
 > `*.iso`、`*.img` 均不入库，克隆后由脚本重建；不要提交它们。
+
+### ☆ cfront 自举（暂停中，2026-12-11，S556）
+
+> 目标：在 bsd45 上用 pcc 编出 cfront 1.0，再用 cfront 逐级自举 1.2.1 → 2.0 →（2.1）→ 3.0.3。
+> 现状：**已暂停**。1.0 / 1.2.1 的 ELF 版已在 guest 验证通过；2.0 的 ELF 已编出（402,240 B）但未验证；PE 版启动即崩（0xC0000005，stdout 空），产物未入库。
+
+**3 个版本源码库（两处内容相同，缺一不可）**
+
+- `bsd45/rootfs_overlay/usr/src/cfront/{1.0,1.2.1,2.0}/`
+  - `cxx/` 原始 C++（1.0: 28 个 = 21 .c/6 .h/1 .y；1.2.1: 24；2.0: 39）
+  - `c/` 预翻译后的 C（1.0: 30；1.2.1: 31；2.0: 33）
+  - 1.2.1 另带 `incl/`
+- `bsd45/toolchains/cfront/{1.0,1.2.1,2.0}/` 同一批 `cxx/` 与 `c/`
+- 公共桩头：`bsd45/rootfs_overlay/usr/src/cfront/stubs`（`ctype.h`、`new.h`）
+
+**二进制**
+
+- ELF（已入库）：`bsd45/rootfs_overlay/usr/bin/` 下 `cfront`(1.0)、`cfront12`(1.2.1)、`cfront20`(2.0，未验证)
+- PE（不入库，崩溃）：用 `build_pe.ps1` 现生成到 `bsd45/toolchains/cfront/<ver>/bin/<exe>`
+
+**脚本**
+
+- `bsd45/build_cfront.ps1` —— ELF 版：
+  `-CfrontSrc <目录> -OutName <名字> [-NoLib] [-NoAllocRename] [-Exclude <正则>] [-KeepObjects]`，
+  产物 `out/userland/<OutName>.elf` 并装进 `rootfs_overlay/usr/bin/<OutName>`
+- `bsd45/toolchains/cfront/build_pe.ps1` —— PE 版：`[-Stage 1.0|1.2.1|2.0]`，
+  源取 `<stage>/c`，输出 `<stage>/bin/{cfront,cfront12,cfront20}.exe`
+- `bsd45/toolchains/cfront/tools/` —— 素材处理：`unpack_c12.ps1`（pcat 解 1.2 发行包）、
+  `stage_cc.ps1`（用现成 cfront 把 cxx 翻成 C：`-Cf -Src -Dst -Inc -Files`）、
+  `stage20.ps1`、`build_cfront1.ps1`
+- 宿主 pcc 后端：`bsd45/tools/pcc/hbuild.ps1 -Backend ccom.i386` →
+  `bsd45/build/pcc/ccom.i386/ccom.i386.exe`
+
+**硬约束（踩过的坑）**
+
+- cfront 1.x/2.x 只是过滤器：只认 `# 行号 "文件"`，**不处理 #include**，必须先
+  `gcc -E -P -nostdinc -I <stubs> -I <incl> -I <src> file.c -o file.i`；
+  调用要用 `Start-Process -RedirectStandardInput/Output/Error -NoNewWindow -PassThru -Wait`
+  （stderr 会打 `[C][O]`，用管道会被 PowerShell 当错误中断）。
+- 1.0 语言级没有 overload / 默认参数 / 基类初始化，**编不了 1.2+ 源码**；
+  2.0 的 C 是 1.2.1 翻译出来的；1.2 发行包只带 VAX 目标文件。
+- PE 链接：`pe/win32.c` 编译时加 `-D_ctype=cf_win32_ctype_unused`，另链 `pe/ctype.c` 的 v7 ctype 表。
+
+**本轮 pcc 改动（未全部验证；暂停时已重建 ccom.i386.exe）**
+
+- `ccom.i386/local2.c`：`ldwide()` 增加 ICON 分支（`movl $imm,%reg`）；`'x'` 规则 ICON 分支
+- `ccom.i386/table.c`：一元 `MINUS`/`COMPL` 左形状 `SANY` → `SAREG|SNAME|SCON|SOREG|STARNM`
+  （否则 `-p[i].m` 命中后 `adrput` 报 `bad indirect`，cfront 2.0 的 print2.c）
+- `ccom.i386/code.c`：`where()` 前 `fflush(stdout)`
+- `mip/reader.c`：`oreg2()` 折算 `*(reg+icon)` 放宽为 `REG|OREG`（**实验性**，PE 崩溃首要嫌疑）
+- 回退到 S555 已验证状态：`git checkout c2f47b8 -- bsd45/rootfs_overlay/usr/pcc`
+
+**下一步（按序）**
+
+1. 定位 PE 崩溃：先回退 `mip/reader.c` 的 oreg2 放宽 → `hbuild` → `build_pe.ps1 -Stage 1.0` →
+   宿主 `cfront.exe < hello.i > hello.c` 看是否还 0xC0000005；再逐项查 `local2.c`/`table.c`。
+2. guest 回归 `cfront`/`cfront12`/`cfront20`（QEMU），确认 1.0 输出仍与 gcc 参考版逐字节一致。
+3. 继续自举：1.2.1 → 2.0 → 2.1（源码 `v10` 的 `cmd/cfront/optcfront`，需先归档进仓库）→
+   3.0.3（`rootfs_overlay/usr/C++ 3.0.3/source/src`；`scratch/` 只有 makefile，无预翻译 C）。
+4. 每级产物同样放两处（`usr/src/cfront` 与 `toolchains/cfront`）并更新本节。
 
 ### 一、当前状态
 

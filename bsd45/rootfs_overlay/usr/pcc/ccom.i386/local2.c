@@ -202,6 +202,16 @@ ldwide( n, dst ) register NODE *n; int dst;
 		cerror( "floating point not supported" );
 		return;
 		}
+	/*
+	 * An immediate constant is already a full 32 bit value: movsbl/movzbl
+	 * need a memory operand, so "movsbl $0,%ebx" would not even assemble.
+	 */
+	if( n->in.op == ICON ){
+		printf( "\tmovl\t" );
+		adrput( n );
+		printf( ",%s\n", rnames[dst] );
+		return;
+		}
 	switch( tlen( n ) ){
 	case 1:
 		printf( "\t%s\t", uns ? "movzbl" : "movsbl" );
@@ -397,6 +407,12 @@ zzzcode( p, c ) register NODE *p; {
 
 		l = getlr( p, 'L' );
 		ty = tlen( l );
+		if( l->in.op == ICON ){	/* "cmp $0,$imm" does not assemble */
+			printf( "\tmovl\t" );
+			adrput( l );
+			printf( ",%s\n\tcmpl\t$0,%s\n", rnames[EAX], rnames[EAX] );
+			return;
+			}
 		printf( "\tcmp%c	$0,", ty == 1 ? 'b' : ty == 2 ? 'w' : 'l' );
 		if( ty == 4 )
 			adrput( l );

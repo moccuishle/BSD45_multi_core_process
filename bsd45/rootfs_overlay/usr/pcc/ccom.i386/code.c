@@ -374,6 +374,7 @@ fldty( p ) struct symtab *p; { /* fix up type of field p */
 where(c){ /* print location of error  */
 	/* c is either 'u', 'c', or 'w' */
 	/* GCOS version */
+	fflush( stdout );
 	fprintf( stderr, "%s, line %d: ", ftitle, lineno );
 	}
 
