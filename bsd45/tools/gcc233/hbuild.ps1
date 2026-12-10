@@ -5,7 +5,9 @@
 
   源码树就是 rootfs_overlay\usr\gcc-2.3.3（guest rootfs 里的那一份，唯一
   真相）；本脚本把它同步到 build\gcc233 后原地构建（gcc 的 configure 是
-  in-tree 的），产物 cc1.exe / cpp.exe 装进 rootfs_overlay\usr\bin。
+  in-tree 的），产物 cc1.exe / cpp.exe 是**宿主 Windows PE**，只装进
+  build\gcc233\dist，绝不放进 rootfs_overlay\usr\bin——那里必须是可以打进
+  ISO 在 guest 里执行的 i386 ELF32。
 
   与原始 4.4BSD-Lite2 源码相比需要的宿主编译器适配（源码里已经带上）：
     - tree.c   build/build_nt/build_parse_node 多读一次 va_arg(code)（ANSI
@@ -29,7 +31,7 @@ $ErrorActionPreference = 'Stop'
 $bsd45 = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)   # bsd45
 $src   = Join-Path $bsd45 'rootfs_overlay\usr\gcc-2.3.3'
 $bld   = Join-Path $bsd45 'build\gcc233'
-$dst   = Join-Path $bsd45 'rootfs_overlay\usr\bin'
+$dst   = Join-Path $bsd45 'build\gcc233\dist'
 $stage = Join-Path $PSScriptRoot 'stubinc'
 
 if (-not (Test-Path (Join-Path $src 'toplev.c'))) { throw "no gcc-2.3.3 sources: $src" }

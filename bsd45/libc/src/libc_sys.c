@@ -785,7 +785,14 @@ killpg(int pgrp, int sig)
 	return (kill(-pgrp, sig));
 }
 
-int
+/*
+ * S551: /bin/sh's flex-generated scanner needs a yywrap, but flex itself
+ * ships one in scan.c.  A weak definition lets both link against the same
+ * libc object set: a real definition wins, otherwise this stub answers.
+ * 中文：sh 的扫描器需要 yywrap，而 flex 自己的 scan.c 也有一份。这里用弱符号，
+ * 有真定义时用真的，没有才用这个桩——两边共用同一套 libc 目标文件。
+ */
+__attribute__((weak)) int
 yywrap(void)
 {
 

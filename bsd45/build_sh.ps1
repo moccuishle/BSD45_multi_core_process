@@ -6,7 +6,11 @@
 # Sources: 4.5BSD-Lite2 usr/src/bin/sh plus a port of the libc subset it
 # needs (libc_sys.c supplies the int 0x80 syscall layer).
 param(
-    [string]$Target = "sh",     # "sh" or "test"
+    # S551: "yacc"/"flex" build the 4.4BSD-Lite2 tools against this same libc
+    # subset, so the guest gets real i386 ELF32 binaries in /usr/bin.
+    # 中文：yacc/flex 用同一份 libc 子集编成 guest 里能跑的真 ELF32。
+    [ValidateSet("sh", "test", "yacc", "flex")]
+    [string]$Target = "sh",     # "sh", "test", "yacc" or "flex"
     [switch]$KeepObjects,
     # S533/A4: i386 keeps the mingw COFF -> PE -> objcopy path; amd64 emits
     # ELF64 directly with the ucrt64 clang + ld.lld pair.
@@ -62,6 +66,14 @@ function Prepare-Headers {
     Copy-Item (Join-Path $ws "libc\include\pthread.h") "$incu\pthread.h" -Force
     Copy-Item (Join-Path $ws "libc\include\uring.h") "$incu\uring.h" -Force
     Copy-Item (Join-Path $ws "libc\include\syscall_arch.h") "$incu\syscall_arch.h" -Force
+    # S551: 4.4BSD strtod.c includes "float.h".  Under -nostdinc the compiler's
+    # own float.h has nothing to #include_next, so the machine view has to sit
+    # on an -I path where the quoted include finds it first.
+    # 中文：strtod.c 里有 "float.h"；-nostdinc 下编译器自带的 float.h 的
+    # #include_next 无处可去，所以把机器视图放到 -I 路径上，让引号包含先命中它。
+    $machinc = "sys\i386\include"
+    if ($Arch -eq "amd64") { $machinc = "sys\amd64\include" }
+    Copy-Item (Join-Path $usr "$machinc\float.h") "$incu\float.h" -Force
     if (Test-Path (Join-Path $incu "errno.h")) { return }
     Write-Step "preparing libc header view"
     New-Item -ItemType Directory -Force -Path "$incu\sys", "$incu\machine", "$incu\net" | Out-Null
@@ -206,7 +218,9 @@ Write-Step "port glue"
 $glueItems = @(
     @{ Src = (Join-Path $ws "libc\src\libc_sys.c");      Out = "$obj\libc_sys.o";      Extra = @() }
     @{ Src = (Join-Path $ws "libc\src\pthread.c");       Out = "$obj\pthread_lib.o";   Extra = @() }
-    @{ Src = (Join-Path $ws "libc\src\dtoa.c");          Out = "$obj\dtoa.o";          Extra = @() }
+    # S551: no dtoa.c shim any more - the real 4.4BSD strtod.c carries
+    # __dtoa, and a second definition would collide at link time.
+    # 中文：不再用 dtoa.c 替身——真库的 strtod.c 自带 __dtoa，两份定义会冲突。
     @{ Src = (Join-Path $ws "libc\src\histedit_stub.c"); Out = "$obj\histedit_stub.o"; Extra = @() }
 )
 $objs += Compile-CMany $glueItems
@@ -221,7 +235,7 @@ $libc_files = @(
     "string\strcasecmp.c","string\strerror.c",
     "string\memchr.c","string\memcmp.c",
     "stdlib\atoi.c","stdlib\atol.c","stdlib\strtol.c",
-    "stdlib\strtoul.c","stdlib\malloc.c",
+    "stdlib\strtoul.c","stdlib\malloc.c","stdlib\strtod.c",
     "stdlib\calloc.c","stdlib\exit.c","stdlib\atexit.c","stdlib\getenv.c",
     "stdlib\qsort.c","stdlib\abs.c","stdlib\div.c","stdlib\ldiv.c","stdlib\rand.c",
     "stdlib\abort.c","stdlib\getopt.c","gen\setmode.c","gen\wait3.c","gen\exec.c",
@@ -239,6 +253,11 @@ $libc_files = @(
     "gen\isatty.c","gen\opendir.c","gen\readdir.c","gen\closedir.c",
     "gen\telldir.c","gen\seekdir.c","gen\rewinddir.c",
     "gen\glob.c","gen\fnmatch.c",
+    # S551: yacc needs __assert (4.4BSD assert.h expands to it) and mktemp.
+    "gen\assert.c","stdio\mktemp.c",
+    # S551: flex 2.5.2 needs freopen and sscanf (sscanf.c delegates to
+    # __svfscanf in vfscanf.c).
+    "stdio\freopen.c","stdio\sscanf.c","stdio\vfscanf.c",
     "stdio\stdio.c","stdio\fvwrite.c"
 )
 $libcItems = @()
@@ -382,6 +401,38 @@ if ($Target -eq "sh") {
         $shItems += @{ Src = $printf; Out = "$obj\sh_printf.o"; Extra = @("-I", (Join-Path $usr "usr.bin\printf")) }
     }
     $objs += Compile-CMany $shItems
+} elseif ($Target -eq "yacc") {
+    # 4.4BSD-Lite2 byacc.  skeleton.c is checked in, so no generator step.
+    Write-Step "compiling byacc"
+    $bsdtool = Join-Path $ws "rootfs_overlay\usr"
+    $ysrc = Join-Path $bsdtool "yacc"
+    $yacc_c = @("closure.c", "error.c", "lalr.c", "lr0.c", "main.c", "mkpar.c",
+        "output.c", "reader.c", "skeleton.c", "symtab.c", "verbose.c", "warshall.c")
+    $yaccItems = @()
+    foreach ($f in $yacc_c) {
+        $yaccItems += @{ Src = (Join-Path $ysrc $f); Out = "$obj\yacc_$($f -replace '\.c$', '.o')";
+                         Extra = @("-I", $ysrc, "-w") }
+    }
+    $objs += Compile-CMany $yaccItems
+} elseif ($Target -eq "flex") {
+    # flex 2.5.2: the distribution ships the bootstrapped scanner (scan.c) and
+    # the yacc-generated parser under MISC/ (parse.c/parse.h).  Compile them in
+    # place - do not copy them into the top of the pristine source tree.
+    # 中文：扫描器 scan.c 与 MISC/ 下的 parse.c/parse.h 都是发行版自带的，就地编译，
+    # 不往干净的源码树顶层复制。
+    Write-Step "compiling flex 2.5.2"
+    $bsdtool = Join-Path $ws "rootfs_overlay\usr"
+    $fsrc = Join-Path $bsdtool "flex-2.5.2"
+    $flex_c = @("ccl.c", "dfa.c", "ecs.c", "gen.c", "main.c", "misc.c", "nfa.c",
+        "parse.c", "scan.c", "skel.c", "sym.c", "tblcmp.c", "yylex.c")
+    $flexItems = @()
+    foreach ($f in $flex_c) {
+        $src = Join-Path $fsrc $f
+        if ($f -eq "parse.c") { $src = Join-Path $fsrc "MISC\parse.c" }
+        $flexItems += @{ Src = $src; Out = "$obj\flex_$($f -replace '\.c$', '.o')";
+                         Extra = @("-I", $fsrc, "-I", (Join-Path $fsrc "MISC"), "-DHAVE_CONFIG_H", "-w") }
+    }
+    $objs += Compile-CMany $flexItems
 } else {
     Write-Step "compiling libc test program"
     $objs += Compile-CMany @(@{ Src = (Join-Path $ws "libexec\t_libc.c"); Out = "$obj\t_libc.o"; Extra = @() })
@@ -394,6 +445,8 @@ Write-Step "linking"
 $pe  = "$bld\sh.pe"
 $elf = "$outd\sh.elf"
 if ($Target -eq "test") { $elf = "$outd\test.elf"; $pe = "$bld\test.pe" }
+if ($Target -eq "yacc") { $elf = "$outd\yacc.elf"; $pe = "$bld\yacc.pe" }
+if ($Target -eq "flex") { $elf = "$outd\flex.elf"; $pe = "$bld\flex.pe" }
 if ($Arch -eq "amd64") {
     # S533/A4: ld.lld links the ELF64 objects directly at the user base; no
     # PE intermediate and no objcopy.  The kernel loader wants a static

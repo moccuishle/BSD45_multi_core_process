@@ -186,6 +186,12 @@ $flb = Join-Path $ud "false.elf"
 if (Test-Path $flb) { Copy-Item $flb "$isodir\bin\FALSE.ELF" -Force }
 $dtb = Join-Path $ud "date.elf"
 if (Test-Path $dtb) { Copy-Item $dtb "$isodir\bin\DATE.ELF" -Force }
+# S551: 4.4BSD-Lite2 yacc and flex, built against the ported libc subset.
+# 中文：用移植后的 libc 子集编出的 4.4BSD-Lite2 yacc / flex。
+$ycb = Join-Path $ud "yacc.elf"
+if (Test-Path $ycb) { Copy-Item $ycb "$isodir\bin\YACC.ELF" -Force }
+$fxb = Join-Path $ud "flex.elf"
+if (Test-Path $fxb) { Copy-Item $fxb "$isodir\bin\FLEX.ELF" -Force }
 $vsb = Join-Path $ud "vmstat.elf"
 if (Test-Path $vsb) { Copy-Item $vsb "$isodir\bin\VMSTAT.ELF" -Force }
 $sub = Join-Path $ud "subtest.elf"
