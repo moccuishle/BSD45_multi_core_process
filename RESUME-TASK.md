@@ -44,7 +44,10 @@
    `bash tools/all_tests.sh`（含已知失效项，以单项脚本结果为准）。
 
 4. **从哪继续**：看 §一“当前状态”第一行的最新提交，再看 §二“下一步”。
-   本入口修订于 S542；最新功能提交 S542（ARM/MIPS 的 monitor `map`
+   本入口修订于 S543；最新提交 S543（纯 Windows 构建链下的 P1 压力测试：
+   `tools/soak_p1.ps1` + qdrive 检查点主动查询，1000 循环 / 8 vCPU /
+   3 GB，0.5–8.5 分钟 17 个检查点全部命中，零 TRAP/fault/gap）。
+   上一功能提交 S542（ARM/MIPS 的 monitor `map`
    命令打通，两端口各有专用 `KVA_MON_MAP` 窗口；MIPS 首次编译修复
    `system.asm` 的 `andi` 20 位掩码错误，`pte` 报告改查软件页表）。
 
@@ -60,7 +63,11 @@
 
 ### 一、当前状态
 
-- 最新提交：S542（ARM/MIPS 的 monitor `map` 命令：两端口各自实现
+- 最新提交：S543（P1 压力测试，全程只用 Windows 构建链：gcc→PE→COFF→
+  objcopy→ELF；新增 `tools/soak_p1.ps1` 与 qdrive 检查点探针，1000 循环
+  混合负载跑 592 s，30–510 s 共 17 个检查点主动查询全部命中，零
+  TRAP/fault/gap，见下方 S543 小节）。
+  上一提交 S542（ARM/MIPS 的 monitor `map` 命令：两端口各自实现
   `hal_pmap_bootstrap_alloc()`，`phy_page_alloc` + 直接映射清零 +
   `pmap_as_kern_map()` 映射到 `KVA_MON_MAP` 窗口；MIPS 首次编译修复
   `system.asm` 的 `andi` 20 位掩码错误，`pte` 报告改查软件页表，
@@ -766,14 +773,50 @@
       `readback 4f534442 444e4521` / `ok`，`pte c8000000` 报
       `pte pfn 57e pa 57e000`。
 
-### 二、下一步（S542 已完成）
+- **S543（Windows 构建链下的 P1 压力测试，2026-12-11）**：
+  - 构建只用 Windows 链路（本次不涉及 Ubuntu bash）：
+    `build_kernel.ps1` → `build/bsd45.elf`（text 0x287b4）；
+    `build_sh.ps1` → `out\userland` 42 个静态 ELF32
+    （含 pthread/aiotest/rdstress/pthpre/pthmain）；
+    `build_iso.ps1` → `out\BSD45-ELF-x86.iso`
+    （134,496,256 B，内核 LBA 65536）。
+  - 新增 `tools/soak_p1.ps1`：`soak_p1.sh` 的 PowerShell 端口，同一套
+    配方（smpon → smpuser 1 → shell → 每轮 pthread/aiotest/ls/ps/date，
+    每 10 轮 rdstress，每 25 轮 pthpre+pthmain → exit 0+5），
+    一个 QEMU 跑完，命令按提示符同步（`--sync --max-wait 90
+    --abort-after 3`），日志/检查点写到 `%TEMP%\bsd45-soak\`。
+  - `tools/qdrive.py` 新增 `--probe-at/--probe-cmd/--probe-log`：在指定
+    墙钟秒数主动向 guest 发 `ps`、`vmstat`、`date`，随后写一行 CHECK
+    快照（qemu 存活、串口字节数、in-shell 状态、pthread/aiotest PASS
+    累计、TRAP/fault/triple/stack/no prompt 计数）。默认关闭，
+    `soak_p1.sh` 的 bash 路径行为不变。
+  - 运行配置：1000 循环 / 8 vCPU / 3072 MB，5184 条命令，
+    elapsed 592 s，qdrive rc=0，`[user exit 0]`。
+  - 17 个检查点（30/60/90/…/510 s，即 0.5–8.5 分钟每 30 s）全部命中：
+    每个点都 `qemu=up state=in-shell`，TRAP/user fault/triple fault/
+    STACK OVERFLOW/no prompt 恒为 0；pthread/aiotest PASS 从 19→904
+    平滑增长，结束时 1000/1000。
+  - 内存无泄漏：每个检查点的 `vmstat` 都是 `pages: ... inuse 1456`
+    （alloc/freed 同步增长），结束 dump `mem: 1386 pages in use`。
+  - IPI 计数：resched sent 28295 ack 27257 timeout 0 stray 900；
+    tlb sent 485058 ack 476412 timeout 0 stray 6067。
+    `stray` 的语义是"收到完成通知时 pending 位已被首个 ISR 清掉"
+    （同一动作被多个核合并请求后重复投递），本例 timeout 恒 0，
+    属正常合并计数而非丢请求。
+  - 结论：本阶段未发现功能 bug，内核代码未改动；`--gaplog` 无任何
+    serial gap 记录。
 
-S542（ARM/MIPS monitor `map`）完成，四端口（i386/ARM/amd64/MIPS）的
-`map` 命令均可用。当前最新功能提交是 S542。可选的后续项：
+### 二、下一步（S543 已完成）
 
-1. `mkdisk.*`（FFS 3 MiB 小镜像路径）保持 LBA 8192，属按设计的小盘专用；
+S543（Windows 构建链 P1 压测）完成，1000 循环零故障。当前最新提交是
+S543。可选后续项：
+
+1. 把 soak 拉长到 §7.1 的 3 小时档（如 5000–10000 循环），并加入
+   `proctest`/`ipctest`/`spin`/`cpubench` 等更重负载；`soak_p1.ps1`
+   的 `-Loops`/`-Smp`/`-Mem` 已参数化，直接改参数即可。
+2. `mkdisk.*`（FFS 3 MiB 小镜像路径）保持 LBA 8192，属按设计的小盘专用；
    大镜像走 `mkdiskjlfs.*`（262144 / 192 MiB）。
-2. ARM 上启动早期仍会打印一次 `console: VGA PTE clobbered frame 40000`
+3. ARM 上启动早期仍会打印一次 `console: VGA PTE clobbered frame 40000`
    （MIPS 同款 `frame 0`）；这是通用 pccon 探针对"本端口没有 VGA 映射"
    的如实告警，不影响启动与用例，如需可让探针在无 VGA 端口跳过。
 
