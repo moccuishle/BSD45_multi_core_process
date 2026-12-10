@@ -58,10 +58,28 @@ locctr( l ){
 
 	case DATA:
 	case ADATA:
-	case STRNG:
-	case ISTRNG:
 	case STAB:
 		putstr( "	.data\n" );
+		break;
+
+	/*
+	 * String constants need their own location counter.  The VAX back end
+	 * uses the assembler's numbered data areas (".data 1", ".data 2"); gas
+	 * has no such thing, so they go to .rdata instead.  Emitting them into
+	 * .data - as this port used to - put the bytes of a string *inside* the
+	 * data area of whatever variable was being initialized, so
+	 *	char *p = "abc";
+	 * defined the label p at the string bytes and left the pointer in the
+	 * bytes after it (cfront's line_format/prog_name came out as ASCII).
+	 * 中文：字符串常量必须有自己的位置计数器。VAX 后端用编号数据区
+	 * （".data 1"/".data 2"），gas 没有这种写法，所以改用 .rdata。若像本
+	 * 端口原先那样写进 .data，正在初始化的变量的数据区里就会插进字符串
+	 * 字节，`char *p = "abc";` 的 p 便指向字符串本身，指针落在其后
+	 * （cfront 的 line_format/prog_name 就是这样变成 ASCII 的）。
+	 */
+	case STRNG:
+	case ISTRNG:
+		putstr( "	.section	.rdata\n" );
 		break;
 
 	default:

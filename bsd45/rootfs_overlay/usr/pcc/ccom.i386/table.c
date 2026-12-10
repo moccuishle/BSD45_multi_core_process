@@ -198,37 +198,47 @@ ASG RS,	INAREG|INTAREG|FOREFF|FORCC,
 		"ZK\n",
 
 INCR,	FOREFF,
-	SANY,	TANY,
+	SNAME|SOREG|SAREG,	TANY,
 	SCON|SNAME,	TANY,
 		0,	RLEFT,
 		"ZE\n",
 
 DECR,	FOREFF,
-	SANY,	TANY,
+	SNAME|SOREG|SAREG,	TANY,
 	SCON|SNAME,	TANY,
 		0,	RLEFT,
 		"ZE\n",
 
 INCR,	INAREG|INTAREG,
-	SANY,	TANY,
+	SNAME|SOREG|SAREG,	TANY,
 	SCON|SNAME,	TANY,
 		NAREG,	RESC1,
 		"ZD\n",
 
 DECR,	INAREG|INTAREG,
-	SANY,	TANY,
+	SNAME|SOREG|SAREG,	TANY,
 	SCON|SNAME,	TANY,
 		NAREG,	RESC1,
 		"ZD\n",
 
-ASSIGN,	INAREG|INTAREG|FOREFF|FORCC,
-	AWD,	TANY,
+/* an assignment whose value is only needed in the condition codes, e.g.
+   while( c = *s++ ): i386 mov does not touch the flags (the VAX MOV of the
+   "ZA" rule does), so a compare has to be emitted after the store.  Zc does
+   the store and then tests the result. */
+ASSIGN,	FORCC,
+	LEAF,	TANY,
+	LEAF,	TANY,
+		0,	RLEFT|RESCC,
+		"Zc\n",
+
+ASSIGN,	INAREG|FOREFF|FORCC,
+	LEAF,	TANY,
 	LEAF,	TANY,
 		0,	RLEFT|RESCC,
 		"ZA\n",
 
 /* assignment to a bit field: read/modify/write with two masks */
-ASSIGN,	INAREG|INTAREG|FOREFF|FORCC,
+ASSIGN,	INAREG|FOREFF|FORCC,
 	SFLD,	TANY,
 	LEAF,	ANYFIXED,
 		NAREG,	RESC1|RESCC,
@@ -236,38 +246,38 @@ ASSIGN,	INAREG|INTAREG|FOREFF|FORCC,
 
 /* += etc. on a byte or word sized lvalue; ZW widens, operates and
    stores back, leaving the result in A1 */
-ASG OPSIMP,	INAREG|INTAREG|FOREFF|FORCC,
+ASG OPSIMP,	INAREG|FOREFF|FORCC,
 	LEAF,	TCHAR|TUCHAR|TSHORT|TUSHORT,
 	LEAF,	ANYFIXED,
 		NAREG,	RLEFT|RESC1|RESCC,
 		"ZW\n",
 
-ASG OPSIMP,	INAREG|INTAREG|FOREFF|FORCC,
+ASG OPSIMP,	INAREG|FOREFF|FORCC,
 	LEAF,	TWORD,
 	LEAF,	ANYFIXED,
 		0,	RLEFT|RESCC,
 		"ZB\n",
 
 /* a constant multiplier cannot be used with a memory destination */
-ASG OPMUL,	INAREG|INTAREG|FOREFF|FORCC,
+ASG OPMUL,	INAREG|FOREFF|FORCC,
 	LEAF,	TWORD,
 	SCON,	ANYFIXED,
 		NAREG,	RLEFT|RESC1|RESCC,
 		"\tmovl\tAL,A1\n\timull\tAR,A1\n\tmovl\tA1,AL\n",
 
-ASG OPMUL,	INAREG|INTAREG|FOREFF|FORCC,
+ASG OPMUL,	INAREG|FOREFF|FORCC,
 	LEAF,	TWORD,
 	LEAF,	ANYFIXED,
 		0,	RLEFT|RESCC,
 		"ZB\n",
 
-ASG PLUS,	INAREG|INTAREG|FOREFF|FORCC,
+ASG PLUS,	INAREG|FOREFF|FORCC,
 	LEAF,	TWORD,
 	SONE,	TANY,
 		0,	RLEFT|RESCC,
 		"\tincl\tAL\n",
 
-ASG MINUS,	INAREG|INTAREG|FOREFF|FORCC,
+ASG MINUS,	INAREG|FOREFF|FORCC,
 	LEAF,	TWORD,
 	SONE,	TANY,
 		0,	RLEFT|RESCC,
@@ -327,11 +337,16 @@ OPLTYPE,	INAREG|INTAREG,
 		NAREG|NASR,	RESC1,
 		"ZA\n",
 
+/* a leaf whose value is only wanted in the condition codes: compare it
+   against zero.  The compare must use the width of the leaf - "cmpl $0,x"
+   on a char reads the three bytes after it as well, which is how a
+   bit(b_long) next to bit(b_short) in cfront's struct basetype made
+   "if( b_long )" look like "if( b_long && b_short )" */
 OPLTYPE,	FORCC,
 	SANY,	TANY,
 	SANY,	TANY,
 		0,	RESCC,
-		"\tcmpl\t$0,AL\n",
+		"Zx\n",
 
 OPLTYPE,	FORARG,
 	SANY,	TANY,
@@ -390,3 +405,4 @@ ASG OPANY, DF(ASG PLUS),
 OPANY, DF(BITYPE),
 
 FREE,	FREE,	FREE,	FREE,	FREE,	FREE,	FREE,	FREE,	"help; I'm in trouble\n" };
+

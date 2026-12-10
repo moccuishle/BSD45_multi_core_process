@@ -278,6 +278,24 @@ zzzcode( p, c ) register NODE *p; {
 		sconv( p, c == 'V' );
 		return;
 
+	case 'c':	/* assignment whose value is wanted in the condition codes */
+		{
+		register NODE *l;
+		int dst, ty;
+
+		sconv( p, 0 );
+		l = (p->in.op == ASSIGN) ? getlr( p, 'L' ) : resc;
+		dst = (l->in.op == REG) ? l->tn.rval : EBX;
+		ty = tlen( l );
+		if( ty == 1 )
+			printf( "\ttestb\t%s,%s\n", rnamesb[dst], rnamesb[dst] );
+		else if( ty == 2 )
+			printf( "\ttestw\t%s,%s\n", rnamesw[dst], rnamesw[dst] );
+		else
+			printf( "\ttestl\t%s,%s\n", rnames[dst], rnames[dst] );
+		return;
+		}
+
 	case 'C':	/* number of bytes pushed for the call */
 		{
 		extern int gc_numbytes;
@@ -317,35 +335,74 @@ zzzcode( p, c ) register NODE *p; {
 			ldwide( l, EBX );
 			dst = EBX;
 			}
-		printf( "\tcmpl	" );
-		if( lw != 4 && tlen( r ) != 4 && r->in.op != ICON ){
+		if( tlen( r ) != 4 && r->in.op != ICON ){
+			/* widen the right hand side first: ldwide() emits a
+			 * complete instruction line of its own, so it must not
+			 * be called in the middle of the cmpl we are printing */
 			ldwide( r, ESI );
-			putstr( rnames[ESI] );
+			printf( "\tcmpl	%s,%s\n", rnames[ESI], rnames[dst] );
 			}
 		else {
+			printf( "\tcmpl	" );
 			adrput( r );
+			printf( ",%s\n", rnames[dst] );
 			}
-		printf( ",%s\n", rnames[dst] );
 		return;
 		}
 
 	case 'Y':	/* AND for condition codes */
 		{
+		/*
+		 * As with ZX, a byte or word operand must be widened on its
+		 * own: "movl" on a char leaf reads the three bytes that
+		 * follow it, so "if (b_short & -2)" would test its
+		 * neighbours as well.
+		 */
 		register NODE *l, *r;
+		register int dst, lw;
 
 		l = p->in.left;
 		r = p->in.right;
-		if( l->in.op == REG )
-			printf( "\tandl	" );
-		else {
-			printf( "\tmovl	" );
-			adrput( l );
-			printf( ",%s\n\tandl	", rnames[EBX] );
-			l = resc;	/* dummy, only for the format below */
+		lw = tlen( l );
+
+		if( lw == 4 && l->in.op == REG ){
+			dst = l->tn.rval;
 			}
-		adrput( r );
-		printf( ",%s\n", (p->in.left->in.op == REG ?
-			rnames[p->in.left->tn.rval] : rnames[EBX]) );
+		else if( lw == 4 ){
+			printf( "\tmovl\t" );
+			adrput( l );
+			printf( ",%s\n", rnames[EBX] );
+			dst = EBX;
+			}
+		else {
+			ldwide( l, EBX );
+			dst = EBX;
+			}
+		if( tlen( r ) != 4 && r->in.op != ICON ){
+			ldwide( r, ESI );
+			printf( "\tandl\t%s,%s\n", rnames[ESI], rnames[dst] );
+			}
+		else {
+			printf( "\tandl\t" );
+			adrput( r );
+			printf( ",%s\n", rnames[dst] );
+			}
+		return;
+		}
+
+	case 'x':	/* compare AL against zero, with the width of AL */
+		{
+		register NODE *l;
+		int ty;
+
+		l = getlr( p, 'L' );
+		ty = tlen( l );
+		printf( "\tcmp%c	$0,", ty == 1 ? 'b' : ty == 2 ? 'w' : 'l' );
+		if( ty == 4 )
+			adrput( l );
+		else
+			prsub( l, ty );
+		putchar( '\n' );
 		return;
 		}
 
@@ -373,8 +430,7 @@ zzzcode( p, c ) register NODE *p; {
 			printf( "\t%s%c	", p->in.op == INCR ? "add" : "sub",
 				ty == 1 ? 'b' : ty == 2 ? 'w' : 'l' );
 			if( r->in.op == ICON ){
-				printf( "$" );
-				adrcon( r->tn.lval );
+				adrcon( r->tn.lval );	/* prints the leading $ itself */
 				}
 			else
 				prsub( r, ty );
@@ -384,20 +440,25 @@ zzzcode( p, c ) register NODE *p; {
 			putchar( '\n' );
 			return;
 			}
-		/* value needed: do it in %ebx, store back, leave result in A1 */
+		/* value needed: do it in %ebx, store back, leave the OLD value
+		 * (post increment!) in A1.  i++ used to leave the new value in
+		 * A1, so "if( i++ )" with i == 0 looked true, and cfront's
+		 * "if( in_error++ )" fired on the very first error. */
 		ldwide( l, EBX );
+		if( resc[0].tn.rval != EBX )
+			printf( "\tmovl	%s,%s\n", rnames[EBX],
+				rnames[resc[0].tn.rval] );
 		printf( "\t%s	", op );
 		if( r->in.op == ICON ){
 			printf( "$" );
 			printf( CONFMT, r->tn.lval );
-			putchar( '\n' );
+			printf( ",%s\n", rnames[EBX] );
 			}
 		else {
 			adrput( r );
 			printf( ",%s\n", rnames[EBX] );
 			}
 		stwide( l, EBX );
-		printf( "\tmovl	%s,%s\n", rnames[EBX], rnames[resc[0].tn.rval] );
 		return;
 		}
 
@@ -550,6 +611,20 @@ zzzcode( p, c ) register NODE *p; {
 		r = p->in.right;
 		rmem = !(r->in.op == REG || r->in.op == ICON);
 
+		if( p->in.op == ASG MUL && l->in.op != REG ){
+			/* imul can only write to a register, so a memory
+			 * destination has to be done through %ebx */
+			printf( "\tmovl\t" );
+			adrput( l );
+			printf( ",%s\n", rnames[EBX] );
+			printf( "\timull\t" );
+			adrput( r );
+			printf( ",%s\n", rnames[EBX] );
+			printf( "\tmovl\t%s,", rnames[EBX] );
+			adrput( l );
+			putchar( '\n' );
+			return;
+			}
 		if( l->in.op != REG && rmem ){
 			/* the i386 has no mem-to-mem form */
 			printf( "\tmovl\t" );
@@ -583,7 +658,7 @@ zzzcode( p, c ) register NODE *p; {
 		if( r->in.op == ICON ){
 			printf( "$" );
 			printf( CONFMT, r->tn.lval );
-			putchar( '\n' );
+			printf( ",%s\n", rnames[EBX] );
 			}
 		else {
 			adrput( r );
@@ -637,19 +712,37 @@ stasg(p)
 		}
 
 	if( size <= 4 ){
+		/* the i386 has no mem-to-mem move, so small structures are
+		 * copied through %ebx (a scratch register the allocator never
+		 * hands out) */
+		char *op;
 		if( size == 4 )
-			printf( "\tmovl	" );
+			op = "movl";
 		else if( size == 2 )
-			printf( "\tmovw	" );
+			op = "movw";
 		else if( size == 1 )
-			printf( "\tmovb	" );
+			op = "movb";
 		else
 			goto bytes;
-		adrput( r );
+
+		if( r->in.op != REG || r->tn.rval != EBX ){
+			printf( "\t%s\t", op );
+			adrput( r );
+			if( size == 4 )
+				printf( ",%s\n", rnames[EBX] );
+			else if( size == 2 )
+				printf( ",%s\n", rnamesw[EBX] );
+			else
+				printf( ",%s\n", rnamesb[EBX] );
+			}
 		if( l == NIL )
-			printf( ",(%%esp)\n" );
-		else {
-			putchar( ',' );
+			printf( "\t%s\t%s,(%%esp)\n", op,
+				size == 4 ? rnames[EBX] :
+				size == 2 ? rnamesw[EBX] : rnamesb[EBX] );
+		else if( l->in.op != REG || l->tn.rval != EBX ){
+			printf( "\t%s\t%s,", op,
+				size == 4 ? rnames[EBX] :
+				size == 2 ? rnamesw[EBX] : rnamesb[EBX] );
 			adrput( l );
 			putchar( '\n' );
 			}

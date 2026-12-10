@@ -437,10 +437,16 @@ setasop( p ) register NODE *p; {
 		return(0);
 
 	case UNARY MUL:
-		if( p->in.left->in.op==OREG )
-			return(0);
-		else
-			offstar( p->in.left );
+		/* i386 has no memory-indirect addressing mode: *(m) where the
+		 * pointer itself lives in memory has to be loaded into a
+		 * register first.  The old OREG shortcut (fine on the VAX,
+		 * which can do *(%fp)) left e.g. (*p)++ with a MUL(OREG)
+		 * address that adrput() cannot print.
+		 * 中文：i386 没有“内存间接”寻址，*p（p 在内存里）必须先
+		 * 把 p 装进寄存器；原来对 OREG 直接 return 会把 MUL(OREG)
+		 * 留给 adrput，后者只能报 bad indirect。
+		 */
+		offstar( p->in.left );
 		return(1);
 
 		}
