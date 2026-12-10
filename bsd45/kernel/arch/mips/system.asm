@@ -467,7 +467,8 @@ _mips_tlb_probe:
 	nop
 	mfc0	$v0, $2			/* EntryLo0 */
 	srl	$v0, $v0, 6
-	andi	$v0, $v0, 0x000fffff
+	sll	$v0, $v0, 12		/* keep the low 20 PFN bits: andi */
+	srl	$v0, $v0, 12		/* only takes a 16-bit immediate */
 	jr	$ra
 	nop
 1:	li	$v0, -1

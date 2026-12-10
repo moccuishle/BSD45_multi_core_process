@@ -44,9 +44,9 @@
    `bash tools/all_tests.sh`（含已知失效项，以单项脚本结果为准）。
 
 4. **从哪继续**：看 §一“当前状态”第一行的最新提交，再看 §二“下一步”。
-   本入口修订于 S541；最新功能提交 S541（amd64 monitor `map` 命令打通，
-   并修掉 `build_kernel.sh` 无条件加入 `vectors.s` 导致 amd64/mips/i386
-   走 shell 构建时报 “vectors.s (missing)” 的回归）。
+   本入口修订于 S542；最新功能提交 S542（ARM/MIPS 的 monitor `map`
+   命令打通，两端口各有专用 `KVA_MON_MAP` 窗口；MIPS 首次编译修复
+   `system.asm` 的 `andi` 20 位掩码错误，`pte` 报告改查软件页表）。
 
 5. **提交约定（必须）**：每阶段同时推 `origin main` 与 `alloc main`；
    commit 签名固定两行：
@@ -60,7 +60,12 @@
 
 ### 一、当前状态
 
-- 最新提交：S541（amd64 monitor `map` 命令：实现
+- 最新提交：S542（ARM/MIPS 的 monitor `map` 命令：两端口各自实现
+  `hal_pmap_bootstrap_alloc()`，`phy_page_alloc` + 直接映射清零 +
+  `pmap_as_kern_map()` 映射到 `KVA_MON_MAP` 窗口；MIPS 首次编译修复
+  `system.asm` 的 `andi` 20 位掩码错误，`pte` 报告改查软件页表，
+  见下方 S542 小节）。
+  上一提交 S541（amd64 monitor `map` 命令：实现
   `hal_pmap_bootstrap_alloc()`，用 `phy_page_alloc` + `pmap_as_kern_map`
   映射到专用 `KVA_MON_MAP` 窗口；同时修掉 `build_kernel.sh` 无条件编译
   `vectors.s` 使 amd64/mips/i386 的 shell 构建报 “vectors.s (missing)”
@@ -729,15 +734,48 @@
     - i386 `build_kernel.ps1` 通过（`build/bsd45.elf`，text 0x287b4）；
     - ARM 对象 + 链接通过（`build/bsd45-arm.elf`，text 0x245d4）。
 
-### 二、下一步（S541 已完成）
+- **S542（ARM/MIPS monitor `map` 打通 + MIPS 首次编译修复，2026-12-11）**：
+  - ARM `hal_pmap_bootstrap_alloc()`（`kernel/arch/arm/ctx.c`）与
+    MIPS 同名函数（`kernel/arch/mips/ctx.c`）不再返回 0：逐页
+    `phy_page_alloc()`，经 `pmap_as_kmap(pa)` 直接映射清零，
+    `pmap_as_kern_map()` 映射到各自 `KVA_MON_MAP` 窗口，游标递增、
+    有上界（越界返回 0）。
+  - 新增窗口常量：ARM `KVA_MON_MAP=0xF8000000` / `END=0xF8100000`
+    （`KVA_PCACHE` 与 `KVA_PAGE_REF` 之间）；MIPS
+    `KVA_MON_MAP=0xC8000000` / `END=0xC8100000`（同名空档）。
+  - ARM `hal_pmap_pte_frame()`/`hal_pmap_print_pte()` 原来只识别 1 MB
+    段，遇到 KVA 窗口的 4 KB 小页就报告 0；补上 L1 页表→L2 小页的走查，
+    `map` 才能打印真实帧号。
+  - MIPS `hal_pmap_pte_frame()`/`hal_pmap_print_pte()` 原来查硬件 TLB，
+    而 TLB 只是缓存、报告时不一定还留着该 VA（`map` 实测报 tlb miss /
+    frame 0，尽管读回正确）。新增 `mips_pte_frame()`（`pmap_as.c`，
+    与 refill 同一套软件页表走查）并改用它，报告稳定。
+  - MIPS 首次编译修复：`kernel/arch/mips/system.asm` 的
+    `mips_tlb_probe` 用 `andi $v0,$v0,0x000fffff` 做 20 位掩码，而
+    `andi` 只收 16 位立即数；改为 `sll 12` + `srl 12` 保留低 20 位。
+    （S539 只交了 MIPS 代码、未编译，所以此前没暴露。）
+  - 验证（Windows 单一宿主）：
+    - ARM 对象 + 链接 → `build/bsd45-arm.elf`（text 0x24714）；
+      `tools/test_arm.ps1` → `arm monitor: PASSED`，`map` 输出
+      `mapped page at 0xf8000000` / `pte new page frame: 404e6` /
+      `readback 4f534442 444e4521` / `ok`，clock 186→425。
+    - MIPS 对象 + 链接 → `build/bsd45-mips.elf`（365576 B）；
+      `tools/test_mips.ps1 -Keys 'help|mem|map|pte c8000000'` →
+      `mips monitor: PASSED`，`map` 输出
+      `mapped page at 0xc8000000` / `pte new page frame: 57e` /
+      `readback 4f534442 444e4521` / `ok`，`pte c8000000` 报
+      `pte pfn 57e pa 57e000`。
 
-S541（amd64 monitor `map`）完成。当前最新功能提交是 S541。可选的后续项：
+### 二、下一步（S542 已完成）
+
+S542（ARM/MIPS monitor `map`）完成，四端口（i386/ARM/amd64/MIPS）的
+`map` 命令均可用。当前最新功能提交是 S542。可选的后续项：
 
 1. `mkdisk.*`（FFS 3 MiB 小镜像路径）保持 LBA 8192，属按设计的小盘专用；
    大镜像走 `mkdiskjlfs.*`（262144 / 192 MiB）。
-2. ARM/MIPS 的 `hal_pmap_bootstrap_alloc()` 仍返回 0（monitor `map`
-   在这两个端口打印 “pmap bootstrap alloc failed”）；如需要，可仿照
-   amd64 用各自的 `pmap_as_kern_map()` 加专用窗口实现。
+2. ARM 上启动早期仍会打印一次 `console: VGA PTE clobbered frame 40000`
+   （MIPS 同款 `frame 0`）；这是通用 pccon 探针对"本端口没有 VGA 映射"
+   的如实告警，不影响启动与用例，如需可让探针在无 VGA 端口跳过。
 
 ### 三、构建与验证（判据）
 

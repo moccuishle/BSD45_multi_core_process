@@ -13,8 +13,11 @@
 
 #include "sys/platform.h"
 #include "sys/smp.h"
+#include "sys/pmap_as.h"
+#include "sys/phy_page.h"
 #include "thread/kthread.h"
 
+#include <machine/kva.h>
 #include <machine/psl.h>
 #include <machine/sigframe.h>
 
@@ -207,6 +210,9 @@ extern unsigned	l1table[];		/* locore.s .bss, 16 KiB aligned */
 
 #define	L1_IDX(va)	(((va) >> 20) & 0xfff)
 #define	L1_IS_SECTION(d)	(((d) & 3) == 2)
+#define	L1_IS_TABLE(d)		(((d) & 3) == 1)	/* S542: L2 page table */
+#define	L1_TABLE_PA(d)		((d) & 0xfffffc00u)
+#define	L2_IDX(va)		(((va) >> 12) & 0xff)
 
 void
 hal_pmap_boot_report(void)
@@ -229,21 +235,44 @@ hal_pmap_print_pte(unsigned va)
 {
 	unsigned idx = L1_IDX(va);
 	unsigned d = l1table[idx];
+	unsigned *l2, e;
 
-	if (L1_IS_SECTION(d))
+	if (L1_IS_SECTION(d)) {
 		printf("%x: l1[%x] section pa=%x ap=%x c=%x b=%x\n",
 		    va, idx, d & 0xfff00000u, (d >> 10) & 3,
 		    (d >> 3) & 1, (d >> 2) & 1);
-	else
-		printf("%x: l1[%x] not a section (%x)\n", va, idx, d);
+		return;
+	}
+	/* S542: KVA windows (monitor map, tmpfs, ...) are 4 KB small pages. */
+	if (L1_IS_TABLE(d)) {
+		l2 = (unsigned *)pmap_as_kmap(L1_TABLE_PA(d));
+		e = l2[L2_IDX(va)];
+		if ((e & 3u) == 2)
+			printf("%x: l2[%x] page pa=%x ap=%x\n", va,
+			    L2_IDX(va), e & 0xfffff000u, (e >> 4) & 3);
+		else
+			printf("%x: l2[%x] not a page (%x)\n",
+			    va, L2_IDX(va), e);
+		return;
+	}
+	printf("%x: l1[%x] not a section (%x)\n", va, idx, d);
 }
 
 unsigned
 hal_pmap_pte_frame(unsigned va)
 {
 	unsigned d = l1table[L1_IDX(va)];
+	unsigned *l2, e;
 
-	return (L1_IS_SECTION(d) ? ((d & 0xfff00000u) >> 12) : 0);
+	if (L1_IS_SECTION(d))
+		return ((d & 0xfff00000u) >> 12);
+	if (L1_IS_TABLE(d)) {
+		l2 = (unsigned *)pmap_as_kmap(L1_TABLE_PA(d));
+		e = l2[L2_IDX(va)];
+		if ((e & 3u) == 2)
+			return ((e & 0xfffff000u) >> 12);
+	}
+	return (0);
 }
 
 /*========================================================================
@@ -306,12 +335,38 @@ hal_pmap_pde_value(unsigned va)
 	return (0);
 }
 
+/*
+ * S542: the monitor `map` command needs fresh RAM backed by a kernel VA.
+ * Allocate the pages one at a time, zero each through the direct map, and
+ * map it into a dedicated KVA window with pmap_as_kern_map().  A cursor
+ * makes repeated calls return distinct addresses; the window is bounded so a
+ * runaway caller cannot walk into KVA_PROC_TABLE.
+ * 中文：monitor 的 map 命令需要"新物理页 + 内核虚拟地址"。逐页分配、经直接
+ * 映射清零后用 pmap_as_kern_map() 映射到专用 KVA 窗口；游标递增使多次调用
+ * 得到不同地址，窗口有上界，越界调用不会走进 KVA_PROC_TABLE。
+ */
 void *
 hal_pmap_bootstrap_alloc(unsigned size)
 {
+	static unsigned long cursor = KVA_MON_MAP;
+	unsigned long va;
+	unsigned pa, off;
 
-	(void)size;
-	return (0);
+	size = (size + NBPG - 1) & ~(NBPG - 1);
+	if (size == 0)
+		size = NBPG;
+	if (cursor + size > KVA_MON_MAP_END)
+		return (0);
+	va = cursor;
+	for (off = 0; off < size; off += NBPG) {
+		pa = phy_page_alloc();
+		if (pa == 0)
+			return (0);
+		bzero(pmap_as_kmap(pa), NBPG);
+		pmap_as_kern_map(va + off, NBPG, pa);
+	}
+	cursor += size;
+	return ((void *)va);
 }
 
 void

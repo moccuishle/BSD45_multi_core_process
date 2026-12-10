@@ -13,8 +13,11 @@
 
 #include "sys/platform.h"
 #include "sys/smp.h"
+#include "sys/pmap_as.h"
+#include "sys/phy_page.h"
 #include "thread/kthread.h"
 
+#include <machine/kva.h>
 #include <machine/psl.h>
 #include <machine/sigframe.h>
 
@@ -200,7 +203,7 @@ hal_syscall_gate_init(void)
  */
 extern void	mips_tlb_read(unsigned idx, unsigned *hi, unsigned *lo0,
 		    unsigned *lo1);
-extern int	mips_tlb_probe(unsigned va);
+extern unsigned	mips_pte_frame(unsigned va);	/* S542: software page table */
 
 #define	MIPS_TLB_ENTRIES	32
 
@@ -221,20 +224,19 @@ hal_pmap_boot_report(void)
 void
 hal_pmap_print_pte(unsigned va)
 {
-	int f = mips_tlb_probe(va);
+	unsigned f = mips_pte_frame(va);
 
-	if (f < 0)
-		printf("%x: tlb miss\n", va);
+	if (f == 0)
+		printf("%x: no page table entry\n", va);
 	else
-		printf("%x: tlb pfn %x pa %x\n", va, f, (unsigned)f << 12);
+		printf("%x: pte pfn %x pa %x\n", va, f, f << 12);
 }
 
 unsigned
 hal_pmap_pte_frame(unsigned va)
 {
-	int f = mips_tlb_probe(va);
 
-	return (f < 0 ? 0 : (unsigned)f);
+	return (mips_pte_frame(va));
 }
 
 /* Per-CPU kernel stack tops (replaces the i386 TSS esp0 slot). */
@@ -293,12 +295,39 @@ hal_pmap_pde_value(unsigned va)
 	return (0);
 }
 
+/*
+ * S542: the monitor `map` command needs fresh RAM backed by a kernel VA.
+ * Allocate the pages one at a time, zero each through the kseg0 direct map,
+ * and map it into a dedicated kseg2 window with pmap_as_kern_map() (which
+ * also loads a TLB entry).  A cursor makes repeated calls return distinct
+ * addresses; the window is bounded so a runaway caller cannot walk into
+ * KVA_PROC_TABLE.
+ * 中文：monitor 的 map 命令需要"新物理页 + 内核虚拟地址"。逐页分配、经 kseg0
+ * 直接映射清零后用 pmap_as_kern_map()（同时装 TLB）映射到专用 kseg2 窗口；
+ * 游标递增使多次调用得到不同地址，窗口有上界，越界调用不会走进 KVA_PROC_TABLE。
+ */
 void *
 hal_pmap_bootstrap_alloc(unsigned size)
 {
+	static unsigned long cursor = KVA_MON_MAP;
+	unsigned long va;
+	unsigned pa, off;
 
-	(void)size;
-	return (0);
+	size = (size + NBPG - 1) & ~(NBPG - 1);
+	if (size == 0)
+		size = NBPG;
+	if (cursor + size > KVA_MON_MAP_END)
+		return (0);
+	va = cursor;
+	for (off = 0; off < size; off += NBPG) {
+		pa = phy_page_alloc();
+		if (pa == 0)
+			return (0);
+		bzero(pmap_as_kmap(pa), NBPG);
+		pmap_as_kern_map(va + off, NBPG, pa);
+	}
+	cursor += size;
+	return ((void *)va);
 }
 
 void

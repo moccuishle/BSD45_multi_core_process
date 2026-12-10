@@ -44,5 +44,7 @@
 #define	KVA_KTHREAD_TABLE	0xFE000000u
 #define	KVA_PROC_TABLE		0xFB000000u	/* S524: 1024 process slots */
 #define	KVA_FD_SLOT		0xFD000000u	/* S524: per-slot fd shard locks */
+#define	KVA_MON_MAP		0xF8000000u	/* S542: monitor map window */
+#define	KVA_MON_MAP_END		0xF8100000u	/* S542 */
 
 #endif /* !_MACHINE_KVA_H_ */

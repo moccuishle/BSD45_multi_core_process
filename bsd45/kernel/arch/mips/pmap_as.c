@@ -661,6 +661,30 @@ mips_tlb_refill(unsigned va)
 }
 
 /*
+ * S542: software-page-table walk for the monitor's `map`/`pte` reporting.
+ * The hardware TLB is only a cache and need not hold `va` when the report
+ * runs, so answer from the page table that refill would consult.
+ * 中文：给 monitor 的 map/pte 报告用的软件页表查询。硬件 TLB 只是缓存，报告时
+ * 不一定还留着该 VA，所以从 refill 会查的软件页表里回答。
+ */
+unsigned
+mips_pte_frame(unsigned va)
+{
+	unsigned root, *leaf, e;
+
+	root = (va >= 0xc0000000u) ? kern_root() : cpu_read_cr3();
+	if (root == 0)
+		return (0);
+	leaf = leaf_for(root, va, 0);
+	if (leaf == 0)
+		return (0);
+	e = leaf[LEAF_IDX(va)];
+	if ((e & PTE_V) == 0)
+		return (0);
+	return (PTE_PA(e) >> PGSHIFT);
+}
+
+/*
  * General exception entry: report EPC/Cause/BadVAddr on the raw Malta COM1
  * and halt.  Deliberately not printf(): this must work from any context.
  * 中文：通用异常入口：在裸 COM1 上打印 EPC/Cause/BadVAddr 后停机，故意不用
