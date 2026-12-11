@@ -29,7 +29,7 @@
  *   0xFE370000  KVA_ZCOMP                     64 pages (128 slots / 2) = 256 KB
  *   0xFE400000  KVA_CD_IMAGE                  4 MB (code comment)
  *   0xFE500000  KVA_AIO                       NAIO pages
- *   0xFE600000  KVA_TMPFS                     one page per tmpfs node
+ *   0xFE600000  KVA_TMPFS                     16 pages per tmpfs node
  *   0xFE700000  KVA_URING                     one page per uring slot
  *   0xFE800000  KVA_BUF                       64 x 4 KB
  *   0xFE900000  KVA_PCACHE                    NPCACHE pages

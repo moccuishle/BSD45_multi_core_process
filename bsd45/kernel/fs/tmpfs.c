@@ -77,9 +77,17 @@ tmpfs_map_print(const char *tag, struct tmpfs_map_snap *s)
 	    s->pte == s->pa ? "same-page" : "REPOINTED");
 }
 
-#define	TMPFS_MAXNODES	32
+#define	TMPFS_MAXNODES	16
 #define	TMPFS_NAMELEN	32
-#define	TMPFS_DATASZ	4096
+/*
+ * Each node owns TMPFS_PAGES contiguous pages in the KVA_TMPFS window, so a
+ * file in /tmp can be larger than one page.  TMPFS_MAXNODES * TMPFS_DATASZ
+ * must stay inside the window (16 * 64K = 1M = KVA_URING - KVA_TMPFS).
+ * 每个节点在 KVA_TMPFS 窗口内占 TMPFS_PAGES 个连续页，/tmp 里的文件因此
+ * 可以超过一页；16 * 64K = 1M，正好填满该窗口。
+ */
+#define	TMPFS_PAGES	16
+#define	TMPFS_DATASZ	(PAGE_SIZE * TMPFS_PAGES)
 #define	TMPFS_VA	KVA_TMPFS
 
 /* 作用：tmpfs 内存文件节点 */
@@ -111,7 +119,7 @@ struct tmpfs_node {
 	/* data：数据区 */
 	unsigned char	*data;		/* kernel window VA, 0 = no page */
 	/* pa：文件系统字段 pa（类型 unsigned） */
-	unsigned	pa;		/* backing physical page */
+	unsigned	pa[TMPFS_PAGES];	/* backing physical pages */
 	/* size：对象/缓冲区大小 */
 	unsigned	size;
 };
@@ -124,7 +132,7 @@ static void
 tmpfs_map_snap(struct tmpfs_map_snap *s, struct tmpfs_node *n)
 {
 	s->node = (int)(n - tmpfs_nodes);
-	s->pa = n->pa;
+	s->pa = n->pa[0];
 	s->va = (unsigned)n->data;
 	s->size = n->size;
 	s->pte = n->data != 0 ? hal_pmap_pte_frame((unsigned)n->data) : 0;
@@ -186,26 +194,40 @@ tmpfs_allzero(const unsigned char *p, unsigned n)
  * by truncate/remove/rmdir, so "echo x > /tmp/f" in a loop reuses one page
  * instead of eating the whole pool.
  */
-/* EN: Returns the node data pointer, allocating a page via vfs_page_alloc() mapped at TMPFS_VA
- * + index * PAGE_SIZE and zeroed when create is set; 0 when create is clear. Caller holds
- * tmpfs_lock.
+/* EN: Returns the node data pointer, allocating TMPFS_PAGES pages via vfs_page_alloc() mapped at
+ * TMPFS_VA + index * TMPFS_DATASZ and zeroed when create is set; 0 when create is clear. Caller
+ * holds tmpfs_lock.
  */
-/* 中文：返回节点的数据指针；create 置位且尚未分配时用 vfs_page_alloc() 取一页，映射到 TMPFS_VA
- * + (n - tmpfs_nodes) * PAGE_SIZE 并清零 TMPFS_DATASZ 字节；create 为 0 时返回 0。调用者须持有
- * tmpfs_lock。
+/* 中文：返回节点的数据指针；create 置位且尚未分配时用 vfs_page_alloc() 取 TMPFS_PAGES 个页，
+ * 映射到 TMPFS_VA + (n - tmpfs_nodes) * TMPFS_DATASZ 并清零 TMPFS_DATASZ 字节；create 为 0
+ * 时返回 0。调用者须持有 tmpfs_lock。
  */
 static unsigned char *
 tmpfs_getdata_locked(struct tmpfs_node *n, int create)
 {
 	int i = n - tmpfs_nodes;
+	int k;
 
 	if (n->data != 0)
 		return (n->data);
 	if (!create)
 		return (0);
-	n->pa = vfs_page_alloc();
-	n->data = (unsigned char *)(TMPFS_VA + i * PAGE_SIZE);
-	pmap_as_kern_map((unsigned long)n->data, PAGE_SIZE, n->pa);
+	n->data = (unsigned char *)(TMPFS_VA + i * TMPFS_DATASZ);
+	for (k = 0; k < TMPFS_PAGES; k++) {
+		n->pa[k] = vfs_page_alloc();
+		if (n->pa[k] == 0) {
+			/* hand back the pages already taken */
+			while (k-- > 0) {
+				vfs_page_unmap((unsigned)(n->data + k * PAGE_SIZE));
+				vfs_page_free(n->pa[k]);
+				n->pa[k] = 0;
+			}
+			n->data = 0;
+			return (0);
+		}
+		pmap_as_kern_map((unsigned long)n->data + k * PAGE_SIZE,
+		    PAGE_SIZE, n->pa[k]);
+	}
 	bzero(n->data, TMPFS_DATASZ);
 	return (n->data);
 }
@@ -220,14 +242,18 @@ tmpfs_getdata_locked(struct tmpfs_node *n, int create)
 static void
 tmpfs_putdata_locked(struct tmpfs_node *n)
 {
+	int k;
 
 	if (n->data == 0)
 		return;
-	/* drop the kernel window mapping first, then recycle the page */
-	vfs_page_unmap((unsigned)n->data);
-	vfs_page_free(n->pa);
+	/* drop the kernel window mappings first, then recycle the pages */
+	for (k = 0; k < TMPFS_PAGES; k++) {
+		vfs_page_unmap((unsigned)(n->data + k * PAGE_SIZE));
+		if (n->pa[k] != 0)
+			vfs_page_free(n->pa[k]);
+		n->pa[k] = 0;
+	}
 	n->data = 0;
-	n->pa = 0;
 	n->size = 0;
 }
 
@@ -398,6 +424,8 @@ tmpfs_lookup_op(struct vnode *dv, const char *name, struct vnode **vpp)
 	vp->type = isdir ? VDIR : VREG;
 	vp->ops = &tmpfs_vnodeops;
 	vp->node = idx;
+	/* exec_image() and stat-by-vnode read vp->size, not getattr(). */
+	vp->size = isdir ? 0 : n->size;
 	qspin_unlock(&tmpfs_lock);
 	*vpp = vp;
 	return (0);
@@ -503,12 +531,12 @@ tmpfs_read_op(struct vnode *vp, unsigned off, void *buf, unsigned len)
 }
 
 /* EN: Dir -EISDIR, gone -ENOENT, off >= TMPFS_DATASZ -ENOSPC; clips len, lazily allocs the
- * 4096-byte page (fail -ENOSPC), copies, grows n->size and purges the vnode page cache, all
- * under tmpfs_lock except the purge; returns count.
+ * node's TMPFS_DATASZ data area (fail -ENOSPC), copies, grows n->size and purges the vnode page
+ * cache, all under tmpfs_lock except the purge; returns count.
  */
 /* 中文：目录返回 -EISDIR、节点已删除返回 -ENOENT、off >= TMPFS_DATASZ 返回 -ENOSPC；把 len
- * 截到页尾，经 tmpfs_getdata_locked(n,1) 惰性分配 4096 字节页（失败返回 -ENOSPC），拷贝后增长
- * n->size，最后 purge 该 vnode 页缓存（purge 在锁外）并返回字节数。
+ * 截到数据区末尾，经 tmpfs_getdata_locked(n,1) 惰性分配节点的 TMPFS_DATASZ 数据区（失败返回
+ * -ENOSPC），拷贝后增长 n->size，最后 purge 该 vnode 页缓存（purge 在锁外）并返回字节数。
  */
 static int
 tmpfs_write_op(struct vnode *vp, unsigned off, const void *buf, unsigned len)
@@ -549,6 +577,7 @@ tmpfs_write_op(struct vnode *vp, unsigned off, const void *buf, unsigned len)
 	tmpfs_map_snap(&wsnap, n);
 	if (off + len > n->size)
 		n->size = off + len;
+	vp->size = n->size;
 	qspin_unlock(&tmpfs_lock);
 	tmpfs_map_print("write", &wsnap);
 	pagecache_purge_vp(vp);
@@ -627,6 +656,7 @@ tmpfs_create_op(struct vnode *dv, const char *name, struct vnode **vpp)
 	vp->type = VREG;
 	vp->ops = &tmpfs_vnodeops;
 	vp->node = idx;
+	vp->size = 0;
 	qspin_unlock(&tmpfs_lock);
 	*vpp = vp;
 	return (0);
@@ -715,6 +745,7 @@ tmpfs_truncate_op(struct vnode *vp)
 		return (err);
 	}
 	tmpfs_putdata_locked(n);
+	vp->size = 0;
 	qspin_unlock(&tmpfs_lock);
 	pagecache_purge_vp(vp);
 	return (0);

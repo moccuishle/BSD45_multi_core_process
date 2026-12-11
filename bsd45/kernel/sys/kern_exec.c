@@ -322,7 +322,6 @@ exec_image(const char *path, unsigned uargv, unsigned uenvp, struct sysregs *r)
 			vn_put(vp);
 			return (-EIO);
 		}
-		printf("execve %s: via vnode (%d bytes)\n", path, len);
 		img = buf;
 		vn_put(vp);
 	}
