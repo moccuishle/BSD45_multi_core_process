@@ -1,0 +1,77 @@
+# mk_ksrc_jlfs.ps1 - build a JLFS image that carries the kernel source tree.
+#
+# Why not the ISO: build_iso.ps1 masters with "mkisofs -iso-level 1", which
+# truncates names to 8.3 and drops anything deeper than 6 levels.  The kernel
+# tree has 1128 files, 143 of them with a base name longer than 8 characters,
+# and "/usr/src/sys" + 5 levels exceeds the depth limit - the guest would see
+# mangled or missing sources.  The JLFS on the writable ATA disk keeps the real
+# names, so the sources live there and the guest sees them under /mnt.
+#
+#   powershell -NoProfile -File tools\mk_ksrc_jlfs.ps1
+#   powershell -NoProfile -File tools\mk_ksrc_jlfs.ps1 -Out build\ksrc.jlfs -Size 67108864 -Ipg 2048
+#
+# Geometry limits: the kernel JLFS driver keeps the cylinder-group bitmap in a
+# fixed 17920-byte buffer (f_cg), so cgsize = ipg/8 + size/4096/8 must stay
+# below that.  64 MiB with ipg 2048 gives 8512 bytes - plenty of room left for
+# the build output (sources are about 7 MiB).
+param(
+    [string]$Out = "",
+    [long]$Size = 67108864,
+    [int]$Ipg = 2048,
+    [string]$Src = "",
+    [string]$Dest = "/usr/src/sys"
+)
+
+$ErrorActionPreference = "Stop"
+$ws = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
+if (!$Out) { $Out = Join-Path $ws "build\ksrc.jlfs" }
+if (!$Src) { $Src = Join-Path $ws "kernel" }
+$MKJLFS = Join-Path $ws "hdd\mkjlfs.ps1"
+
+if (!(Test-Path $Src)) { throw "kernel source tree not found: $Src" }
+if (!(Test-Path $MKJLFS)) { throw "mkjlfs.ps1 not found: $MKJLFS" }
+
+$SrcRoot = (Resolve-Path $Src).Path.TrimEnd('\', '/')
+if ($Dest.StartsWith('/')) { $Dest = $Dest.Substring(1) }
+
+# One "dest=src" line per file.  kernel/ maps onto the image's /usr/src/sys,
+# so kernel/sys/kern_exec.c becomes /usr/src/sys/sys/kern_exec.c.
+$spec = Join-Path ([IO.Path]::GetTempPath()) ("ksrc-spec-" + $PID + ".txt")
+$lines = New-Object System.Collections.ArrayList
+$bytes = [long]0
+Get-ChildItem -LiteralPath $SrcRoot -Recurse -File -Force | Sort-Object FullName | ForEach-Object {
+    $full = $_.FullName
+    if ($full -match '\\legacy\\') { return }
+    if ($full -match '\\\.git\\') { return }
+    $rel = $full.Substring($SrcRoot.Length).TrimStart('\', '/') -replace '\\', '/'
+    $leaf = Split-Path $full -Leaf
+    # vfs_namei() keeps one component in a 48-byte buffer, and the guest path
+    # buffer is 256 bytes; refuse rather than silently lose a file.
+    if ($leaf.Length -ge 48) { throw "component too long for the guest: $rel" }
+    if (($Dest.Length + 1 + $rel.Length) -ge 128) { throw "path too long for the guest: $rel" }
+    [void]$lines.Add('/' + $Dest + '/' + $rel + '=' + $full)
+    $bytes += $_.Length
+}
+if ($lines.Count -eq 0) { throw "no source files under $SrcRoot" }
+
+# mkjlfs.ps1 paints the native CG bitmap, so the guest mounts this read-write
+# without the "rebuilding allocation bitmap" pass.
+$rc = 2
+try {
+    [IO.File]::WriteAllText($spec, (($lines -join "`n") + "`n"),
+        (New-Object System.Text.UTF8Encoding($false)))
+    Write-Host ("packing {0} files ({1:N0} bytes) from {2} into {3}" -f `
+        $lines.Count, $bytes, $SrcRoot, $Out)
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $MKJLFS `
+        -o $Out -size $Size -ipg $Ipg --spec-file $spec
+    $rc = $LASTEXITCODE
+} finally {
+    if (Test-Path $spec) { Remove-Item -LiteralPath $spec -Force -ErrorAction SilentlyContinue }
+}
+if ($rc -ne 0) { throw "mkjlfs.ps1 failed ($rc)" }
+
+$free = $Size - $bytes
+Write-Host ("image {0} ({1:N0} bytes), sources {2:N0} bytes, free for build output {3:N0} bytes" -f `
+    $Out, (Get-Item -LiteralPath $Out).Length, $bytes, $free)
+Write-Host ("in the guest: ls /mnt/{0}; the disk root is /mnt" -f $Dest)
+exit 0
