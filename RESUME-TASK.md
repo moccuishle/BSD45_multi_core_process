@@ -43,8 +43,13 @@
    需要 ISO 时（Windows）：`build_iso.ps1`；全量回归：
    `bash tools/all_tests.sh`（含已知失效项，以单项脚本结果为准）。
 
-4. **从哪继续**：看 §一“当前状态”第一行的最新提交，再看 §二“下一步”。
-   本入口修订于 S556；最新提交 S556（**cfront 1.0/1.2.1/2.0 源码库与
+4. **从哪继续**：**当前唯一恢复任务是“客户机内用 gcc 2.3.3 编译 BSD45 内核”，
+   见本节下方 “★ S558（进行中——唯一恢复任务）”。** 该节写明了做完的、没做完的
+   和恢复命令；其余 §一/§二 与 S5xx 提交记录只作历史查证，不作为开工入口。
+   本入口修订于 S558；最新提交 S558（客户机内内核构建脚本
+   `bsd45/build_kernel_guest.sh` + `tools/mk_ksrc_jlfs.ps1 -Extra`；
+   全量编译尚未跑通，详见下方 S558 节）。
+   上一提交 S556（**cfront 1.0/1.2.1/2.0 源码库与
    ELF 二进制入库**：三个版本在 `rootfs_overlay/usr/src/cfront` 与
    `toolchains/cfront` 两处各存一份 `cxx/`+`c/`，`usr/bin/{cfront,cfront12,
    cfront20}` 为 pcc 编出的 ELF，构建脚本 `build_cfront.ps1` /
@@ -120,7 +125,82 @@
 > 生成物 `bsd45/build/`、`bsd45/out/`、`bsd45/hdd/BSD45.JLFS`、`BSD45.FFS`、
 > `*.iso`、`*.img` 均不入库，克隆后由脚本重建；不要提交它们。
 
-### ☆ cfront 自举（暂停中，2026-12-11，S556）
+### ★ S558（进行中 —— 唯一恢复任务）：客户机内用 gcc 2.3.3 编译 BSD45 内核
+
+> 用户要求（原话）：在 QEMU / VMware 的 bsd45 虚拟机 `/usr/bin` 下，执行
+> `rootfs_overlay\usr\bin` 里那套 1993 年工具链（gcc 2.3.3 驱动 + cpp + cc1 +
+> as 1.38 + ld 1.38），**编译 BSD45 内核本身**，产物写到可写盘上。
+> 不是交叉编译，也不是宿主编好塞进去——是 guest 自举。
+
+**推进顺序（① ② 已收口，③ 进行中，④ 未开工）**
+
+1. ✅ ld 布局验证（S557 之前，commit `52a3d0c`）：guest ld 已能按内核式布局
+   （`-T` 页对齐起点 + image base `0xfe100000`、`.text` 从 `0xfe101000`）落位。
+2. ✅ 可写盘（commit `dd09b5f`）：主 ATA 主盘 JLFS 挂 `/mnt`（rw），live CD 仍是根；
+   `tools/run_qemu_test.ps1 -Disk build\ksrc.jlfs`。guest 实测 `cp` 1.2 MB 到
+   `/mnt/work/cc1`、`wc` 回 1215772，重启后仍在。
+3. 🔄 **gcc 2.3.3 兼容改造（本节，未完成）**。
+4. ⬜ 客户机内全量构建 + guest ld 链接出内核 ELF，回宿主验证启动。
+
+**③ 已完成的部分**
+
+- 内核源码进盘（commit `b8be48c`）：`tools/mk_ksrc_jlfs.ps1` 把 `kernel/`（去掉
+  `legacy/`）按相对路径打进 JLFS 的 `/usr/src/sys`，1128 文件 7.26 MB；
+  镜像 `build\ksrc.jlfs`（64 MiB、ipg 2048、1245 inode，剩 ~57 MiB 给产物）。
+  ISO 走不通：`mkisofs -iso-level 1` 会截成 8.3、超 6 层丢弃。
+- **gcc 2.3.3 的选项边界（实测 + 源码核对，别重复踩）**：
+  - 选项表在 `rootfs_overlay/usr/gcc-2.3.3/toplev.c`（`f_options` 第 460 行、
+    `lang_options` 第 501 行）、`config/i386.h` 的 `TARGET_SWITCHES`（第 99 行）。
+  - cc1 遇到未知选项是 **`error()`，直接失败**（不是警告）：`-m32`、`-march=i386`、
+    `-ffreestanding`、`-ffunction-sections`、`-fdata-sections`、
+    `-fno-stack-protector` 全部报 `cc1: Invalid option` 且不产出汇编。
+  - 驱动 `gcc` 只对 `-std=gnu89` 报 `unrecognized option` 后丢弃（非致命）。
+  - 可用：`-O2`、`-m386`（= `-march=i386`）、`-fno-builtin`、`-fno-pic`/
+    `-fcommon`（表里有条目）、`-nostdinc`、`-I`、`-D`、`-isystem`、`-B`。
+  - 不需要的：`-fno-stack-protector`（当年没有）、`-ffunction-sections`/
+    `-fdata-sections`（a.out 无此概念）、`-mno-sse/-mmmx`。
+- **源码兼容性核查（结论：基本不用改源码）**：gcc 2.3.3 支持 `long long`
+  （`c-lex.c:975`）、`inline`/`__inline__`（`c-lex.c:173-197`）、`__typeof__`、
+  `__attribute__`（`c-parse.y:116`）；`decl_attributes()`（`c-common.c:195`）
+  只处理 `packed`/`mode`/`aligned`/`format`，**未知属性静默忽略、不报错**。
+- guest 编译链路已通：`GCC_EXEC_PREFIX=/usr/bin/; export GCC_EXEC_PREFIX` 后
+  `gcc -c -o /mnt/t.o /mnt/t.c` 正常跑完 cpp→cc1→as（驱动默认找
+  `/usr/libexec/gcc2/`，镜像里没有该目录，必须设这个环境变量）。
+- guest 内构建脚本（本次入库）：`bsd45/build_kernel_guest.sh` —— 与
+  `build_kernel.sh` 同一份 i386 源清单（73 项，含 asm），但只用 2.3.3 认识的选项，
+  产物进 `/mnt/build/obj`，`TMPDIR=/mnt/build/tmp`（`/tmp` 是 tmpfs，单文件 64 KB，
+  cc1 的 `.s` 会撑爆）。支持 `only=vfs.c sh ...` 单文件编译。
+- 镜像打包支持（本次入库）：`tools/mk_ksrc_jlfs.ps1 -Extra "/guest/path=host\file"`，
+  把 guest 构建脚本一起打进 `/usr/src/build_kernel_guest.sh`。
+
+**③ 未完成（下次从这里开始）**
+
+- [ ] 客户机内跑全量编译，收集 gcc 2.3.3 的真实报错清单（73 文件，一条都还没跑）。
+- [ ] 按报错分类改造；预计仍需补的是：`kernel/include/sys/cdefs.h` 里的
+      `__unused`/`__dead`/`__printflike` 兜底（2.3.3 不认识的那部分属性可以留空），
+      以及可能出现的 `#warning`/`restrict`/`//` 注释之外的新语法点。
+- [ ] guest ld 1.38 到底能不能产 ELF 未验证（stage2 只吃 ELF）。若只产 a.out，
+      需要另找 ELF 落地路径（这也是第 ④ 步的前置风险）。
+- [ ] 链接 + 回宿主启动验证。
+
+**恢复命令（宿主，Windows）**
+
+```powershell
+cd bsd45
+# 重打镜像（会重建 build\ksrc.jlfs，guest 里已有产物会丢）
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\mk_ksrc_jlfs.ps1 `
+    -Extra "/usr/src/build_kernel_guest.sh=build_kernel_guest.sh"
+# 客户机内全量编译（前台会长时间无返回，建议 run_in_background + 落日志）
+.\tools\run_qemu_test.ps1 -Disk build\ksrc.jlfs `
+    -Keys 'shell|PATH=/bin:/usr/bin; export PATH|sh /mnt/usr/src/build_kernel_guest.sh' `
+    -WaitFor "BUILD DONE" -BootTimeoutSec 90 -TimeoutSec 1800
+```
+
+guest 侧只认三件事：`PATH=/bin:/usr/bin; export PATH`、`GCC_EXEC_PREFIX=/usr/bin/`
+（脚本里已设）、`TMPDIR` 落到 JLFS（脚本里已设）。`-Keys` 用 `|` 分隔、每个 key
+是一条串口命令行；第一个 key 必须是 `shell`。
+
+### ☆ cfront 自举（暂停中，2026-12-11，S556；历史参考，非入口）
 
 > 目标：在 bsd45 上用 pcc 编出 cfront 1.0，再用 cfront 逐级自举 1.2.1 → 2.0 →（2.1）→ 3.0.3。
 > 现状：**已暂停**。1.0 / 1.2.1 的 ELF 版已在 guest 验证通过；2.0 的 ELF 已编出（402,240 B）但未验证；PE 版启动即崩（0xC0000005，stdout 空），产物未入库。

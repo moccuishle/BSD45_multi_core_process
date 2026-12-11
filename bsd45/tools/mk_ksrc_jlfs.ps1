@@ -19,7 +19,11 @@ param(
     [long]$Size = 67108864,
     [int]$Ipg = 2048,
     [string]$Src = "",
-    [string]$Dest = "/usr/src/sys"
+    [string]$Dest = "/usr/src/sys",
+    # Extra files for the image, one "guestpath=hostpath" per entry, e.g.
+    #   -Extra "/usr/src/build_kernel_guest.sh=build_kernel_guest.sh"
+    # The guest-side build script is not part of kernel/, so it needs a way in.
+    [string[]]$Extra = @()
 )
 
 $ErrorActionPreference = "Stop"
@@ -53,6 +57,18 @@ Get-ChildItem -LiteralPath $SrcRoot -Recurse -File -Force | Sort-Object FullName
     $bytes += $_.Length
 }
 if ($lines.Count -eq 0) { throw "no source files under $SrcRoot" }
+
+# Extra files (guest build script etc.) ride along in the same image.
+foreach ($e in $Extra) {
+    if ($e -notmatch '^(/[^=]*)=(.+)$') { throw "bad -Extra entry (want /guest/path=host\path): $e" }
+    $gd = $Matches[1]; $hs = $Matches[2]
+    if (!(Test-Path -LiteralPath $hs)) { throw "extra file not found: $hs" }
+    $leaf = Split-Path $gd -Leaf
+    if ($leaf.Length -ge 48) { throw "component too long for the guest: $gd" }
+    if ($gd.Length -ge 128) { throw "path too long for the guest: $gd" }
+    [void]$lines.Add($gd + '=' + (Resolve-Path -LiteralPath $hs).Path)
+    $bytes += (Get-Item -LiteralPath $hs).Length
+}
 
 # mkjlfs.ps1 paints the native CG bitmap, so the guest mounts this read-write
 # without the "rebuilding allocation bitmap" pass.
