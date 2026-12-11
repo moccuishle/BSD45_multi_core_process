@@ -128,4 +128,20 @@ mem_report(void)
 
 	printf("mem: %d pages in use, %d allocated, next free %x\n",
 	    page_ninuse, page_nalloc, next_pa);
+	/*
+	 * S557: 用户地址空间的分/收对账。交替执行两个不同可执行文件时
+	 * page_ninuse 线性增长，而页缓存计数冻结；这四个计数把"多分配"和
+	 * "少回收"分开：exec+fault+pt 是用户页的分配总量，release 是
+	 * free_address_space 实际收回的页数。
+	 */
+	printf("mem: user pages exec %d fault %d pt %d released %d diff %d\n",
+	    page_diag_exec, page_diag_fault, page_diag_pt, page_diag_release,
+	    (int)(page_diag_exec + page_diag_fault + page_diag_pt) -
+	    (int)page_diag_release);
+	printf("mem: exec old-space freed %d skipped %d\n",
+	    page_diag_exec_free, page_diag_exec_skip);
+	printf("mem: pt pages alloc %d freed %d\n",
+	    page_diag_pt, page_diag_pt_free);
+	printf("mem: pools kstack %d cd %d kern %d aio %d\n",
+	    page_diag_kstack, page_diag_cd, page_diag_kern, page_diag_aio);
 }

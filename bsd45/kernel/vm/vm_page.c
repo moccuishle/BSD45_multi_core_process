@@ -43,6 +43,13 @@ static unsigned page_free_list;
 
 unsigned page_nalloc, page_nfree, page_ninuse;
 
+/* S557: 见 um_private.h 的说明——按用户地址空间的分/收两条路径分开计数。 */
+unsigned page_diag_exec, page_diag_fault, page_diag_pt;
+unsigned page_diag_release;
+unsigned page_diag_exec_free, page_diag_exec_skip;
+unsigned page_diag_pt_free;
+unsigned page_diag_kstack, page_diag_cd, page_diag_kern, page_diag_aio;
+
 
 /* 中文：把物理地址换算为 COW 引用计数表索引，超出表覆盖范围返回 0 */
 /* EN: Convert a physical address into an index in the COW reference-count table, returning 0

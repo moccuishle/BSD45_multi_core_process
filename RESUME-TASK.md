@@ -180,9 +180,58 @@
    3.0.3（`rootfs_overlay/usr/C++ 3.0.3/source/src`；`scratch/` 只有 makefile，无预翻译 C）。
 4. 每级产物同样放两处（`usr/src/cfront` 与 `toolchains/cfront`）并更新本节。
 
+### S557：Windows 全量重建 + P1 压测（17 检查点）+ 修掉 `cd_map()` 窗口游标回退漏页（2026-12-12）
+
+- 构建（只用 Windows 链路 gcc→PE→COFF→objcopy→ELF）：`build_all.ps1` 一次跑通，
+  内核 `build/bsd45.elf`（text 0x28968）、`out/userland` 45 个 ELF32、
+  `out/BSD45-ELF-x86.iso` 134,496,256 B（内核 LBA 65536）。
+- 压测：`tools/soak_p1.ps1 -Loops 1000 -Smp 8 -Mem 3072`，5184 条命令，
+  qdrive rc=0、`[user exit 0]`、pthread/aiotest 1000/1000；17 个检查点
+  （0.5/1/…/8.5 分钟，即 30…510 s）全部命中，每个点 `qemu=up state=in-shell`，
+  TRAP / user fault / triple fault / STACK OVERFLOW / no prompt 恒 0。
+- **本轮发现的真 bug（已修）**：`vm/vm_kern.c: cd_map()` 用 `cd_mapped` 当窗口
+  游标，却写成了 `cd_mapped = need`；请求比当前窗口小时游标跟着回退，下一次更大的
+  请求就把同一槽位**重新分配并重新映射**，旧物理页再没人引用 → 永久漏页。
+  - 触发条件：**相邻两次 exec 的映像页数不同**。本机实测 `pthread` 110,640 B
+    （27 页）、`true` 110,300 B（26 页），交替执行时每次切换漏 1 页。
+  - 这解释了全部实验矩阵：同一程序反复跑不漏；两个页数相同的文件（同内容改名、
+    同文件换路径）不漏；只换内核或只换用户态都只改变“页数是否会出现差异”，
+    所以看起来像“用户态引起”。
+  - 修法：`if (need <= cd_mapped) return CD_IMAGE_VA;`，窗口只增不减
+    （上限 4 MB 不变，最大映像 28 页）。
+  - 验证：交替负载（400 对 pthread+true）探针 30/60/90 s 的
+    `pages: ... inuse` = **1471 / 1471 / 1471**（修复前 1510 → 1636 → 1762，
+    每 30 s +126）；修复后同一负载再跑 1000 轮 P1 压测（5184 条命令、590 s）
+    全绿（rc=0、1000/1000、0 TRAP/fault/triple/stack/no prompt），且 17 个检查点
+    的 `inuse` **恒为 1472**（首个检查点 5,423 次分配、末个 222,986 次分配，
+    `freed` 始终差 1472）。
+- 为定位保留的诊断（小、只读、不改变行为）：
+  - 停机 `mem_report` 增加三行：`mem: user pages exec/fault/pt/released`、
+    `mem: exec old-space freed/skipped`、`mem: pt pages alloc/freed`、
+    `mem: pools kstack/cd/kern/aio`；
+  - `vmstat` 输出增加一行 `pools: kstack/cd/kern/aio/pt`，探针每 30 s 就能看到
+    哪个池在涨（本次就是靠它把 +126/30s 精确对到 `cd`）；
+  - 定义集中在 `vm/vm_page.c`，说明在 `sys/um_private.h`。
+- 复现/验证命令（本机）：
+  ```
+  # %TEMP%\bsd45-soak\isoD.cmds：smpon / smpuser 1 / shell /
+  #   400 对 (/bin/pthread, /bin/true) / exit 0+5
+  python tools\qdrive.py --iso out\BSD45-ELF-x86.iso --mem 3072 --smp 8 ^
+    --boot-wait 120 --timeout 1200 --sync --max-wait 90 --abort-after 3 ^
+    --probe-at 30,60,90 --probe-cmd vmstat --probe-log checks.txt ^
+    --cmdfile %TEMP%\bsd45-soak\isoD.cmds --log run.log
+  ```
+  判据：`pages: ... inuse` 三个点必须相同（1471），且 `pools: ... cd` 恒定。
+
 ### 一、当前状态
 
-- 最新提交：S554（**libc 只有 arch/include/src**）。`libc/src/include` 整体
+- 最新提交：S557（**Windows 全量重建 + P1 压测 17 检查点；修掉 `cd_map()`
+  窗口游标回退导致的漏页**）。压测零故障（1000/1000、0 TRAP/fault/triple/
+  stack/no prompt）；漏页根因是相邻两次 exec 的映像页数不同时，`cd_map()`
+  把游标改小，下一次更大的请求重新映射并丢弃旧页；修复后交替负载 `inuse`
+  恒定 1471（修复前 1510→1636→1762），并保留池级诊断计数（`vmstat` 的
+  `pools:` 行与停机 `mem: pools` 行），详见上方 §S557。
+  上一提交：S554（**libc 只有 arch/include/src**）。`libc/src/include` 整体
   上移为 `libc/include`（公共头 + sys/ + net/ + arpa/ + protocols/ +
   `machine/{i386,amd64,hp300}`，原来 `arch/include` 的机器头也并进来），
   `libc/src` 只剩 C 实现（`lib/`、`net/`、`libc_sys.c` 等胶水），

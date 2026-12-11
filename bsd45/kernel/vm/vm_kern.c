@@ -30,6 +30,7 @@ kern_table_alloc(unsigned long va, unsigned size)
 
 	if (n == 0)
 		return ((void *)va);
+	page_diag_kern += n;
 	pa0 = page_alloc();
 	for (i = 1; i < n; i++) {
 		pa = page_alloc();
@@ -61,9 +62,22 @@ cd_map(unsigned size)
 
 	if (need == 0 || need > 4 * 1024 * 1024)
 		return (0);
+	/*
+	 * S557: the window only ever grows.  Assigning need when the new request
+	 * is smaller used to move the cursor backwards, so the next larger
+	 * request re-mapped the same slots with fresh pages and dropped the old
+	 * ones: alternating two images whose page counts differ leaked one page
+	 * per switch (pthread 27 pages / true 26 -> inuse climbed forever while
+	 * every other pool stayed flat).
+	 * 中文：窗口只增不减。请求变小时若把游标跟着改小，下一次更大的请求会把
+	 * 同一槽位重新映射并丢掉旧页——两个页数不同的映像交替执行就每次漏一页。
+	 */
+	if (need <= cd_mapped)
+		return ((unsigned char *)CD_IMAGE_VA);
 	for (i = cd_mapped; i < need; i += PAGE_SIZE) {
 		unsigned pa = page_alloc();
 
+		page_diag_cd++;
 		pmap_as_kern_map(CD_IMAGE_VA + i, PAGE_SIZE, pa);
 	}
 	cd_mapped = need;

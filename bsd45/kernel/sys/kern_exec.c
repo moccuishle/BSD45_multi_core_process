@@ -46,6 +46,7 @@ map_segment(unsigned pdpa, const unsigned char *img, unsigned off,
 		unsigned pos = fbase + n;	/* file offset of this page */
 		unsigned fend = off + filesz;	/* segment's file end */
 
+		page_diag_exec++;		/* S557: 段页计入 exec */
 		if (chunk > PAGE_SIZE)
 			chunk = PAGE_SIZE;
 		zero_page(pa);
@@ -208,6 +209,7 @@ build_args(unsigned pdpa, char **argv, int argc, char **envp, int envc)
 	unsigned off, nslots;
 	int i, n;
 
+	page_diag_exec++;		/* S557: 参数页计入 exec */
 	zero_page(pa);
 	pg = pmap_as_kmap(pa);
 
@@ -379,8 +381,12 @@ exec_image(const char *path, unsigned uargv, unsigned uenvp, struct sysregs *r)
 		    pd, v20, v2ff, pr);
 	}
 	if (oldpd != 0 && oldpd != pd && oldpd != hal_address_space_idle() &&
-	    !cur->uk_pd_pinned && !pd_shared_with_other(oldpd, cur))
+	    !cur->uk_pd_pinned && !pd_shared_with_other(oldpd, cur)) {
+		page_diag_exec_free++;	/* S557: 真正被释放的旧地址空间 */
 		free_address_space(oldpd, "execve");
+	} else if (oldpd != 0) {
+		page_diag_exec_skip++;	/* S557: 跳过的旧地址空间（会整块泄漏） */
+	}
 	{
 		unsigned pr, v20, v2ff;
 

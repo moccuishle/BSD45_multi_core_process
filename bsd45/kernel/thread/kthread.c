@@ -26,6 +26,7 @@
 #endif
 
 extern unsigned vfs_page_alloc(void);
+extern unsigned page_diag_kstack;	/* S557: 内核栈池已映射页数 */
 extern void bzero(void *, unsigned);
 
 /*
@@ -431,6 +432,7 @@ kstack_alloc(int i)
 	}
 	for (j = 0; j < KSTACK_SIZE; j += PAGE_SIZE) {
 		pa = vfs_page_alloc();
+		page_diag_kstack++;
 		pmap_as_kern_map((unsigned long)(va + j), PAGE_SIZE, pa);
 	}
 	*(unsigned *)va = KSTACK_CANARY;	/* S413: overflow guard at the base */

@@ -630,6 +630,7 @@ uring_setup_sys(unsigned entries)
 	if (rg == 0)
 		return (-ENOMEM);
 	pa = vfs_page_alloc();
+	page_diag_aio++;
 	kva = URING_KVA + (unsigned)i * PAGE_SIZE;
 	pmap_as_kern_map(kva, PAGE_SIZE, pa);
 	bzero((void *)kva, PAGE_SIZE);
@@ -744,6 +745,8 @@ uring_teardown_sys(void)
 	user_unmap(cur->uk_pd, rg->r_uva);
 	vfs_page_unmap(URING_KVA + (unsigned)i * PAGE_SIZE);
 	page_free(rg->r_pa);
+	if (page_diag_aio > 0)
+		page_diag_aio--;
 	rg->r_used = 0;
 	hal_address_space_activate(cur->uk_pd);
 	return (0);

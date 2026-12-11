@@ -93,11 +93,20 @@ free_address_space(unsigned pdpa, const char *tag)
 
 	pmap_as_lock();
 	while (pmap_as_next(pdpa, va, PMAP_AS_USER_LIMIT, &va, &p)) {
-		if (p.zcomp)
+		if (p.zcomp) {
 			/* compressed page: release its pool slot */
 			zcomp_free_slot(p.pa >> 12);
-		else if (p.present)
+			page_diag_release++;
+		} else if (p.present) {
+			/*
+			 * S557: 只把"这次 put 会真正回到空闲链表"的页计入 released。
+			 * COW 共享页 put 之后引用仍 >0，不属于回收；把它们算进来会
+			 * 让分配/回收两边都对不上，掩盖真正的漏页。
+			 */
+			if (page_ref_get(p.pa) <= 1)
+				page_diag_release++;
 			page_put(p.pa);
+		}
 		va += PAGE_SIZE;
 	}
 	pmap_as_destroy(pdpa);

@@ -1490,6 +1490,23 @@ vfs_cache_report(char *buf, unsigned len)
 	o = app_str(buf, o, len, " inuse ");
 	o = app_num(buf, o, len, pinuse);
 	o = app_str(buf, o, len, "\n");
+	/* S557: 池级在用页数，探针每次都能读到，用来指认 inuse 的增长落在哪个池 */
+	{
+		extern unsigned page_diag_kstack, page_diag_cd, page_diag_kern,
+		    page_diag_aio, page_diag_pt, page_diag_pt_free;
+
+	o = app_str(buf, o, len, "pools: kstack ");
+	o = app_num(buf, o, len, page_diag_kstack);
+	o = app_str(buf, o, len, " cd ");
+	o = app_num(buf, o, len, page_diag_cd);
+	o = app_str(buf, o, len, " kern ");
+	o = app_num(buf, o, len, page_diag_kern);
+	o = app_str(buf, o, len, " aio ");
+	o = app_num(buf, o, len, page_diag_aio);
+	o = app_str(buf, o, len, " pt ");
+	o = app_num(buf, o, len, page_diag_pt - page_diag_pt_free);
+	o = app_str(buf, o, len, "\n");
+	}
 
 	if (o < len)
 		buf[o] = 0;

@@ -61,6 +61,7 @@ mmap_fault(unsigned va)
 	if (v->vp == 0) {
 		/* anonymous mapping: zero page on first touch */
 		pa = page_alloc();
+		page_diag_fault++;	/* S557 */
 		zero_page(pa);
 		/* S431: a concurrent touch of the same page may have won */
 		if (!user_map_if_absent(cur->uk_pd, va, pa, v->prot))
@@ -80,6 +81,7 @@ mmap_fault(unsigned va)
 		unsigned pa2 = page_alloc();
 		char *dst = pmap_as_kmap(pa2);
 
+		page_diag_fault++;	/* S557 */
 		zero_page(pa2);
 		bcopy(src, dst, PAGE_SIZE);
 		/* S431: idempotent install; on a lost race drop our copy but
@@ -141,6 +143,7 @@ zcomp_refault(unsigned va)
 	}
 	slot = p.pa >> 12;
 	pa = page_alloc();
+	page_diag_fault++;		/* S557 */
 	dst = pmap_as_kmap(pa);
 	if (zcomp_load(slot, dst) < 0) {
 		page_put(pa);
@@ -212,6 +215,7 @@ demand_page(unsigned va)
 	if (!demand_zero_addr(va))
 		return (0);
 	pa = page_alloc();
+	page_diag_fault++;		/* S557 */
 	zero_page(pa);
 	if (!user_map_if_absent(cur->uk_pd, page, pa,
 	    PROT_READ | PROT_WRITE)) {
@@ -275,6 +279,7 @@ cow_fault(unsigned va)
 		pmap_as_make_writable(cur->uk_pd, va & ~(PAGE_SIZE - 1));
 	} else {
 		npa = page_alloc();
+		page_diag_fault++;	/* S557 */
 		s = pmap_as_kmap(pa);
 		d = pmap_as_kmap_alt(npa);
 		bcopy(s, d, PAGE_SIZE);

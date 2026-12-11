@@ -899,6 +899,25 @@ extern int next_pid;
 extern struct qspinlock page_lock;
 extern int page_low_warn;
 extern unsigned page_nalloc, page_nfree, page_ninuse;
+/*
+ * S557 诊断计数：用户地址空间这条路径上"分配了多少页 / 退出时收回多少页"。
+ * 交替执行两个不同可执行文件时 page_ninuse 线性增长（约 0.5 页/次 exec），
+ * 页缓存/缓冲缓存计数完全冻结，所以必须把分配与回收分开量，才能判断是
+ * "多分配"还是"少回收"，而不是靠猜。
+ * 中文：page_diag_exec = ELF 段与参数页，page_diag_fault = 缺页，
+ * page_diag_pt = 页目录/页表，page_diag_release = free_address_space 收回的页。
+ */
+extern unsigned page_diag_exec, page_diag_fault, page_diag_pt;
+extern unsigned page_diag_release;
+extern unsigned page_diag_exec_free, page_diag_exec_skip;
+extern unsigned page_diag_pt_free;
+/*
+ * S557：其余"没人对账"的池子各自的在用页数。交替执行两个尺寸不同的用户态
+ * 程序时 inuse 线性增长，而用户页/页表已经逐页对账，所以缺口只能在这几个
+ * 池里；每个池只在自身路径上分配、在自身路径上回收，成对计数即可指认。
+ * 中文：kstack/cd/kern 永不归还（应恒定），aio 有释放点。
+ */
+extern unsigned page_diag_kstack, page_diag_cd, page_diag_kern, page_diag_aio;
 extern unsigned short *page_ref;
 extern unsigned page_ref_pages;
 extern struct qspinlock pipe_lock;

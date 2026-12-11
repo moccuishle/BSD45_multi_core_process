@@ -1,4 +1,4 @@
-﻿/*
+/*
  * Copyright (c) 2026 jialiang.  All rights reserved.
  *
  * pmap_as.c - i386 user address-space manager (the port side of
@@ -35,6 +35,10 @@
 #include "sys/smp.h"
 #include "sys/pmap_as.h"
 #include "sys/phy_page.h"
+
+/* S557 诊断计数（定义在 vm/vm_page.c，解释见 sys/um_private.h）。本文件不
+ * include <sys/um_private.h>，所以在这里单独声明。 */
+extern unsigned page_diag_fault, page_diag_pt, page_diag_pt_free;
 
 /*
  * User address space ends at 0xC0000000 (PDE 0x300).  Everything at or
@@ -200,6 +204,7 @@ pmap_as_create(void)
 
 	pmap_as_lock();
 	pdpa = phy_page_alloc();
+	page_diag_pt++;			/* S557: 页目录 */
 	pd = (unsigned *)kmap_win(SCRATCH_PD, pdpa);
 	for (i = 0; i < (int)(PAGE_SIZE / 4); i++)
 		pd[i] = 0;
@@ -228,9 +233,11 @@ pmap_as_destroy(pmap_as_t as)
 		if ((pd[i] & PG_V) == 0)
 			continue;
 		phy_page_free(pd[i] & PG_FRAME);
+		page_diag_pt_free++;	/* S557 */
 		pd[i] = 0;
 	}
 	phy_page_free(as);
+	page_diag_pt_free++;		/* S557: 页目录本身 */
 	pmap_as_unlock();
 }
 
@@ -253,6 +260,7 @@ pmap_as_map(pmap_as_t as, unsigned va, unsigned pa, int prot)
 	pd = (unsigned *)kmap_win(SCRATCH_PD, as);
 	if ((pd[pdi] & PG_V) == 0) {
 		ptframe = phy_page_alloc();
+		page_diag_pt++;		/* S557: 页表 */
 		pt = (unsigned *)kmap_win(SCRATCH_PT, ptframe);
 		for (i = 0; i < (int)(PAGE_SIZE / 4); i++)
 			pt[i] = 0;
@@ -286,6 +294,7 @@ pmap_as_map_if_absent(pmap_as_t as, unsigned va, unsigned pa, int prot)
 	pd = (unsigned *)kmap_win(SCRATCH_PD, as);
 	if ((pd[pdi] & PG_V) == 0) {
 		ptframe = phy_page_alloc();
+		page_diag_pt++;		/* S557: 页表 */
 		pt = (unsigned *)kmap_win(SCRATCH_PT, ptframe);
 		for (i = 0; i < (int)(PAGE_SIZE / 4); i++)
 			pt[i] = 0;
@@ -492,6 +501,7 @@ pmap_as_copy(pmap_as_t src)
 			continue;
 		sptpa = spd[i] & PG_FRAME;
 		dptpa = phy_page_alloc();
+		page_diag_pt++;		/* S557: 深拷贝页表 */
 		spt = (unsigned *)kmap_win(SCRATCH_PT, sptpa);
 		dpt = (unsigned *)kmap_win(SCRATCH2_PT, dptpa);
 		for (j = 0; j < (int)(PAGE_SIZE / 4); j++)
@@ -504,6 +514,7 @@ pmap_as_copy(pmap_as_t src)
 				continue;
 			spa = spt[j] & PG_FRAME;
 			dpa = phy_page_alloc();
+			page_diag_fault++;	/* S557: 深拷贝数据页 */
 			/* reclaim may have repointed SCRATCH_PT: re-map the
 			 * source table before reading its next entry */
 			spt = (unsigned *)kmap_win(SCRATCH_PT, sptpa);
@@ -550,6 +561,7 @@ pmap_as_copy_cow(pmap_as_t src, unsigned *sharedp)
 		if ((spd[i] & PG_V) == 0)
 			continue;
 		dptpa = phy_page_alloc();
+		page_diag_pt++;		/* S557: COW 克隆页表 */
 		spt = (unsigned *)kmap_win(SCRATCH_PT, spd[i] & PG_FRAME);
 		dpt = (unsigned *)kmap_win(SCRATCH2_PT, dptpa);
 		for (j = 0; j < (int)(PAGE_SIZE / 4); j++)
