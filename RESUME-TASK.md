@@ -10564,3 +10564,39 @@ bsd45>
 
 **验证**：`make arch=mips` exit 0；QEMU 串口出现 `BSD/386 monitor`、
 `help` 列表与 `Maxmem 32768 pages`；`make arch=x86` 回归 `test_cow` PASS。
+
+## GCC 2.3.3 for the BSD45 guest（S560）
+
+**目标**：把 `bsd45/rootfs_overlay/usr/gcc-2.3.3` 编成 BSD45 guest 的
+i386 ELF32 可执行文件，装进 `rootfs_overlay/usr/bin`；源码改动就地写回原目录。
+
+**构建**：`bsd45/build_gcc233.ps1 -Stage all|gens|cc1|cpp|gcc`
+（同一套 COFF→PE@0x08048000→objcopy -O elf32-i386 手法，链接 `build/shobj`
+里的 bsd45 libc 对象）。
+
+- 目标配置改到 i386 + GAS + BSD 下划线：`tm.h`=config/i386bsd.h、
+  `md`=config/i386.md、`tconfig.h`=config/xm-i386.h、`aux-output.c`=config/i386.c，
+  `config.h`/`hconfig.h` 去掉 `HOST_WORDS_BIG_ENDIAN`。
+- gen*（genattr…genattrtab）作为 Windows 主机程序编出来，跑出 `insn-*.c/h`
+  和 `insn-config.h`（genextract/genattrtab 依赖 insn-config.h，分两批编）。
+  主机侧补了 `build/gcc233/hostinc/sys/resource.h` 空壳头。
+- cc1 = C_OBJS + OBJS + insn-* + obstack；`-DBROKEN_LDEXP` 让 optabs.c 自带
+  ldexp。补了 libc 的 system/wait/waitpid/getwd（编进 build/shobj，名字 lc_*）。
+- cpp 由 cccp.c 编出，名字装成 `/usr/bin/cpp`；`-DGCC_INCLUDE_DIR`、
+  `-DGPLUSPLUS_INCLUDE_DIR`=`/usr/include`，`-DDEFAULT_TARGET_MACHINE=i386`。
+- gcc.c 增加一条 `add_prefix (&exec_prefix, "/usr/bin/", 0, 0, NULL_PTR)`，
+  让驱动在 `/usr/bin` 直接找到 cc1/cpp/as/ld。
+
+**内核**：`kernel/include/sys/um_private.h` 的 `MAXARG` 16→64、`MAXENV` 8→32。
+gcc 给 cpp 的 argv 有 23 项，旧上限把输入/输出文件名截掉，cpp 于是去读 stdin 卡死。
+
+**as**：`rootfs_overlay/usr/as/read.c` 删掉重复的 `.ident` 伪指令项
+（i386 的 `md_pseudo_table` 已有），否则 pobinit 报
+`FATAL:error constructing pseudo-op table`。
+
+**验证**（guest，`PATH=/bin:/usr/bin`）：
+`gcc -S /tmp/t.c -o /tmp/t.s` 输出 `_f:` / `.align 2,0x90` 等 GAS 语法；
+`gcc -c /tmp/t.c -o /tmp/t.o` 走 cpp→cc1→as 全程无错误，生成 `/tmp/t.o`。
+
+**未完成**：`gcc hello.c -o hello` 需要 ld（4.4 usr.bin/ld + ELF32 输出），
+以及 `/usr/lib` 下的 crt0.o（现在只有 libc.a），所以链接阶段仍待移植 ld。

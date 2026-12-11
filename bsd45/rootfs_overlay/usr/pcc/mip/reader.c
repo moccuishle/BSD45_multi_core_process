@@ -1301,19 +1301,8 @@ oreg2( p ) register NODE *p; {
 
 #endif
 
-		/*
-		 * *(reg + icon): the constant is already a byte offset by the
-		 * time pass 2 sees it (pass 1 scales pointer arithmetic), so a
-		 * plain ICON of any integer type can be folded into the OREG.
-		 * The old "szty == 1" test only accepted character offsets and
-		 * left *(p + 16) - a struct member of an int pointer - as a
-		 * MUL(PLUS(...)) that adrput() could not print
-		 * (cfront 2.0 print2.c: "adrput: bad indirect").
-		 * NOTE: this relaxation is EXPERIMENTAL - see RESUME-TASK.md
-		 * "cfront 自举" before relying on it.
-		 */
 		if( (q->in.op==PLUS || q->in.op==MINUS) && qr->in.op == ICON &&
-				(ql->in.op==REG || ql->in.op==OREG) ) {
+				ql->in.op==REG && szty(qr->in.type)==1) {
 			temp = qr->tn.lval;
 			if( q->in.op == MINUS ) temp = -temp;
 			r = ql->tn.rval;

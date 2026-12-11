@@ -99,8 +99,8 @@
 #define	NFD		16
 #define	WNOHANG		1
 #define	WUNTRACED	2
-#define	MAXARG		16
-#define	MAXENV		8
+#define	MAXARG		64
+#define	MAXENV		32
 
 /* 4.4BSD errno values we return */
 #define	EPERM		1

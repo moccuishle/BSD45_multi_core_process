@@ -84,6 +84,10 @@
 #define	SYS_munmap	73
 #define	SYS_mprotect	74
 #define	SYS_mmap	197
+/* S558: what 4.4BSD ar/ranlib need beyond the shell subset. */
+#define	SYS_fchmod	124
+#define	SYS_utimes	138
+#define	SYS_ftruncate	201
 
 int	errno;
 char	**environ;
@@ -454,6 +458,44 @@ rename(const char *from, const char *to)
 {
 
 	return (syscall_rv(sys3(SYS_rename, (long)from, (long)to, 0)));
+}
+
+/* S558: ar/ranlib rewrite an archive in place, so they need the descriptor
+ * based truncation; the kernel has had ftruncate (201) all along.
+ * 中文：ar/ranlib 原地重写档案，需要按描述符截断；内核本来就有 ftruncate。 */
+int
+ftruncate(int fd, off_t length)
+{
+
+	return (syscall_rv(sys3(SYS_ftruncate, fd, (long)length, 0)));
+}
+
+int
+fchmod(int fd, mode_t mode)
+{
+
+	return (syscall_rv(sys3(SYS_fchmod, fd, (long)mode, 0)));
+}
+
+int
+utimes(const char *path, const struct timeval *times)
+{
+
+	return (syscall_rv(sys3(SYS_utimes, (long)path, (long)times, 0)));
+}
+
+/*
+ * S558: BSD45's VFS has no advisory locking.  ar() checks the flock() result
+ * and only tolerates EOPNOTSUPP, so report exactly that instead of ENOSYS.
+ * 中文：BSD45 的 VFS 没有建议锁；ar 只容许 EOPNOTSUPP，所以如实返回它，
+ * 而不是 ENOSYS。
+ */
+int
+flock(int fd, int operation)
+{
+
+	errno = EOPNOTSUPP;
+	return (-1);
 }
 
 int

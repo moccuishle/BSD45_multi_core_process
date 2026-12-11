@@ -2136,6 +2136,10 @@ process_command (argc, argv)
   add_prefix (&exec_prefix, standard_exec_prefix, 0, 2, NULL_PTR);
   add_prefix (&exec_prefix, standard_exec_prefix_1, 0, 2, NULL_PTR);
 
+  /* BSD45 keeps cc1, cpp, as and ld side by side in /usr/bin, so look there
+     without a machine-name subdirectory.  */
+  add_prefix (&exec_prefix, "/usr/bin/", 0, 0, NULL_PTR);
+
   add_prefix (&startfile_prefix, standard_exec_prefix, 0, 1, NULL_PTR);
   add_prefix (&startfile_prefix, standard_exec_prefix_1, 0, 1, NULL_PTR);
 
