@@ -1,5 +1,5 @@
 # build_pe.ps1 - build a Windows (PE) cfront from the pre-translated C that
-# lives in bsd45/rootfs_overlay/usr/src/cfront/<stage>/c.
+# lives in bsd45/rootfs_overlay/usr/cfront/<stage>/c.
 #
 # The ELF (bsd45) builds of the same sources are done by bsd45/build_cfront.ps1;
 # both use the same pcc i386 back end (build/pcc/ccom.i386/ccom.i386.exe), so a
@@ -37,7 +37,7 @@ $stages = @(
     @{ Name = '1.2.1'; Exe = 'cfront12.exe'; Skip = 'exit..c,_new..c,_delete..c';
        AllocRename = $false },
     @{ Name = '2.0';   Exe = 'cfront20.exe'; Skip = 'exit..c,_new..c,_delete..c';
-       AllocRename = $false }
+       AllocRename = $false; PtrFirst = $true }
 )
 if ($Stage) { $stages = @($stages | Where-Object { $_.Name -eq $Stage }) }
 if (!$stages.Count) { throw "unknown stage: $Stage" }
@@ -76,7 +76,9 @@ foreach ($s in $stages) {
     # v7 stdio shim; its empty _ctype is renamed so pe/ctype.c can provide the
     # real table (the compiler uses isalpha()/isdigit() while lexing)
     $w = Join-Path $o 'win32.o'
-    & $gcc -m32 -std=gnu89 -w -D_ctype=cf_win32_ctype_unused -c (Join-Path $here 'pe\win32.c') -o $w
+    $wdef = @()
+    if ($s.PtrFirst) { $wdef = @('-DIOBUF_PTR_FIRST') }
+    & $gcc -m32 -std=gnu89 -w -D_ctype=cf_win32_ctype_unused @wdef -c (Join-Path $here 'pe\win32.c') -o $w
     if ($LASTEXITCODE -ne 0) { throw "win32.c failed" }
     $c = Join-Path $o 'ctype.o'
     & $gcc -m32 -std=gnu89 -w -c (Join-Path $here 'pe\ctype.c') -o $c
