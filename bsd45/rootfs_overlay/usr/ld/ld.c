@@ -3942,9 +3942,21 @@ write_elf_output ()
   int text_off, data_off, symtab_off, strtab_off, shstr_off, shoff;
   int nsyms, strsize, shstrsize, i;
   int textname, dataname, bssname, symname, strname, shstrname;
+  int img_base;
   register symbol *sp;
 
-  text_off = ELF_TEXT_FILE_OFF;
+  /*
+   * The image is loaded at p_vaddr with the ELF header at its start, so
+   * text has to land exactly at text_start: p_vaddr = text_start - text_off.
+   * When -T names a page-aligned start (the kernel's -T fe101000) the
+   * headers get a page of their own and the whole mapping stays page
+   * aligned; the user-space default (0x08048100) keeps the compact 0x100.
+   */
+  if (T_flag_specified && text_start % page_size == 0)
+    text_off = page_size;
+  else
+    text_off = ELF_TEXT_FILE_OFF;
+  img_base = text_start - text_off;
   data_off = text_off + text_size;
 
   /* Symbol table: globals only, one Elf32_Sym each.  -s drops it. */
@@ -4130,12 +4142,24 @@ write_elf_output ()
   bzero ((char *) &ph, sizeof ph);
   ph.p_type = PT_LOAD;
   ph.p_offset = 0;
-  ph.p_vaddr = ELF_IMAGE_BASE;
-  ph.p_paddr = ELF_IMAGE_BASE;
+  ph.p_vaddr = img_base;
+  ph.p_paddr = img_base;
   ph.p_filesz = data_off + data_size;
   ph.p_memsz = ph.p_filesz + bss_size;
   ph.p_flags = PF_R | PF_W | PF_X;
   ph.p_align = 0x1000;
+
+  /* -M prints the program headers too, like GNU ld does, so the layout of
+     a kernel-style image can be checked from inside the guest. */
+  if (write_map)
+    {
+      printf ("Program headers:\n");
+      printf ("  LOAD off 0x%x vaddr 0x%x filesz 0x%x memsz 0x%x flags %d\n",
+	      ph.p_offset, ph.p_vaddr, ph.p_filesz, ph.p_memsz, ph.p_flags);
+      printf ("  .text 0x%x (%d) .data 0x%x (%d) .bss 0x%x (%d) entry 0x%x\n",
+	      text_start, text_size, data_start, data_size,
+	      data_start + data_size, bss_size, eh.e_entry);
+    }
 
   /*
    * Emit everything in file order: headers, text, data, symbol table,
