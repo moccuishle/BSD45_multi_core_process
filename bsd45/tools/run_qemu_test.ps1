@@ -11,7 +11,11 @@ param(
     [int]$SerialPort = 0,
     [int]$MonitorPort = 0,
     [int]$SettleMs = 200,
-    [int]$MemMB = 128
+    [int]$MemMB = 128,
+    # Optional writable ATA disk (primary master).  The CD stays on the
+    # secondary channel, so the kernel still boots off the ISO and grafts
+    # the JLFS on this disk at /mnt.
+    [string]$Disk = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -49,6 +53,11 @@ $argList = @(
     "-serial", "tcp:127.0.0.1:$SerialPort,server=on,wait=on",
     "-monitor", "tcp:127.0.0.1:$MonitorPort,server=on,nowait"
 )
+if ($Disk) {
+    if (!(Test-Path $Disk)) { throw "disk image not found: $Disk" }
+    # index=0 = ide0 master; "-cdrom" is QEMU's shortcut for index=2.
+    $argList += @("-drive", "file=`"$Disk`",format=raw,if=ide,index=0,media=disk,cache=writeback")
+}
 $p = Start-Process -FilePath $qemu -ArgumentList $argList -PassThru -WindowStyle Hidden
 Start-Sleep -Milliseconds 400
 

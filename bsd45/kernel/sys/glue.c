@@ -780,7 +780,15 @@ main(vm_offset_t firstaddr)
 	 */
 	{
 		int from_disk = 0;
+		int cd_root = 0;
 
+		/*
+		 * The ATA disk is probed first so that a JLFS on primary master
+		 * is mounted even when the live CD provides the root: vfs_init()
+		 * grafts it on /mnt as the writable scratch area.
+		 * 中文：先探测 ATA 盘，这样即使根来自 live CD，主盘上的 JLFS 也已
+		 * 挂好——vfs_init() 会把它挂到 /mnt 当可写暂存区。
+		 */
 		if (ata_probe() == 0 && ata_present()) {
 			if (jlfs_mount() == 0) {
 				printf("ata: ATA disk %d sectors, JLFS mounted (rw)\n",
@@ -795,7 +803,13 @@ main(vm_offset_t firstaddr)
 		} else
 			printf("ata: no ATA disk\n");
 
-		if (from_disk == 0 && atapi_probe() == 0) {
+		/*
+		 * The live CD wins as the root even when a JLFS disk is
+		 * attached: that disk is the scratch area, not the system.
+		 * 中文：live CD 优先作根，即使同时挂着 JLFS 盘——那块盘是暂存区，
+		 * 不是系统盘。
+		 */
+		if (atapi_probe() == 0) {
 			char vendor[9], product[17];
 
 			if (atapi_inquiry(vendor, product) == 0)
@@ -807,25 +821,36 @@ main(vm_offset_t firstaddr)
 					printf("atapi: capacity %d sectors\n", cap + 1);
 			}
 			if (iso_mount() == 0) {
+				cd_root = 1;
 				vfs_set_root_source(VFS_ROOT_ISO);
-				vfs_init();
 				printf("root: ISO9660 on ATAPI CD, lba %d, %d bytes\n",
 				    iso_root(), iso_root_size());
-			} else {
-				/* CD present but unreadable: fall back to the disk. */
-				vfs_set_root_source(from_disk == 2 ? VFS_ROOT_JLFS :
-				    (from_disk ? VFS_ROOT_FFS : VFS_ROOT_TMPFS));
-				vfs_init();
-				printf("root: %s\n", from_disk ?
-				    "FFS on ATA disk" : "tmpfs (empty)");
 			}
-		} else {
-			vfs_set_root_source(from_disk == 2 ? VFS_ROOT_JLFS :
-				    (from_disk ? VFS_ROOT_FFS : VFS_ROOT_TMPFS));
-			vfs_init();
-			printf("root: %s (no ATAPI CD-ROM)\n", from_disk ?
-			    "FFS on ATA disk" : "tmpfs (empty)");
 		}
+		/*
+		 * atapi_probe() sends IDENTIFY PACKET to primary master - the
+		 * ATA disk - which ABORTs and leaves ERR/ABRT + DRQ on that
+		 * channel; QEMU then aborts the first WRITE with ERR=0x04.
+		 * Clear the residue and re-probe before JLFS writes start
+		 * (same work-around install_to_disk() uses).
+		 * 中文：atapi_probe() 会向主通道主盘（也就是 ATA 盘）发 IDENTIFY
+		 * PACKET，该命令被 ABORT，在该通道留下 ERR/ABRT + DRQ；QEMU 随后
+		 * 会以 ERR=0x04 中止第一次写。写 JLFS 前先复位通道并重新探测
+		 * （与 install_to_disk() 同一处理）。
+		 */
+		if (from_disk) {
+			ata_reset();
+			if (ata_probe() != 0)
+				printf("ata: disk lost after channel reset\n");
+		}
+		if (!cd_root) {
+			vfs_set_root_source(from_disk == 2 ? VFS_ROOT_JLFS :
+			    (from_disk ? VFS_ROOT_FFS : VFS_ROOT_TMPFS));
+			printf("root: %s (no ATAPI CD-ROM)\n", from_disk == 2 ?
+			    "JLFS on ATA disk" : (from_disk ?
+			    "FFS on ATA disk" : "tmpfs (empty)"));
+		}
+		vfs_init();
 	}
 	/*
 	 * os.md mechanism 3: reserve the in-RAM compressed-page pool before

@@ -883,8 +883,17 @@ vfs_init(void)
 	 * JLFS/FFS 作根时 namei 仍留在 BKL 内，因此安装到硬盘的系统上 open(2)
 	 * 暂不放掉 BKL。
 	 */
+	/*
+	 * A mounted JLFS (the writable scratch disk grafted on /mnt, see the
+	 * end of this function) has no node lock yet, so a walk that can reach
+	 * it stays inside the BKL.  JLFS keeps its sector buffers in statics,
+	 * so two CPUs walking /mnt at once would corrupt each other.
+	 * 中文：JLFS（挂在 /mnt 的可写暂存盘，见本函数末尾）还没有节点锁，所以可能
+	 * 走到它的遍历必须留在 BKL 内：JLFS 的扇区缓冲是静态的，两核同时遍历 /mnt
+	 * 会互相踩坏。
+	 */
 	vfs_namei_nobkl = (vfs_root_src == VFS_ROOT_ISO ||
-	    vfs_root_src == VFS_ROOT_TMPFS);
+	    vfs_root_src == VFS_ROOT_TMPFS) && !jlfs_mounted();
 	/*
 	 * S17: bring up the three caches before the first namei().  The pages
 	 * for the buffer cache and the page cache are allocated once, now, so
@@ -935,6 +944,29 @@ vfs_init(void)
 	}
 	mount_add("/tmp", tmpfs_root());
 	/*
+	 * The writable scratch disk: when the live CD (or tmpfs) is the root,
+	 * a JLFS partition on the primary ATA master is grafted on /mnt.  The
+	 * guest then has a large read-write area next to the read-only ISO,
+	 * which is what an in-guest kernel build needs (tmpfs stops at 16
+	 * nodes / 64 KiB per file).
+	 * 中文：可写暂存盘：当根是 live CD（或 tmpfs）时，把主 ATA 主盘上的 JLFS
+	 * 挂到 /mnt。客户机因此在只读 ISO 之外有了大块可写空间，这正是客户机内
+	 * 编译内核所需要的（tmpfs 只有 16 个节点、单文件 64 KiB）。
+	 */
+	if (jlfs_mounted() && rootvnode != jlfs_root()) {
+		struct vnode *jv = jlfs_root();
+
+		bzero(jv, sizeof(*jv));
+		jv->ref = 1;
+		jv->type = VDIR;
+		jv->ops = &jlfs_vnodeops;
+		jv->lba = 2;
+		jv->size = 0;
+		jv->v_id = vn_newid();
+		jv->v_key = 0;
+		mount_add("/mnt", jv);
+	}
+	/*
 	 * S467: arm the per-CPU path cache last, like pc_inited/bio_inited:
 	 * a namei() that runs before this point (there is none today) walks
 	 * normally, and no CPU can observe a half-built table.
@@ -962,7 +994,8 @@ namei_put(struct vnode *vp)
 
 /*
  * Resolve an absolute path.  "/tmp" (and anything under it) is a mount of
- * the tmpfs root; everything else lives on the ISO9660 image.
+ * the tmpfs root, "/mnt" is the writable JLFS scratch disk when one is
+ * attached, and everything else lives on the root filesystem.
  *
  * §7.2.1 item 7: this runs with the BKL released for the backends listed by
  * vfs_namei_bklfree(), so the whole walk has to be self-locking.  Three
@@ -1042,6 +1075,9 @@ vfs_namei(const char *path, struct vnode **vpp)
 
 		if (vp == rootvnode && strcmp(name, "tmp") == 0)
 			next = tmpfs_root();
+		else if (vp == rootvnode && strcmp(name, "mnt") == 0 &&
+		    jlfs_mounted() && rootvnode != jlfs_root())
+			next = jlfs_root();
 		else {
 			/*
 			 * S17: ask the name cache first; on a miss do the
@@ -1311,18 +1347,18 @@ struct vfs_mount {
 	/* vnode/m_root：文件系统字段 vnode（类型 struct）；mbuf：root */
 	struct vnode	*m_root;
 };
-static struct vfs_mount mounts[2];
+static struct vfs_mount mounts[4];
 static int nmounts;
 
 /* EN: Appends a path and root vnode pair to the fixed two-slot mounts[] table and bumps
- * nmounts, silently doing nothing once both slots are taken.
+ * nmounts, silently doing nothing once the four slots are taken.
  */
-/* 中文：把路径与根 vnode 追加到只有 2 个槽位的 mounts[] 表并递增 nmounts，表满后静默忽略，不再登记。 */
+/* 中文：把路径与根 vnode 追加到 mounts[] 表并递增 nmounts，表满（4 项）后静默忽略，不再登记。 */
 static void
 mount_add(const char *path, struct vnode *root)
 {
 
-	if (nmounts < 2) {
+	if (nmounts < 4) {
 		mounts[nmounts].m_path = path;
 		mounts[nmounts].m_root = root;
 		nmounts++;
@@ -1378,8 +1414,14 @@ vfs_mount_list(char *buf, unsigned len)
 
 	for (i = 0; i < nmounts; i++) {
 		int tmp = tmpfs_is_root(mounts[i].m_root);
+		int jlf = jlfs_is_root(mounts[i].m_root);
 
 		o = app_str(buf, o, len, mounts[i].m_path);
+		if (jlf) {
+			/* the writable scratch disk on the ATA master */
+			o = app_str(buf, o, len, " jlfs rw\n");
+			continue;
+		}
 		o = app_str(buf, o, len, tmp ? " tmpfs lba=" : " iso9660 lba=");
 		o = app_num(buf, o, len, tmp ? 0 : iso_root());
 		o = app_str(buf, o, len, " size=");
