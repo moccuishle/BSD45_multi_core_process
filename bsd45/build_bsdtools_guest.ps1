@@ -34,7 +34,6 @@ $bld  = Join-Path $ws "build"
 $incu = Join-Path $bld "incu"
 $shobj = Join-Path $bld "shobj"
 $obj  = Join-Path $bld "bsdtools"
-$srcRoot = Join-Path $ws "rootfs_overlay\usr\src\bsd44"
 $binOut  = Join-Path $ws "rootfs_overlay\usr\bin"
 $libOut  = Join-Path $ws "rootfs_overlay\usr\lib"
 $outd = Join-Path $ws "out\userland"
@@ -180,7 +179,7 @@ if ($Tool -eq "all" -or $Tool -eq "libc") {
 # ---------------------------------------------------------------- ar
 if ($Tool -eq "all" -or $Tool -eq "ar") {
     Write-Step "compiling ar"
-    $dir = Join-Path $srcRoot "ar"
+    $dir = Join-Path $ws "rootfs_overlay\usr\ar"
     $objs = Compile-Tool $dir @("append.c", "ar.c", "archive.c", "contents.c",
         "delete.c", "extract.c", "misc.c", "move.c", "print.c", "replace.c")
     Link-Tool "ar" $objs
@@ -189,8 +188,8 @@ if ($Tool -eq "all" -or $Tool -eq "ar") {
 # ---------------------------------------------------------------- ranlib
 if ($Tool -eq "all" -or $Tool -eq "ranlib") {
     Write-Step "compiling ranlib"
-    $dir = Join-Path $srcRoot "ranlib"
-    $ardir = Join-Path $srcRoot "ar"
+    $dir = Join-Path $ws "rootfs_overlay\usr\ranlib"
+    $ardir = Join-Path $ws "rootfs_overlay\usr\ar"
     $objs = Compile-Tool $dir @("build.c", "misc.c", "ranlib.c", "touch.c") @("-I", $ardir)
     $objs += Compile-Tool $ardir @("archive.c")
     Link-Tool "ranlib" $objs
