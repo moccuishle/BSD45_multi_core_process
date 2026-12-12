@@ -142,10 +142,10 @@ waitq_timed_sleep(struct waitq *wq, int ticks)
 {
 	struct kthread *t = sync_current();
 	int target;
+	extern unsigned clock_get_ticks(void);
 
 	if (wq == 0 || t == 0)
 		return (0);
-	extern unsigned clock_get_ticks(void);
 	target = (int)clock_get_ticks() + (ticks > 0 ? ticks : 1);
 	waitq_sleep(wq);
 	/* If we are here we were woken; proc_sched/tick handles the timeout
@@ -227,6 +227,7 @@ void
 mutex_enter(struct kmutex *m)
 {
 	struct kthread *t = sync_current();
+	extern void prio_inherit(struct kthread *, struct kthread *);
 
 	if (m == 0 || t == 0)
 		return;
@@ -239,7 +240,6 @@ mutex_enter(struct kmutex *m)
 		}
 		/* record donor for priority inheritance */
 		t->t_blocked_on = m->m_owner->t_tid;
-		extern void prio_inherit(struct kthread *, struct kthread *);
 		prio_inherit(t, m->m_owner);
 		spin_unlock(&m->m_lock);
 		waitq_sleep(&m->m_waitq);
@@ -268,6 +268,7 @@ void
 mutex_exit(struct kmutex *m)
 {
 	struct kthread *t = sync_current();
+	extern void prio_restore(struct kthread *);
 
 	if (m == 0)
 		return;
@@ -276,7 +277,6 @@ mutex_exit(struct kmutex *m)
 		spin_unlock(&m->m_lock);
 		return;			/* not owner: ignore (defensive) */
 	}
-	extern void prio_restore(struct kthread *);
 	prio_restore(m->m_owner);
 	m->m_owner = 0;
 	spin_unlock(&m->m_lock);

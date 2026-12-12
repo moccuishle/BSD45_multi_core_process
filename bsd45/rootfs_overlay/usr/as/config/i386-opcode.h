@@ -78,6 +78,13 @@ template i386_optab[] = {
 {"xchg", 2, 0x90, _, ShortForm, Acc, WordReg, 0 },
 {"xchg", 2, 0x86, _, W|Modrm, Reg, Reg|Mem, 0 },
 {"xchg", 2, 0x86, _, W|Modrm, Reg|Mem, Reg, 0 },
+/* S563: xadd and the SSE2 fences are used by the 4.5BSD atomic code but
+   postdate gas 1.38.  xadd r/m,r is 0f c0+W /r; the fences are 0f ae f0/e8/f8. */
+{"xadd", 2, 0x0fc0, _, W|Modrm, Reg, Reg|Mem, 0 },
+{"cmpxchg", 2, 0x0fb0, _, W|Modrm, Reg, Reg|Mem, 0 },
+{"mfence", 0, 0x0faef0, _, NoModrm, 0, 0, 0 },
+{"lfence", 0, 0x0faee8, _, NoModrm, 0, 0, 0 },
+{"sfence", 0, 0x0faef8, _, NoModrm, 0, 0, 0 },
 
 /* in/out from ports */
 {"in", 2, 0xe4, _, W|NoModrm, Imm8, Acc, 0 },
@@ -100,6 +107,15 @@ template i386_optab[] = {
 {"cld", 0, 0xfc, _, NoModrm, 0, 0, 0},
 {"cli", 0, 0xfa, _, NoModrm, 0, 0, 0},
 {"clts", 0, 0x0f06, _, NoModrm, 0, 0, 0},
+/* S563: opcodes the 4.5BSD i386 kernel actually emits but gas 1.38 (1993)
+   predates.  invlpg and wbinvd are 486; rdtsc and pause came later.  The
+   host chain (modern gas) has always accepted them, so the in-guest build
+   must too.  Encodings are the architectural ones:
+	invlpg m  0f 01 /7	wbinvd 0f 09	rdtsc 0f 31	pause f3 90 */
+{"invlpg", 1, 0x0f01, 7, Modrm, Mem, 0, 0},
+{"wbinvd", 0, 0x0f09, _, NoModrm, 0, 0, 0},
+{"rdtsc", 0, 0x0f31, _, NoModrm, 0, 0, 0},
+{"pause", 0, 0xf390, _, NoModrm, 0, 0, 0},
 {"cmc", 0, 0xf5, _, NoModrm, 0, 0, 0},
 {"lahf", 0, 0x9f, _, NoModrm, 0, 0, 0},
 {"sahf", 0, 0x9e, _, NoModrm, 0, 0, 0},

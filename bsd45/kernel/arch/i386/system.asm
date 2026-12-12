@@ -133,6 +133,34 @@ _hal_rdtsc:
 	rdtsc
 	ret
 
+/* void hal_cpuid(unsigned leaf, unsigned sub, unsigned *a, unsigned *b,
+ *		  unsigned *c, unsigned *d)
+ *
+ * S563: gcc 2.3.3 cannot allocate the four cpuid results plus the two
+ * tied inputs ("fixed or forbidden register was spilled"), so the
+ * instruction lives here and the C wrapper just calls it.
+ * The opcode is written as bytes because gas 1.38 predates cpuid. */
+	.globl	_hal_cpuid
+	.align	4
+_hal_cpuid:
+	pushl	%ebx
+	pushl	%esi
+	movl	12(%esp), %eax
+	movl	16(%esp), %ecx
+	.byte	0x0f
+	.byte	0xa2
+	movl	20(%esp), %esi
+	movl	%eax, (%esi)
+	movl	24(%esp), %esi
+	movl	%ebx, (%esi)
+	movl	28(%esp), %esi
+	movl	%ecx, (%esi)
+	movl	32(%esp), %esi
+	movl	%edx, (%esi)
+	popl	%esi
+	popl	%ebx
+	ret
+
 /* void cpu_write_esp(unsigned) */
 	.globl	_cpu_write_esp
 	.align	4

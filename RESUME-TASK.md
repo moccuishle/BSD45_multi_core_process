@@ -46,15 +46,19 @@
 4. **从哪继续**：**当前唯一恢复任务是“客户机内用 gcc 2.3.3 编译 BSD45 内核”，
    见本节下方 “★ S558（进行中——唯一恢复任务）”。** 该节写明了做完的、没做完的
    和恢复命令；其余 §一/§二 与 S5xx 提交记录只作历史查证，不作为开工入口。
-   本入口修订于 S562；最新提交 S562（**execve 透传用户环境**：
+   本入口修订于 S563；最新提交 S563（**客户机内内核编译 73/73 通过**：
+   gcc 2.3.3 + gas 1.38 在 QEMU 里编完全部 73 个对象，BUILD-RC=0；
+   修了 BOM、gas 缺 7 条指令、lock 前缀空格式、str r/m16、C99 混合声明、
+   内联汇编 "+" 约束与 cpuid 重载、va_list 版本分支；详见下方 S563 节）。
+   上一提交 S562（**execve 透传用户环境**：
    内核原先把每次 execve 的 envp 换成硬编码 `PATH=/bin:/sbin`，子 shell
    因此找不到 `/usr/bin/gcc`，客户机构建脚本首跑即 `gcc: not found`；
    已改为复制用户 envp、仅在无 PATH 时补默认，QEMU 实机验证 + S3/S5 回归通过）。
-   上一提交 S561（`test`/`[` 做成 sh 内建、`mkdir -p` 幂等、`rm -f` 静默，
+   再上一提交 S561（`test`/`[` 做成 sh 内建、`mkdir -p` 幂等、`rm -f` 静默，
    脚本能力实机验证通过，详见下方 S561 节）。
    再上一提交 S558（客户机内内核构建脚本
    `bsd45/build_kernel_guest.sh` + `tools/mk_ksrc_jlfs.ps1 -Extra`；
-   全量编译尚未跑通，详见下方 S558 节）。
+   编译阶段已由 S563 跑通，链接阶段待做，详见下方 S558/S563 节）。
    上一提交 S556（**cfront 1.0/1.2.1/2.0 源码库与
    ELF 二进制入库**：三个版本在 `rootfs_overlay/usr/src/cfront` 与
    `toolchains/cfront` 两处各存一份 `cxx/`+`c/`，`usr/bin/{cfront,cfront12,
@@ -205,6 +209,59 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\mk_ksrc_jlfs.ps1 `
 guest 侧只认三件事：`PATH=/bin:/usr/bin; export PATH`、`GCC_EXEC_PREFIX=/usr/bin/`
 （脚本里已设）、`TMPDIR` 落到 JLFS（脚本里已设）。`-Keys` 用 `|` 分隔、每个 key
 是一条串口命令行；第一个 key 必须是 `shell`。
+
+### S563：客户机内内核编译 73/73 通过（2026-12-13）
+
+> 目标（S558 第③步）：在 BSD45 里用自家 1993 工具链（gcc 2.3.3 + gas 1.38）
+> 编译全部 73 个内核对象。结果：**73 ok / 0 FAIL，BUILD-RC=0**，QEMU 里约 90 秒；
+> 0.5/1/1.5 分钟三个检查点分别看到 22/48/73 个 ok。下面是每一个真实报错和修法，
+> 没有一条是靠猜的。
+
+**1. 三个源文件带 UTF-8 BOM**（`fs/vfs.h`、`lib/kstr.c`、`sys/glue.c`）
+→ `parse error before character 0357`（0357 八进制 = 0xEF，BOM 首字节）。
+现代 gcc 会跳过 BOM，2.3.3 不会。已去 BOM（内容零改动）。
+
+**2. gas 1.38 不认识内核实际发出的指令**（1993 年的汇编器）
+在 `rootfs_overlay/usr/as/config/i386-opcode.h` 按体系结构编码补表，再用
+`build_bsdtools_guest.ps1 -Tool as` 以宿主链重建 `/usr/bin/as`（ELF32）：
+`invlpg m`=0f 01 /7、`wbinvd`=0f 09、`rdtsc`=0f 31、`pause`=f3 90、
+`xadd`=0f c0+W /r、`cmpxchg`=0f b0+W /r、`mfence/lfence/sfence`=0f ae f0/e8/f8。
+实测 `as` 对这些指令返回 0（`lock;` 形式逐条验证过）。
+
+**3. gas 1.38 的前缀解析**：`"lock incl ..."`（空格）被当成"名为 lock 的
+指令"再解析后面的助记符 → `operands given don't match`；
+`"lock; incl ..."`（分号）正常。`atomic.c` 三处改成 `lock;`。
+现代 gas 同样接受分号形式。
+
+**4. `str %eax`**：STR 的寄存器操作数是 r/m16。`cpu_id()` 里把变量改成
+`unsigned short sel` 并用 `"=a"` 约束，gcc 才会发 `str %ax`（gas 1.38 的
+表项只接受字寄存器）。
+
+**5. C99 混合声明**（gcc 2.3.3 是纯 C89 编译器）：
+- `arch/i386/isa/machdep.c`：`init386()` 的声明块移到 `MTRACE` 之前；
+  `#include "isa.h"` 原来在函数体中间（声明出现在语句之后），移到文件头；
+  `microtime()` 补 `void` 返回类型（与 `sys/time.h` 原型冲突）。
+- `fs/vfs_fd.c`：`int held = smp_bkl_held()` 改为函数顶部声明 + 原处赋值。
+- `thread/sync.c`：三处函数内 `extern` 声明移到函数顶部。
+- `arch/i386/smp.c`：`smp_enable()` 里的 `extern clock_lapic_start` 移到顶部。
+
+**6. gcc 2.3.3 的内联汇编限制**：
+- 不支持 `"+"` 读写约束 → `atomic.c` 全部改成 `"=r"/"=m"` + `"0"` 输入绑定
+  （语义不变：xadd/xchg/cmpxchg 的旧值仍由输出寄存器带回）。
+- `cpuid` 四个输出 + 两个输入报 `fixed or forbidden register was spilled`
+  （i386 只有 eax/ebx/ecx/edx）→ 指令移进 `arch/i386/system.asm` 的
+  `hal_cpuid()`（用 `.byte 0x0f,0xa2`，因为 gas 1.38 也不认识 cpuid），
+  C 侧只留一层包装。
+
+**7. `glue.c` 的 va_list**：gcc 2.3.3 没有 `__builtin_va_list`。按编译器版本
+分支：≥2.5 用 builtin，2.3.3 用与其 `gstdarg.h` 一致的 `void *` 表示
+（`__builtin_next_arg` + 指针运算）。
+
+**验证**：宿主 `build_kernel.ps1` 仍能完整构建并启动（返回码 0；文本段因约束
+写法不同有几十字节差异，属预期）；QEMU 客户机内 73/73；`test_s3.ps1` 与
+`test_proc.ps1` 在 S562 已 PASSED，本轮未改动调度/锁的 C 语义。
+
+**下一步**：客户机内用 ld 1.38 把 73 个 .o 链接成 ELF（阶段④），再回宿主验证启动。
 
 ### S562：execve 透传用户环境（修 "gcc: not found"，2026-12-13）
 

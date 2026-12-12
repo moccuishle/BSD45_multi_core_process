@@ -49,9 +49,12 @@ static int ap_tramp_installed = 0;	/* set once trampoline is copied+patched */
 int
 cpu_id(void)
 {
-	unsigned sel = 0;
+	unsigned short sel = 0;
 
-	__asm __volatile("str %0" : "=r" (sel));
+	/* S563: STR is r/m16; "=a" on an unsigned short makes gcc emit
+	 * "str %ax".  With an int variable it emitted "str %eax" and gas
+	 * 1.38 (word-register-only table entry) rejected the operands. */
+	__asm __volatile("str %0" : "=a" (sel));
 	sel &= 0xffffu;
 	sel >>= 3;
 	if (sel < CPU_TSS_SEL_BASE || sel >= CPU_TSS_SEL_BASE + MAXCPU)
@@ -294,10 +297,11 @@ static void
 cpuid(unsigned leaf, unsigned sub, unsigned *a, unsigned *b, unsigned *c,
     unsigned *d)
 {
+	extern void hal_cpuid(unsigned, unsigned, unsigned *, unsigned *,
+	    unsigned *, unsigned *);
 
-	__asm __volatile("cpuid"
-	    : "=a" (*a), "=b" (*b), "=c" (*c), "=d" (*d)
-	    : "a" (leaf), "c" (sub));
+	/* S563: the instruction itself is in system.asm; see hal_cpuid(). */
+	hal_cpuid(leaf, sub, a, b, c, d);
 }
 
 /*
@@ -1852,6 +1856,7 @@ int
 smp_enable(void)
 {
 	int detected;
+	extern int clock_lapic_start(void);
 
 	if (smp_enabled)
 		return (ncpu);
@@ -1883,8 +1888,6 @@ smp_enable(void)
 		 * 中文：BSP 与 AP 一样改用每核 LAPIC 定时器。校准失败则全部留在
 		 * PIT 上、AP 继续屏蔽定时器——慢，但一致。
 		 */
-		extern int clock_lapic_start(void);
-
 		(void)clock_lapic_start();
 	}
 	if (detected > 1)

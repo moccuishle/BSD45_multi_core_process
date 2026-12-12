@@ -62,6 +62,10 @@
 #include <vm/vm_kern.h>
 #include <vm/vm_page.h>
 
+#include "isa.h"	/* S563: was included inside init386(), which is not
+			 * valid C89 (declaration after statement); gcc 2.3.3
+			 * stops with "parse error before `unsigned'". */
+
 vm_map_t buffer_map;
 extern vm_offset_t avail_end;
 
@@ -638,6 +642,7 @@ dumpsys()
  * splhigh, adds the pending tick and normalizes tv_usec below 1000000.
  */
 /* 中文：给出微秒级当前时间：在 splhigh 下把 time 复制到 *tvp，加上未结算的 tick，并把 tv_usec 归一到 1000000 以内。 */
+void
 microtime(tvp)
 	register struct timeval *tvp;
 {
@@ -987,11 +992,12 @@ int _udatasel, _ucodesel, _gsel_tss;
  * prepare user-mode entry
  */
 init386(first) { extern ssdtosd(), lgdt(), lidt(), lldt(), etext;
-	MTRACE('1');
 	int x, *pi;
 	unsigned biosbasemem, biosextmem, ext16;
 	struct gate_descriptor *gdp;
 	extern int sigcode,szsigcode;
+
+	MTRACE('1');
 
 	proc0.p_addr = proc0paddr;
 
@@ -1064,7 +1070,6 @@ init386(first) { extern ssdtosd(), lgdt(), lidt(), lldt(), etext;
 	setidt(31, &IDTVEC(rsvd14),  SDT_SYS386TGT, SEL_KPL);
 	MTRACE('i');
 
-#include "isa.h"
 #if	NISA >0
 	isa_defaultirq();
 #endif

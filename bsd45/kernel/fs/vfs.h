@@ -1,4 +1,4 @@
-﻿/*
+/*
  * vfs.h - a small vnode/VFS layer.
  *
  * Everything that used to be special-cased in the syscall switch (ramfs,

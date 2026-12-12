@@ -136,8 +136,9 @@ for spec in $sources; do
 	else
 		$CC $CFLAGS -c -o "$o" "$f"
 	fi
-	if [ $? -ne 0 ]; then
-		echo "FAIL $f"
+	st=$?
+	if [ $st -ne 0 ]; then
+		echo "FAIL $f rc=$st"
 	else
 		echo "ok $f"
 	fi

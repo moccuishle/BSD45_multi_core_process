@@ -253,7 +253,7 @@ fd_close_common(int fd, int bklfree)
 	struct kfd *fp;
 	struct pipe *pp;
 	struct vnode *vp;
-	int pidx, prw;
+	int pidx, prw, held;
 
 	if (fd < 0 || fd >= NFD)
 		return;
@@ -315,7 +315,7 @@ fd_close_common(int fd, int bklfree)
 	 * 卡住。exec 自己的 fd 清扫仍传 bklfree == 0：那里正在替换进程映像，
 	 * BKL 在做有用的事。
 	 */
-	int held = smp_bkl_held();	/* S452: see open_resolve() */
+	held = smp_bkl_held();	/* S452: see open_resolve() */
 
 	if (bklfree && held)
 		smp_bkl_drop();

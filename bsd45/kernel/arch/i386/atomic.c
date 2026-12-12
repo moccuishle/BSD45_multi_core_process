@@ -34,14 +34,18 @@ void
 atomic_inc(atomic_t *v)
 {
 
-	__asm __volatile("lock incl %0" : "+m" (*v));
+	/* S563: "lock;" rather than "lock " - gas 1.38 parses a space-separated
+	 * prefix as an instruction named "lock" and then chokes on the real
+	 * mnemonic ("operands given don't match"), while the semicolon form
+	 * works on both gas 1.38 and modern gas. */
+	__asm __volatile("lock; incl %0" : "=m" (*v));
 }
 
 void
 atomic_dec(atomic_t *v)
 {
 
-	__asm __volatile("lock decl %0" : "+m" (*v));
+	__asm __volatile("lock; decl %0" : "=m" (*v));
 }
 
 /* EN: Atomically add x, returning the value AFTER the add. */
@@ -51,8 +55,8 @@ atomic_add(atomic_t *v, int x)
 	int old = x;
 
 	__asm __volatile("lock; xaddl %0,%1"
-	    : "+r" (old), "+m" (*v)
-	    :
+	    : "=r" (old), "=m" (*v)
+	    : "0" (old)
 	    : "memory");
 	return (old + x);
 }
@@ -64,8 +68,8 @@ atomic_fetch_add(atomic_t *v, int x)
 	int old = x;
 
 	__asm __volatile("lock; xaddl %0,%1"
-	    : "+r" (old), "+m" (*v)
-	    :
+	    : "=r" (old), "=m" (*v)
+	    : "0" (old)
 	    : "memory");
 	return (old);
 }
@@ -75,8 +79,8 @@ atomic_cmpxchg(atomic_t *v, int old, int new)
 {
 	int prev;
 
-	__asm __volatile("lock cmpxchgl %2,%1"
-	    : "=a" (prev), "+m" (*v)
+	__asm __volatile("lock; cmpxchgl %2,%1"
+	    : "=a" (prev), "=m" (*v)
 	    : "r" (new), "0" (old) : "memory");
 	return (prev);
 }
@@ -88,7 +92,7 @@ atomic_xchg(atomic_t *v, int new)
 	int prev = new;
 
 	__asm __volatile("xchgl %0,%1"
-	    : "=r" (prev), "+m" (*v) : "0" (new) : "memory");
+	    : "=r" (prev), "=m" (*v) : "0" (new) : "memory");
 	return (prev);
 }
 
@@ -102,8 +106,8 @@ atomic_xadd16(unsigned short *v, int x)
 	unsigned short old = (unsigned short)x;
 
 	__asm __volatile("lock; xaddw %0,%1"
-	    : "+r" (old), "+m" (*v)
-	    :
+	    : "=r" (old), "=m" (*v)
+	    : "0" (old)
 	    : "memory");
 	return ((int)old);
 }

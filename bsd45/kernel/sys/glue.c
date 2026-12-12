@@ -1,4 +1,4 @@
-﻿/*
+/*
  * glue.c - minimal 4.4BSD-Lite2 kernel runtime for the i386 ELF port.
  *
  * The machine dependent core (locore.s, pmap.c, machdep.c, cons.c) is the
@@ -45,11 +45,26 @@
 #include "thread/kthread.h"
 #include "vm/zcomp.h"
 
-/* GCC builtins: the mingw <stdarg.h> is only an include_next stub. */
+/* GCC builtins: the mingw <stdarg.h> is only an include_next stub.
+ * S563: gcc 2.3.3 (the guest compiler) has no __builtin_va_list; its own
+ * stdarg.h spells the same i386 ABI as void * with __builtin_next_arg and
+ * pointer arithmetic (see rootfs_overlay/usr/gcc-2.3.3/gstdarg.h), so use
+ * that form on pre-2.5 compilers and keep the modern one for the host. */
+#if __GNUC__ > 2 || (__GNUC__ == 2 && __GNUC_MINOR__ >= 5)
 typedef __builtin_va_list	va_list;
 #define	va_start(ap, last)	__builtin_va_start(ap, last)
 #define	va_arg(ap, type)	__builtin_va_arg(ap, type)
 #define	va_end(ap)		__builtin_va_end(ap)
+#else
+typedef void			*va_list;
+#define	__va_rounded_size(type)	\
+	(((sizeof (type) + sizeof (int) - 1) / sizeof (int)) * sizeof (int))
+#define	va_start(ap, last)	(ap = (void *) __builtin_next_arg())
+#define	va_arg(ap, type)	\
+	((ap = (void *) ((char *)(ap) + __va_rounded_size(type))),	\
+	 *(type *)(void *)((char *)(ap) - __va_rounded_size(type)))
+#define	va_end(ap)		((void)0)
+#endif
 
 struct process	proc0;
 struct process	*curproc = &proc0;
