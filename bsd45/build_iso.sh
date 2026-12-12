@@ -132,7 +132,8 @@ for pair in "sh:bin/SH.ELF" "init:sbin/INIT.ELF" "hello:HELLO.ELF" "test:TEST.EL
             "ipctest:bin/IPCTEST.ELF" \
             "proctest:bin/PROCTEST.ELF" \
             "aiotest:bin/AIOTEST.ELF" "rdstress:bin/RDSTRESS.ELF" "uring:bin/uring.ELF" \
-            "fdbench:bin/FDBENCH.ELF" "cpubench:bin/CPUBENCH.ELF"; do
+            "fdbench:bin/FDBENCH.ELF" "cpubench:bin/CPUBENCH.ELF" \
+            "mkfs.jlfs:bin/MKFS.JLF"; do
 	name="${pair%%:*}"; dst="${pair#*:}"
 	[ -f "$ws/out/userland/$name.elf" ] && cp -f "$ws/out/userland/$name.elf" "$isodir/$dst"
 done

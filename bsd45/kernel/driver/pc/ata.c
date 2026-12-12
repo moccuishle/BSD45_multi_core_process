@@ -15,6 +15,7 @@
 #include <sys/types.h>
 
 #include "arch/io.h"
+#include <ata.h>
 
 #define	ATA_IO		0x1f0
 #define	ATA_CTL		0x3f6
@@ -38,6 +39,20 @@
 #define	CMD_IDENTIFY	0xec
 #define	CMD_READ_LBA	0x20		/* READ SECTORS (LBA28); 0x28 is undefined */
 #define	CMD_WRITE_LBA	0x30		/* WRITE SECTORS (LBA28) */
+
+/*
+ * S567: how many status polls a command gets before we call it a timeout.
+ * This used to be 200000, which is fine on metal but too short behind two
+ * layers of virtualisation: the QEMU block layer can sit on a host write()
+ * for longer than that while the guest spins on the status port, and a
+ * timeout poisons the channel (the command is left in flight, so every
+ * later ata_setup_lba() sees BSY/DRQ and fails).
+ * 中文：S567：命令的状态轮询上限。原来是 200000，裸机够用，但在“虚拟机里的
+ * 虚拟机”上太短：宿主 write() 卡住时 QEMU 块层迟迟不完成，客户机在状态口
+ * 上空转超时；一超时就把通道弄死（命令还在飞，之后每次 setup 都看到
+ * BSY/DRQ 而失败）。放宽到 4M（真实磁盘毫秒级就退出循环）。
+ */
+#define	ATA_POLLS	4000000
 
 static int ata_found = 0;
 static unsigned ata_nsectors = 0;	/* capacity from IDENTIFY (LBA28) */
@@ -68,18 +83,40 @@ ata_wait(int mask, int value, int polls)
 	return (-1);
 }
 
+/*
+ * S567: a command that timed out is still in flight, so the drive stays BSY
+ * (or keeps DRQ set) and every later ata_setup_lba() fails - one slow transfer
+ * would otherwise kill the disk for the rest of the boot.  Reset the channel
+ * and re-IDENTIFY so the failure costs one I/O, not the filesystem.
+ * 中文：S567：超时的命令还在飞，驱动器会一直 BSY（或 DRQ 不平），之后每次
+ * ata_setup_lba() 都失败——一次慢传输就能把整块盘弄死。这里复位通道并重新
+ * IDENTIFY，把代价限制在一次 I/O 上，而不是丢掉文件系统。
+ */
+static void
+ata_recover(void)
+{
+	int had = ata_found;
+
+	ata_reset();
+	if (ata_probe() != 0 && had) {
+		printf("ata: disk lost after error recovery\n");
+		return;
+	}
+	printf("ata: channel reset, %u sectors\n", ata_nsectors);
+}
+
 /* 中文：选择主驱动器并等待其就绪（BSY 清零、DRDY 置位）。 */
 /* EN: Select master drive and wait for it to become ready (BSY clear, DRDY set). */
 static int
 ata_select(void)
 {
-	if (ata_wait(ST_BSY, 0, 200000) < 0)
+	if (ata_wait(ST_BSY, 0, ATA_POLLS) < 0)
 		return (-1);
 	hal_outb(ATA_IO + ATA_DRIVE, 0xe0);	/* master, LBA mode */
 	ata_settle();
-	if (ata_wait(ST_BSY, 0, 200000) < 0)
+	if (ata_wait(ST_BSY, 0, ATA_POLLS) < 0)
 		return (-1);
-	if (ata_wait(ST_DRDY, ST_DRDY, 200000) < 0)
+	if (ata_wait(ST_DRDY, ST_DRDY, ATA_POLLS) < 0)
 		return (-1);
 	return (0);
 }
@@ -97,7 +134,7 @@ ata_probe(void)
 	ata_found = 0;
 	ata_nsectors = 0;
 
-	if (ata_wait(ST_BSY, 0, 200000) < 0)
+	if (ata_wait(ST_BSY, 0, ATA_POLLS) < 0)
 		return (-1);
 	hal_outb(ATA_IO + ATA_DRIVE, 0xe0);	/* select master */
 	ata_settle();
@@ -114,12 +151,12 @@ ata_probe(void)
 		return (-1);			/* no device */
 	if (st & ST_ERR)
 		return (-1);			/* ATAPI or no disk */
-	if (ata_wait(ST_BSY, 0, 200000) < 0)
+	if (ata_wait(ST_BSY, 0, ATA_POLLS) < 0)
 		return (-1);
-	if (ata_wait(ST_DRQ, ST_DRQ, 200000) < 0)
+	if (ata_wait(ST_DRQ, ST_DRQ, ATA_POLLS) < 0)
 		return (-1);
 	hal_insw(ATA_IO + ATA_DATA, id, 256);
-	(void)ata_wait(ST_BSY, 0, 200000);
+	(void)ata_wait(ST_BSY, 0, ATA_POLLS);
 
 	/* word 0: bit15 must be 0 for ATA (1 means ATAPI) */
 	if (id[0] & 0x8000)
@@ -187,7 +224,7 @@ ata_setup_lba(unsigned lba, int nsec)
 {
 	int st;
 
-	if (ata_wait(ST_BSY, 0, 200000) < 0)
+	if (ata_wait(ST_BSY, 0, ATA_POLLS) < 0)
 		return (-1);
 	hal_outb(ATA_IO + ATA_FEATURES, 0);	/* clear ATAPI residue */
 	hal_outb(ATA_IO + ATA_SECCOUNT, nsec & 0xff);
@@ -196,9 +233,9 @@ ata_setup_lba(unsigned lba, int nsec)
 	hal_outb(ATA_IO + ATA_LBA2, (lba >> 16) & 0xff);
 	hal_outb(ATA_IO + ATA_DRIVE, 0xe0 | ((lba >> 24) & 0x0f));
 	ata_settle();
-	if (ata_wait(ST_BSY, 0, 200000) < 0)
+	if (ata_wait(ST_BSY, 0, ATA_POLLS) < 0)
 		return (-1);
-	if (ata_wait(ST_DRDY, ST_DRDY, 200000) < 0)
+	if (ata_wait(ST_DRDY, ST_DRDY, ATA_POLLS) < 0)
 		return (-1);
 	st = hal_inb(ATA_IO + ATA_STATUS);
 	if (st & ST_ERR)
@@ -227,12 +264,14 @@ ata_read(unsigned lba, unsigned nsec, void *buf)
 			printf(" err=");
 			printf("%x", hal_inb(ATA_IO + ATA_ERROR));
 			printf("\n");
+			ata_recover();
 			return (-1);
 		}
 		hal_outb(ATA_IO + ATA_COMMAND, CMD_READ_LBA);
 		ata_settle();
-		if (ata_wait(ST_BSY, 0, 200000) < 0) {
+		if (ata_wait(ST_BSY, 0, ATA_POLLS) < 0) {
 			printf("ata_read: bsy timeout\n");
+			ata_recover();
 			return (-1);
 		}
 		{
@@ -244,17 +283,19 @@ ata_read(unsigned lba, unsigned nsec, void *buf)
 				printf(" err=");
 				printf("%x", hal_inb(ATA_IO + ATA_ERROR));
 				printf("\n");
+				ata_recover();
 				return (-1);
 			}
-			if (ata_wait(ST_DRQ, ST_DRQ, 200000) < 0) {
+			if (ata_wait(ST_DRQ, ST_DRQ, ATA_POLLS) < 0) {
 				printf("ata_read: no drq st=");
 				printf("%x", s1);
 				printf("\n");
+				ata_recover();
 				return (-1);
 			}
 		}
 		hal_insw(ATA_IO + ATA_DATA, p, 256);	/* 512 bytes = 256 words */
-		(void)ata_wait(ST_BSY, 0, 200000);
+		(void)ata_wait(ST_BSY, 0, ATA_POLLS);
 		p += 512;
 	}
 	return (0);
@@ -269,7 +310,7 @@ ata_wait_drq(void)
 {
 	int i, st;
 
-	for (i = 0; i < 200000; i++) {
+	for (i = 0; i < ATA_POLLS; i++) {
 		st = hal_inb(ATA_IO + ATA_STATUS);
 		if (st & ST_ERR)
 			return (-1);
@@ -288,7 +329,7 @@ ata_wait_complete(void)
 {
 	int i, st;
 
-	for (i = 0; i < 200000; i++) {
+	for (i = 0; i < ATA_POLLS; i++) {
 		st = hal_inb(ATA_IO + ATA_STATUS);
 		if ((st & ST_BSY) == 0)
 			return (st);
@@ -314,6 +355,7 @@ ata_write(unsigned lba, unsigned nsec, const void *buf)
 			printf(" err=");
 			printf("%x", hal_inb(ATA_IO + ATA_ERROR));
 			printf("\n");
+			ata_recover();
 			return (-1);
 		}
 		hal_outb(ATA_IO + ATA_COMMAND, CMD_WRITE_LBA);
@@ -335,12 +377,14 @@ ata_write(unsigned lba, unsigned nsec, const void *buf)
 			printf(" err=");
 			printf("%x", hal_inb(ATA_IO + ATA_ERROR));
 			printf("\n");
+			ata_recover();
 			return (-1);
 		}
 		hal_outsw(ATA_IO + ATA_DATA, p, 256);	/* 512 bytes = 256 words */
 		st = ata_wait_complete();
 		if (st < 0) {
 			printf("ata_write: completion timeout\n");
+			ata_recover();
 			return (-1);
 		}
 		if (st & ST_ERR) {
@@ -349,6 +393,7 @@ ata_write(unsigned lba, unsigned nsec, const void *buf)
 			printf(" err=");
 			printf("%x", hal_inb(ATA_IO + ATA_ERROR));
 			printf("\n");
+			ata_recover();
 			return (-1);
 		}
 		p += 512;

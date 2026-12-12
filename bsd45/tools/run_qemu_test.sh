@@ -3,6 +3,11 @@
 #
 #   run_qemu_test.sh -Keys "shell|ls /|exit 0" -WaitFor "user exit"
 #   run_qemu_test.sh -Smp 8 -Mem 3072 -Keys "shell|/bin/pthread|exit 0"
+#   run_qemu_test.sh -Disk build/ksrc.jlfs -Keys "shell|ls /mnt" -WaitFor "usr"
+#
+# -Disk attaches a writable ATA disk as ide0 master (the CD stays on index 2,
+# QEMU's -cdrom shortcut); the kernel grafts the JLFS on it at /mnt.  -Mem and
+# -MemMB are the same knob (-MemMB matches run_qemu_test.ps1).
 #
 # The serial port is a TCP server; bash's /dev/tcp is used as the client, so
 # no extra tooling is needed.
@@ -14,9 +19,12 @@ iso="$ws/out/BSD45-ELF-x86.iso"
 keys=""
 waitfor="user exit"
 timeout=30
+boot_timeout=""
 log_out=""
+disk=""
 port="${SERIAL_PORT:-$((5700 + RANDOM % 200))}"
 smp="${SMP:-0}"
+MEM_MB="${MEM_MB:-128}"
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -24,9 +32,11 @@ while [ $# -gt 0 ]; do
         -Keys)       keys="$2"; shift 2 ;;
         -WaitFor)    waitfor="$2"; shift 2 ;;
         -TimeoutSec) timeout="$2"; shift 2 ;;
+        -BootTimeoutSec) boot_timeout="$2"; shift 2 ;;
         -Log)        log_out="$2"; shift 2 ;;
         -Smp)        smp="$2"; shift 2 ;;
-        -Mem)        MEM_MB="$2"; shift 2 ;;
+        -Mem|-MemMB) MEM_MB="$2"; shift 2 ;;
+        -Disk)       disk="$2"; shift 2 ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
 done
@@ -34,12 +44,20 @@ done
 qemu="$(find_qemu)" || { echo "qemu-system-i386 not found" >&2; exit 1; }
 [ -f "$iso" ] || { echo "no ISO at $iso" >&2; exit 1; }
 
+# index=0 = ide0 master; "-cdrom" is QEMU's shortcut for index=2.
+drive_args=()
+if [ -n "$disk" ]; then
+    [ -f "$disk" ] || { echo "disk image not found: $disk" >&2; exit 1; }
+    drive_args=(-drive "file=$disk,format=raw,if=ide,index=0,media=disk,cache=writeback")
+fi
+
 log="$(mktemp)"
 trap 'rm -f "$log"; [ -n "${qpid:-}" ] && kill "$qpid" 2>/dev/null' EXIT
 
 smp_arg=()
 [ "$smp" -gt 1 ] 2>/dev/null && smp_arg=(-smp "$smp")
-"$qemu" -cdrom "$iso" -boot d -m ${MEM_MB:-128} "${smp_arg[@]}" -display none -no-reboot \
+"$qemu" -cdrom "$iso" -boot d -m "$MEM_MB" "${smp_arg[@]}" "${drive_args[@]}" \
+    -display none -no-reboot \
     -serial "tcp:127.0.0.1:$port,server=on,wait=on" -monitor none &
 qpid=$!
 
@@ -68,7 +86,7 @@ wait_text() {   # wait_text <pattern> <seconds>
     return 1
 }
 
-if ! wait_text "bsd45>" "$timeout"; then
+if ! wait_text "bsd45>" "${boot_timeout:-$timeout}"; then
     echo "boot timeout: no monitor prompt" >&2
     cat "$log" >&2
     exit 1
@@ -86,7 +104,9 @@ for k in "${cmdlist[@]}"; do
     printf '%s\r' "$k" >&3
     sleep 1.2
 done
-if [ -n "$waitfor" ]; then wait_text "$waitfor" 15 || true; fi
+# run_qemu_test.ps1 waits $TimeoutSec for -WaitFor, so do the same: the in-guest
+# kernel build needs minutes, not the fixed 15 s this used to allow.
+if [ -n "$waitfor" ]; then wait_text "$waitfor" "$timeout" || true; fi
 sleep 0.5
 kill "$catpid" 2>/dev/null || true
 exec 3<&-

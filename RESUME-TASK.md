@@ -46,7 +46,15 @@
 4. **从哪继续**：**当前唯一恢复任务是“客户机内用 gcc 2.3.3 编译 BSD45 内核”，
    见本节下方 “★ S558（进行中——唯一恢复任务）”。** 该节写明了做完的、没做完的
    和恢复命令；其余 §一/§二 与 S5xx 提交记录只作历史查证，不作为开工入口。
-   本入口修订于 S566；最新提交 S566（**客户机内 mkfs.jlfs 打通**：内核新增
+   本入口修订于 S567；最新提交 S567（**Ubuntu/bash 链路补齐并实测**：
+   在 VMware 的 Ubuntu 上用 SSH 跑通了 bash 全链路；补 `build_sh.sh` 的
+   `testbltin.c`/libc 清单/`mkfs.jlfs`、`build_iso.sh` 的 `MKFS.JLF`、
+   `run_qemu_test.sh` 的 `-Disk/-BootTimeoutSec/-MemMB`/WaitFor 超时，新增
+   `tools/mk_ksrc_jlfs.sh`；把仓库里 6 个 gcc-2.3.3 条目的 120000 模式改回
+   普通文件（否则 Linux 检出成坏链接、xorriso 打不出 ISO）；再修一个真 bug：
+   ATA 命令轮询上限 200000 在“虚拟机里的虚拟机”上太短，一次慢写就超时并把
+   通道弄死，放宽到 4M 并在超时后复位重探；详见下方 S567 节）。
+   上一提交 S566（**客户机内 mkfs.jlfs 打通**：内核新增
    `/dev/wd0c` 原始 ATA 盘伪设备（open/read/write/lseek，容量用
    `lseek(SEEK_END)` 取），用户态新增 `libexec/mkfs.jlfs.c`，与宿主
    `hdd/mkjlfs.ps1` 产出的空文件系统**逐字节相同**（64 MiB/ipg 128 与
@@ -230,6 +238,83 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\mk_ksrc_jlfs.ps1 `
 guest 侧只认三件事：`PATH=/bin:/usr/bin; export PATH`、`GCC_EXEC_PREFIX=/usr/bin/`
 （脚本里已设）、`TMPDIR` 落到 JLFS（脚本里已设）。`-Keys` 用 `|` 分隔、每个 key
 是一条串口命令行；第一个 key 必须是 `shell`。
+
+### S567：Ubuntu/bash 链路补齐（在 VMware 的 Ubuntu 上实测，2026-12-13）
+
+> 用户口径：**Ubuntu 已装在 VMware 里、已开 SSH，按 Windows 的 ps1 把 bash
+> 脚本补齐**。结果：Ubuntu 上 `build_all.sh` / `test_s3.sh` / 客机内
+> `kernel 构建` / 客机内 `mkfs.jlfs` 全部跑通。
+
+**环境与同步方式**
+- VMware 里的 Ubuntu（2 vCPU / 3.3 GB），已装 openssh-server；`jialiang@
+  192.168.182.129`，宿主 VMnet8 侧是 192.168.182.1（NAT）。宿主用 paramiko
+  （`pip install paramiko`）做密码登录、SFTP 传文件、远程执行长任务。
+- 依赖：`sudo apt-get install -y build-essential gcc-multilib qemu-system-x86
+  xorriso flex byacc`。这台虚拟机**没有 /dev/kvm**（VMware 未开嵌套虚拟化），
+  QEMU 走 TCG，所以客机内编译比 Windows 宿主慢。
+- 同步：宿主 `git archive --format=tar.gz HEAD` → SFTP → 虚拟机解包到
+  `~/work`（约 16 MB）。虚拟机里不需要 git 凭据；改了哪个脚本就单独再传哪个。
+
+**修的 6 个脚本/仓库问题（全部是实测撞出来的）**
+1. `build_sh.sh` 的 sh 源清单缺 `testbltin.c` → 链接报
+   `undefined reference to _testcmd`（S561 把 test 做成内建，ps1 早已加入）。
+2. `build_sh.sh` 的 libc 清单落后 ps1：缺 `stdlib/strtod.c`、`stdio/setbuf.c`、
+   `gen/assert.c`、`stdio/mktemp.c`、`stdio/freopen.c`、`stdio/sscanf.c`、
+   `stdio/vfscanf.c`，且仍在编 `libc/src/dtoa.c`（S551 起 ps1 已删：真库
+   `strtod.c` 自带 `__dtoa`，两份定义会冲突）。
+3. `build_sh.sh` 的 `$tools` 没有 `mkfs.jlfs`（S566 新增）；`build_iso.sh`
+   没把 `out/userland/mkfs.jlfs.elf` 放进 `/bin/MKFS.JLF`（ISO9660 8.3 截断，
+   运行盘里名字是 `/bin/mkfs.jlf`）。
+4. 新增 `tools/mk_ksrc_jlfs.sh`（ps1 的对应物，此前 bash 侧完全没有，Ubuntu
+   上就做不了“客机内编译内核”）：同样支持 `-Out/-Size/-Ipg/-Src/-Dest/-Extra`，
+   把 `kernel/` 映射到镜像里的 `/usr/src/sys`，跳过 `legacy/`、`.git/`，检查
+   48/128 字节的名字与路径上限，最后调 `hdd/mkjlfs.sh --spec-file`。
+5. `tools/run_qemu_test.sh` 缺 `-Disk`（ide0 主盘）、`-BootTimeoutSec`、
+   `-MemMB`，且 `-WaitFor` 固定只等 15 秒 —— 没有这些就没法在 Ubuntu 上跑
+   客机内构建/挂载测试。已补齐（`-Mem` 作为旧名保留）。
+6. 仓库里 `bsd45/rootfs_overlay/usr/gcc-2.3.3/` 下 6 个条目（`tconfig.h`、
+   `tm.h`、`md`、`aux-output.c`、`cc.1`、`cpp.1`）是 mode 120000 的“符号
+   链接”，其中 4 个 blob 存的是整份源文件内容 → Linux 检出后变成指向整段
+   文本的坏链接（`md`、`aux-output.c` 直接丢失），`xorriso` 报
+   `Rock Ridge path too long: '/usr/gcc-2.3.3/tconfig.h'`，ISO 打包失败。
+   已把这 6 个条目改回普通文件（内容不变，与 Windows 工作树一致）。
+
+**再修一个内核真 bug：ATA 轮询上限太短（`kernel/driver/pc/ata.c`）**
+现象：Ubuntu 上客机内编译到第 ~20 个文件时刷出 `ata_read: bsy timeout`，
+之后每次 I/O 都是 `ata_read: setup failed st=58 err=0`（0x58 =
+DRDY|DSC|DRQ），构建全线 FAIL。根因：`ata_wait()` 上限是 200000 次状态
+轮询；宿主 write() 卡住时 QEMU 块层迟迟不完成命令，客户机在状态口空转超时，
+而超时的命令还在飞 → 驱动器保持 BSY/DRQ → 之后每次 `ata_setup_lba()` 都失败，
+**一次慢写就把整块盘弄死**。修法：上限放宽到 `ATA_POLLS=4000000`（真实磁盘
+毫秒级就退出循环），并在超时/ABRT 路径调新的 `ata_recover()`
+（`ata_reset()+ata_probe()`），让一次失败只损失一次 I/O。同一份源码在
+Windows 宿主上 73/73 通过，说明是环境（两层虚拟化 + TCG 的慢盘）触发，
+不是代码回归。
+
+**验证（Ubuntu 上实测）**
+- `bash build_kernel.sh` → `build/bsd45.elf`（native gcc→ld）。
+- `bash build_sh.sh` → `sh.elf` + 全部 /bin 小工具（含 `mkfs.jlfs.elf`，98 KB）。
+- `bash build_sh.sh -t test` → `test.elf`。
+- `bash build_all.sh` → 上面几步 + 内核 + rootfs JLFS（2819/4096 inode，
+  2633 项）+ ISO 134,434,816 字节（内核 LBA 65536）。
+- `bash tools/test_s3.sh` → PASSED（`sh -c` 与交互式两条）。
+- 客机 `/bin/mkfs.jlf` 格式化 64 MiB 空盘：与 `hdd/mkjlfs.sh` 产物 `cmp`
+  完全一致；重启后 `jlfs: mounted`，`echo ubuntu-rw > /mnt/u.txt` + `cat` 成功。
+- `tools/mk_ksrc_jlfs.sh` → 1129 个文件（1128 个内核源 + 客机构建脚本）、
+  7,275,415 字节、1246/2048 inode。
+- 客机内 `sh /mnt/usr/src/build_kernel_guest.sh` → **73 ok / 0 FAIL**、
+  `LINK-RC=1`（60 条 Lite2 死代码，`-noinhibit-exec` 仍写出），产物
+  237,044 字节；取回宿主用 `build_iso.ps1 -Kernel` 打包后启动：
+  `4.5BSD-Lite2 ELF kernel` → `BSD/386 monitor` → `init: starting /bin/sh`。
+- Windows 侧回归：`test_s3.ps1` PASSED；空盘 `/bin/mkfs.jlf` 仍正常
+  （回读校验通过）。
+
+**已知差异（不影响使用）**
+- `build_sh.sh` 还没有 ps1 的 `-Target yacc|flex`（S551 加在 ps1 侧）；
+  `rootfs_overlay/usr/bin/{yacc,flex,as,ld,ar,cc1,cpp}` 是入库的成品，
+  `make_rootfs_jlfs.sh` 直接取用，所以 Ubuntu 链路不需要重编 guest 工具链。
+- bash 版 `hdd/mkjlfs.sh` 是纯 bash 逐块写，rootfs 打包约 6-8 分钟
+  （ps1 约 20 秒）；功能一致，只是慢。
 
 ### S566：客户机内 mkfs.jlfs（写 /dev/wd0c，与宿主产物逐字节相同，2026-12-13）
 

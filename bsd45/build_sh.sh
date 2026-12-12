@@ -155,7 +155,8 @@ done
 step "port glue"
 compile_c "$ws/libc/src/libc_sys.c"      "$obj/libc_sys.o"      && add "$obj/libc_sys.o"
 compile_c "$ws/libc/src/pthread.c"       "$obj/pthread_lib.o"   && add "$obj/pthread_lib.o"
-compile_c "$ws/libc/src/dtoa.c"          "$obj/dtoa.o"          && add "$obj/dtoa.o"
+# S551: no dtoa.c shim any more - the real 4.4BSD strtod.c carries __dtoa and
+# a second definition would collide at link time (build_sh.ps1 dropped it too).
 compile_c "$ws/libc/src/histedit_stub.c" "$obj/histedit_stub.o" && add "$obj/histedit_stub.o"
 
 step "4.5BSD libc subset"
@@ -167,7 +168,7 @@ libc_files=(
 	string/strcasecmp.c string/strerror.c
 	string/memchr.c string/memcmp.c
 	stdlib/atoi.c stdlib/atol.c stdlib/strtol.c
-	stdlib/strtoul.c stdlib/malloc.c
+	stdlib/strtoul.c stdlib/malloc.c stdlib/strtod.c
 	stdlib/calloc.c stdlib/exit.c stdlib/atexit.c stdlib/getenv.c
 	stdlib/qsort.c stdlib/abs.c stdlib/div.c stdlib/ldiv.c stdlib/rand.c
 	stdlib/abort.c stdlib/getopt.c gen/setmode.c gen/wait3.c gen/exec.c
@@ -177,7 +178,7 @@ libc_files=(
 	stdio/printf.c stdio/vfprintf.c stdio/sprintf.c stdio/snprintf.c
 	stdio/vsnprintf.c stdio/vsprintf.c stdio/perror.c stdio/fflush.c
 	stdio/refill.c stdio/rget.c stdio/wbuf.c stdio/wsetup.c
-	stdio/makebuf.c stdio/setvbuf.c stdio/fwalk.c stdio/fpurge.c
+	stdio/makebuf.c stdio/setvbuf.c stdio/setbuf.c stdio/fwalk.c stdio/fpurge.c
 	stdio/fseek.c stdio/ftell.c stdio/rewind.c stdio/fdopen.c
 	stdio/fileno.c stdio/feof.c stdio/ferror.c stdio/clrerr.c
 	stdio/ungetc.c stdio/gets.c stdio/puts.c stdio/getc.c
@@ -185,6 +186,11 @@ libc_files=(
 	gen/isatty.c gen/opendir.c gen/readdir.c gen/closedir.c
 	gen/telldir.c gen/seekdir.c gen/rewinddir.c
 	gen/glob.c gen/fnmatch.c
+	# S551: yacc needs __assert (4.4BSD assert.h expands to it) and mktemp;
+	# flex 2.5.2 needs freopen and sscanf (sscanf.c delegates to __svfscanf
+	# in vfscanf.c).  Keep in step with build_sh.ps1.
+	gen/assert.c stdio/mktemp.c
+	stdio/freopen.c stdio/sscanf.c stdio/vfscanf.c
 	stdio/stdio.c stdio/fvwrite.c
 )
 for f in "${libc_files[@]}"; do
@@ -344,7 +350,8 @@ if [ "$target" = "sh" ]; then
 	sh_c=(alias.c cd.c error.c eval.c exec.c expand.c input.c
 	      jobs.c mail.c main.c memalloc.c miscbltin.c mystring.c
 	      options.c parser.c redir.c show.c trap.c output.c var.c
-	      builtins.c init.c nodes.c syntax.c arith.c arith_lex.c)
+	      builtins.c init.c nodes.c syntax.c arith.c arith_lex.c
+	      testbltin.c)
 	for f in "${sh_c[@]}"; do
 		compile_bg "$gen/$f" "$obj/sh_${f%.c}.o"
 	done
@@ -397,7 +404,7 @@ if [ "$target" = "sh" ]; then
 	tools=(echo ls cat mkdir rmdir kill sleep rm cp mv wc grep head tail df mount
 	       ps uname true false date vmstat mmaptest subtest pthread schedtest
 	       pthpreempt pthmain aiotest rdstress uring spin cowtest crash badptr ipctest
-	       proctest fdbench cpubench)
+	       proctest fdbench cpubench mkfs.jlfs)
 	for tool in "${tools[@]}"; do
 		tobj="$obj/$tool.o"
 		compile_c "$ws/libexec/$tool.c" "$tobj" || continue
