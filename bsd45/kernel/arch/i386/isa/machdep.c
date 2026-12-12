@@ -915,12 +915,13 @@ struct soft_segment_descriptor ldt_segs[] = {
 	1  			/* limit granularity (byte/page units)*/ } };
 
 /* table descriptors - used to load tables by microp */
+/* 中文：内容在 init386() 里填（结构体不依赖 packed 的 6 字节布局） */
 struct region_descriptor r_gdt = {
-	sizeof(gdt)-1,(char *)gdt
+	0, 0, 0
 };
 
 struct region_descriptor r_idt = {
-	sizeof(idt)-1,(char *)idt
+	0, 0, 0
 };
 
 /* 中文：在 IDT 的 idx 号表项中填入中断/陷阱门：设置处理函数偏移、内核代码选择子、类型 typ、权限 dpl 并置存在位 */
@@ -1073,6 +1074,14 @@ init386(first) { extern ssdtosd(), lgdt(), lidt(), lldt(), etext;
 #if	NISA >0
 	isa_defaultirq();
 #endif
+
+	/* 中文：把 GDTR/IDTR 的 limit 和 base 按硬件 6 字节布局填好再装载 */
+	r_gdt.rd_limit = sizeof(gdt) - 1;
+	r_gdt.rd_base_lo = (unsigned)gdt;
+	r_gdt.rd_base_hi = (unsigned)gdt >> 16;
+	r_idt.rd_limit = sizeof(idt) - 1;
+	r_idt.rd_base_lo = (unsigned)idt;
+	r_idt.rd_base_hi = (unsigned)idt >> 16;
 
 	lgdt(&r_gdt);
 	lidt(&r_idt);

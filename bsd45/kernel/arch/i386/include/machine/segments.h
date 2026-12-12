@@ -31,29 +31,25 @@
 /*
  * Memory and System segment descriptors
  */
+/*
+ * Memory and System segment descriptors - exactly 8 bytes.
+ *
+ * gcc 2.3.3 does not honour __attribute__((packed)) and never lets a bitfield
+ * share a 32-bit unit: 16+24 bits already needs a second unit and the
+ * remaining 23 bits a third, so the bitfield version came out 12 bytes.
+ * That made union descriptor 12 bytes and gdt[] 12-byte strided, which shifted
+ * every GDT entry by 4 bytes; the in-guest kernel then #DF'd on its first
+ * `mov %ax,%ds' right after lgdt.  The hardware layout is two little-endian
+ * 32-bit words and ssdtosd() already writes offsets 0 and 4, so it is spelled
+ * that way here (no code accesses the individual sd_* fields).
+ */
 /* 作用：段描述符，描述段的基址、界限、权限与类型 */
 struct	segment_descriptor	{
-	/* sd_lolimit：段描述符：界限低16位 */
-	unsigned sd_lolimit:16 ;	/* segment extent (lsb) */
-	/* sd_lobase：段描述符：基址低16位 */
-	unsigned sd_lobase:24 ;		/* segment base address (lsb) */
-	/* sd_type：段描述符：类型 */
-	unsigned sd_type:5 ;		/* segment type */
-	/* sd_dpl：段描述符：描述符特权级 */
-	unsigned sd_dpl:2 ;		/* segment descriptor priority level */
-	/* sd_p：段存在位（present） */
-	unsigned sd_p:1 ;		/* segment descriptor present */
-	/* sd_hilimit：段描述符：界限高16位 */
-	unsigned sd_hilimit:4 ;		/* segment extent (msb) */
-	/* sd_xx：段描述符：保留位 */
-	unsigned sd_xx:2 ;		/* unused */
-	/* sd_def32：段描述符：32位默认操作数标志 */
-	unsigned sd_def32:1 ;		/* default 32 vs 16 bit size */
-	/* sd_gran：段描述符：粒度标志 */
-	unsigned sd_gran:1 ;		/* limit granularity (byte/page units)*/
-	/* sd_hibase：段描述符：基址高16位 */
-	unsigned sd_hibase:8 ;		/* segment base address  (msb) */
-} __attribute__((packed)) ;
+	/* sd_ll：limit[15:0] | base[15:0]<<16 */
+	unsigned sd_ll;			/* limit (lsb) + base (lsb) */
+	/* sd_hh：base[23:16] | type/dpl/p<<8 | hilimit<<16 | flags<<20 */
+	unsigned sd_hh;			/* base (msb) + access + limit/flag (msb) */
+};
 
 /*
  * Gate descriptors (e.g. indirect descriptors)
@@ -178,12 +174,21 @@ extern sdtossd() ;	/* to encode a sd */
  * region descriptors, used to load gdt/idt tables before segments yet exist
  */
 /* 作用：段表区域描述符（GDTR/LDTR 使用的基址与界限） */
+/*
+ * Must be exactly 6 bytes: lgdt/lidt read limit:16 followed by base:32.
+ * gcc 2.3.3 does not honour __attribute__((packed)) for this struct: it
+ * pads before the 4-byte pointer, which puts the base at offset 4 and makes
+ * the in-guest kernel #DF on its first `mov %ax,%ds'.  Three 16-bit members
+ * give the hardware layout on every compiler, so the base is carried as two
+ * halves and filled in at run time (see init386()).
+ */
 struct region_descriptor {
 	/* rd_limit：rd：界限/上限 */
-	unsigned rd_limit:16 ;		/* segment extent */
-	/* rd_base：rd：基址 */
-	char *rd_base;			/* base address  */
-} __attribute__((packed));	/* must be 6 bytes: lgdt/lidt read limit:16 base:32 */
+	unsigned short rd_limit;	/* segment extent */
+	/* rd_base：rd：基址（低 16 位 + 高 16 位） */
+	unsigned short rd_base_lo;	/* base address, low 16 bits */
+	unsigned short rd_base_hi;	/* base address, high 16 bits */
+};
 
 /*
  * Segment Protection Exception code bits

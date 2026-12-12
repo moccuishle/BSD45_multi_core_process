@@ -46,12 +46,16 @@
 4. **从哪继续**：**当前唯一恢复任务是“客户机内用 gcc 2.3.3 编译 BSD45 内核”，
    见本节下方 “★ S558（进行中——唯一恢复任务）”。** 该节写明了做完的、没做完的
    和恢复命令；其余 §一/§二 与 S5xx 提交记录只作历史查证，不作为开工入口。
-   本入口修订于 S564；最新提交 S564（**修 JLFS 目录三处真 bug + 客户机内 ld
+   本入口修订于 S565；最新提交 S565（**客户机内编译+链接的内核已能启动**：
+   gcc 2.3.3 忽略 `__attribute__((packed))` 导致 `region_descriptor` 非 6 字节、
+   `segment_descriptor` 位域排成 12 字节（GDT 步长错位），两处改成显式短整型/
+   双 32 位字后，客户机产出的 ELF 能打到 `4.5BSD-Lite2 ELF kernel` 横幅与
+   `bsd45>` 监视器，`usermode`/`shell` + `ls /mnt` 均正常；详见下方 S565 节）。
+   上一提交 S564（**修 JLFS 目录三处真 bug + 客户机内 ld
    链接跑通**：`dirremove` 紧凑删除、`dirstore` 精确回写 `di_size`、目录项
    名字按 namlen 比较（长度 %4==0 的名字查不到）、`glue.c` 自备 `__muldi3`、
    `build_kernel_guest.sh` 末尾按宿主顺序调 `ld -noinhibit-exec` 产出
-   `/mnt/build/bsd45.elf`；客户机内 73 ok/0 FAIL；该 ELF 暂不能启动，原因见
-   S564 节“已知限制”）。
+   `/mnt/build/bsd45.elf`；客户机内 73 ok/0 FAIL）。
    **范围口径（用户 2026-12-13 明确）：只要求在 QEMU 的 BSD45 客户机内编译出内核；
    客户机内的 ISO 打包、文件系统制作一律不做（这两件事仍只在宿主侧做）。**
    上一提交 S563（**客户机内内核编译 73/73 通过**：
@@ -218,6 +222,46 @@ guest 侧只认三件事：`PATH=/bin:/usr/bin; export PATH`、`GCC_EXEC_PREFIX=
 （脚本里已设）、`TMPDIR` 落到 JLFS（脚本里已设）。`-Keys` 用 `|` 分隔、每个 key
 是一条串口命令行；第一个 key 必须是 `shell`。
 
+### S565：客户机内编译+链接的内核已能启动（2026-12-13）
+
+> 接 S564：客户机链接出的 ELF 在 stage2 之后静默（`S2: ELF loaded, jumping to
+> kernel` 后无输出）。用 QEMU `-d int,cpu_reset` 抓到现场：#DF 于 `EIP=fe10195a`
+> （`_lgdt` 里的 `mov %ax,%ds`），`CR2` 先是 0x6ab80010。两个都是 gcc 2.3.3
+> 忽略 `__attribute__((packed))` 造成的布局错误，逐一实测定位：
+
+**1. `struct region_descriptor` 不是 6 字节**（`arch/i386/include/machine/
+segments.h`）
+旧定义 `{ unsigned rd_limit:16; char *rd_base; } __attribute__((packed))`。
+2.3.3 不认 packed，`char *` 按 4 字节对齐 → 结构体 8 字节，base 落在偏移 4。
+实测客户机镜像里 `_r_gdt` 六字节为 `07 01 | 00 00 | b8 6a 1f fe`（宿主是
+`af 00 | 00 2b 13 fe`）：limit 后面多了 2 字节空洞，`lgdt` 装进去的 GDT 基址
+因此错成 0x6ab80000 一类值，紧接着的 `mov %ax,%ds` 必 #GP → #DF。
+改为三个 `unsigned short`（limit / base_lo / base_hi），init386() 在 `lgdt`
+之前按硬件 6 字节布局赋值；`r_gdt`/`r_idt` 的静态初值改成 0。
+
+**2. `struct segment_descriptor` 的位域被排成 12 字节**（同一头文件）
+原字段 16+24+5+2+1+4+2+1+1+8 位。2.3.3 的位域不跨 32 位单元：16 位后用掉一个
+单元、24 位另起、剩下 23 位再起一个 → 12 字节；`__attribute__((packed))` 又被
+忽略。于是 `union descriptor` 从 8 字节变 12 字节，`gdt[]` 变成 12 字节步长。
+实测证据：客户机里 `sizeof(gdt)-1` = 0x107（264 = 22×12），宿主是 0xaf（176 =
+22×8）；init386 的填充循环被编成 `add $0xc,%ebx` / `add $0xc,%esi`，而硬件按
+8 字节读取第 2 项 → 读到空洞 → `mov 0x10,%ds` 仍然 #GP。
+改为两个 32 位字 `sd_ll` / `sd_hh`（`ssdtosd()` 本来就只按偏移 0 和 4 写），
+`union descriptor` 恢复 8 字节，`idt[]` 保持 2048 字节（limit 0x7ff 未变）。
+全内核没有代码直接访问 `sd_*` 位域（已 grep 确认），`gd_*` 门描述符本来就是
+8 字节，无需改动。
+
+**验证（全部实测）**
+- 宿主：全量 `build_kernel.ps1` + `build_iso.ps1` 正常；`test_s3.ps1` PASSED。
+- 客户机（QEMU 内）：73 ok / 0 FAIL（1.0/1.75 分钟检查点 43→73），
+  `LINK-RC=1`（60 条 Lite2 死代码的未定义符号，`-noinhibit-exec` 仍写出），
+  产物 `/mnt/build/bsd45.elf` 236,308 字节，`sizeof(gdt)-1` 已回到 0xaf。
+- 启动：用该客户机产物打 ISO 后启动成功 ——
+  `4.5BSD-Lite2 ELF kernel` 横幅 → `BSD/386 monitor` → `bsd45>`；
+  `usermode` 能起 `/sbin/init` 与 `/bin/sh`；带磁盘时 `shell` + `ls /mnt`
+  正常（列出 `. usr build`，RC=0）。
+- S564 里记录的“客户机产物不能启动”已由此解决。
+
 ### S563：客户机内内核编译 73/73 通过（2026-12-13）
 
 > 目标（S558 第③步）：在 BSD45 里用自家 1993 工具链（gcc 2.3.3 + gas 1.38）
@@ -318,15 +362,9 @@ ld 1.38 的长选项是**单横线**（`-noinhibit-exec`），双横线报
 ELF32 ET_EXEC，入口 `start`=0xfe101000、`_etext`=0xfe13199c、
 `_edata`=0xfe131fa0、`_end`=0xfe1f7454，单 PT_LOAD（vaddr 0xfe100000）。
 
-**已知限制（未解决，证据已留）**：把该客户机链接产物打进 ISO 启动，stage2 正常
-装载并跳到内核，随后在 `_lgdt` 的 `mov %ax,%ds` 处直接 #DF（GDT 选择子 0x10
-无效），再 #GP → 三重故障，串口在 `S2: ELF loaded, jumping to kernel` 之后无
-输出（QEMU `-d int,cpu_reset` 现场：`EIP=fe10195a ... CR3=001f8000`）。
-宿主链路能启动是因为现代 ld 用 `-ffunction-sections -fdata-sections +
---gc-sections` 丢掉了 Lite2 残留（那 60 条未定义符号全部来自这些死代码）；
-gcc 2.3.3 没有分段选项，1993 年的 ld 对这份树的 ELF 重定位也不完全可信。
-**结论：客户机内"编译 + 链接"已跑通并产出合法 ELF，但它暂时不能直接启动；
-可启动产物仍走宿主链路。**
+**已知限制（S565 已解决）**：当时该产物启动时在 `_lgdt` 的 `mov %ax,%ds` 处
+#DF。根因是 gcc 2.3.3 忽略 `__attribute__((packed))`，`region_descriptor` 与
+`segment_descriptor` 布局都不对；修法见下方 S565 节。现在客户机产物可直接启动。
 
 **回归**：`test_s3.ps1` PASSED（宿主内核 + sh + execve）。
 
