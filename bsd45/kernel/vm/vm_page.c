@@ -149,9 +149,13 @@ page_put(unsigned pa)
 		    __builtin_return_address(0));
 		return;
 	}
-	/* Pages outside the table keep the historical "exclusive owner"
-	 * behaviour; page_ref_add() returns 0 for them and is not a race. */
-	if (page_index(pa) == 0) {
+	/*
+	 * Pages outside the reference table keep the historical "exclusive
+	 * owner" behaviour.  Test coverage directly: page_index() returns 0
+	 * both for an out-of-range index and for a missing table, and 0 is
+	 * also a valid index on ports whose RAM starts at physical zero.
+	 */
+	if (page_ref == 0 || (pa >> 12) >= page_ref_pages) {
 		page_free(pa);
 		return;
 	}

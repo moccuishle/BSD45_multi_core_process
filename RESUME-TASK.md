@@ -48,8 +48,8 @@
    需要 ISO 时（Windows）：`build_iso.ps1`；全量回归：
    `bash tools/all_tests.sh`（含已知失效项，以单项脚本结果为准）。
 
-4. **从哪继续**：**当前唯一恢复任务是“VM 九项加固的剩余部分”，
-   见本节下方 “★ S573（进行中——唯一恢复任务）”。** 该节逐项标明 1–9 的真实
+4. **从哪继续**：**当前唯一恢复任务是“VM 生命周期与 OOM 剩余加固”，
+   见本节下方 “★ S574（进行中——唯一恢复任务）”。** 该节逐项标明 1–9 的真实
    状态、未验证边界和恢复命令。最近交付一行一个（完整正文见 TASKDETAILS）：
 
    - [S572](TASKDETAILS.md#s572) — fork/VMA/共享映射、zcomp 保守处理、页释放防护、可复用内核堆（2026-12-13）
@@ -80,72 +80,66 @@
 > 生成物 `bsd45/build/`、`bsd45/out/`、`bsd45/hdd/BSD45.JLFS`、`BSD45.FFS`、
 > `*.iso`、`*.img` 均不入库，克隆后由脚本重建；不要提交它们。
 
-### ★ S573（进行中 —— 唯一恢复任务）：VM 九项加固的剩余部分
+### ★ S574（进行中 —— 唯一恢复任务）：VM 生命周期与 OOM 剩余加固
 
-> 本节点是当前唯一开工入口。S558 的客户机内编译/链接已由 S563、S565 覆盖，
-> 不再作为待办；历史细节查 [TASKDETAILS](TASKDETAILS.md)。
+> 本节点是当前唯一开工入口。历史任务只作参考，不再保留多个“进行中”入口。
 > 本轮只做 Windows 构建与 QEMU，不做 Ubuntu 运行验证。
 > 硬约束：`kernel/arch/` 之外只能是架构无关的通用 C；不得新增汇编、内联汇编、
 > x86 PTE 位、寄存器或端口操作。需要这些能力时扩展 `pmap_as` 等通用接口，
-> 由 `arch/<port>/` 实现。
+> 由 `arch/<port>/` 实现。方案以整体可靠达到约 80% 为先，不为局部极端边界
+> 无限重构；每修一项必须带针对性回归。
 
-**S572 阶段 A 已完成并实测的部分**
+**截至 S573 的九项状态**
 
-- commit `907c19c`：fork/vfork 继承 `uk_p_vma[]` 与 mmap 游标；共享文件 VMA
-  在 COW 克隆后撤销子进程的物理页引用，子进程首次访问经 VMA 重新取得
-  pagecache 引用；`munmap`/exit 统一处理 present、zcomp、shared-cache 页。
-- fork 前 `vm_prepare_fork()` 尝试物化压缩页；`map_if_absent` 不再把
-  `PG_ZCOMP` 当成空 PTE。**这是保守实现，不代表压缩页组合路径已实测命中。**
-- 新增 `libexec/vmlife.c`，已进入 `build_sh.ps1` 和 ISO 的 `/bin/vmlife.elf`。
-- 2026-12-13 07:00 前 Windows/QEMU 实测：`vmlife` 的 anon-fork、shared-fork、
-  zcomp-fork/data 三项 PASS；`test_mmap`、`test_cow`、`test_fault`、
-  `test_pthread` 全部 PASSED，未见 double put/bad put/invalid free 误报。
-- `/dev/vmstat` 新增 zcomp compressed/decompressed/rejected/full 计数。
-
-**九项真实状态（不要把“编译通过”当成“运行验证过”）**
-
-1. **fork 后 mmap 继承：已完成并通过针对性实测。** 尚未覆盖所有复杂 VMA
-   拆分场景，但主路径可用。
-2. **zcomp 生命周期：部分完成。** 已补 fork 前物化、munmap/exit 槽释放和
-   `map_if_absent` 防覆盖；多次负载后 `/dev/vmstat` 仍为 compressed 0，
-   所以“已压缩页 → fork/munmap/exit”的运行期路径**尚未命中验证**。
-3. **munmap/地址空间拆除的跨核 TLB 完成屏障：未完成。** 现有
-   `pmap_as_unmap()` 只刷新本核；`zcomp_reclaim()`/COW 已有广播，不能当作
-   munmap 屏障。下一步复用 `sys/ipi.c` 的 ack/timeout，超时不得释放可能仍被
-   旧 TLB 使用的页。
+1. **fork 后 mmap 继承：主路径完成并实测。** fork/vfork 继承 VMA 与 mmap
+   游标；复杂 VMA 拆分、全部退出顺序仍可补测试，但不阻塞主流程。
+2. **zcomp 生命周期：部分完成，运行期组合路径未命中。** 已有 fork 前物化、
+   munmap/exit 槽释放和 `map_if_absent` 防覆盖；soak 中 compressed 始终为 0，
+   不能声称已验证“真实压缩页 → fork/munmap/exit”。
+3. **munmap/地址空间拆除的跨核 TLB 完成屏障：未完成，优先做。**
+   `pmap_as_unmap()` 只刷新本核；不能把 zcomp/COW 的局部广播当成 munmap
+   完成屏障。复用 `sys/ipi.c` 的 ack/timeout；超时不得释放可能仍被旧 TLB
+   使用的页，宁可隔离并计数。
 4. **pagecache/物理页/VMA 所有权：部分完成。** 已测父子共享映射、父先
-   munmap/退出、子进程读后 msync/munmap；完整 cache 淘汰、多轮 refs 基线和
-   “子先退出/父后退出”全部排列尚未测。
-5. **运行期 OOM 可恢复：未完成。** `page_alloc()` 到顶仍 panic；
-   `phy_page_alloc()`、页表增长、fault/fork/exec 的失败回滚仍需审查。
-   早期启动分配可保留 panic，运行期用户分配必须返回 ENOMEM 或终止肇事进程。
-6. **pinned 地址空间延迟回收：未完成。** `addrspace_quiesce()` 超时仍设置
-   `uk_pd_pinned` 并永久保留；需要最小 pending 队列和安全点重试，超时继续隔离。
-7. **内核 malloc/free：基础版本已完成并实测。** `kernel/sys/stubs.c` 现为
-   256 KiB 块分配器，支持 16 字节对齐、释放、相邻块合并、重复/越界 free 检查，
-   耗尽返回 NULL；监控器 `kmalloctest` PASS（释放后 used 回基线、4 KiB 可复用）。
-   尚未做长时间高碎片压力和所有 `M_WAITOK` 调用点审查，不能等同完整 BSD kmem。
-8. **用户线程栈 guard：未完成。** 自动栈按 tid 分槽，但 fault 只检查整个
-   32 MiB 窗口，没有 tid 归属/guard；需防止落入相邻线程栈，勿误伤主线程和
-   自定义栈。
-9. **重复/非法页释放：部分完成。** 已加 `page_put()` 的 PA 范围、0 引用和
-   原子竞争保护，以及 `page_free()` 的越界 PA 拒绝/计数；**直接 `page_free()`
-   的重复释放、空闲页二次入链尚未被空闲位图识别**，不能称完整解决。
+   munmap/退出、子进程读后 msync/munmap；cache 淘汰、多轮 refs 基线和
+   子先退出/父后退出的完整排列仍未测。
+5. **运行期 OOM 可恢复：未完成，优先做。** `page_alloc()` 到顶仍 panic。
+   已盘点：`vm_fault.c` 至少涉及匿名 mmap、私有文件页、zcomp refill、
+   demand-zero、COW 五处；`kern_exec.c`、页表增长和 `phy_page_alloc()` 也有
+   调用。先区分启动期与运行期，再逐个补失败回滚；不能只让分配返回 NULL。
+   验收：小内存/页耗尽测试后，肇事进程收到 ENOMEM 或 SIGSEGV，shell 仍能
+   执行 `ps`、`vmstat`、`date`。
+6. **pinned 地址空间延迟回收：未完成。** `addrspace_quiesce()` 超时设置
+   `uk_pd_pinned` 后永久保留；增加最小 pending 队列和安全点重试，超时继续
+   隔离，不能强行释放仍可能被其他 CPU 使用的页表。
+7. **内核 malloc/free：基础版本完成并实测。** 256 KiB 块分配器，16 字节对齐、
+   释放、相邻块合并、重复/越界 free 检查，耗尽返回 NULL；`kmalloctest` PASS。
+   剩余是高碎片/长期压力、所有 `M_WAITOK` 调用点和分配失败 NULL 检查。
+8. **用户栈增长边界：基础版本完成并实测。** 主栈及 16 个固定线程栈槽的最低
+   一页不再 demand-zero；自定义栈不受此分配器保护。该机制只阻止未映射页的
+   自动增长，不是预先撤销已映射页的完整 guard page，也不拦截跨过整个槽的
+   大跨度访问。工作线程槽的越界正例和自定义栈仍待补。
+9. **重复/非法页释放：部分完成。** `page_put()` 检查 PA 范围、0 引用和原子
+   竞争；`page_free()` 拒绝越界 PA。S573 又把“引用表是否覆盖”改为直接检查
+   `page_ref == 0 || (pa >> 12) >= page_ref_pages`，不再用索引 0 判断，避免
+   高物理地址端口误判。**直接 `page_free()` 的重复释放和空闲页二次入链仍未
+   被空闲位图识别。**
 
-**下次恢复顺序（整体优先，单项做到安全可用即可）**
+**下次恢复顺序**
 
-1. 先做第 3、6 项：跨核 TLB ack/timeout 与 pinned AS 延迟回收；再补第 4 项
-   的多轮 cache refs/退出顺序测试。每步跑 `vmlife`、`test_pthread`、
-   `test_preempt`、`test_cow`。
-2. 再做第 5 项 OOM 错误传播和第 9 项剩余的重复 `page_free` 检测；小内存测试后
-   shell 必须仍能执行 `ps`、`vmstat`、`date`。
-3. 第 7 项已有基础可用版本；随后做第 8 项栈 guard，并给内核堆补高碎片/长期
-   分配释放压力和关键调用点 NULL 检查。
-4. 最后才跑全量 26 套验收和 8 核 soak。历史基线为 24 PASSED / 2 FAILED；
-   两个失败是已删除功能的 `test_subsys`/`test_ipl`，不得通过删测试转绿。
-5. 压力采样：`tools/soak_p1.ps1`，在 30、60、90……510 秒共 17 个时点主动查询
-   `ps`/`vmstat`/`date`。本轮按 7:40 阶段上传截止收口，**尚未执行最终全量和
-   8.5 分钟压力，不得宣称已通过**。
+1. 第 3、6 项一起设计：跨核 TLB ack/timeout 与 pinned AS pending 重试共用
+   “未完成则隔离”的原则；每步跑 `vmlife`、`test_pthread`、`test_preempt`、
+   `test_cow`，并做 8 核短压。
+2. 第 5 项先改 `demand_page()`/`mmap_fault()` 的用户缺页路径，再改 COW、
+   zcomp、exec 和页表增长；每一处都审查已取 cache 引用、已分配页和锁的回滚。
+3. 第 4 项补 pagecache 淘汰与父子退出排列；第 9 项再增加空闲位图/双重释放
+   检测，避免重复入链。
+4. 补第 8 项工作线程越界用例、第 7 项堆压力；最后跑全量 26 套验收。
+   历史基线为 24 PASSED / 2 FAILED；两个失败是已删除功能的
+   `test_subsys`/`test_ipl`，不得通过删测试转绿。
+5. 长压使用 `tools/soak_p1.ps1 -Loops 1000 -Smp 8 -Mem 1024`，默认在
+   30、60……510 秒主动查询 `ps`/`vmstat`/`date`。若修改 VM/SMP，必须对新
+   ISO 重新跑，不能沿用 S573 的旧镜像结果。
 
 **Windows 恢复命令**
 
@@ -156,32 +150,36 @@ powershell -NoProfile -ExecutionPolicy Bypass -File build_sh.ps1 -Target sh
 powershell -NoProfile -ExecutionPolicy Bypass -File build_iso.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\test_mmap.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\test_cow.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\test_fault.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\test_pthread.ps1
-# vmlife：自动进 shell 并执行 /bin/vmlife，等待最终 PASS
+# 预期：越界子进程 SIGSEGV，父进程打印 stack-guard PASS，随后 shell 存活
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\run_qemu_test.ps1 `
-  -Keys 'shell|/bin/vmlife|exit 0' -WaitFor 'vmlife: PASS' -TimeoutSec 100
+  -Keys 'shell|/bin/vmlife stackguard|/bin/vmlife|/bin/pthread|ps|vmstat' `
+  -WaitFor 'pthreadtest: PASS' -TimeoutSec 150
 ```
 
-每阶段结束：更新本文件（已完成任务用 `### Sxxx：...` 交给
-`python sync_task_docs.py` 归档；唯一进行中的 `★ S573` 不匹配同步规则，继续留
-在 RESUME），然后提交并推 `origin main`、`alloc main`。
+每阶段结束：只编辑 RESUME，把完成内容写成 `### Sxxx：标题（YYYY-MM-DD）`，
+运行仓库根 `python sync_task_docs.py` 归档到 TASKDETAILS；唯一进行中的
+`★ S574` 不匹配同步规则，继续留在 RESUME。然后提交并推
+`origin main`、`alloc main`，核对两个远端 SHA。
 
 ### 一、当前状态（2026-12-13）
 
 - 客户机构建链：S561 → S567 连续七步打通（脚本能力、`execve` 透传环境、
   编译 73/73、JLFS 目录三处 bug、链接、启动、`mkfs.jlfs`、Ubuntu/bash 对齐）；
   流程文档见 [`docs/in-guest-kernel-build.md`](docs/in-guest-kernel-build.md)。
-- 当前唯一恢复任务：上方 “★ S573” 节。VM 九项中第 1 项已实测完成，第 7 项
-  基础堆复用已实测，第 2/4/9 项为部分完成，第 3/5/6/8 项未完成；最终全量与
-  8.5 分钟压力尚未执行。S558 自举历史已由 S563/S565 覆盖，不再是待办。
+- 当前唯一恢复任务：上方 “★ S574” 节。第 1/8 项主路径和第 7 项基础堆已实测；
+  第 2/4/9 项仍有边界，第 3/5/6 项未完成；17 时点、8.5 分钟 soak 已在 S572
+  镜像上通过，26 套全量验收和包含 S573 改动的新 ISO 长压仍待执行。
+  S558 自举历史已由 S563/S565 覆盖，不再是待办。
 - 宿主 / 虚拟机双平台构建脚本已对齐：`build_*.ps1`、`build_*.sh`、`make arch=x86|arm|amd64|mips`。
 - 更早的提交流水（S557 → S547）已归档到
   [TASKDETAILS 当前状态快照](TASKDETAILS.md#status)；逐任务概要节点见 §六。
 
 ### 二、下一步
 
-1. 按上方 “★ S573” 节继续 VM 加固：优先跨核 TLB/延迟回收、OOM 回滚，
-   再做栈 guard、完整回归和 17 时点压力。客户机内自举流程文档仅作历史参考：
+1. 按上方 “★ S574” 节继续 VM 加固：优先跨核 TLB/延迟回收、OOM 回滚，
+   再补栈边界与 cache 排列、完整回归和新 ISO 长压。客户机内自举流程文档仅作历史参考：
    [`docs/in-guest-kernel-build.md`](docs/in-guest-kernel-build.md)。
 2. 历史遗留待办（libc.a 归档、pcc ANSI 前端、ISO 深目录、JLFS 目录上限等）
    原文见 [TASKDETAILS 二、下一步](TASKDETAILS.md#next-steps)；已封板项见 §五，不要重做。
@@ -294,6 +292,7 @@ bash tools/check-x86-coupling.sh
 ### 六、已完成任务索引（概要节点 → TASKDETAILS.md）
 
 <!-- SYNC:INDEX:BEGIN -->
+- [S573](TASKDETAILS.md#s573) — 栈增长边界、页引用覆盖修正与 17 时点 soak（2026-12-13）
 <!-- SYNC:INDEX:END -->
 
 > 一个节点一行，点节点看完整正文；更早的历史条目见 `TASKDETAILS.md` 的归档部分。

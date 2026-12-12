@@ -210,16 +210,34 @@ static int
 demand_zero_addr(unsigned va)
 {
 	unsigned page = va & ~(PAGE_SIZE - 1);
+	unsigned tbase, tend;
 
 	if (cur == 0)
 		return (0);
 	if (page >= USER_HEAP_START && page < cur->uk_brk_mapped)
 		return (1);		/* heap */
-	if (page >= USER_STACK_TOP - USER_STACK_SIZE && page < USER_STACK_TOP)
+
+	/*
+	 * S573: reserve the lowest page of every fixed stack slot as a
+	 * guard.  Stack growth is downward, so an overflow faults here
+	 * instead of obtaining a page in the neighbouring slot.  Threads
+	 * share the process address space: do NOT reject an address merely
+	 * because it belongs to another tid's slot.  Custom stacks supplied
+	 * to thread_create() are outside this allocator and are not covered.
+	 */
+	tbase = USER_STACK_TOP - USER_STACK_SIZE;
+	if (page == tbase)
+		return (0);
+	if (page > tbase && page < USER_STACK_TOP)
 		return (1);		/* main 2 MB stack (S411) */
-	if (page >= UTHREAD_STACK_BASE &&
-	    page < UTHREAD_STACK_BASE + UTHREAD_STACKS * UTHREAD_STACK_SIZE)
-		return (1);		/* per-thread 2 MB stack (S411) */
+
+	tbase = UTHREAD_STACK_BASE;
+	tend = tbase + UTHREAD_STACKS * UTHREAD_STACK_SIZE;
+	if (page >= tbase && page < tend) {
+		if ((page - tbase) % UTHREAD_STACK_SIZE == 0)
+			return (0);	/* bottom page of a thread slot */
+		return (1);
+	}
 	return (0);
 }
 

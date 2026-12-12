@@ -223,12 +223,52 @@ test_zcomp_fork(void)
 	}
 }
 
-int
-main(void)
+static void
+test_stack_guard(void)
 {
-	test_anon_fork();
-	test_shared_fork();
-	test_zcomp_fork();
+#if defined(__i386__)
+	pid_t pid;
+	int st = 0;
+
+	pid = fork();
+	if (pid < 0) {
+		printf("vmlife: guard fork FAIL\n");
+		failures++;
+		return;
+	}
+	if (pid == 0) {
+		/* Lowest page of the main 2 MB stack slot is the guard. */
+		volatile char *guard = (volatile char *)0xBFA00000;
+		(void)*guard;
+		_exit(0);
+	}
+	if (wait4(pid, &st, 0, (struct rusage *)0) != pid) {
+		printf("vmlife: guard wait4 FAIL\n");
+		failures++;
+		return;
+	}
+	if (WIFSIGNALED(st) && WTERMSIG(st) == 11) {
+		printf("vmlife: stack-guard PASS (SIGSEGV)\n");
+	} else {
+		printf("vmlife: stack-guard FAIL status %x\n", st);
+		failures++;
+	}
+#else
+	(void)failures;
+	printf("vmlife: stack-guard SKIP (non-i386 address layout)\n");
+#endif
+}
+
+int
+main(int argc, char **argv)
+{
+	if (argc > 1 && strcmp(argv[1], "stackguard") == 0) {
+		test_stack_guard();
+	} else {
+		test_anon_fork();
+		test_shared_fork();
+		test_zcomp_fork();
+	}
 	if (failures == 0)
 		printf("vmlife: PASS\n");
 	else

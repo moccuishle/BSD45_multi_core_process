@@ -13,7 +13,7 @@
 
 ## 目录
 
-- **近期任务（2026-12-11 ~ 2026-12-13）**：[S572](#s572) · [S567](#s567) · [S566](#s566) · [S565](#s565) · [S564](#s564) · [S563](#s563) · [S562](#s562) · [S561](#s561) · [S556](#s556) · [S557](#s557)
+- **近期任务（2026-12-11 ~ 2026-12-13）**：[S573](#s573) · [S572](#s572) · [S567](#s567) · [S566](#s566) · [S565](#s565) · [S564](#s564) · [S563](#s563) · [S562](#s562) · [S561](#s561) · [S556](#s556) · [S557](#s557)
 - **工具链 / 客户机自举（2026-12-11）**：[S554](#s554) · [S553](#s553) · [S552](#s552) · [S551](#s551) · [S550](#s550) · [S549](#s549) · [S548](#s548)
 - **历史快照**：[一、当前状态（S506 ~ S547 提交流水）](#status) · [二、下一步（S554 暂停点）](#next-steps)
 - **历史归档（2026-11-14 ~ 2026-12-09）**：[附录：历史归档（全文）](#archive)
@@ -22,6 +22,28 @@
 ---
 
 # 第一部分：近期任务详情（2026-12-11 ~ 2026-12-13）
+
+## S573
+
+**S573：栈增长边界、页引用覆盖修正与 17 时点 soak（2026-12-13）**
+
+- `demand_zero_addr()` 将主栈 `0xBFA00000` 和每个固定 2 MiB 线程槽的最低页
+  排除出自动零填；没有按 tid 禁止共享地址空间中的跨线程访问，也未处理自定义栈。
+- `vmlife` 新增 `stackguard` 子命令和 argc/argv；i386 子进程读取主栈最低页，
+  父进程用 `wait4` 验证 `WIFSIGNALED && WTERMSIG == SIGSEGV`。非 i386 显式 SKIP。
+- `page_put()` 的引用表覆盖判断不再依赖 `page_index()` 的 0 返回值，改为直接
+  检查空表和 `pa >> 12 >= page_ref_pages`，保持表外物理页的独占释放语义。
+- Windows/QEMU 新 ISO 实测：`vmlife stackguard` PASS；默认 `vmlife`
+  anon/shared/zcomp 三项 PASS；pthread PASS；`test_mmap`、`test_cow`、
+  `test_fault` 全部 PASSED；越界后 `ps`/`vmstat` 和 shell 仍存活。
+- 8 核、1024 MiB、1000 圈 soak：555 秒正常结束，1000/1000 pthread 与 AIO
+  PASS，`user exit 0=1`，TRAP/user fault/triple fault/STACK OVERFLOW/no prompt
+  均为 0。30～510 秒共 17 个检查点全部 `qemu=up` 且 `ps`/`vmstat`/`date`
+  返回 ok；`pages inuse` 各点均为 1195，`kstack 60 cd 53 kern 715 aio 0 pt 7`
+  无增长，zcomp compressed/decompressed 均为 0。
+- **测试口径：** 该 1000 圈长压使用 commit `9627ffa` 的 S572 ISO，不包含本节点
+  的 guard/页表覆盖小修；guard 由随后的针对性测试验证。26 套全量验收仍未执行，
+  zcomp 真实压缩组合路径和 OOM 恢复仍未验证。
 
 ## S572
 
