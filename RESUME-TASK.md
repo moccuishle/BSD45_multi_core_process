@@ -279,6 +279,9 @@ bash tools/check-x86-coupling.sh
 
 ### 六、已完成任务索引（概要节点 → TASKDETAILS.md）
 
+<!-- SYNC:INDEX:BEGIN -->
+<!-- SYNC:INDEX:END -->
+
 > 一个节点一行，点节点看完整正文；更早的历史条目见 `TASKDETAILS.md` 的归档部分。
 
 **近期（2026-12-12 ~ 2026-12-13）**
@@ -322,4 +325,27 @@ bash tools/check-x86-coupling.sh
 | [`README.md`](README.md) | 项目概览、已实现模块、主要完成节点（链接到本文件与 TASKDETAILS） |
 | `RESUME-TASK.md`（本文件） | 恢复入口、当前唯一任务、状态、构建/验收判据、提交约定、已封板、概要节点索引 |
 | [`TASKDETAILS.md`](TASKDETAILS.md) | 每个任务的完整正文 + 全部历史归档 |
+
+### 任务收尾的固定动作（自动同步，2026-12-13 起）
+
+以后**只改本文件**：把完成的任务写成 `### Sxxx：标题（YYYY-MM-DD）` + 正文
+（任意位置，建议放在「二、下一步」之前），然后运行一次同步脚本：
+
+```powershell
+cd C:\Users\Administrator\Desktop\work
+python sync_task_docs.py            # 同步
+python sync_task_docs.py --check    # 只检查（有待同步项时退出码 1）
+python sync_task_docs.py --dry-run  # 只打印计划，不写文件
+```
+
+脚本会做三件事：
+
+1. 把该节正文搬进 [`TASKDETAILS.md`](TASKDETAILS.md) 的 `## Sxxx` 小节（最新在前），
+   同时更新它的目录行与「第一部分」的日期范围；
+2. 在本文件 §六 的 `<!-- SYNC:INDEX:BEGIN -->` / `<!-- SYNC:INDEX:END -->`
+   之间插入一行概要节点 `- [Sxxx](TASKDETAILS.md#sxxx) — 标题（日期）`，点节点即跳转；
+3. 幂等：重复运行不产生变化；代码围栏（三个反引号包裹的区块）里的 `### Sxxx` 不会被误搬。
+
+> 识别规则：只有 `###` 级、且以 `S<数字>` 开头的标题才算任务节点；`####` 子标题
+> 留在任务正文里。`### ★ S558` 这类不以 S 编号开头的标题不受影响。
 

@@ -267,6 +267,7 @@ bsd45/
 docs/              设计文档（cache-mmap、kernel-preemption、porting-guide、object-kernel…）
 RESUME-TASK.md     全项目唯一恢复入口（新机器只读顶部那一节）
 TASKDETAILS.md     任务完整正文 + 历史归档（RESUME-TASK.md 的节点指向这里）
+sync_task_docs.py  任务收尾同步脚本（RESUME 里写 `### Sxxx：标题` → 自动搬进 TASKDETAILS）
 os_*.md            各子系统实现笔记（smp / sched / vm / fs / kdb / 多核同步…）
 ```
 
@@ -355,3 +356,5 @@ git remote set-url --add --push origin git@github.com:moccuishle/BSD45_multiproc
 主动查询一次结果；找到 bug 不要靠猜，解决老问题 bug 不要引入新问题 bug；
 每完成一个阶段的任务之后，就上传一次到 GitHub（SSH 已初始化），并更新
 [`RESUME-TASK.md`](RESUME-TASK.md)（概要节点）与 [`TASKDETAILS.md`](TASKDETAILS.md)（完整正文）。
+只写 `RESUME-TASK.md` 里的 `### Sxxx：标题（日期）` 小节，然后运行
+`python sync_task_docs.py`，正文会自动搬进 `TASKDETAILS.md` 并在 RESUME 生成跳转节点。
