@@ -4,6 +4,9 @@
 #
 #	bash build_sh.sh              # sh.elf + every libexec tool
 #	bash build_sh.sh -t test      # test.elf (the libc self test)
+#	bash build_sh.sh -t yacc      # yacc.elf  (4.4BSD-Lite2 byacc)
+#	bash build_sh.sh -t flex      # flex.elf  (contrib flex 2.5.2)
+#	bash build_sh.sh -t pcc       # ccom.elf  (Reno pcc i386 backend)
 #
 # Sources: 4.5BSD-Lite2 usr/src/bin/sh plus a port of the libc subset it needs
 # (libc/src/libc_sys.c supplies the int 0x80 syscall layer).  Mirrors
@@ -16,9 +19,14 @@ target="sh"
 while [ $# -gt 0 ]; do
 	case "$1" in
 		-t|--target) target="${2:-sh}"; shift 2 ;;
-		*) echo "usage: $0 [-t sh|test]" >&2; exit 2 ;;
+		*) echo "usage: $0 [-t sh|test|yacc|flex|pcc]" >&2; exit 2 ;;
 	esac
 done
+case "$target" in
+	sh|test|yacc|flex|pcc) ;;
+	*) echo "build_sh.sh: unknown target '$target' (sh|test|yacc|flex|pcc)" >&2
+	   exit 2 ;;
+esac
 
 # S554: libc 只有 arch/include/src 三个子目录；include 与 src 不含汇编。
 libc="$ws/libc"
@@ -366,6 +374,73 @@ if [ "$target" = "sh" ]; then
 	done
 	[ -f "$obj/sh_echo_builtin.o" ] && add "$obj/sh_echo_builtin.o"
 	[ -f "$obj/sh_printf.o" ] && add "$obj/sh_printf.o"
+elif [ "$target" = "yacc" ]; then
+	# 4.4BSD-Lite2 byacc.  skeleton.c is checked in, so no generator step.
+	# 中文：4.4BSD-Lite2 的 byacc，skeleton.c 已入库，无需生成步骤。
+	step "compiling byacc"
+	bsdtool="$ws/rootfs_overlay/usr"
+	ysrc="$bsdtool/yacc"
+	yacc_c=(closure.c error.c lalr.c lr0.c main.c mkpar.c output.c reader.c
+	        skeleton.c symtab.c verbose.c warshall.c)
+	for f in "${yacc_c[@]}"; do
+		compile_bg "$ysrc/$f" "$obj/yacc_${f%.c}.o" -I "$ysrc" -w
+	done
+	wait
+	for f in "${yacc_c[@]}"; do
+		[ -f "$obj/yacc_${f%.c}.o" ] && add "$obj/yacc_${f%.c}.o"
+	done
+elif [ "$target" = "flex" ]; then
+	# flex 2.5.2: the distribution ships the bootstrapped scanner (scan.c) and
+	# the yacc-generated parser under MISC/ (parse.c/parse.h).  Compile them in
+	# place - do not copy them into the top of the pristine source tree.
+	# 中文：扫描器 scan.c 与 MISC/ 下的 parse.c/parse.h 都是发行版自带的，就地
+	# 编译，不往干净的源码树顶层复制。
+	step "compiling flex 2.5.2"
+	bsdtool="$ws/rootfs_overlay/usr"
+	fsrc="$bsdtool/flex-2.5.2"
+	flex_c=(ccl.c dfa.c ecs.c gen.c main.c misc.c nfa.c parse.c scan.c skel.c
+	        sym.c tblcmp.c yylex.c)
+	for f in "${flex_c[@]}"; do
+		src="$fsrc/$f"
+		[ "$f" = "parse.c" ] && src="$fsrc/MISC/parse.c"
+		compile_bg "$src" "$obj/flex_${f%.c}.o" \
+			-I "$fsrc" -I "$fsrc/MISC" -DHAVE_CONFIG_H -w
+	done
+	wait
+	for f in "${flex_c[@]}"; do
+		[ -f "$obj/flex_${f%.c}.o" ] && add "$obj/flex_${f%.c}.o"
+	done
+elif [ "$target" = "pcc" ]; then
+	# Reno pcc ccom.i386: cgram.c/rodata.c/pcclocal.h are yacc/yyfix output.
+	# build_sh.ps1 calls tools\pcc\hbuild.ps1 -PrepareOnly for them; the bash
+	# port is tools/pcc/hbuild.sh with the same interface.
+	# 中文：ccom.i386 的 cgram.c/rodata.c/pcclocal.h 由 yacc+yyfix 生成。
+	# ps1 调 hbuild.ps1 -PrepareOnly，bash 侧对应 tools/pcc/hbuild.sh。
+	step "compiling pcc ccom.i386"
+	pccsrc="$ws/rootfs_overlay/usr/pcc"
+	pgen="$bld/pcc/ccom.i386"
+	[ -d "$pccsrc" ] || { echo "missing $pccsrc" >&2; exit 1; }
+	if [ ! -f "$pgen/cgram.c" ] || [ ! -f "$pgen/rodata.c" ] ||
+	   [ ! -f "$pgen/pcclocal.h" ]; then
+		bash "$ws/tools/pcc/hbuild.sh" -Backend ccom.i386 -PrepareOnly ||
+			{ echo "hbuild.sh -PrepareOnly failed" >&2; exit 1; }
+	fi
+	pcc_c=(allo.c code.c common.c local.c local2.c match.c optim.c order.c
+	       pftn.c reader.c rel.c scan.c stab.c table.c trees.c xdefs.c
+	       cgram.c rodata.c)
+	for f in "${pcc_c[@]}"; do
+		src="$pccsrc/ccom.i386/$f"
+		[ -f "$src" ] || src="$pccsrc/mip/$f"
+		[ -f "$src" ] || src="$pgen/$f"
+		extra=(-w -DONEPASS "-Dprivate=" -I "$pgen" -I "$pccsrc/ccom.i386"
+		       -I "$pccsrc/mip" -I "$pccsrc/include")
+		[ "$f" = "common.c" ] && extra+=(-DPASS1COMMON)
+		compile_bg "$src" "$obj/pcc_${f%.c}.o" "${extra[@]}"
+	done
+	wait
+	for f in "${pcc_c[@]}"; do
+		[ -f "$obj/pcc_${f%.c}.o" ] && add "$obj/pcc_${f%.c}.o"
+	done
 else
 	step "compiling libc test program"
 	compile_c "$ws/libexec/t_libc.c" "$obj/t_libc.o" && add "$obj/t_libc.o"
@@ -378,7 +453,12 @@ if [ "$fail" -ne 0 ]; then echo "$fail file(s) failed" >&2; exit 1; fi
 # ---------------------------------------------------------------- link
 step "linking"
 elf="$outd/sh.elf"; pe="$bld/sh.pe"
-[ "$target" = "test" ] && { elf="$outd/test.elf"; pe="$bld/test.pe"; }
+case "$target" in
+	test) elf="$outd/test.elf"; pe="$bld/test.pe" ;;
+	yacc) elf="$outd/yacc.elf"; pe="$bld/yacc.pe" ;;
+	flex) elf="$outd/flex.elf"; pe="$bld/flex.pe" ;;
+	pcc)  elf="$outd/ccom.elf"; pe="$bld/ccom.pe" ;;
+esac
 libgcc="$("$CC" "${TARGET32[@]}" -print-libgcc-file-name)"
 [ -f "$libgcc" ] || libgcc=""
 
@@ -394,6 +474,16 @@ else
 fi
 fsize() { stat -c%s "$1" 2>/dev/null || wc -c < "$1"; }
 echo "built $elf ($(fsize "$elf") bytes)"
+
+if [ "$target" = "pcc" ]; then
+	# The guest copy lives next to the source tree in rootfs_overlay/usr/bin,
+	# exactly like yacc/flex; the ISO and the JLFS rootfs pick it up there.
+	# 中文：客机用的二进制装在 rootfs_overlay/usr/bin（与 yacc/flex 相同），
+	# ISO 与 JLFS rootfs 从这里取。
+	dst="$ws/rootfs_overlay/usr/bin/ccom"
+	cp -f "$elf" "$dst"
+	echo "installed $dst ($(fsize "$dst") bytes)"
+fi
 
 if [ "$target" = "sh" ]; then
 	# The tools the ISO ships in /bin.  Keep in sync with build_sh.ps1 and
