@@ -107,6 +107,8 @@
 #define	ENOENT		2
 #define	ESRCH		3
 #define	EINTR		4
+#define	EIO		5
+#define	ENXIO		6
 #define	ENOEXEC		8
 #define	EBADF		9
 #define	ECHILD		10
@@ -144,6 +146,7 @@
 #define	FD_MOUNTS	8	/* /dev/mounts */
 #define	FD_PS		9	/* /dev/ps */
 #define	FD_VMSTAT	10	/* /dev/vmstat: S17 cache counters */
+#define	FD_WD		11	/* /dev/wd0c: raw ATA sectors (mkfs.jlfs) */
 
 
 /*

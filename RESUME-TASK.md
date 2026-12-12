@@ -46,7 +46,15 @@
 4. **从哪继续**：**当前唯一恢复任务是“客户机内用 gcc 2.3.3 编译 BSD45 内核”，
    见本节下方 “★ S558（进行中——唯一恢复任务）”。** 该节写明了做完的、没做完的
    和恢复命令；其余 §一/§二 与 S5xx 提交记录只作历史查证，不作为开工入口。
-   本入口修订于 S565；最新提交 S565（**客户机内编译+链接的内核已能启动**：
+   本入口修订于 S566；最新提交 S566（**客户机内 mkfs.jlfs 打通**：内核新增
+   `/dev/wd0c` 原始 ATA 盘伪设备（open/read/write/lseek，容量用
+   `lseek(SEEK_END)` 取），用户态新增 `libexec/mkfs.jlfs.c`，与宿主
+   `hdd/mkjlfs.ps1` 产出的空文件系统**逐字节相同**（64 MiB/ipg 128 与
+   64 MiB/ipg 2048 两种，diffbytes=0）；顺带修掉一个真 bug：主通道在
+   `atapi_probe()` 后留下 ERR/ABRT 残留，原来只在“已挂载文件系统”时才
+   `ata_reset()`，空盘的第一次原始写入必败（实测 `st=0x41 err=0x04`）；
+   详见下方 S566 节）。
+   上一提交 S565（**客户机内编译+链接的内核已能启动**：
    gcc 2.3.3 忽略 `__attribute__((packed))` 导致 `region_descriptor` 非 6 字节、
    `segment_descriptor` 位域排成 12 字节（GDT 步长错位），两处改成显式短整型/
    双 32 位字后，客户机产出的 ELF 能打到 `4.5BSD-Lite2 ELF kernel` 横幅与
@@ -56,8 +64,9 @@
    名字按 namlen 比较（长度 %4==0 的名字查不到）、`glue.c` 自备 `__muldi3`、
    `build_kernel_guest.sh` 末尾按宿主顺序调 `ld -noinhibit-exec` 产出
    `/mnt/build/bsd45.elf`；客户机内 73 ok/0 FAIL）。
-   **范围口径（用户 2026-12-13 明确）：只要求在 QEMU 的 BSD45 客户机内编译出内核；
-   客户机内的 ISO 打包、文件系统制作一律不做（这两件事仍只在宿主侧做）。**
+   **范围口径（2026-12-13 更新）：客户机内编译内核、客户机内 `mkfs.jlfs`
+   都已做；客户机内的 ISO 打包不做，仍只在宿主侧做（宿主 `build_iso.ps1`
+   + `mkisofs`，内核固定落 LBA 65536）。**
    上一提交 S563（**客户机内内核编译 73/73 通过**：
    gcc 2.3.3 + gas 1.38 在 QEMU 里编完全部 73 个对象，BUILD-RC=0；
    修了 BOM、gas 缺 7 条指令、lock 前缀空格式、str r/m16、C99 混合声明、
@@ -221,6 +230,75 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\mk_ksrc_jlfs.ps1 `
 guest 侧只认三件事：`PATH=/bin:/usr/bin; export PATH`、`GCC_EXEC_PREFIX=/usr/bin/`
 （脚本里已设）、`TMPDIR` 落到 JLFS（脚本里已设）。`-Keys` 用 `|` 分隔、每个 key
 是一条串口命令行；第一个 key 必须是 `shell`。
+
+### S566：客户机内 mkfs.jlfs（写 /dev/wd0c，与宿主产物逐字节相同，2026-12-13）
+
+> 用户口径：**先做 mkfs.jlfs，ISO 部分仍由宿主打包**。结果：QEMU 客户机内
+> 一条命令就能把一块空盘做成 JLFS，产物与宿主 `hdd/mkjlfs.ps1` 出的镜像
+> **逐字节相同**；重启后该盘被内核挂 `/mnt`（rw），可写可读。
+
+**1. 内核：`/dev/wd0c` 原始 ATA 盘伪设备**（`sys/kern_syscall.c`、
+`include/sys/um_private.h`）
+客户机根目录既没有 `/dev` 也没有 mknod 系统调用，原来的 `/dev/{null,zero,tty,
+mounts,ps,vmstat}` 都是 open() 里硬识别的伪 fd。照这个样式加 `FD_WD`：
+- open：`/dev/wd0c` → `type=FD_WD, vp=0`，`len = ata_capacity()*512`
+  （lseek(fd,0,SEEK_END) 即得盘容量；LBA28 与 32 位字节偏移取交集，封顶 2 GiB）；
+  没有 ATA 主盘返回 `ENXIO`（新增 `ENXIO 6` / `EIO 5` 两个 errno）。
+- write/read：偏移与长度都必须是 512 的整数倍，且 `off/512+len/512` 不超过
+  容量，否则 `EINVAL`；真正落盘走 `ata_write()/ata_read()`，失败 `EIO`。
+- lseek 不用改：非 vnode fd 的 `off` 本来就是通用字段。
+
+**2. 真 bug：空盘的第一次原始写入必败（`sys/glue.c`）**
+现象：客户机里 `mkfs.jlf /dev/wd0c` 打印 `write failed: Input/output error`，
+但 open 成功（`ata_present()` 为真），且内核没有任何 `ata_write:` 报错。
+在 `ata_write()` 的 setup 失败分支加诊断（照 `ata_read()` 的样式，永久保留）
+后拿到真凭据：`ata_write: setup failed lba 0 st=41 err=4`
+（0x41 = DRDY|ERR，err bit2 = ABRT）。
+根因是 `atapi_probe()` 会对主通道主盘（就是 ATA 盘）发 IDENTIFY PACKET，
+该命令被 ABORT 并在**该通道**留下 ERR/ABRT 残留；`glue.c` 里已有
+`ata_reset()+ata_probe()` 的规避，但条件是 `if (from_disk)`——只在盘上挂着
+文件系统时才复位。mkfs 的目标盘恰恰是**没有文件系统的空盘**，于是带着残留
+去写，QEMU 以 ERR=0x04 中止。改为 `if (from_disk || ata_present())`：
+只要 IDENTIFY 认出了主盘就复位重探，与 `install_to_disk()` 的做法一致。
+
+**3. 用户态：`libexec/mkfs.jlfs.c`**（`build_sh.ps1` 的 `$tools` 增加
+`mkfs.jlfs`，产物 `out/userland/mkfs.jlfs.elf`）
+布局完全照 `hdd/mkjlfs.ps1`：超级块 @8192（`struct fs`，magic `0x011954`
+@+1372）、柱面组 @frag 24（native JLFS 位图，`CG_MAGIC` + 4 字节头后
+`CG_INOMAP=64` 起 inode 位图、`fragmap` 起 frag 位图，`fragmap` 先按
+`64+(ipg+7)/8` 8 字节对齐、下限 128）、inode 表 @frag 64、根目录数据 @frag
+`dblkno = 64 + (ipg/32)*8`。用法：
+`mkfs.jlfs [-s bytes] [-i ipg] [device]`，缺省设备 `/dev/wd0c`、缺省 ipg 128、
+缺省尺寸取 `lseek(SEEK_END)`。
+- 与 ps1 一致的细节：根目录只放 `.`（ps1 对 `/` 跳过 `..` 的插入），
+  `di_size=12`；我第一版按常规写了 `.`+`..`（24 字节），逐字节比较立刻
+  在 `32904` 暴露出一字节差异（`0x0c` vs `0x18`），改回 12 字节后归零。
+- 先按 `[0, dblkno*512)` 清零元数据区，再写超级块、柱面组（后者会覆盖
+  超级块 8 KiB 区里没用的后半段，ps1 的写入顺序也是如此），最后写 inode 2
+  和目录块；末尾回读一扇区（第 18 扇区）比对，确认真的落盘
+  （打印 `verified: superblock read-back matches`）。
+
+**4. ISO 8.3 限制**（`build_iso.ps1`）
+`mkisofs -iso-level 1` 扩展名只允许 3 字符，`MKFS.JLFS` 会被截成
+`MKFS.JLF`，所以**运行盘里叫 `/bin/mkfs.jlf`**；装到硬盘的 JLFS rootfs
+（`out/userland` → `make_rootfs_jlfs.ps1`）保留完整名 **`/bin/mkfs.jlfs`**。
+
+**验证（全部实测，QEMU 内）**
+- 字节同一性：64 MiB 空盘 + `mkfs.jlfs /dev/wd0c`（ipg 128）与宿主
+  `mkjlfs.ps1 -size 67108864 -ipg 128` → `diffbytes=0`；`-i 2048`
+  对 `-ipg 2048` 同样 `diffbytes=0`（两种 fragmap 分支都覆盖）。
+- 挂载：同一块盘重启 → `jlfs: mounted bsize 4096 fsize 512 frag 8 ipg 128`，
+  `ls /mnt` 空，`echo hello-mkfs > /mnt/t.txt` + `cat` 回读成功；
+  再重启 `cat /mnt/t.txt` 仍在；宿主 `jlfs_extract.py` 独立解析出
+  `ino=3, 11 bytes, "hello-mkfs\n"`。
+- 自举串联：`mk_ksrc_jlfs.ps1` 用改后的源码重打 ksrc → 客户机内
+  **73 ok / 0 FAIL**，`LINK-RC=1`（60 条 Lite2 死代码，`-noinhibit-exec`
+  仍写出），产物 236,816 字节；取出该 ELF 打 ISO 后启动正常，并在
+  **客户机自建内核**下对 48 MiB 空盘跑 `mkfs.jlf`（回读校验通过），
+  重启后 `jlfs: mounted ... ipg 128`、`echo guest-kernel-rw > /mnt/g.txt`
+  回读成功。
+- 回归：宿主 `test_s3.ps1` PASSED；已挂载 ksrc JLFS 的读写路径复测正常
+  （`echo rw-ok > /mnt/t2.txt` + `cat`）。
 
 ### S565：客户机内编译+链接的内核已能启动（2026-12-13）
 

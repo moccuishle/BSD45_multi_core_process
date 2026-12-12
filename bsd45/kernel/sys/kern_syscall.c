@@ -3,6 +3,7 @@
  * 由 usermode.c 按 4.5BSD 模块拆分，逻辑与拆分前逐行等价。
  */
 #include <sys/um_private.h>
+#include <ata.h>
 
 /* static forward declarations (same file only) */
 static int path_arg(unsigned uptr, char *buf, unsigned len);
@@ -192,6 +193,35 @@ bsd45_syscall(struct sysregs *r)
 			tf_ret(r) = n;
 			break;
 		}
+		if (cur->uk_fds[fd].used && cur->uk_fds[fd].type == FD_WD) {
+			/*
+			 * S566: raw ATA write for /dev/wd0c.  The offset is a
+			 * byte offset into the disk and both it and the length
+			 * must be sector multiples; the request is bounded by
+			 * the device capacity so a bad size cannot reach the
+			 * controller.  ATA is polled PIO, so this runs to
+			 * completion inside the syscall (BKL held, like JLFS).
+			 */
+			unsigned off = cur->uk_fds[fd].off;
+			unsigned cap = ata_capacity();
+
+			if (cur->uk_fds[fd].rw != 2) {
+				tf_ret(r) = (unsigned)-EBADF;
+				break;
+			}
+			if ((off & 511) || (len & 511) ||
+			    off / 512 + len / 512 > cap) {
+				tf_ret(r) = (unsigned)-EINVAL;
+				break;
+			}
+			if (ata_write(off >> 9, len >> 9, (const void *)buf) < 0) {
+				tf_ret(r) = (unsigned)-EIO;
+				break;
+			}
+			cur->uk_fds[fd].off = off + len;
+			tf_ret(r) = len;
+			break;
+		}
 		if (cur->uk_fds[fd].used &&
 		    (cur->uk_fds[fd].type == FD_NULL ||
 		     cur->uk_fds[fd].type == FD_ZERO)) {
@@ -231,6 +261,24 @@ bsd45_syscall(struct sysregs *r)
 		if (cur->uk_fds[fd].type == FD_ZERO) {
 			for (i = 0; i < len; i++)
 				((char *)buf)[i] = 0;
+			tf_ret(r) = len;
+			break;
+		}
+		if (cur->uk_fds[fd].type == FD_WD) {
+			/* S566: raw ATA read for /dev/wd0c (see write). */
+			unsigned off = cur->uk_fds[fd].off;
+			unsigned cap = ata_capacity();
+
+			if ((off & 511) || (len & 511) ||
+			    off / 512 + len / 512 > cap) {
+				tf_ret(r) = (unsigned)-EINVAL;
+				break;
+			}
+			if (ata_read(off >> 9, len >> 9, (void *)buf) < 0) {
+				tf_ret(r) = (unsigned)-EIO;
+				break;
+			}
+			cur->uk_fds[fd].off = off + len;
 			tf_ret(r) = len;
 			break;
 		}
@@ -500,7 +548,8 @@ bsd45_syscall(struct sysregs *r)
 		    strcmp(path, "/dev/tty") == 0 ||
 		    strcmp(path, "/dev/mounts") == 0 ||
 		    strcmp(path, "/dev/ps") == 0 ||
-		    strcmp(path, "/dev/vmstat") == 0) {
+		    strcmp(path, "/dev/vmstat") == 0 ||
+		    strcmp(path, "/dev/wd0c") == 0) {
 			int t;
 
 			t = (strcmp(path, "/dev/null") == 0) ? FD_NULL :
@@ -508,7 +557,13 @@ bsd45_syscall(struct sysregs *r)
 			    (strcmp(path, "/dev/mounts") == 0) ? FD_MOUNTS :
 			    (strcmp(path, "/dev/ps") == 0) ? FD_PS :
 			    (strcmp(path, "/dev/vmstat") == 0) ? FD_VMSTAT :
+			    (strcmp(path, "/dev/wd0c") == 0) ? FD_WD :
 			    FD_CONSOLE;
+			/* S566: no ATA master means no raw disk. */
+			if (t == FD_WD && ata_present() == 0) {
+				tf_ret(r) = (unsigned)-ENXIO;
+				break;
+			}
 			/* §7.2.1 item 7: claim under fd_lock (see fd_alloc()). */
 			/* 中文：§7.2.1 第 7 条：在 fd_lock 内认领（见 fd_alloc()）。 */
 			qspin_lock(fd_lock_of(cur));
@@ -540,6 +595,21 @@ bsd45_syscall(struct sysregs *r)
 			cur->uk_fds[fd].pipeidx = -1;
 			cur->uk_fds[fd].node = -1;
 			cur->uk_fds[fd].vp = 0;
+			/*
+			 * S566: /dev/wd0c is the whole ATA master disk, addressed
+			 * by byte offset (the fd offset is a byte offset and must
+			 * stay sector aligned).  len carries the device size so
+			 * mkfs.jlfs can find it with lseek(fd, 0, SEEK_END).
+			 * LBA28 tops out at 128 GiB, far past what a 32-bit byte
+			 * offset can express; cap the advertised size at 2 GiB.
+			 */
+			if (t == FD_WD) {
+				unsigned ns = ata_capacity();
+
+				if (ns > 4194304u)
+					ns = 4194304u;
+				cur->uk_fds[fd].len = ns * 512;
+			}
 			qspin_unlock(fd_slot_lock(cur, fd));
 			qspin_unlock(fd_lock_of(cur));
 			tf_ret(r) = (unsigned)fd;

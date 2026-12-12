@@ -308,8 +308,14 @@ ata_write(unsigned lba, unsigned nsec, const void *buf)
 	if (!ata_found || nsec == 0)
 		return (-1);
 	for (n = 0; n < nsec; n++) {
-		if (ata_setup_lba(lba + n, 1) < 0)
+		if (ata_setup_lba(lba + n, 1) < 0) {
+			printf("ata_write: setup failed lba %u st=", lba + n);
+			printf("%x", hal_inb(ATA_IO + ATA_STATUS));
+			printf(" err=");
+			printf("%x", hal_inb(ATA_IO + ATA_ERROR));
+			printf("\n");
 			return (-1);
+		}
 		hal_outb(ATA_IO + ATA_COMMAND, CMD_WRITE_LBA);
 		ata_settle();
 		{

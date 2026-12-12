@@ -852,8 +852,16 @@ main(vm_offset_t firstaddr)
 		 * PACKET，该命令被 ABORT，在该通道留下 ERR/ABRT + DRQ；QEMU 随后
 		 * 会以 ERR=0x04 中止第一次写。写 JLFS 前先复位通道并重新探测
 		 * （与 install_to_disk() 同一处理）。
+		 *
+		 * S566: this used to be gated on from_disk, so a disk with no
+		 * filesystem on it (the mkfs.jlfs target) kept the residue and
+		 * its very first raw WRITE failed.  The reset is needed whenever
+		 * the ATA master answered IDENTIFY, mounted or not.
+		 * 中文：S566：原来只在 from_disk（已挂载文件系统）时复位，于是
+		 * 尚无文件系统的空盘（mkfs.jlfs 的目标盘）留着残留状态，第一次原始
+		 * 写入即失败。只要主盘认出了设备就该复位。
 		 */
-		if (from_disk) {
+		if (from_disk || ata_present()) {
 			ata_reset();
 			if (ata_probe() != 0)
 				printf("ata: disk lost after channel reset\n");

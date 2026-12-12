@@ -198,6 +198,15 @@ $ccb2 = Join-Path $ud "ccom.elf"
 if (Test-Path $ccb2) { Copy-Item $ccb2 "$isodir\bin\CCOM.ELF" -Force }
 $vsb = Join-Path $ud "vmstat.elf"
 if (Test-Path $vsb) { Copy-Item $vsb "$isodir\bin\VMSTAT.ELF" -Force }
+# S566: guest-side mkfs for JLFS (/dev/wd0c).  ISO9660 level 1 allows a
+# three-character extension, so the live ISO carries /bin/mkfs.jlf; the JLFS
+# rootfs (make_rootfs_jlfs.ps1, fed from out\userland) keeps the full name
+# /bin/mkfs.jlfs on an installed disk.
+# 中文：客机内建 JLFS 的 mkfs.jlfs（写 /dev/wd0c）。ISO9660 level 1 的扩展名
+# 只有三个字符，所以运行盘里这个名字是 /bin/mkfs.jlf；装到硬盘的 JLFS
+# rootfs（由 out\userland 打包）保留完整名 /bin/mkfs.jlfs。
+$mkfsb = Join-Path $ud "mkfs.jlfs.elf"
+if (Test-Path $mkfsb) { Copy-Item $mkfsb "$isodir\bin\MKFS.JLF" -Force }
 $sub = Join-Path $ud "subtest.elf"
 if (Test-Path $sub) { Copy-Item $sub "$isodir\bin\SUBTEST.ELF" -Force }
 $mmb = Join-Path $ud "mmaptest.elf"
