@@ -44,12 +44,12 @@ C 代码同时服务 **i386（可链接可启动）** 与 **ARM / MIPS（可编�
 | 抢占层移植指南（HAL 边界、必须实现的钩子） | [`docs/porting-guide.md`](docs/porting-guide.md) |
 | KLT 手动测试指南 | [`bsd45/vms/README-KLT-TEST.md`](bsd45/vms/README-KLT-TEST.md) |
 | ISO→虚拟磁盘安装指南 | [`bsd45/vms/README-INSTALL.md`](bsd45/vms/README-INSTALL.md) |
-| 缓存 / mmap / 地址空间设计 | [`docs/cache-mmap.md`](docs/cache-mmap.md)、[`os_vm.md`](os_vm.md) |
-| 调度 / 优先级实现 | [`docs/kernel-preemption.md`](docs/kernel-preemption.md)、[`os_sched.md`](os_sched.md) |
-| SMP / 多核适配（拓扑、AP、每核 TSS、多核调度、IPI） | [`os_smp.md`](os_smp.md) |
-| 文件系统实现清单（ISO9660/FFS/JLFS/tmpfs/sysfs） | [`os_fs.md`](os_fs.md) |
-| 进程与线程实现（proc/TCB、fork/exec、KLT） | [`os_thread-process.md`](os_thread-process.md) |
-| 内核调试器（kdb）与 VMware 调试 | [`os_kdb.md`](os_kdb.md)、[`os_vmware_debug.md`](os_vmware_debug.md) |
+| 缓存 / mmap / 地址空间设计 | [`docs/cache-mmap.md`](docs/cache-mmap.md)、[`os_vm.md`](osmd/os_vm.md) |
+| 调度 / 优先级实现 | [`docs/kernel-preemption.md`](docs/kernel-preemption.md)、[`os_sched.md`](osmd/os_sched.md) |
+| SMP / 多核适配（拓扑、AP、每核 TSS、多核调度、IPI） | [`os_smp.md`](osmd/os_smp.md) |
+| 文件系统实现清单（ISO9660/FFS/JLFS/tmpfs/sysfs） | [`os_fs.md`](osmd/os_fs.md) |
+| 进程与线程实现（proc/TCB、fork/exec、KLT） | [`os_thread-process.md`](osmd/os_thread-process.md) |
+| 内核调试器（kdb）与 VMware 调试 | [`os_kdb.md`](osmd/os_kdb.md)、[`os_vmware_debug.md`](osmd/os_vmware_debug.md) |
 | 设计与路线（历史规划） | [`docs/object-kernel.md`](docs/object-kernel.md)、[`os.md`](os.md) |
 | Windows 环境安装记录（MSYS2 + qemu） | [`ai_install_gccenv.md`](ai_install_gccenv.md)、[`hole_trap.md`](hole_trap.md) |
 
@@ -150,7 +150,7 @@ C 代码同时服务 **i386（可链接可启动）** 与 **ARM / MIPS（可编�
 - 开关：`smpon`（AP 上线）+ `smpuser`（AP 是否参与用户调度，默认关；
   `os_smp.md` §5.2 记录了仍存在的 TRAP 12 与排查方向）。
 - monitor：`cpuinfo` / `smpon` / `smpuser` / `smpping` / `smpinfo` /
-  `memplan`。详见 [`os_smp.md`](os_smp.md)。
+  `memplan`。详见 [`os_smp.md`](osmd/os_smp.md)。
 
 ### 用户态 / 工具链 / 安装
 
@@ -268,7 +268,8 @@ docs/              设计文档（cache-mmap、kernel-preemption、porting-guide
 RESUME-TASK.md     全项目唯一恢复入口（新机器只读顶部那一节）
 TASKDETAILS.md     任务完整正文 + 历史归档（RESUME-TASK.md 的节点指向这里）
 sync_task_docs.py  任务收尾同步脚本（RESUME 里写 `### Sxxx：标题` → 自动搬进 TASKDETAILS）
-os_*.md            各子系统实现笔记（smp / sched / vm / fs / kdb / 多核同步…）
+os.md              项目设计与路线（历史规划，保留在根目录）
+osmd/              各子系统实现笔记（os_*.md：smp / sched / vm / fs / kdb / 多核同步…）
 ```
 
 ## 验收
@@ -315,7 +316,7 @@ Windows 与 Ubuntu（26.04）双平台跑同一套 `*.ps1`/`*.sh`：
 
 只有同时具备这些条件，turnstile 的链表维护 / donor 排序 / 嵌套恢复
 开销才划算；否则当前 O(1) 的 TCB 标量继承更合适。
-（相关讨论见 [`os_sched.md`](os_sched.md) 问题三、问题五。）
+（相关讨论见 [`os_sched.md`](osmd/os_sched.md) 问题三、问题五。）
 
 ## 恢复 / 重建
 

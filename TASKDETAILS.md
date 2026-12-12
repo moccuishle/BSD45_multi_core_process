@@ -2238,7 +2238,7 @@ ALL SUITES PASSED
 - **本文**：唯一恢复入口；S0–S17 记录、构建/验收、43+ 坑、附录 A（S10–S16 历史）
 - [`docs/cache-mmap.md`](docs/cache-mmap.md)：S17 设计、数据流、坑
 - [`shell.md`](shell.md)：PowerShell → bash 的固化写法与避坑
-- [`os_lock_preempt.md`](os_lock_preempt.md)：**锁设计方法论 + BSD45 的 IRQL/
+- [`os_lock_preempt.md`](osmd/os_lock_preempt.md)：**锁设计方法论 + BSD45 的 IRQL/
   preempt 改造方案**（锁的对象是"执行流 × 共享状态"、五步决策链、执行流 ×
   数据锁选择矩阵、BSD45 现状与改造路线、风险与验收清单、代码引用索引）。
   去掉 BKL 之前先读它，尤其是"哪些地方不能被抢占、哪些地方不能被锁"。
