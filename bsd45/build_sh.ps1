@@ -385,7 +385,8 @@ if ($Target -eq "sh") {
         "alias.c","cd.c","error.c","eval.c","exec.c","expand.c","input.c",
         "jobs.c","mail.c","main.c","memalloc.c","miscbltin.c","mystring.c",
         "options.c","parser.c","redir.c","show.c","trap.c","output.c","var.c",
-        "builtins.c","init.c","nodes.c","syntax.c","arith.c","arith_lex.c"
+        "builtins.c","init.c","nodes.c","syntax.c","arith.c","arith_lex.c",
+        "testbltin.c"
     )
     $shItems = @()
     foreach ($f in $sh_c) {

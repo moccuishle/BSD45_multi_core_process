@@ -46,7 +46,10 @@
 4. **从哪继续**：**当前唯一恢复任务是“客户机内用 gcc 2.3.3 编译 BSD45 内核”，
    见本节下方 “★ S558（进行中——唯一恢复任务）”。** 该节写明了做完的、没做完的
    和恢复命令；其余 §一/§二 与 S5xx 提交记录只作历史查证，不作为开工入口。
-   本入口修订于 S558；最新提交 S558（客户机内内核构建脚本
+   本入口修订于 S561；最新提交 S561（**客户机脚本能力收口**：
+   `test`/`[` 做成 sh 内建（4.4BSD-Lite2 求值器）、`mkdir -p` 幂等、
+   `rm -f` 静默；QEMU 实机验证与 `test_s3.ps1` PASSED，详见下方 S561 节）。
+   上一提交 S558（客户机内内核构建脚本
    `bsd45/build_kernel_guest.sh` + `tools/mk_ksrc_jlfs.ps1 -Extra`；
    全量编译尚未跑通，详见下方 S558 节）。
    上一提交 S556（**cfront 1.0/1.2.1/2.0 源码库与
@@ -199,6 +202,47 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\mk_ksrc_jlfs.ps1 `
 guest 侧只认三件事：`PATH=/bin:/usr/bin; export PATH`、`GCC_EXEC_PREFIX=/usr/bin/`
 （脚本里已设）、`TMPDIR` 落到 JLFS（脚本里已设）。`-Keys` 用 `|` 分隔、每个 key
 是一条串口命令行；第一个 key 必须是 `shell`。
+
+### S561：先让客户机能真正跑脚本（test/[ 内建 + mkdir -p + rm -f，2026-12-13）
+
+> 为什么要先做这件：S558 第 ③ 步要在 guest 里跑 `build_kernel_guest.sh`。
+> 先实测了 4.5BSD `/bin/sh` 到底能不能执行脚本、脚本里需要的东西齐不齐。
+
+**实测结论（QEMU，S558 的 ISO）**
+
+- `sh /tmp/p.sh` 正常执行（`SCRIPT-OK`）；函数 `f(){}`、`case`、`for`、`${x#a}`、
+  `${x%%c}` 全部可用。**即：4.5BSD sh 就是 Almquist 的 sh（ash/dash 同源），
+  脚本文件与这些语法本来就支持，不需要移植 bash/ash。**
+- 缺的是两样：`[`/`test` 完全不存在（`[: not found`），`mkdir -p` 不支持
+  （把 `-p` 当目录名，随后 `No such file or directory`），`rm -f` 不识别 `-f`
+  （只是被当选项跳过，删不存在的文件还会报错）。
+
+**改动（都用 4.4BSD 权威源码，未手写算法）**
+
+- `userland/src/bin/sh/testbltin.c`（新增）：4.4BSD-Lite2
+  `usr/src/bin/test/test.c` 的运算符优先级求值器 + `operators.h` 的表，
+  做成 shell 内建 `test`/`[`；唯一行为差异是错误路径改用 longjmp 返回状态 2
+  （原来 `err()/errx()` 会把整个 shell 结束）。`builtins.def` 里原来被注释掉的
+  `#exprcmd expr test [` 换成 `testcmd test [`；`build_sh.ps1` 的 sh 源清单加
+  `testbltin.c`。做成内建而不是 `/bin/[` 的原因是 ISO9660 level 1 不接受 `[`
+  这个文件名，live CD 上会丢。
+- `libexec/mkdir.c`：`-p` 采用 4.4BSD-Lite2 `build()` 的逐级遍历（跳过开头 `/`、
+  忽略末尾 `/`），但按 POSIX 改成幂等（已存在不算错、最后一级也由它建），
+  因为脚本重启后会重复 `mkdir -p` 同一个 JLFS 目录。
+- `libexec/rm.c`：`-f` 忽略不存在的文件并静默，`-rf`/`-fr` 可组合；无参数且无
+  `-f` 仍报 usage。
+
+**验证（QEMU 实机 + 回归）**
+
+- `if [ -n x ]`、`[ abc = abc ]`、`[ 3 -gt 2 ]`、`[ ! -e /nope ]`、`[ -d /bin ]`、
+  `[ -f /bin/sh ]` 全部按预期；
+- `mkdir -p /tmp/x/y/z` 后 `ls /tmp/x/y` 有 `z`，**重复执行返回 0**；
+- `rm -f /tmp/nothere` 静默且 `$?`=0；
+- `[`（缺 `]`）打印 `test: ] missing`、状态 2，shell 继续执行下一条；
+- 脚本文件里 `for`/`if`/`[ ]` 组合正常；
+- `tools/test_s3.ps1` **PASSED**（`sh -c`、交互式、exit 3/7）。
+
+**下一步**：回到 S558 第 ③ 步，重打 `build\ksrc.jlfs` 后在 guest 里跑全量内核编译。
 
 ### ☆ cfront 自举（暂停中，2026-12-11，S556；历史参考，非入口）
 

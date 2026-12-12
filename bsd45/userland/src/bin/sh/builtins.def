@@ -81,6 +81,9 @@ setvarcmd	setvar
 shiftcmd	shift
 trapcmd		trap
 truecmd		: true
+# S561: test/[ are builtins (4.4BSD-Lite2 usr/src/bin/test evaluator) so
+# scripts work without /bin/test and without depending on PATH.
+testcmd		test [
 umaskcmd	umask
 unaliascmd	unalias
 unsetcmd	unset
