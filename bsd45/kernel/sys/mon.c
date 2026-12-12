@@ -12,6 +12,7 @@
 #include <sys/kprocess.h>
 #include <sys/user.h>
 #include <sys/reboot.h>
+#include <sys/malloc.h>
 
 #include <vm/vm.h>
 #include <vm/vm_page.h>
@@ -36,6 +37,48 @@
 #include <vm/mem_plan.h>
 extern void cow_print(void);
 extern int install_to_disk(void);
+extern void malloc_stats(unsigned *, unsigned *, unsigned *);
+
+static void
+cmd_kmalloctest(void)
+{
+	unsigned used0, high0, fail0, used1, high1, fail1;
+	void *a, *b, *c;
+	int i, ok = 1;
+
+	malloc_stats(&used0, &high0, &fail0);
+	a = malloc(300, M_TEMP, M_NOWAIT);
+	b = malloc(4096, M_TEMP, M_NOWAIT);
+	c = malloc(33, M_TEMP, M_NOWAIT);
+	if (a == 0 || b == 0 || c == 0) {
+		printf("kmalloctest: FAIL alloc\n");
+		return;
+	}
+	for (i = 0; i < 300; i++)
+		((unsigned char *)a)[i] = (unsigned char)i;
+	for (i = 0; i < 33; i++)
+		((unsigned char *)c)[i] = (unsigned char)(0xa0 + i);
+	free(a, M_TEMP);
+	free(b, M_TEMP);
+	free(c, M_TEMP);
+	malloc_stats(&used1, &high1, &fail1);
+	if (used1 != used0) {
+		printf("kmalloctest: FAIL used %u -> %u\n", used0, used1);
+		ok = 0;
+	}
+	a = malloc(4096, M_TEMP, M_NOWAIT);
+	if (a == 0) {
+		printf("kmalloctest: FAIL reuse alloc\n");
+		ok = 0;
+	} else {
+		for (i = 0; i < 4096; i += 257)
+			((unsigned char *)a)[i] = (unsigned char)i;
+		free(a, M_TEMP);
+	}
+	if (ok)
+		printf("kmalloctest: PASS (used %u high %u failures %u)\n",
+		    used0, high1, fail1 - fail0);
+}
 
 extern vm_offset_t avail_start, avail_end, virtual_avail, virtual_end;
 extern int KPTphys;
@@ -748,6 +791,8 @@ monitor(void)
 			clock_print();
 		else if (!strcmp(line, "lat"))
 			clock_lat_print();
+		else if (!strcmp(line, "kmalloctest"))
+			cmd_kmalloctest();
 		else if (!strcmp(line, "zcomp"))
 			zcomp_print();
 		else if (!strcmp(line, "zcomptest")) {

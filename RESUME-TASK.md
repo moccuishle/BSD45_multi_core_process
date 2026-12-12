@@ -48,10 +48,11 @@
    需要 ISO 时（Windows）：`build_iso.ps1`；全量回归：
    `bash tools/all_tests.sh`（含已知失效项，以单项脚本结果为准）。
 
-4. **从哪继续**：**当前唯一恢复任务是“客户机内用 gcc 2.3.3 编译 BSD45 内核”，
-   见本节下方 “★ S558（进行中——唯一恢复任务）”。** 该节写明了做完的、没做完的
-   和恢复命令。最近交付一行一个（完整正文见 TASKDETAILS）：
+4. **从哪继续**：**当前唯一恢复任务是“VM 九项加固的剩余部分”，
+   见本节下方 “★ S573（进行中——唯一恢复任务）”。** 该节逐项标明 1–9 的真实
+   状态、未验证边界和恢复命令。最近交付一行一个（完整正文见 TASKDETAILS）：
 
+   - [S572](TASKDETAILS.md#s572) — fork/VMA/共享映射、zcomp 保守处理、页释放防护、可复用内核堆（2026-12-13）
    - [S568](docs/in-guest-kernel-build.md) — 客机构建流程文档 + `hdd/jlfs_extract.py` 入库（2026-12-13）
    - [S567](TASKDETAILS.md#s567) — Ubuntu/bash 链路补齐（VMware 实测；`-t sh|test|yacc|flex|pcc`、`hbuild.sh`）（2026-12-13）
    - [S566](TASKDETAILS.md#s566) — 客户机内 `mkfs.jlfs`，与宿主产物逐字节相同（2026-12-13）
@@ -79,96 +80,109 @@
 > 生成物 `bsd45/build/`、`bsd45/out/`、`bsd45/hdd/BSD45.JLFS`、`BSD45.FFS`、
 > `*.iso`、`*.img` 均不入库，克隆后由脚本重建；不要提交它们。
 
-### ★ S558（进行中 —— 唯一恢复任务）：客户机内用 gcc 2.3.3 编译 BSD45 内核
+### ★ S573（进行中 —— 唯一恢复任务）：VM 九项加固的剩余部分
 
-> 用户要求（原话）：在 QEMU / VMware 的 bsd45 虚拟机 `/usr/bin` 下，执行
-> `rootfs_overlay\usr\bin` 里那套 1993 年工具链（gcc 2.3.3 驱动 + cpp + cc1 +
-> as 1.38 + ld 1.38），**编译 BSD45 内核本身**，产物写到可写盘上。
-> 不是交叉编译，也不是宿主编好塞进去——是 guest 自举。
+> 本节点是当前唯一开工入口。S558 的客户机内编译/链接已由 S563、S565 覆盖，
+> 不再作为待办；历史细节查 [TASKDETAILS](TASKDETAILS.md)。
+> 本轮只做 Windows 构建与 QEMU，不做 Ubuntu 运行验证。
+> 硬约束：`kernel/arch/` 之外只能是架构无关的通用 C；不得新增汇编、内联汇编、
+> x86 PTE 位、寄存器或端口操作。需要这些能力时扩展 `pmap_as` 等通用接口，
+> 由 `arch/<port>/` 实现。
 
-**推进顺序（① ② 已收口，③ 进行中，④ 未开工）**
+**S572 阶段 A 已完成并实测的部分**
 
-1. ✅ ld 布局验证（S557 之前，commit `52a3d0c`）：guest ld 已能按内核式布局
-   （`-T` 页对齐起点 + image base `0xfe100000`、`.text` 从 `0xfe101000`）落位。
-2. ✅ 可写盘（commit `dd09b5f`）：主 ATA 主盘 JLFS 挂 `/mnt`（rw），live CD 仍是根；
-   `tools/run_qemu_test.ps1 -Disk build\ksrc.jlfs`。guest 实测 `cp` 1.2 MB 到
-   `/mnt/work/cc1`、`wc` 回 1215772，重启后仍在。
-3. 🔄 **gcc 2.3.3 兼容改造（本节，未完成）**。
-4. ⬜ 客户机内全量构建 + guest ld 链接出内核 ELF，回宿主验证启动。
+- commit `907c19c`：fork/vfork 继承 `uk_p_vma[]` 与 mmap 游标；共享文件 VMA
+  在 COW 克隆后撤销子进程的物理页引用，子进程首次访问经 VMA 重新取得
+  pagecache 引用；`munmap`/exit 统一处理 present、zcomp、shared-cache 页。
+- fork 前 `vm_prepare_fork()` 尝试物化压缩页；`map_if_absent` 不再把
+  `PG_ZCOMP` 当成空 PTE。**这是保守实现，不代表压缩页组合路径已实测命中。**
+- 新增 `libexec/vmlife.c`，已进入 `build_sh.ps1` 和 ISO 的 `/bin/vmlife.elf`。
+- 2026-12-13 07:00 前 Windows/QEMU 实测：`vmlife` 的 anon-fork、shared-fork、
+  zcomp-fork/data 三项 PASS；`test_mmap`、`test_cow`、`test_fault`、
+  `test_pthread` 全部 PASSED，未见 double put/bad put/invalid free 误报。
+- `/dev/vmstat` 新增 zcomp compressed/decompressed/rejected/full 计数。
 
-**③ 已完成的部分**
+**九项真实状态（不要把“编译通过”当成“运行验证过”）**
 
-- 内核源码进盘（commit `b8be48c`）：`tools/mk_ksrc_jlfs.ps1` 把 `kernel/`（去掉
-  `legacy/`）按相对路径打进 JLFS 的 `/usr/src/sys`，1128 文件 7.26 MB；
-  镜像 `build\ksrc.jlfs`（64 MiB、ipg 2048、1245 inode，剩 ~57 MiB 给产物）。
-  ISO 走不通：`mkisofs -iso-level 1` 会截成 8.3、超 6 层丢弃。
-- **gcc 2.3.3 的选项边界（实测 + 源码核对，别重复踩）**：
-  - 选项表在 `rootfs_overlay/usr/gcc-2.3.3/toplev.c`（`f_options` 第 460 行、
-    `lang_options` 第 501 行）、`config/i386.h` 的 `TARGET_SWITCHES`（第 99 行）。
-  - cc1 遇到未知选项是 **`error()`，直接失败**（不是警告）：`-m32`、`-march=i386`、
-    `-ffreestanding`、`-ffunction-sections`、`-fdata-sections`、
-    `-fno-stack-protector` 全部报 `cc1: Invalid option` 且不产出汇编。
-  - 驱动 `gcc` 只对 `-std=gnu89` 报 `unrecognized option` 后丢弃（非致命）。
-  - 可用：`-O2`、`-m386`（= `-march=i386`）、`-fno-builtin`、`-fno-pic`/
-    `-fcommon`（表里有条目）、`-nostdinc`、`-I`、`-D`、`-isystem`、`-B`。
-  - 不需要的：`-fno-stack-protector`（当年没有）、`-ffunction-sections`/
-    `-fdata-sections`（a.out 无此概念）、`-mno-sse/-mmmx`。
-- **源码兼容性核查（结论：基本不用改源码）**：gcc 2.3.3 支持 `long long`
-  （`c-lex.c:975`）、`inline`/`__inline__`（`c-lex.c:173-197`）、`__typeof__`、
-  `__attribute__`（`c-parse.y:116`）；`decl_attributes()`（`c-common.c:195`）
-  只处理 `packed`/`mode`/`aligned`/`format`，**未知属性静默忽略、不报错**。
-- guest 编译链路已通：`GCC_EXEC_PREFIX=/usr/bin/; export GCC_EXEC_PREFIX` 后
-  `gcc -c -o /mnt/t.o /mnt/t.c` 正常跑完 cpp→cc1→as（驱动默认找
-  `/usr/libexec/gcc2/`，镜像里没有该目录，必须设这个环境变量）。
-- guest 内构建脚本（本次入库）：`bsd45/build_kernel_guest.sh` —— 与
-  `build_kernel.sh` 同一份 i386 源清单（73 项，含 asm），但只用 2.3.3 认识的选项，
-  产物进 `/mnt/build/obj`，`TMPDIR=/mnt/build/tmp`（`/tmp` 是 tmpfs，单文件 64 KB，
-  cc1 的 `.s` 会撑爆）。支持 `only=vfs.c sh ...` 单文件编译。
-- 镜像打包支持（本次入库）：`tools/mk_ksrc_jlfs.ps1 -Extra "/guest/path=host\file"`，
-  把 guest 构建脚本一起打进 `/usr/src/build_kernel_guest.sh`。
+1. **fork 后 mmap 继承：已完成并通过针对性实测。** 尚未覆盖所有复杂 VMA
+   拆分场景，但主路径可用。
+2. **zcomp 生命周期：部分完成。** 已补 fork 前物化、munmap/exit 槽释放和
+   `map_if_absent` 防覆盖；多次负载后 `/dev/vmstat` 仍为 compressed 0，
+   所以“已压缩页 → fork/munmap/exit”的运行期路径**尚未命中验证**。
+3. **munmap/地址空间拆除的跨核 TLB 完成屏障：未完成。** 现有
+   `pmap_as_unmap()` 只刷新本核；`zcomp_reclaim()`/COW 已有广播，不能当作
+   munmap 屏障。下一步复用 `sys/ipi.c` 的 ack/timeout，超时不得释放可能仍被
+   旧 TLB 使用的页。
+4. **pagecache/物理页/VMA 所有权：部分完成。** 已测父子共享映射、父先
+   munmap/退出、子进程读后 msync/munmap；完整 cache 淘汰、多轮 refs 基线和
+   “子先退出/父后退出”全部排列尚未测。
+5. **运行期 OOM 可恢复：未完成。** `page_alloc()` 到顶仍 panic；
+   `phy_page_alloc()`、页表增长、fault/fork/exec 的失败回滚仍需审查。
+   早期启动分配可保留 panic，运行期用户分配必须返回 ENOMEM 或终止肇事进程。
+6. **pinned 地址空间延迟回收：未完成。** `addrspace_quiesce()` 超时仍设置
+   `uk_pd_pinned` 并永久保留；需要最小 pending 队列和安全点重试，超时继续隔离。
+7. **内核 malloc/free：基础版本已完成并实测。** `kernel/sys/stubs.c` 现为
+   256 KiB 块分配器，支持 16 字节对齐、释放、相邻块合并、重复/越界 free 检查，
+   耗尽返回 NULL；监控器 `kmalloctest` PASS（释放后 used 回基线、4 KiB 可复用）。
+   尚未做长时间高碎片压力和所有 `M_WAITOK` 调用点审查，不能等同完整 BSD kmem。
+8. **用户线程栈 guard：未完成。** 自动栈按 tid 分槽，但 fault 只检查整个
+   32 MiB 窗口，没有 tid 归属/guard；需防止落入相邻线程栈，勿误伤主线程和
+   自定义栈。
+9. **重复/非法页释放：部分完成。** 已加 `page_put()` 的 PA 范围、0 引用和
+   原子竞争保护，以及 `page_free()` 的越界 PA 拒绝/计数；**直接 `page_free()`
+   的重复释放、空闲页二次入链尚未被空闲位图识别**，不能称完整解决。
 
-**③ 未完成（下次从这里开始）**
+**下次恢复顺序（整体优先，单项做到安全可用即可）**
 
-- [ ] 客户机内跑全量编译，收集 gcc 2.3.3 的真实报错清单（73 文件，一条都还没跑）。
-- [ ] 按报错分类改造；预计仍需补的是：`kernel/include/sys/cdefs.h` 里的
-      `__unused`/`__dead`/`__printflike` 兜底（2.3.3 不认识的那部分属性可以留空），
-      以及可能出现的 `#warning`/`restrict`/`//` 注释之外的新语法点。
-- [ ] guest ld 1.38 到底能不能产 ELF 未验证（stage2 只吃 ELF）。若只产 a.out，
-      需要另找 ELF 落地路径（这也是第 ④ 步的前置风险）。
-- [ ] 链接 + 回宿主启动验证。
+1. 先做第 3、6 项：跨核 TLB ack/timeout 与 pinned AS 延迟回收；再补第 4 项
+   的多轮 cache refs/退出顺序测试。每步跑 `vmlife`、`test_pthread`、
+   `test_preempt`、`test_cow`。
+2. 再做第 5 项 OOM 错误传播和第 9 项剩余的重复 `page_free` 检测；小内存测试后
+   shell 必须仍能执行 `ps`、`vmstat`、`date`。
+3. 第 7 项已有基础可用版本；随后做第 8 项栈 guard，并给内核堆补高碎片/长期
+   分配释放压力和关键调用点 NULL 检查。
+4. 最后才跑全量 26 套验收和 8 核 soak。历史基线为 24 PASSED / 2 FAILED；
+   两个失败是已删除功能的 `test_subsys`/`test_ipl`，不得通过删测试转绿。
+5. 压力采样：`tools/soak_p1.ps1`，在 30、60、90……510 秒共 17 个时点主动查询
+   `ps`/`vmstat`/`date`。本轮按 7:40 阶段上传截止收口，**尚未执行最终全量和
+   8.5 分钟压力，不得宣称已通过**。
 
-**恢复命令（宿主，Windows）**
+**Windows 恢复命令**
 
 ```powershell
-cd bsd45
-# 重打镜像（会重建 build\ksrc.jlfs，guest 里已有产物会丢）
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\mk_ksrc_jlfs.ps1 `
-    -Extra "/usr/src/build_kernel_guest.sh=build_kernel_guest.sh"
-# 客户机内全量编译（前台会长时间无返回，建议 run_in_background + 落日志）
-.\tools\run_qemu_test.ps1 -Disk build\ksrc.jlfs `
-    -Keys 'shell|PATH=/bin:/usr/bin; export PATH|sh /mnt/usr/src/build_kernel_guest.sh' `
-    -WaitFor "BUILD DONE" -BootTimeoutSec 90 -TimeoutSec 1800
+cd C:\Users\Administrator\Desktop\work\bsd45
+powershell -NoProfile -ExecutionPolicy Bypass -File build_kernel.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File build_sh.ps1 -Target sh
+powershell -NoProfile -ExecutionPolicy Bypass -File build_iso.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\test_mmap.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\test_cow.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\test_pthread.ps1
+# vmlife：自动进 shell 并执行 /bin/vmlife，等待最终 PASS
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\run_qemu_test.ps1 `
+  -Keys 'shell|/bin/vmlife|exit 0' -WaitFor 'vmlife: PASS' -TimeoutSec 100
 ```
 
-guest 侧只认三件事：`PATH=/bin:/usr/bin; export PATH`、`GCC_EXEC_PREFIX=/usr/bin/`
-（脚本里已设）、`TMPDIR` 落到 JLFS（脚本里已设）。`-Keys` 用 `|` 分隔、每个 key
-是一条串口命令行；第一个 key 必须是 `shell`。
+每阶段结束：更新本文件（已完成任务用 `### Sxxx：...` 交给
+`python sync_task_docs.py` 归档；唯一进行中的 `★ S573` 不匹配同步规则，继续留
+在 RESUME），然后提交并推 `origin main`、`alloc main`。
 
 ### 一、当前状态（2026-12-13）
 
 - 客户机构建链：S561 → S567 连续七步打通（脚本能力、`execve` 透传环境、
   编译 73/73、JLFS 目录三处 bug、链接、启动、`mkfs.jlfs`、Ubuntu/bash 对齐）；
   流程文档见 [`docs/in-guest-kernel-build.md`](docs/in-guest-kernel-build.md)。
-- 当前唯一恢复任务：上方 “★ S558” 节；其第 ③/④ 步的实测结果已由
-  [S563](TASKDETAILS.md#s563)（编译 73/73）与 [S565](TASKDETAILS.md#s565)（链接并启动）覆盖。
+- 当前唯一恢复任务：上方 “★ S573” 节。VM 九项中第 1 项已实测完成，第 7 项
+  基础堆复用已实测，第 2/4/9 项为部分完成，第 3/5/6/8 项未完成；最终全量与
+  8.5 分钟压力尚未执行。S558 自举历史已由 S563/S565 覆盖，不再是待办。
 - 宿主 / 虚拟机双平台构建脚本已对齐：`build_*.ps1`、`build_*.sh`、`make arch=x86|arm|amd64|mips`。
 - 更早的提交流水（S557 → S547）已归档到
   [TASKDETAILS 当前状态快照](TASKDETAILS.md#status)；逐任务概要节点见 §六。
 
 ### 二、下一步
 
-1. 按上方 “★ S558” 节 + [`docs/in-guest-kernel-build.md`](docs/in-guest-kernel-build.md)
-   继续客户机内自举链（全量构建收尾、回宿主启动验证）。
+1. 按上方 “★ S573” 节继续 VM 加固：优先跨核 TLB/延迟回收、OOM 回滚，
+   再做栈 guard、完整回归和 17 时点压力。客户机内自举流程文档仅作历史参考：
+   [`docs/in-guest-kernel-build.md`](docs/in-guest-kernel-build.md)。
 2. 历史遗留待办（libc.a 归档、pcc ANSI 前端、ISO 深目录、JLFS 目录上限等）
    原文见 [TASKDETAILS 二、下一步](TASKDETAILS.md#next-steps)；已封板项见 §五，不要重做。
 

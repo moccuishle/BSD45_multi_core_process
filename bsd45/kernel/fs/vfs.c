@@ -18,6 +18,7 @@
 #include "jlfs/jlfs.h"
 #include "vfs.h"
 #include "thread/kthread.h"	/* preempt_disable(): the per-CPU path cache */
+#include "vm/zcomp.h"
 
 extern void bcopy(const void *, void *, unsigned);
 extern void bzero(void *, unsigned);
@@ -1548,6 +1549,23 @@ vfs_cache_report(char *buf, unsigned len)
 	o = app_str(buf, o, len, " pt ");
 	o = app_num(buf, o, len, page_diag_pt - page_diag_pt_free);
 	o = app_str(buf, o, len, "\n");
+	}
+	/* VM reclaim counters: lets Windows/QEMU acceptance prove that the
+	 * zcomp fork/munmap paths were actually reached, without a private
+	 * monitor command or a non-portable debug interface. */
+	{
+		unsigned zc, zd, zs, zr, zf;
+
+		zcomp_stats(&zc, &zd, &zs, &zr, &zf);
+		o = app_str(buf, o, len, "zcomp: compressed ");
+		o = app_num(buf, o, len, zc);
+		o = app_str(buf, o, len, " decompressed ");
+		o = app_num(buf, o, len, zd);
+		o = app_str(buf, o, len, " rejected ");
+		o = app_num(buf, o, len, zr);
+		o = app_str(buf, o, len, " full ");
+		o = app_num(buf, o, len, zf);
+		o = app_str(buf, o, len, "\n");
 	}
 
 	if (o < len)

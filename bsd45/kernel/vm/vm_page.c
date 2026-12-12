@@ -49,6 +49,8 @@ unsigned page_diag_release;
 unsigned page_diag_exec_free, page_diag_exec_skip;
 unsigned page_diag_pt_free;
 unsigned page_diag_kstack, page_diag_cd, page_diag_kern, page_diag_aio;
+/* S572: invalid/double releases are quarantined, never put on the free list. */
+unsigned page_diag_bad_ref, page_diag_bad_free;
 
 
 /* 中文：把物理地址换算为 COW 引用计数表索引，超出表覆盖范围返回 0 */
@@ -136,8 +138,37 @@ page_ref_inc(unsigned pa)
 void
 page_put(unsigned pa)
 {
-	unsigned old = page_ref_add(pa, -1);
+	unsigned old;
 
+	if (pa == 0 || (pa & (PAGE_SIZE - 1)) != 0 || pa < 0x100000 ||
+	    pa >= mem_phys_limit) {
+		page_diag_bad_ref++;
+		printf("page: bad put pa %x pid %d tid %d cpu %d pc %p\n", pa,
+		    cur != 0 ? cur->uk_pid : -1,
+		    cur_thread != 0 ? cur_thread->t_tid : -1, cpu_id(),
+		    __builtin_return_address(0));
+		return;
+	}
+	/* Pages outside the table keep the historical "exclusive owner"
+	 * behaviour; page_ref_add() returns 0 for them and is not a race. */
+	if (page_index(pa) == 0) {
+		page_free(pa);
+		return;
+	}
+	old = page_ref_get(pa);
+	if (old == 0) {
+		page_diag_bad_ref++;
+		printf("page: double put pa %x pid %d tid %d cpu %d pc %p\n", pa,
+		    cur != 0 ? cur->uk_pid : -1,
+		    cur_thread != 0 ? cur_thread->t_tid : -1, cpu_id(),
+		    __builtin_return_address(0));
+		return;
+	}
+	old = page_ref_add(pa, -1);
+	if (old == 0) {
+		page_diag_bad_ref++;
+		return;			/* another CPU already dropped it */
+	}
 	if (old > 1)
 		return;			/* another mapping still uses it */
 	page_ref_set(pa, 0);
@@ -239,8 +270,13 @@ page_free(unsigned pa)
 {
 	unsigned *p;
 
-	if (pa == 0 || (pa & (PAGE_SIZE - 1)) != 0)
+	if (pa == 0 || (pa & (PAGE_SIZE - 1)) != 0 ||
+	    pa >= mem_phys_limit) {
+		page_diag_bad_free++;
+		printf("page: invalid free pa %x pc %p\n", pa,
+		    __builtin_return_address(0));
 		return;
+	}
 	/*
 	 * S7.8.5.5: a page below 1 MB is never ours to give away - refuse it
 	 * and name the caller.  See page_low_report() for why this is the

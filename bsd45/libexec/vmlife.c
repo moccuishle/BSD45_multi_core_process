@@ -2,84 +2,233 @@
  * Copyright (c) 2026 jialiang.  All rights reserved.
  *
  * vmlife.c - focused VM mapping-lifecycle regressions.
- *
- * Case 1: fork must inherit the parent's VMA records.  The child unmaps the
- * inherited region and allocates a fresh region through its own mmap cursor.
- * The parent's COW mapping must remain intact until the parent unmaps it.
  */
 #include <sys/types.h>
 #include <sys/mman.h>
 #include <sys/wait.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
 
 static int failures;
 
+static int
+wait_child(pid_t pid)
+{
+	int st = 0;
+
+	if (wait4(pid, &st, 0, (struct rusage *)0) != pid) {
+		printf("vmlife: wait4 FAIL\n");
+		return (-1);
+	}
+	if (!WIFEXITED(st) || WEXITSTATUS(st) != 0) {
+		printf("vmlife: child status %x\n", st);
+		failures++;
+		return (-1);
+	}
+	return (0);
+}
+
 static void
-child_case(void *p)
+anon_child(char *p)
 {
 	char *q;
-	int rc;
 
-	rc = munmap((caddr_t)p, 2 * 4096);
-	if (rc < 0) {
-		printf("vmlife: child inherited munmap FAIL rc=%d\n", rc);
+	if (munmap((caddr_t)p, 2 * 4096) < 0) {
+		printf("vmlife: child inherited munmap FAIL\n");
 		_exit(2);
 	}
-	printf("vmlife: child munmap ok\n");
 	q = (char *)mmap((caddr_t)0, 4096, PROT_READ | PROT_WRITE,
 	    MAP_ANON | MAP_PRIVATE, -1, (off_t)0);
-	if (q == (char *)-1) {
-		printf("vmlife: child remap FAIL\n");
+	if (q == (char *)-1 || (unsigned long)q < (unsigned long)p + 8192) {
+		printf("vmlife: child remap FAIL/overlap %p\n", q);
 		_exit(3);
 	}
-	if ((unsigned long)q < (unsigned long)p + 2 * 4096) {
-		printf("vmlife: child remap overlaps old region: %p\n", q);
-		_exit(4);
-	}
 	q[0] = 'C';
-	printf("vmlife: child remap ok\n");
 	_exit(0);
+}
+
+static void
+test_anon_fork(void)
+{
+	char *p;
+	pid_t pid;
+
+	p = (char *)mmap((caddr_t)0, 2 * 4096, PROT_READ | PROT_WRITE,
+	    MAP_ANON | MAP_PRIVATE, -1, (off_t)0);
+	if (p == (char *)-1) {
+		printf("vmlife: anon mmap FAIL\n");
+		failures++;
+		return;
+	}
+	memset(p, 0x5a, 2 * 4096);
+	pid = fork();
+	if (pid < 0) {
+		failures++;
+		return;
+	}
+	if (pid == 0)
+		anon_child(p);
+	if (wait_child(pid) < 0)
+		return;
+	if (p[0] != 0x5a || p[4096] != 0x5a || p[8191] != 0x5a) {
+		printf("vmlife: parent COW data corrupted\n");
+		failures++;
+	}
+	if (munmap((caddr_t)p, 2 * 4096) < 0)
+		failures++;
+	printf("vmlife: anon-fork PASS\n");
+}
+
+static void
+shared_child(char *p, int *ready, int *go)
+{
+	char c;
+	int rc = 0;
+
+	(void)p[0];
+	(void)p[4096];
+	close(ready[0]);
+	close(go[1]);
+	if (write(ready[1], "R", 1) != 1)
+		_exit(10);
+	if (read(go[0], &c, 1) != 1)
+		_exit(11);
+	if (p[0] != 0x11 || p[4096] != 0x33 || p[1] != 'P') {
+		printf("vmlife: shared child data mismatch %x %x %x\n",
+		    (unsigned char)p[0], (unsigned char)p[4096],
+		    (unsigned char)p[1]);
+		rc = 12;
+	}
+	if (msync((caddr_t)p, 2 * 4096) < 0) {
+		printf("vmlife: shared child msync FAIL\n");
+		rc = 13;
+	}
+	if (munmap((caddr_t)p, 2 * 4096) < 0)
+		rc = 14;
+	_exit(rc);
+}
+
+static void
+test_shared_fork(void)
+{
+	const char *path = "/tmp/vmlife-shared.dat";
+	char *p, buf[4096];
+	int fd, ready[2], go[2];
+	pid_t pid;
+	char c;
+
+	fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0644);
+	if (fd < 0) {
+		printf("vmlife: open FAIL\n");
+		failures++;
+		return;
+	}
+	memset(buf, 0x11, sizeof(buf));
+	if (write(fd, buf, sizeof(buf)) != sizeof(buf))
+		goto fail;
+	memset(buf, 0x33, sizeof(buf));
+	if (write(fd, buf, sizeof(buf)) != sizeof(buf))
+		goto fail;
+	p = (char *)mmap((caddr_t)0, 2 * 4096, PROT_READ | PROT_WRITE,
+	    MAP_SHARED, fd, (off_t)0);
+	if (p == (char *)-1)
+		goto fail;
+	if (pipe(ready) < 0 || pipe(go) < 0)
+		goto fail_unmap;
+	pid = fork();
+	if (pid < 0)
+		goto fail_pipe;
+	if (pid == 0)
+		shared_child(p, ready, go);
+	close(ready[1]);
+	close(go[0]);
+	if (read(ready[0], &c, 1) != 1) {
+		printf("vmlife: shared child ready FAIL\n");
+		_exit(1);
+	}
+	p[1] = 'P';
+	if (munmap((caddr_t)p, 2 * 4096) < 0)
+		failures++;
+	if (write(go[1], "G", 1) != 1)
+		failures++;
+	close(ready[0]);
+	close(go[1]);
+	if (wait_child(pid) == 0)
+		printf("vmlife: shared-fork PASS\n");
+	close(fd);
+	return;
+
+fail_pipe:
+	close(ready[0]);
+	close(ready[1]);
+	close(go[0]);
+	close(go[1]);
+fail_unmap:
+	(void)munmap((caddr_t)p, 2 * 4096);
+fail:
+	close(fd);
+	printf("vmlife: shared setup FAIL\n");
+	failures++;
+}
+
+static void
+test_zcomp_fork(void)
+{
+	const unsigned pages = 320;	/* data-integrity pass; reclaim may stay idle */
+	char *p;
+	unsigned i, j;
+	pid_t pid;
+
+	p = (char *)sbrk((int)(pages * 4096));
+	if (p == (char *)-1) {
+		printf("vmlife: zcomp sbrk FAIL\n");
+		failures++;
+		return;
+	}
+	for (i = 0; i < pages; i++) {
+		volatile char *q = (volatile char *)(p + i * 4096);
+
+		for (j = 0; j < 4096; j += 256)
+			q[j] = (char)(0x40 + (i & 15) + j);
+	}
+	pid = fork();
+	if (pid < 0) {
+		printf("vmlife: zcomp fork FAIL\n");
+		failures++;
+		return;
+	}
+	if (pid == 0) {
+		for (i = 0; i < pages; i++) {
+			volatile char *q = (volatile char *)(p + i * 4096);
+
+			for (j = 0; j < 4096; j += 256) {
+				if (q[j] != (char)(0x40 + (i & 15) + j))
+					_exit(20);
+			}
+		}
+		_exit(0);
+	}
+	if (wait_child(pid) == 0)
+		printf("vmlife: zcomp-fork PASS\n");
+	for (i = 0; i < pages; i++) {
+		volatile char *q = (volatile char *)(p + i * 4096);
+
+		if (q[0] != (char)(0x40 + (i & 15))) {
+			printf("vmlife: zcomp parent page %u mismatch\n", i);
+			failures++;
+			break;
+		}
+	}
 }
 
 int
 main(void)
 {
-	char *p;
-	pid_t pid;
-	int st = 0;
-
-	p = (char *)mmap((caddr_t)0, 2 * 4096, PROT_READ | PROT_WRITE,
-	    MAP_ANON | MAP_PRIVATE, -1, (off_t)0);
-	if (p == (char *)-1) {
-		printf("vmlife: parent mmap FAIL\n");
-		return (1);
-	}
-	memset(p, 0x5a, 2 * 4096);
-	pid = fork();
-	if (pid < 0) {
-		printf("vmlife: fork FAIL\n");
-		return (1);
-	}
-	if (pid == 0)
-		child_case(p);
-	if (wait4(pid, &st, 0, (struct rusage *)0) != pid) {
-		printf("vmlife: wait4 FAIL\n");
-		return (1);
-	}
-	if (!WIFEXITED(st) || WEXITSTATUS(st) != 0) {
-		printf("vmlife: child status %x\n", st);
-		failures++;
-	}
-	if (p[0] != 0x5a || p[4096] != 0x5a || p[8191] != 0x5a) {
-		printf("vmlife: parent mapping corrupted\n");
-		failures++;
-	}
-	if (munmap((caddr_t)p, 2 * 4096) < 0) {
-		printf("vmlife: parent munmap FAIL\n");
-		failures++;
-	}
+	test_anon_fork();
+	test_shared_fork();
+	test_zcomp_fork();
 	if (failures == 0)
 		printf("vmlife: PASS\n");
 	else
