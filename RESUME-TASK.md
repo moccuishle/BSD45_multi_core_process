@@ -52,6 +52,8 @@
    `build_kernel_guest.sh` 末尾按宿主顺序调 `ld -noinhibit-exec` 产出
    `/mnt/build/bsd45.elf`；客户机内 73 ok/0 FAIL；该 ELF 暂不能启动，原因见
    S564 节“已知限制”）。
+   **范围口径（用户 2026-12-13 明确）：只要求在 QEMU 的 BSD45 客户机内编译出内核；
+   客户机内的 ISO 打包、文件系统制作一律不做（这两件事仍只在宿主侧做）。**
    上一提交 S563（**客户机内内核编译 73/73 通过**：
    gcc 2.3.3 + gas 1.38 在 QEMU 里编完全部 73 个对象，BUILD-RC=0；
    修了 BOM、gas 缺 7 条指令、lock 前缀空格式、str r/m16、C99 混合声明、
