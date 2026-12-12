@@ -39,6 +39,7 @@ C 代码同时服务 **i386（可链接可启动）** 与 **ARM / MIPS（可编�
 | 工程主目录（构建脚本、boot、kernel、libc、vms） | [`bsd45/`](bsd45/) |
 | 工程说明（构建链、boot 链、工具链细节） | [`bsd45/README.md`](bsd45/README.md) |
 | **任务恢复文档（最重要，先读这个）** | [`RESUME-TASK.md`](RESUME-TASK.md) |
+| **任务详细记录（每个任务的完整正文）** | [`TASKDETAILS.md`](TASKDETAILS.md) |
 | 多架构分层：每端口 `config.mk`、真实 `<machine/*.h>`、分发 shim | [`bsd45/kernel/arch/README.md`](bsd45/kernel/arch/README.md) |
 | 抢占层移植指南（HAL 边界、必须实现的钩子） | [`docs/porting-guide.md`](docs/porting-guide.md) |
 | KLT 手动测试指南 | [`bsd45/vms/README-KLT-TEST.md`](bsd45/vms/README-KLT-TEST.md) |
@@ -56,6 +57,27 @@ C 代码同时服务 **i386（可链接可启动）** 与 **ARM / MIPS（可编�
 > （对象管理器、统一命名空间、API personality 等）**尚未在内核中实现**，
 > 不代表当前代码状态。`docs/tla/` 下的 `cow.tla`、`ipl.tla` 是 TLC 可校验的
 > 形式化模型，`tools/check_tla_model.py` 负责跑模型，不是内核代码。
+
+## 主要完成节点
+
+按时间倒序列出主要已完成节点。完整正文在 [`TASKDETAILS.md`](TASKDETAILS.md)，
+恢复入口与当前任务在 [`RESUME-TASK.md`](RESUME-TASK.md)。
+
+| 节点 | 主要交付 | 详情 |
+|---|---|---|
+| S568（2026-12-13） | 客机构建流程文档 `docs/in-guest-kernel-build.md` + `hdd/jlfs_extract.py` 入库 | [文档](docs/in-guest-kernel-build.md) |
+| S567（2026-12-13） | Ubuntu/bash 构建链与 Windows ps1 对齐；`build_sh.sh` 增加 `-t` 目标（sh/test/yacc/flex/pcc）；客机内构建全链路跑通 | [S567](TASKDETAILS.md#s567) |
+| S566（2026-12-13） | 客户机内 `mkfs.jlfs`（`/dev/wd0c` 原始盘伪设备），产物与宿主逐字节相同 | [S566](TASKDETAILS.md#s566) |
+| S565（2026-12-13） | 客户机内编译 + 链接的内核能启动到 `BSD/386 monitor` / `bsd45>` | [S565](TASKDETAILS.md#s565) |
+| S563 / S564（2026-12-13） | 客户机内 gcc 2.3.3 编译内核 73/73 通过；修掉 JLFS 目录三处真 bug | [S563](TASKDETAILS.md#s563) · [S564](TASKDETAILS.md#s564) |
+| S561 / S562（2026-12-13） | guest 脚本能力（`test`/`[` 内建、`mkdir -p`、`rm -f`）；`execve` 透传用户环境 | [S561](TASKDETAILS.md#s561) · [S562](TASKDETAILS.md#s562) |
+| S557（2026-12-12） | Windows 全量重建 + P1 压测 17 检查点；修 `cd_map()` 窗口游标回退漏页 | [S557](TASKDETAILS.md#s557) |
+| S548 ~ S556（2026-12-11） | pcc i386 后端、yacc/flex/ccom 的 guest ELF、libc 三目录收敛、cfront 1.0/1.2.1/2.0 入库 | [S548](TASKDETAILS.md#s548) · [S549](TASKDETAILS.md#s549) · [S550](TASKDETAILS.md#s550) · [S551](TASKDETAILS.md#s551) · [S552](TASKDETAILS.md#s552) · [S553](TASKDETAILS.md#s553) · [S554](TASKDETAILS.md#s554) · [S556](TASKDETAILS.md#s556) |
+| S506 ~ S547（2026-12-07 ~ 12-11） | 多架构解耦 P1–P3、amd64 长模式 + 用户态实跑、ARM/MIPS 启动到 monitor、JLFS 双间接与大镜像、i386 真 rootfs 安装 | [当前状态快照](TASKDETAILS.md#status) |
+| S0 ~ S505（2026-11-14 ~ 12-07） | 内核 KLT 调度与抢占、SMP 多核、VFS/缓存、ISO→磁盘安装、26 套验收体系 | [历史归档](TASKDETAILS.md#archive) |
+
+> 客户机（guest）内自举链的完整流程见
+> [`docs/in-guest-kernel-build.md`](docs/in-guest-kernel-build.md)。
 
 ## 已实现的模块（当前代码）
 
@@ -244,6 +266,7 @@ bsd45/
   vms/             VMware 配置与安装/测试指南
 docs/              设计文档（cache-mmap、kernel-preemption、porting-guide、object-kernel…）
 RESUME-TASK.md     全项目唯一恢复入口（新机器只读顶部那一节）
+TASKDETAILS.md     任务完整正文 + 历史归档（RESUME-TASK.md 的节点指向这里）
 os_*.md            各子系统实现笔记（smp / sched / vm / fs / kdb / 多核同步…）
 ```
 
@@ -331,4 +354,4 @@ git remote set-url --add --push origin git@github.com:moccuishle/BSD45_multiproc
 压力测试的时候，每隔 /0.5/1/1.5/2/2.5/3/3.5/4/4.5/5/5.5/6/6.5/7/7.5/8/8.5 分钟
 主动查询一次结果；找到 bug 不要靠猜，解决老问题 bug 不要引入新问题 bug；
 每完成一个阶段的任务之后，就上传一次到 GitHub（SSH 已初始化），并更新
-[`RESUME-TASK.md`](RESUME-TASK.md)。
+[`RESUME-TASK.md`](RESUME-TASK.md)（概要节点）与 [`TASKDETAILS.md`](TASKDETAILS.md)（完整正文）。
