@@ -302,7 +302,9 @@ pmap_as_map_if_absent(pmap_as_t as, unsigned va, unsigned pa, int prot)
 	} else {
 		pt = (unsigned *)kmap_win(SCRATCH_PT, pd[pdi] & PG_FRAME);
 	}
-	if ((pt[pti] & PG_V) == 0) {
+	/* A compressed but not-present PTE still owns a zcomp slot.  It is
+	 * not a free entry: the caller must go through zcomp_refault(). */
+	if ((pt[pti] & (PG_V | PG_ZCOMP)) == 0) {
 		pt[pti] = pa | PG_V | PG_u |
 		    ((prot & PROT_WRITE) ? PG_RW : 0);
 		installed = 1;

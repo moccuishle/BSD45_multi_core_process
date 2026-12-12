@@ -72,8 +72,9 @@ mmap_fault(unsigned va)
 	if (pa == 0)
 		return (0);
 	if (v->flags & MAP_SHARED) {
-		/* shared file page: map the page-cache page itself */
-		user_map_prot(cur->uk_pd, va, pa, v->prot);
+		/* shared file page: the PTE owns this cache pin exactly once */
+		if (!user_map_if_absent(cur->uk_pd, va, pa, v->prot))
+			pagecache_unref(v->vp, idx);
 		return (1);
 	}
 	/* private file page: copy the cache page into a process-owned page */
@@ -168,6 +169,27 @@ zcomp_refault(unsigned va)
 	if (hal_address_space_current() != cur->uk_pd)
 		hal_address_space_activate(cur->uk_pd);
 	return (1);
+}
+
+
+/*
+ * COW clone walks only hardware-present PTEs.  Materialize compressed
+ * entries before fork so they are neither silently dropped nor copied
+ * without their slot ownership.  The pages become ordinary anonymous COW
+ * pages; a later reclaim pass may compress them again independently.
+ */
+int
+vm_prepare_fork(void)
+{
+	struct pmap_pte pte;
+	unsigned va = 0;
+
+	while (pmap_as_next(cur->uk_pd, va, PMAP_AS_USER_LIMIT, &va, &pte)) {
+		if (pte.zcomp && !zcomp_refault(va))
+			return (-ENOMEM);
+		va += PAGE_SIZE;
+	}
+	return (0);
 }
 
 

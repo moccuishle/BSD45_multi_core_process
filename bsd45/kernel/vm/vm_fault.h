@@ -15,6 +15,7 @@ struct pipe;
 int mmap_fault(unsigned va);
 int zcomp_refault(unsigned va);
 int demand_page(unsigned va);
+int vm_prepare_fork(void);
 int cow_fault(unsigned va);
 int user_page_fault(unsigned va, unsigned err);
 void cow_print(void);

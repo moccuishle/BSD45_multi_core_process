@@ -14,7 +14,13 @@ do_fork(struct sysregs *r)
 {
 	struct process *p;
 	unsigned pd;
+	int error;
 
+	/* Compressed PTEs own pool slots and are invisible to the COW walk.
+	 * Materialize them before taking the child address-space snapshot. */
+	error = vm_prepare_fork();
+	if (error != 0)
+		return (error);
 	if ((p = proc_alloc()) == 0)
 		return (-EAGAIN);
 	pd = copy_address_space_cow(cur->uk_pd);
@@ -41,6 +47,7 @@ do_fork(struct sysregs *r)
 	p->uk_pd = pd;
 	(void)proc_add_thread(p, p->uk_pid);	p->uk_p_next_tid = TID_USER_BASE + p->uk_pid * TID_STRIDE;
 	p->uk_brk_mapped = cur->uk_brk_mapped;
+	(void)mmap_copy_fork(p, cur);
 	bcopy(cur->uk_p_cwd, p->uk_p_cwd, sizeof(p->uk_p_cwd));
 	bcopy(cur->uk_p_comm, p->uk_p_comm, sizeof(p->uk_p_comm));
 	{
@@ -101,7 +108,11 @@ do_vfork(struct sysregs *r)
 {
 	struct process *p;
 	unsigned pd;
+	int error;
 
+	error = vm_prepare_fork();
+	if (error != 0)
+		return (error);
 	if ((p = proc_alloc()) == 0)
 		return (-EAGAIN);
 	/*
@@ -124,6 +135,7 @@ do_vfork(struct sysregs *r)
 	(void)proc_add_thread(p, p->uk_pid);
 	p->uk_p_next_tid = TID_USER_BASE + p->uk_pid * TID_STRIDE;
 	p->uk_brk_mapped = cur->uk_brk_mapped;
+	(void)mmap_copy_fork(p, cur);
 	bcopy(cur->uk_p_cwd, p->uk_p_cwd, sizeof(p->uk_p_cwd));
 	bcopy(cur->uk_p_comm, p->uk_p_comm, sizeof(p->uk_p_comm));
 	bcopy(cur->uk_fds, p->uk_fds, sizeof(p->uk_fds));

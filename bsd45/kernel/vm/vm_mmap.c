@@ -85,6 +85,35 @@ do_mmap(unsigned addr, unsigned len, int prot, int flags, int fd)
 }
 
 
+/*
+ * Drop one page from a process mapping.  The PTE determines the ownership:
+ * present private pages hold a physical reference, present MAP_SHARED file
+ * pages hold one pagecache pin, and compressed absent entries own one zcomp
+ * slot.  Keeping that decision here prevents fork/munmap/teardown from
+ * counting the same page in three different ways.
+ */
+static void
+vma_unmap_page(struct process *p, struct kvma *v, unsigned va)
+{
+	struct pmap_pte pte;
+	unsigned pindex;
+
+	if (!pmap_as_lookup(p->uk_pd, va, &pte))
+		return;
+	if (!pte.present && !pte.zcomp)
+		return;
+	pindex = v->off / PAGE_SIZE + (va - v->start) / PAGE_SIZE;
+	pmap_as_unmap(p->uk_pd, va);
+	if (pte.zcomp) {
+		zcomp_free_slot(pte.pa >> 12);
+		return;
+	}
+	if (v->vp != 0 && (v->flags & MAP_SHARED))
+		pagecache_unref_key(v->vid, pindex);
+	else
+		page_put(pte.pa);
+}
+
 /* 中文：munmap 核心：找到起始地址处的 VMA，逐页解除映射；共享页释放页缓存引用，私有页释放物理页，并收缩或清空 VMA */
 /* EN: munmap core: find the VMA at addr, unmap pages; shared pages drop page-cache references,
  * private pages are freed, then shrink or clear the VMA
@@ -100,43 +129,8 @@ do_munmap(unsigned addr, unsigned len)
 	if (len == 0 || len > v->len)
 		len = v->len;
 	len = (len + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
-	for (i = 0; i < len; i += PAGE_SIZE) {
-		unsigned va = addr + i;
-
-		if (v->vp != 0 && (v->flags & MAP_SHARED)) {
-			unsigned pa = user_getpa(cur->uk_pd, va);
-
-			user_unmap(cur->uk_pd, va);
-			if (pa)
-				pagecache_unref_key(v->vid, i / PAGE_SIZE);
-		} else {
-			/*
-			 * private/anon page is owned by the process
-			 *
-			 * S439: "private" does not mean "unshared".  After fork()
-			 * every page - including the ones behind a MAP_PRIVATE
-			 * vma - is COW-shared with the child, so its refcount is
-			 * 2 and this process only owns one of them.  page_free()
-			 * here returned the page to the free list with the other
-			 * process still mapping it: the next allocation handed
-			 * that page to somebody else and the survivor read,
-			 * executed or stored into whatever landed there.  Only
-			 * the last reference may free it, which is exactly what
-			 * page_put() decides.
-			 * 中文："私有"不等于"没有被共享"。fork() 之后包括
-			 * MAP_PRIVATE 在内的每一页都与子进程 COW 共享，引用计数是 2，
-			 * 本进程只拥有其中一份。这里用 page_free() 会把页直接放回空闲
-			 * 链表，而另一个进程还映射着它：下一次分配把该页交给别人，活下来
-			 * 的那个进程就会读到、执行到或写进别人放进去的内容。只有最后
-			 * 一个引用才能释放，这正是 page_put() 的判断。
-			 */
-			unsigned pa = user_getpa(cur->uk_pd, va);
-
-			user_unmap(cur->uk_pd, va);
-			if (pa)
-				page_put(pa);
-		}
-	}
+	for (i = 0; i < len; i += PAGE_SIZE)
+		vma_unmap_page(cur, v, addr + i);
 	if (len >= v->len) {
 		if (v->vp)
 			vn_put(v->vp);
@@ -145,6 +139,51 @@ do_munmap(unsigned addr, unsigned len)
 		v->start += len;
 		v->len -= len;
 		v->off += len;
+	}
+	return (0);
+}
+
+/*
+ * fork() copies VMA descriptions, not pagecache ownership.  The port's COW
+ * clone has nevertheless taken a physical reference for every present PTE.
+ * Undo that clone for MAP_SHARED file VMAs in the child and restore the
+ * parent's writable PTE: shared file pages are cache-owned, not anonymous
+ * COW pages.  The child refaults through its inherited VMA and takes its own
+ * pagecache pin.  Private file and anonymous mappings keep normal COW rules.
+ */
+int
+mmap_copy_fork(struct process *child, struct process *parent)
+{
+	struct kvma *cv, *pv;
+	int i;
+
+	child->uk_p_mmap_base = parent->uk_p_mmap_base;
+	for (i = 0; i < NMAP; i++) {
+		pv = &parent->uk_p_vma[i];
+		cv = &child->uk_p_vma[i];
+		if (!pv->used)
+			continue;
+		*cv = *pv;
+		if (cv->vp != 0)
+			vn_ref(cv->vp);
+		if (cv->vp != 0 && (cv->flags & MAP_SHARED)) {
+			unsigned k;
+
+			for (k = 0; k < cv->len; k += PAGE_SIZE) {
+				unsigned va = cv->start + k;
+				struct pmap_pte pte;
+
+				if (pmap_as_lookup(child->uk_pd, va, &pte) &&
+				    pte.present) {
+					pmap_as_unmap(child->uk_pd, va);
+					page_put(pte.pa);
+				}
+				if (pmap_as_lookup(parent->uk_pd, va, &pte) &&
+				    pte.present && pte.cow)
+					(void)pmap_as_replace(parent->uk_pd, va,
+					    pte.pa, cv->prot);
+			}
+		}
 	}
 	return (0);
 }
@@ -216,15 +255,8 @@ mmap_teardown(struct process *p)
 
 		if (!v->used)
 			continue;
-		if (v->vp != 0 && (v->flags & MAP_SHARED)) {
-			for (k = 0; k < v->len; k += PAGE_SIZE) {
-				if (user_getpa(p->uk_pd, v->start + k) == 0)
-					continue;
-				user_unmap(p->uk_pd, v->start + k);
-				pagecache_unref_key(v->vid,
-				    v->off / PAGE_SIZE + k / PAGE_SIZE);
-			}
-		}
+		for (k = 0; k < v->len; k += PAGE_SIZE)
+			vma_unmap_page(p, v, v->start + k);
 		if (v->vp)
 			vn_put(v->vp);
 		bzero(v, sizeof(*v));

@@ -16,5 +16,6 @@ int do_mmap(unsigned addr, unsigned len, int prot, int flags, int fd);
 int do_munmap(unsigned addr, unsigned len);
 int do_msync(unsigned addr, unsigned len);
 void mmap_teardown(struct process *p);
+int mmap_copy_fork(struct process *child, struct process *parent);
 
 #endif /* _VM_MMAP_H_ */
