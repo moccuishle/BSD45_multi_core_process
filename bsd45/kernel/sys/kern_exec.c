@@ -328,6 +328,8 @@ exec_image(const char *path, unsigned uargv, unsigned uenvp, struct sysregs *r)
 
 	if (uargv != 0) {
 		while (argc < MAXARG && user_word(uargv, &p) == 0 && p != 0) {
+			if (b + 128 > argbuf + sizeof(argbuf))
+				break;
 			n = user_str(p, b, 128);
 			if ((int)n < 0)
 				return (-EFAULT);
@@ -336,7 +338,43 @@ exec_image(const char *path, unsigned uargv, unsigned uenvp, struct sysregs *r)
 			uargv += 4;
 		}
 	}
-	envp[envc++] = "PATH=/bin:/sbin";
+	/*
+	 * S562: pass the caller's environment through.  This used to be
+	 * ignored and replaced by a hard-coded "PATH=/bin:/sbin" on every
+	 * execve(), so a child shell imported that value last and overwrote
+	 * the PATH its parent had exported: scripts could not find anything
+	 * outside /bin (gcc lives in /usr/bin), which made the in-guest
+	 * kernel build die with "gcc: not found".  The default is now only
+	 * added when the caller supplies no PATH at all (pid 1 still gets
+	 * the hard-coded one from the start path below).
+	 * 中文：透传调用者的环境。原实现每次 execve 都丢掉用户 envp 并硬塞
+	 * "PATH=/bin:/sbin"，子 shell 导入时后写覆盖父 shell 导出的 PATH，
+	 * 于是脚本找不到 /usr/bin/gcc（客户机构建因此 "gcc: not found"）。
+	 * 现在仅在调用者完全没有 PATH 时才补默认值。
+	 */
+	if (uenvp != 0) {
+		while (envc < MAXENV && user_word(uenvp, &p) == 0 && p != 0) {
+			if (b + 128 > argbuf + sizeof(argbuf))
+				break;
+			n = user_str(p, b, 128);
+			if ((int)n < 0)
+				return (-EFAULT);
+			envp[envc++] = b;
+			b += n + 1;
+			uenvp += 4;
+		}
+	}
+	{
+		int i, seen = 0;
+
+		for (i = 0; i < envc; i++)
+			if (envp[i][0] == 'P' && envp[i][1] == 'A' &&
+			    envp[i][2] == 'T' && envp[i][3] == 'H' &&
+			    envp[i][4] == '=')
+				seen = 1;
+		if (!seen)
+			envp[envc++] = "PATH=/bin:/sbin";
+	}
 
 	pd = build_image(img, len, &entry, argv, argc, envp, envc, &esp);
 	if (pd == 0) {

@@ -81,7 +81,15 @@ function Pump([int]$ms) {
         try {
             if ($ns.DataAvailable) {
                 $n = $ns.Read($buf, 0, $buf.Length)
-                if ($n -gt 0) { [void]$sb.Append([Text.Encoding]::ASCII.GetString($buf, 0, $n)) }
+                if ($n -gt 0) {
+                    $chunk = [Text.Encoding]::ASCII.GetString($buf, 0, $n)
+                    [void]$sb.Append($chunk)
+                    # S562: append as it arrives so a caller can poll a long
+                    # run (in-guest kernel builds take tens of minutes) instead
+                    # of seeing the log only after the process exits.
+                    [IO.File]::AppendAllText($log, $chunk,
+                        (New-Object Text.ASCIIEncoding))
+                }
             } else {
                 Start-Sleep -Milliseconds 60
             }

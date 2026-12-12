@@ -46,10 +46,13 @@
 4. **从哪继续**：**当前唯一恢复任务是“客户机内用 gcc 2.3.3 编译 BSD45 内核”，
    见本节下方 “★ S558（进行中——唯一恢复任务）”。** 该节写明了做完的、没做完的
    和恢复命令；其余 §一/§二 与 S5xx 提交记录只作历史查证，不作为开工入口。
-   本入口修订于 S561；最新提交 S561（**客户机脚本能力收口**：
-   `test`/`[` 做成 sh 内建（4.4BSD-Lite2 求值器）、`mkdir -p` 幂等、
-   `rm -f` 静默；QEMU 实机验证与 `test_s3.ps1` PASSED，详见下方 S561 节）。
-   上一提交 S558（客户机内内核构建脚本
+   本入口修订于 S562；最新提交 S562（**execve 透传用户环境**：
+   内核原先把每次 execve 的 envp 换成硬编码 `PATH=/bin:/sbin`，子 shell
+   因此找不到 `/usr/bin/gcc`，客户机构建脚本首跑即 `gcc: not found`；
+   已改为复制用户 envp、仅在无 PATH 时补默认，QEMU 实机验证 + S3/S5 回归通过）。
+   上一提交 S561（`test`/`[` 做成 sh 内建、`mkdir -p` 幂等、`rm -f` 静默，
+   脚本能力实机验证通过，详见下方 S561 节）。
+   再上一提交 S558（客户机内内核构建脚本
    `bsd45/build_kernel_guest.sh` + `tools/mk_ksrc_jlfs.ps1 -Extra`；
    全量编译尚未跑通，详见下方 S558 节）。
    上一提交 S556（**cfront 1.0/1.2.1/2.0 源码库与
@@ -202,6 +205,34 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\mk_ksrc_jlfs.ps1 `
 guest 侧只认三件事：`PATH=/bin:/usr/bin; export PATH`、`GCC_EXEC_PREFIX=/usr/bin/`
 （脚本里已设）、`TMPDIR` 落到 JLFS（脚本里已设）。`-Keys` 用 `|` 分隔、每个 key
 是一条串口命令行；第一个 key 必须是 `shell`。
+
+### S562：execve 透传用户环境（修 "gcc: not found"，2026-12-13）
+
+> 现象：S558 的 `build_kernel_guest.sh` 在客户机里一跑就打印 `gcc: not found`，
+> 但同一个交互 shell 里 `gcc -v` 正常。按"不靠猜"逐层取证：
+
+- `sh -c "PATH=/bin:/usr/bin; gcc -v"` 正常；`sh -c "gcc -v"`（继承）失败；
+  `sh -c "PATH=/usr/bin:/bin; mkdir -p ..."` 也正常 → 不是"只搜第一段"。
+- 让子 shell 自己打印 PATH（脚本 `/tmp/s2.sh` 内容是 `echo $PATH`）：
+  输出 **`/bin:/sbin`**；而父交互 shell 的 `set`/`export` 只有一个
+  `PATH=/bin:/usr/bin` 且已导出。
+- 结论在**内核**：`kernel/sys/kern_exec.c` 的 `exec_image()` 完全忽略用户 `uenvp`，
+  每次 execve 硬塞 `envp[0]="PATH=/bin:/sbin"`（旧 339 行）。子 shell 先导入父
+  环境、再导入内核这条，后者覆盖前者 → 脚本只能看到 `/bin:/sbin`，找不到
+  `/usr/bin/gcc`。交互 shell 里是后来重新赋值才"看起来正常"。
+
+**修复**：`exec_image()` 像 argv 一样从用户态复制 envp（`MAXENV`=32，共享
+1024 字节缓冲，带 `b + 128` 边界检查），只有调用者完全没有 `PATH=` 时才补
+`PATH=/bin:/sbin`；pid 1 的 `start` 路径不变（那里的默认 PATH 是引导需要）。
+
+**验证（QEMU 实机 + 回归）**
+
+- `sh -c "gcc -v"` → `gcc version 2.3.3`；
+- 脚本 `/tmp/s2.sh`（`echo $PATH`）→ `/bin:/usr/bin`；
+- `tools/test_s3.ps1` **PASSED**、`tools/test_proc.ps1`（S5）**PASSED**。
+
+**附带**：`tools/run_qemu_test.ps1` 的串口日志改为边收边追加
+（`[IO.File]::AppendAllText`），长时客户机构建可以按 0.5 分钟检查点轮询。
 
 ### S561：先让客户机能真正跑脚本（test/[ 内建 + mkdir -p + rm -f，2026-12-13）
 
