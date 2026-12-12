@@ -46,7 +46,13 @@
 4. **从哪继续**：**当前唯一恢复任务是“客户机内用 gcc 2.3.3 编译 BSD45 内核”，
    见本节下方 “★ S558（进行中——唯一恢复任务）”。** 该节写明了做完的、没做完的
    和恢复命令；其余 §一/§二 与 S5xx 提交记录只作历史查证，不作为开工入口。
-   本入口修订于 S563；最新提交 S563（**客户机内内核编译 73/73 通过**：
+   本入口修订于 S564；最新提交 S564（**修 JLFS 目录三处真 bug + 客户机内 ld
+   链接跑通**：`dirremove` 紧凑删除、`dirstore` 精确回写 `di_size`、目录项
+   名字按 namlen 比较（长度 %4==0 的名字查不到）、`glue.c` 自备 `__muldi3`、
+   `build_kernel_guest.sh` 末尾按宿主顺序调 `ld -noinhibit-exec` 产出
+   `/mnt/build/bsd45.elf`；客户机内 73 ok/0 FAIL；该 ELF 暂不能启动，原因见
+   S564 节“已知限制”）。
+   上一提交 S563（**客户机内内核编译 73/73 通过**：
    gcc 2.3.3 + gas 1.38 在 QEMU 里编完全部 73 个对象，BUILD-RC=0；
    修了 BOM、gas 缺 7 条指令、lock 前缀空格式、str r/m16、C99 混合声明、
    内联汇编 "+" 约束与 cpuid 重载、va_list 版本分支；详见下方 S563 节）。
@@ -262,6 +268,66 @@ guest 侧只认三件事：`PATH=/bin:/usr/bin; export PATH`、`GCC_EXEC_PREFIX=
 `test_proc.ps1` 在 S562 已 PASSED，本轮未改动调度/锁的 C 语义。
 
 **下一步**：客户机内用 ld 1.38 把 73 个 .o 链接成 ELF（阶段④），再回宿主验证启动。
+
+### S564：修 JLFS 目录三处真 bug；客户机内 ld 链接跑通（2026-12-13）
+
+> 接 S563：编译 73/73 之后，阶段④的 `ld` 报
+> `No such file or directory for obj/atomic.o`。一路查到三个互相独立、都能
+> 最小复现的 JLFS/名字比较 bug，外加一个工具链缺口。每条都有现场证据。
+
+**1. `jlfs_dirremove` 的"合并进前一条"逻辑自相矛盾（吃掉被删项的下一条）**
+旧代码既把前一条记录的 `reclen` 扩到覆盖被删记录，**又**把尾部整体左移并把
+`di_size` 减掉 `reclen`：扩出来的记录正好盖住左移后的第一条记录，于是
+`rm b` 之后 `c` 从 `readdir` 和 `lookup` 里同时消失。
+最小复现：目录里 a,b,c,d → `rm -f b` → `ls` 只剩 a,d，`cat c` = ENOENT。
+改成标准紧凑删除：尾部左移 → `size -= reclen` → 清零尾部 → 回写。
+
+**2. `jlfs_dirstore` 沿用 `jlfs_writefile` 只增不减的 `di_size`**
+`writefile` 只做 `if (off+len > size) di_size = off+len`。目录收缩后 `di_size`
+仍是旧值，磁盘上残留的旧记录会被再次读到：`ls` 出现重复项，`open` 命中已释放
+inode 报 ENOENT，而 `create` 把 -EIO 当作"不存在"再 append 一份。
+现在 `dirstore` 写完强制 `di_size = size`。
+
+**3. 目录项名字用 `strcmp` 比较（名字长度 %4 == 0 时必定查不到）**
+`DIRSIZ(n) = ((n + 8 + 3) & ~3)`，当 `n % 4 == 0` 时记录里没有 NUL 填充，
+`strcmp` 会一路读进**下一条记录**的 `di_ino` 才遇到零字节 → 判为不等。
+实测同一目录里名字长度 1/2/3/5/6/7/9 全部正常，**长度 4（`abcd`）和长度 8
+（`atomic.o`、`locore.o`、`strcmp.o`、`strlen.o`）必定 ENOENT**；`readdir`
+按 namlen 拷贝所以照样能列出来 —— 这就是"`ls` 有、`cat`/`ld` 没有"的全部原因。
+`jlfs.c` 新增 `jlfs_nameeq()`（先比 namlen 再 bcmp），lookup/remove/rename
+三处比较全部改用它；`ffs.c` 的只读 lookup 有同一个 bug，一并修掉。
+
+**4. 客户机 ld 缺 `__muldi3`**
+`ipi.c` 的 `per_ms * timeout_ms` 是 64 位乘法，1993 工具链没有可用的 libgcc
+（rootfs 里的 `usr/lib/libgcc.a` 只是 780 字节的占位对象）。`glue.c` 里用纯
+32 位运算实现 `__muldi3`，不递归依赖自身；宿主链接时归档只在仍有未定义符号时
+才被搜索，因此不会和 mingw libgcc 冲突。
+
+**5. 客户机链接步骤**
+`build_kernel_guest.sh` 末尾新增链接：按 `$sources` 顺序传对象（locore.o 在最
+前，与 `build_kernel.ps1` 一致），
+`ld -Ttext fe101000 -e start -noinhibit-exec -o "$OUT/bsd45.elf" $objs`。
+ld 1.38 的长选项是**单横线**（`-noinhibit-exec`），双横线报
+`invalid command option`。
+
+**实测**：QEMU 客户机内 73 ok / 0 FAIL（0.5/1.0/1.5 分钟检查点 21→45→73），
+`LINK-RC=1`（60 条 Lite2 死代码的未定义符号告警，见下），产物
+`/mnt/build/bsd45.elf` 236,248 字节。宿主用 JLFS 读取器取出后 `objdump` 确认：
+ELF32 ET_EXEC，入口 `start`=0xfe101000、`_etext`=0xfe13199c、
+`_edata`=0xfe131fa0、`_end`=0xfe1f7454，单 PT_LOAD（vaddr 0xfe100000）。
+
+**已知限制（未解决，证据已留）**：把该客户机链接产物打进 ISO 启动，stage2 正常
+装载并跳到内核，随后在 `_lgdt` 的 `mov %ax,%ds` 处直接 #DF（GDT 选择子 0x10
+无效），再 #GP → 三重故障，串口在 `S2: ELF loaded, jumping to kernel` 之后无
+输出（QEMU `-d int,cpu_reset` 现场：`EIP=fe10195a ... CR3=001f8000`）。
+宿主链路能启动是因为现代 ld 用 `-ffunction-sections -fdata-sections +
+--gc-sections` 丢掉了 Lite2 残留（那 60 条未定义符号全部来自这些死代码）；
+gcc 2.3.3 没有分段选项，1993 年的 ld 对这份树的 ELF 重定位也不完全可信。
+**结论：客户机内"编译 + 链接"已跑通并产出合法 ELF，但它暂时不能直接启动；
+可启动产物仍走宿主链路。**
+
+**回归**：`test_s3.ps1` PASSED（宿主内核 + sh + execve）。
+
 
 ### S562：execve 透传用户环境（修 "gcc: not found"，2026-12-13）
 

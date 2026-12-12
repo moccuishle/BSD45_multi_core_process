@@ -20,6 +20,7 @@
 extern void bcopy(const void *, void *, unsigned);
 extern void bzero(void *, unsigned);
 extern int strcmp(const char *, const char *);
+extern int bcmp(const void *, const void *, unsigned);
 extern struct vnode *vn_alloc(void);
 
 #define SECSZ       512
@@ -660,6 +661,19 @@ jlfs_freefile(unsigned char din[INOSIZE])
 /* directory helpers                                                   */
 /* ------------------------------------------------------------------ */
 
+/* Compare one directory record's name against a C string.  DIRSIZ() rounds
+ * 8+namlen up to 4 bytes, so for namlen % 4 == 0 there is no padding byte
+ * and the stored name is not NUL-terminated; strcmp() would then run into
+ * the next record's di_ino and report a mismatch.  Every comparison goes
+ * through the stored namlen instead. */
+static int
+jlfs_nameeq(const unsigned char *nm, unsigned namlen, const char *name)
+{
+    unsigned n = strlen(name);
+
+    return (namlen == n && bcmp((const char *)nm, name, n) == 0);
+}
+
 /* find `name` in dinode din; fill *inop. 0 on found, -ENOENT / -EIO. */
 static int
 jlfs_dirlookup(const unsigned char din[INOSIZE], const char *name,
@@ -678,7 +692,7 @@ jlfs_dirlookup(const unsigned char din[INOSIZE], const char *name,
         if (reclen < 8 || pos + reclen > size)
             return (-EIO);
         if (ino && namlen && namlen <= MAXNAMLEN &&
-            strcmp((char *)dirbuf + pos + 8, name) == 0) {
+            jlfs_nameeq(dirbuf + pos + 8, namlen, name)) {
             *inop = ino;
             return (0);
         }
@@ -719,6 +733,11 @@ jlfs_dirstore(unsigned char din[INOSIZE], const unsigned char *dirbuf,
     }
     if (jlfs_writefile(din, 0, dirbuf, size) < 0)
         return (-1);
+    /* writefile only ever grows di_size; when an entry is removed the
+     * directory shrinks, and a stale di_size would leave the old records
+     * readable past the (moved) directory end - producing duplicate names
+     * and lookups that hit a freed inode.  Force the exact size. */
+    le32put(din + 8, size);
     return (0);
 }
 
@@ -749,37 +768,36 @@ jlfs_diradd(unsigned char din[INOSIZE], unsigned ino, unsigned char dtype,
     return (0);
 }
 
-/* remove entry `name` from directory dinode din (coalesce into prev rec) */
+/* remove entry `name` from directory dinode din, compacting the records
+ * after it.  The old code also extended the previous record's reclen to
+ * cover the removed one and then moved the tail into that same spot: the
+ * extension and the move disagree, so the *next* record ended up inside
+ * the previous record (rm b made c unreachable) and the stale di_size kept
+ * the moved records readable past the end (duplicate names).  Moving the
+ * tail left and shrinking the directory by exactly `reclen` keeps the
+ * record chain consistent. */
 static int
 jlfs_dirremove(unsigned char din[INOSIZE], const char *name)
 {
     unsigned char *dirbuf = jlfs_dirbuf;
-    unsigned size, pos, prev;
+    unsigned size, pos;
 
     if (jlfs_dirload(din, dirbuf, &size) < 0)
         return (-EIO);
-    for (pos = 0, prev = 0; pos + 8 <= size; ) {
+    for (pos = 0; pos + 8 <= size; ) {
         unsigned reclen = le16(dirbuf + pos + 4);
         unsigned namlen = dirbuf[pos + 7];
         if (reclen < 8 || pos + reclen > size)
             return (-EIO);
-        if (namlen && strcmp((char *)dirbuf + pos + 8, name) == 0) {
-            if (prev < pos) {
-                /* merge this record into the previous one */
-                le16put(dirbuf + prev + 4, le16(dirbuf + prev + 4) + reclen);
-                bcopy(dirbuf + pos + reclen, dirbuf + pos,
-                    size - pos - reclen);
-                bzero(dirbuf + size - reclen, reclen);
-                size -= reclen;
-            } else {
-                /* first record: just mark inode 0 (skip) */
-                le32put(dirbuf + pos, 0);
-            }
+        if (namlen && jlfs_nameeq(dirbuf + pos + 8, namlen, name)) {
+            bcopy(dirbuf + pos + reclen, dirbuf + pos,
+                size - pos - reclen);
+            size -= reclen;
+            bzero(dirbuf + size, reclen);
             if (jlfs_dirstore(din, dirbuf, size) < 0)
                 return (-EIO);
             return (0);
         }
-        prev = pos;
         pos += reclen;
     }
     return (-ENOENT);
@@ -800,7 +818,7 @@ jlfs_dirrename(unsigned char din[INOSIZE], const char *old, const char *new)
         unsigned namlen = dirbuf[pos + 7];
         if (reclen < 8 || pos + reclen > size)
             return (-EIO);
-        if (namlen && strcmp((char *)dirbuf + pos + 8, old) == 0) {
+        if (namlen && jlfs_nameeq(dirbuf + pos + 8, namlen, old)) {
             unsigned nn = strlen(new);
             if (nn == 0 || nn > MAXNAMLEN)
                 return (-ENAMETOOLONG);
@@ -815,7 +833,7 @@ jlfs_dirrename(unsigned char din[INOSIZE], const char *old, const char *new)
                     unsigned rl = le16(dirbuf + o + 4);
                     unsigned nl = dirbuf[o + 7];
                     const char *nm = (const char *)dirbuf + o + 8;
-                    if (nl && strcmp(nm, old) == 0) nm = new, nl = nn;
+                    if (nl && jlfs_nameeq((const unsigned char *)nm, nl, old)) nm = new, nl = nn;
                     {
                         unsigned nr = DIRSIZ(nl);
                         le32put(tmp + npos, le32(dirbuf + o));

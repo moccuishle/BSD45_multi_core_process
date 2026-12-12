@@ -293,7 +293,7 @@ exec_image(const char *path, unsigned uargv, unsigned uenvp, struct sysregs *r)
 	unsigned len;
 	unsigned pd, entry, esp, oldpd;
 	char *argv[MAXARG], *envp[MAXENV];
-	static char argbuf[1024];
+	static char argbuf[8192];
 	int argc = 0, envc = 0;
 	unsigned p, n;
 	char *b = argbuf;

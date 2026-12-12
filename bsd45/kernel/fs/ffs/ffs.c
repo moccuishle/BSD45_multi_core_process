@@ -25,6 +25,7 @@
 extern void bcopy(const void *, void *, unsigned);
 extern void bzero(void *, unsigned);
 extern int strcmp(const char *, const char *);
+extern int bcmp(const void *, const void *, unsigned);
 extern struct vnode *vn_alloc(void);
 
 #define	SECSZ		512
@@ -277,7 +278,8 @@ ffs_dirlookup(const unsigned char din[INOSIZE], const char *name,
 		if (reclen < 8 || pos + reclen > size)
 			return (-EIO);
 		if (ino && namlen && namlen <= MAXNAMLEN &&
-		    strcmp((char *)dirbuf + pos + 8, name) == 0) {
+		    namlen == strlen(name) &&
+		    bcmp((char *)dirbuf + pos + 8, name, namlen) == 0) {
 			*inop = ino;
 			return (0);
 		}

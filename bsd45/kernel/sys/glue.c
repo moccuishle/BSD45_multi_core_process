@@ -902,3 +902,42 @@ main(vm_offset_t firstaddr)
 
 	monitor();
 }
+
+/*
+ * 64-bit multiply for a freestanding kernel.
+ *
+ * i386 has no 64-bit multiply instruction, so cc1 emits a call to __muldi3
+ * for any `(unsigned) long long' product (ipi.c: per_ms * timeout_ms).  The
+ * host link silently fills that in from the mingw libgcc archive, but the
+ * 1993 in-guest toolchain has no usable libgcc.a (rootfs's is a 780-byte
+ * placeholder), so an in-guest link of the same sources fails on that one
+ * symbol.  Providing it here keeps both links self-contained; when libgcc
+ * does exist, archives are only searched for symbols that are still
+ * undefined, so this definition is the one that wins and nothing clashes.
+ *
+ * Implemented with 32-bit operations only - the point is to not need the
+ * very runtime function being defined.
+ */
+static unsigned
+mulhi32(unsigned a, unsigned b)		/* high half of a * b */
+{
+	unsigned al = a & 0xffff, ah = a >> 16;
+	unsigned bl = b & 0xffff, bh = b >> 16;
+	unsigned t = al * bl;
+	unsigned m = ah * bl + (t >> 16);
+	unsigned n = al * bh + (m & 0xffff);
+
+	return (ah * bh + (m >> 16) + (n >> 16));
+}
+
+unsigned long long
+__muldi3(unsigned long long u, unsigned long long v)
+{
+	unsigned ul = (unsigned)u, uh = (unsigned)(u >> 16 >> 16);
+	unsigned vl = (unsigned)v, vh = (unsigned)(v >> 16 >> 16);
+	unsigned lo = ul * vl;
+	unsigned hi = mulhi32(ul, vl) + uh * vl + ul * vh;
+
+	return (((unsigned long long)hi << 16 << 16) | lo);
+}
+

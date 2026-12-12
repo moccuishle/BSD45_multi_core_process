@@ -121,11 +121,13 @@ c:fs/vfs.c
 "
 
 cd "$SRC" || exit 1
+objs=""
 for spec in $sources; do
 	kind=${spec%%:*}
 	f=${spec#*:}
 	b=${f##*/}
 	o=$OBJ/${b%.*}.o
+	objs="$objs $o"
 	if [ -n "$only" ] && [ "${b%.*}.o" != "$only" ]; then
 		continue
 	fi
@@ -143,4 +145,19 @@ for spec in $sources; do
 		echo "ok $f"
 	fi
 done
+# link: gcc 2.3.3 has no -ffunction-sections/-fdata-sections, so the objects
+# still carry the Lite2 leftovers that the host link discards with
+# --gc-sections.  Those leftovers reference symbols this port does not
+# implement (cdevsw, kmem_alloc, ...), and they sit in code the host image
+# does not contain either, so -noinhibit-exec makes ld 1.38 write the output
+# anyway.  ld 1.38 spells long options with a single dash.
+# Objects are passed in $sources order (locore.o first), not the alphabetical
+# obj/*.o glob: that is the order build_kernel.ps1 links them in, and it puts
+# `start' at the beginning of .text.
+if [ -z "$only" ]; then
+	echo "LINKING"
+	ld -Ttext fe101000 -e start -noinhibit-exec \
+	    -o "$OUT/bsd45.elf" $objs
+	echo "LINK-RC=$?"
+fi
 echo "BUILD DONE"
