@@ -46,6 +46,8 @@ map_segment(unsigned pdpa, const unsigned char *img, unsigned off,
 		unsigned pos = fbase + n;	/* file offset of this page */
 		unsigned fend = off + filesz;	/* segment's file end */
 
+		if (pa == 0)
+			return (0);
 		page_diag_exec++;		/* S557: 段页计入 exec */
 		if (chunk > PAGE_SIZE)
 			chunk = PAGE_SIZE;
@@ -58,7 +60,10 @@ map_segment(unsigned pdpa, const unsigned char *img, unsigned off,
 				c = chunk;
 			bcopy(img + pos, dst, c);
 		}
-		user_map_prot(pdpa, base + n, pa, prot);
+		if (user_map_prot(pdpa, base + n, pa, prot) != 0) {
+			page_put(pa);	/* current page was not installed */
+			return (0);
+		}
 	}
 	return (1);
 }
@@ -209,6 +214,8 @@ build_args(unsigned pdpa, char **argv, int argc, char **envp, int envc)
 	unsigned off, nslots;
 	int i, n;
 
+	if (pa == 0)
+		return (0);
 	page_diag_exec++;		/* S557: 参数页计入 exec */
 	zero_page(pa);
 	pg = pmap_as_kmap(pa);
@@ -253,7 +260,8 @@ build_args(unsigned pdpa, char **argv, int argc, char **envp, int envc)
 	}
 	stk_put(pg, off, 0, w);			/* envp NULL */
 
-	user_map(pdpa, USER_ARG_PAGE, pa);
+	if (user_map(pdpa, USER_ARG_PAGE, pa) != 0)
+		return (0);
 	return (esp);
 }
 
@@ -268,8 +276,12 @@ build_image(const unsigned char *img, unsigned len, unsigned *entry,
 {
 	unsigned pd = user_pd_create();
 
-	if (!load_elf(pd, img, len, entry))
+	if (pd == 0)
 		return (0);
+	if (!load_elf(pd, img, len, entry)) {
+		as_diag_leak++;
+		return (0);
+	}
 	/*
 	 * The stack is demand-paged too: only the argument page is mapped
 	 * here; the first push below USER_STACK_TOP faults in a zero page.
@@ -277,6 +289,10 @@ build_image(const unsigned char *img, unsigned len, unsigned *entry,
 	 * 由缺页处理分配零页。
 	 */
 	*uesp = build_args(pd, argv, argc, envp, envc);
+	if (*uesp == 0) {
+		as_diag_leak++;
+		return (0);
+	}
 	return (pd);
 }
 

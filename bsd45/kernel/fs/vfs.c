@@ -1567,6 +1567,18 @@ vfs_cache_report(char *buf, unsigned len)
 		o = app_num(buf, o, len, zf);
 		o = app_str(buf, o, len, "\n");
 	}
+	{
+		extern unsigned page_diag_oom, page_diag_tlb_pin;
+		extern unsigned as_diag_leak;
+
+		o = app_str(buf, o, len, "oom: failures ");
+		o = app_num(buf, o, len, page_diag_oom);
+		o = app_str(buf, o, len, " tlb-pinned ");
+		o = app_num(buf, o, len, page_diag_tlb_pin);
+		o = app_str(buf, o, len, " as-leaked ");
+		o = app_num(buf, o, len, as_diag_leak);
+		o = app_str(buf, o, len, "\n");
+	}
 
 	if (o < len)
 		buf[o] = 0;

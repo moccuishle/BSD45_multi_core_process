@@ -510,6 +510,19 @@ monitor(void)
 			    "      install  disk      (ISO -> virtual disk install)\n"
 			    "      panictest          (S439: panic with console_lock held)\n"
 			    "      panicsmp           (S7.8.3: panic while other CPUs print)\n");
+		else if (!strncmp(line, "tlbfail", 7)) {
+			const char *q = line + 7;
+			unsigned n = 0;
+
+			while (*q == ' ' || *q == '\t')
+				q++;
+			while (*q >= '0' && *q <= '9') {
+				n = n * 10 + (unsigned)(*q - '0');
+				q++;
+			}
+			ipi_fail_next_tlb = n;
+			printf("tlbfail: next %u full TLB barriers fail\n", n);
+		}
 		else if (!strcmp(line, "mem"))
 			cmd_mem();
 		else if (!strcmp(line, "memplan"))

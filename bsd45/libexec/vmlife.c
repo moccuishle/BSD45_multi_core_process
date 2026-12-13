@@ -6,6 +6,7 @@
 #include <sys/types.h>
 #include <sys/mman.h>
 #include <sys/wait.h>
+#include <sys/errno.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
@@ -259,11 +260,126 @@ test_stack_guard(void)
 #endif
 }
 
+static int
+read_oom_failures(unsigned *value)
+{
+	char buf[2048];
+	char *p;
+	int fd, n, total = 0;
+
+	fd = open("/dev/vmstat", O_RDONLY);
+	if (fd < 0)
+		return (-1);
+	while (total < (int)sizeof(buf) - 1) {
+		n = read(fd, buf + total, sizeof(buf) - 1 - total);
+		if (n < 0) {
+			close(fd);
+			return (-1);
+		}
+		if (n == 0)
+			break;
+		total += n;
+	}
+	close(fd);
+	buf[total] = 0;
+	p = strstr(buf, "oom: failures ");
+	if (p == 0)
+		return (-1);
+	p += strlen("oom: failures ");
+	*value = 0;
+	while (*p >= '0' && *p <= '9') {
+		*value = *value * 10 + (unsigned)(*p - '0');
+		p++;
+	}
+	return (0);
+}
+
+static void
+test_oom_survival(void)
+{
+#define OOM_CHILDREN 12
+	pid_t pids[OOM_CHILDREN];
+	unsigned before = 0, after = 0;
+	int st = 0, i, statuses = 0;
+
+	if (read_oom_failures(&before) < 0) {
+		printf("vmlife: oom setup/stat FAIL\n");
+		failures++;
+		return;
+	}
+	for (i = 0; i < OOM_CHILDREN; i++) {
+		pids[i] = fork();
+		if (pids[i] < 0) {
+			printf("vmlife: oom fork %d FAIL\n", i);
+			failures++;
+			return;
+		}
+		if (pids[i] == 0) {
+			volatile char *p;
+			char *h;
+			int j, k;
+
+			/* Stay below the 8-VMA and mmap-window limits.  Once
+			 * mmap returns ENOMEM, continue into the demand-zero
+			 * heap so the test still reaches physical-page OOM. */
+			for (j = 0; j < 4; j++) {
+				p = (volatile char *)mmap((caddr_t)0,
+				    1024 * 4096, PROT_READ | PROT_WRITE,
+				    MAP_ANON | MAP_PRIVATE, -1, (off_t)0);
+				if (p == (volatile char *)-1)
+					break;
+				for (k = 0; k < 1024; k++)
+					p[k * 4096] = (char)(i + j + k);
+			}
+			h = (char *)sbrk(16 * 1024 * 1024);
+			if (h != (char *)-1) {
+				p = (volatile char *)h;
+				for (k = 0; k < 4096; k++)
+					p[k * 4096] = (char)(i + k);
+			}
+			_exit(9);
+		}
+	}
+	for (i = 0; i < OOM_CHILDREN; i++) {
+		pid_t got = wait4(pids[i], &st, 0, (struct rusage *)0);
+
+		if (got != pids[i]) {
+			printf("vmlife: oom wait4 %d FAIL got %d errno %d want %d\n",
+			    i, (int)got, errno, (int)pids[i]);
+			failures++;
+			return;
+		}
+		statuses |= st & 0xffff;
+		printf("vmlife: oom child %d status %x\n", i, st);
+	}
+	/* Any child outcome is acceptable: ENOMEM, an OOM SIGSEGV, or a clean
+	 * bounded exit.  The parent must still be able to fork and reap. */
+	pids[0] = fork();
+	if (pids[0] == 0)
+		_exit(0);
+	if (pids[0] < 0 ||
+	    wait4(pids[0], &st, 0, (struct rusage *)0) != pids[0]) {
+		printf("vmlife: oom parent-survival FAIL\n");
+		failures++;
+		return;
+	}
+	if (read_oom_failures(&after) < 0 || after == before) {
+		printf("vmlife: physical OOM NOT REACHED (%u -> %u)\n",
+		    before, after);
+		failures++;
+		return;
+	}
+	printf("vmlife: oom-survival PASS (failures %u -> %u, statuses %x)\n",
+	    before, after, statuses);
+}
+
 int
 main(int argc, char **argv)
 {
 	if (argc > 1 && strcmp(argv[1], "stackguard") == 0) {
 		test_stack_guard();
+	} else if (argc > 1 && strcmp(argv[1], "oom") == 0) {
+		test_oom_survival();
 	} else {
 		test_anon_fork();
 		test_shared_fork();

@@ -204,6 +204,10 @@ pmap_as_create(void)
 
 	pmap_as_lock();
 	pdpa = phy_page_alloc();
+	if (pdpa == 0) {
+		pmap_as_unlock();
+		return (0);
+	}
 	page_diag_pt++;			/* S557: 页目录 */
 	pd = (unsigned *)kmap_win(SCRATCH_PD, pdpa);
 	for (i = 0; i < (int)(PAGE_SIZE / 4); i++)
@@ -260,6 +264,10 @@ pmap_as_map(pmap_as_t as, unsigned va, unsigned pa, int prot)
 	pd = (unsigned *)kmap_win(SCRATCH_PD, as);
 	if ((pd[pdi] & PG_V) == 0) {
 		ptframe = phy_page_alloc();
+		if (ptframe == 0) {
+			pmap_as_unlock();
+			return (-1);
+		}
 		page_diag_pt++;		/* S557: 页表 */
 		pt = (unsigned *)kmap_win(SCRATCH_PT, ptframe);
 		for (i = 0; i < (int)(PAGE_SIZE / 4); i++)
@@ -294,6 +302,10 @@ pmap_as_map_if_absent(pmap_as_t as, unsigned va, unsigned pa, int prot)
 	pd = (unsigned *)kmap_win(SCRATCH_PD, as);
 	if ((pd[pdi] & PG_V) == 0) {
 		ptframe = phy_page_alloc();
+		if (ptframe == 0) {
+			pmap_as_unlock();
+			return (-1);
+		}
 		page_diag_pt++;		/* S557: 页表 */
 		pt = (unsigned *)kmap_win(SCRATCH_PT, ptframe);
 		for (i = 0; i < (int)(PAGE_SIZE / 4); i++)
@@ -483,6 +495,10 @@ pmap_as_copy(pmap_as_t src)
 
 	pmap_as_lock();
 	dst = pmap_as_create();
+	if (dst == 0) {
+		pmap_as_unlock();
+		return (0);
+	}
 	spd = (unsigned *)kmap_win(SCRATCH_PD, src);
 	dpd = (unsigned *)kmap_win(SCRATCH2_PD, dst);
 	for (i = 0; i < USER_PDE_LIMIT; i++) {
@@ -503,6 +519,10 @@ pmap_as_copy(pmap_as_t src)
 			continue;
 		sptpa = spd[i] & PG_FRAME;
 		dptpa = phy_page_alloc();
+		if (dptpa == 0) {
+			pmap_as_unlock();
+			return (0);
+		}
 		page_diag_pt++;		/* S557: 深拷贝页表 */
 		spt = (unsigned *)kmap_win(SCRATCH_PT, sptpa);
 		dpt = (unsigned *)kmap_win(SCRATCH2_PT, dptpa);
@@ -516,6 +536,10 @@ pmap_as_copy(pmap_as_t src)
 				continue;
 			spa = spt[j] & PG_FRAME;
 			dpa = phy_page_alloc();
+			if (dpa == 0) {
+				pmap_as_unlock();
+				return (0);
+			}
 			page_diag_fault++;	/* S557: 深拷贝数据页 */
 			/* reclaim may have repointed SCRATCH_PT: re-map the
 			 * source table before reading its next entry */
@@ -563,6 +587,10 @@ pmap_as_copy_cow(pmap_as_t src, unsigned *sharedp)
 		if ((spd[i] & PG_V) == 0)
 			continue;
 		dptpa = phy_page_alloc();
+		if (dptpa == 0) {
+			pmap_as_unlock();
+			return (0);	/* partial dst AS and pins are quarantined */
+		}
 		page_diag_pt++;		/* S557: COW 克隆页表 */
 		spt = (unsigned *)kmap_win(SCRATCH_PT, spd[i] & PG_FRAME);
 		dpt = (unsigned *)kmap_win(SCRATCH2_PT, dptpa);

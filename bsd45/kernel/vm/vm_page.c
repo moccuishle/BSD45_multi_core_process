@@ -42,6 +42,7 @@ struct qspinlock	page_lock;
 static unsigned page_free_list;
 
 unsigned page_nalloc, page_nfree, page_ninuse;
+unsigned page_runtime_ready, page_diag_oom;
 
 /* S557: 见 um_private.h 的说明——按用户地址空间的分/收两条路径分开计数。 */
 unsigned page_diag_exec, page_diag_fault, page_diag_pt;
@@ -51,6 +52,7 @@ unsigned page_diag_pt_free;
 unsigned page_diag_kstack, page_diag_cd, page_diag_kern, page_diag_aio;
 /* S572: invalid/double releases are quarantined, never put on the free list. */
 unsigned page_diag_bad_ref, page_diag_bad_free;
+unsigned page_diag_tlb_pin, as_diag_deferred, as_diag_reclaimed, as_diag_leak;
 
 
 /* 中文：把物理地址换算为 COW 引用计数表索引，超出表覆盖范围返回 0 */
@@ -255,8 +257,18 @@ page_alloc(void)
 	 * 上界来自启动内存规划（S411），用 64 位运算处理 BIOS/E801 页数；
 	 * 旧的 `physmem << 12` 在 4GB guest 上会回绕成 0，等于取消检查。
 	 */
-	if ((unsigned long long)next_pa >= (unsigned long long)mem_phys_limit)
-		panic("usermode: out of physical memory");
+	if ((unsigned long long)next_pa >= (unsigned long long)mem_phys_limit) {
+		/* S574: runtime callers propagate 0 and fail the current operation;
+		 * early boot still cannot continue without physical memory. */
+		if (!page_runtime_ready)
+			panic("usermode: out of physical memory");
+		if (page_diag_oom++ == 0)
+			printf("vm: first runtime OOM allocation failure (pid %d)\n",
+			    cur ? cur->uk_pid : -1);
+		next_pa = pa;
+		qspin_unlock(&page_lock);
+		return (0);
+	}
 	page_nalloc++;
 	page_ninuse++;
 	page_ref_set(pa, 1);

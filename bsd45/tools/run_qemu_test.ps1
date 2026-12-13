@@ -12,6 +12,7 @@ param(
     [int]$MonitorPort = 0,
     [int]$SettleMs = 200,
     [int]$MemMB = 128,
+    [int]$CpuCount = 1,
     # Optional writable ATA disk (primary master).  The CD stays on the
     # secondary channel, so the kernel still boots off the ISO and grafts
     # the JLFS on this disk at /mnt.
@@ -49,6 +50,7 @@ Remove-Item $log -Force -ErrorAction SilentlyContinue
 
 $argList = @(
     "-cdrom", "`"$Iso`"", "-boot", "d", "-m", "$MemMB",
+    "-smp", "$CpuCount",
     "-display", "none", "-no-reboot",
     "-serial", "tcp:127.0.0.1:$SerialPort,server=on,wait=on",
     "-monitor", "tcp:127.0.0.1:$MonitorPort,server=on,nowait"

@@ -3,7 +3,7 @@
  * 由 usermode.c 按 4.5BSD 模块拆分，逻辑与拆分前逐行等价。
  */
 #include <sys/um_private.h>
-
+#include "sys/ipi.h"
 
 /*
  * mmap(addr, len, prot, flags, fd): returns the user address or -errno.
@@ -86,32 +86,74 @@ do_mmap(unsigned addr, unsigned len, int prot, int flags, int fd)
 
 
 /*
- * Drop one page from a process mapping.  The PTE determines the ownership:
- * present private pages hold a physical reference, present MAP_SHARED file
- * pages hold one pagecache pin, and compressed absent entries own one zcomp
- * slot.  Keeping that decision here prevents fork/munmap/teardown from
- * counting the same page in three different ways.
+ * S574: record ownership while clearing PTEs, then drop the physical/cache
+ * pins only after every other active CPU completed its TLB flush.  A failed
+ * barrier intentionally leaks the recorded pins: the PTE is already gone,
+ * so retrying the walk could not reconstruct them, and putting them anyway
+ * risks reusing a page that still has a stale remote translation.
  */
+#define VMA_UNMAP_BATCH	32
+
+struct unmap_release {
+	unsigned pa;
+	unsigned vid;
+	unsigned pindex;
+	unsigned shared;
+};
+
+struct unmap_batch {
+	unsigned n;
+	struct unmap_release r[VMA_UNMAP_BATCH];
+};
+
 static void
-vma_unmap_page(struct process *p, struct kvma *v, unsigned va)
+unmap_batch_flush(struct unmap_batch *b)
+{
+	unsigned i;
+	int unsafe;
+
+	if (b->n == 0)
+		return;
+	unsafe = ipi_tlb_sync_all(50);
+	for (i = 0; i < b->n; i++) {
+		if (unsafe) {
+			page_diag_tlb_pin++;
+			continue;
+		}
+		if (b->r[i].shared)
+			pagecache_unref_key(b->r[i].vid, b->r[i].pindex);
+		else
+			page_put(b->r[i].pa);
+	}
+	b->n = 0;
+}
+
+static void
+vma_unmap_page(unsigned pd, struct kvma *v, unsigned va,
+    struct unmap_batch *b)
 {
 	struct pmap_pte pte;
 	unsigned pindex;
+	struct unmap_release *r;
 
-	if (!pmap_as_lookup(p->uk_pd, va, &pte))
+	if (!pmap_as_lookup(pd, va, &pte))
 		return;
 	if (!pte.present && !pte.zcomp)
 		return;
 	pindex = v->off / PAGE_SIZE + (va - v->start) / PAGE_SIZE;
-	pmap_as_unmap(p->uk_pd, va);
+	pmap_as_unmap(pd, va);
 	if (pte.zcomp) {
+		/* Not hardware-present: no stale TLB translation to wait for. */
 		zcomp_free_slot(pte.pa >> 12);
 		return;
 	}
-	if (v->vp != 0 && (v->flags & MAP_SHARED))
-		pagecache_unref_key(v->vid, pindex);
-	else
-		page_put(pte.pa);
+	r = &b->r[b->n++];
+	r->pa = pte.pa;
+	r->vid = v->vid;
+	r->pindex = pindex;
+	r->shared = (v->vp != 0 && (v->flags & MAP_SHARED));
+	if (b->n == VMA_UNMAP_BATCH)
+		unmap_batch_flush(b);
 }
 
 /* 中文：munmap 核心：找到起始地址处的 VMA，逐页解除映射；共享页释放页缓存引用，私有页释放物理页，并收缩或清空 VMA */
@@ -122,6 +164,7 @@ int
 do_munmap(unsigned addr, unsigned len)
 {
 	struct kvma *v = vma_find(cur, addr);
+	struct unmap_batch b;
 	unsigned i;
 
 	if (v == 0 || addr != v->start)
@@ -129,8 +172,10 @@ do_munmap(unsigned addr, unsigned len)
 	if (len == 0 || len > v->len)
 		len = v->len;
 	len = (len + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
+	b.n = 0;
 	for (i = 0; i < len; i += PAGE_SIZE)
-		vma_unmap_page(cur, v, addr + i);
+		vma_unmap_page(cur->uk_pd, v, addr + i, &b);
+	unmap_batch_flush(&b);
 	if (len >= v->len) {
 		if (v->vp)
 			vn_put(v->vp);
@@ -247,16 +292,19 @@ do_msync(unsigned addr, unsigned len)
 void
 mmap_teardown(struct process *p)
 {
+	struct unmap_batch b;
 	int i;
 	unsigned k;
 
+	b.n = 0;
 	for (i = 0; i < NMAP; i++) {
 		struct kvma *v = &p->uk_p_vma[i];
 
 		if (!v->used)
 			continue;
 		for (k = 0; k < v->len; k += PAGE_SIZE)
-			vma_unmap_page(p, v, v->start + k);
+			vma_unmap_page(p->uk_pd, v, v->start + k, &b);
+		unmap_batch_flush(&b);
 		if (v->vp)
 			vn_put(v->vp);
 		bzero(v, sizeof(*v));

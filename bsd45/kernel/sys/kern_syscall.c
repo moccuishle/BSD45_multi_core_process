@@ -372,7 +372,7 @@ bsd45_syscall(struct sysregs *r)
 			 * S17: the counters are live, so re-render on every
 			 * read instead of caching a snapshot like /dev/ps.
 			 */
-			static char vbuf[512];
+			static char vbuf[768];
 			int vlen;
 			unsigned off = cur->uk_fds[fd].off, n2;
 

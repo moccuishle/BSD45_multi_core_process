@@ -235,11 +235,11 @@ int		 vm_map_submap __P((vm_map_t,
 
 /* ================= split from kernel/sys/usermode.c (S534) ================= */
 unsigned switch_pd_for(struct process *p);
-void free_address_space(unsigned pdpa, const char *tag);
+int free_address_space(unsigned pdpa, const char *tag);
 unsigned user_pd_create(void);
-void user_map(unsigned pdpa, unsigned va, unsigned pa);
+int user_map(unsigned pdpa, unsigned va, unsigned pa);
 int user_copy_noswitch(unsigned pdpa, unsigned va, void *kbuf, unsigned n, int touser);
-void user_map_prot(unsigned pdpa, unsigned va, unsigned pa, int prot);
+int user_map_prot(unsigned pdpa, unsigned va, unsigned pa, int prot);
 int user_map_if_absent(unsigned pdpa, unsigned va, unsigned pa, int prot);
 void user_unmap(unsigned pdpa, unsigned va);
 void user_map_shared(unsigned pdpa, unsigned va, unsigned pa, int prot);

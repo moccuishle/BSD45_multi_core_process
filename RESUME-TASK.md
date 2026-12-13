@@ -125,21 +125,71 @@
    高物理地址端口误判。**直接 `page_free()` 的重复释放和空闲页二次入链仍未
    被空闲位图识别。**
 
+**S574 本轮实测状态（2026-12-14，Windows/QEMU）**
+
+- **第 3 项主体已实现并通过正常路径/故障注入。** `ipi.c` 为每个 CPU/action
+  发精确票据，接收方在刷新完成后发布完成值；`ipi_tlb_sync_all(50)` 对所有
+  目标共用总截止时间并轮询未完成票据。`munmap`/`mmap_teardown` 每批最多
+  32 个 present 页，先清 PTE，屏障成功后才 `page_put()` 或释放 cache pin；
+  失败则不释放该批并增加 `page_diag_tlb_pin`。zcomp 项无硬件 present TLB，
+  仍直接释放压缩槽。`free_address_space()` 开头也做屏障，失败返回 `EBUSY`
+  且尚未遍历释放。monitor 新增 `tlbfail N`。
+- **第 5 项只完成“最小传播”，不能称全部 OOM 路径完成。** `page_alloc()`
+  在 `page_runtime_ready` 后返回 0，不再到物理上限立即 panic；匿名/私有
+  文件页、zcomp refill、demand-zero、COW、PD/用户页表、exec 映像/参数页及
+  `cd_map()` 已补 NULL/错误检查。`map_if_absent()` 的 `-1` 现在表示页表分配
+  失败，与 `0` 的竞争失败区分。exec/fork 半成品 AS 选择隔离泄漏并计数，
+  没有完整逐页回滚；其它直接 `phy_page_alloc()`/内核窗口路径也未全部审计。
+- **第 6 项完整延迟回收仍未完成。** `kern_exit.c` 和 exec 调用方目前忽略
+  `free_address_space()` 的 `EBUSY`；实际效果是剩余 AS/页面泄漏，不是安全
+  重试。此前 pending AS/softirq/TCB 状态机试验出现 wait4、fault 和 TRAP 12，
+  已全部回退，不要沿该状态机继续叠加。本轮后来的 wait4 提前唤醒/僵尸协议
+  改造也在连续复现失败后回退；`kern_exit.c`、`kern_sig.c`、`kprocess.h`
+  当前无本轮差异。
+- **真实 OOM 已命中，但压力 reap 尚未稳定。** 8 核、128 MB 下
+  `/bin/vmlife oom` 曾完整通过：首次 `vm: first runtime OOM allocation
+  failure`，`oom: failures 0 -> 8`，12 个子进程均回收，父进程再次 fork/wait
+  成功，随后 `vmstat`/`ps`/`date` 正常。后续重复运行又出现过
+  `wait4` 停滞或返回不匹配 PID；因此该用例目前不是稳定的全绿验收，
+  RESUME 不得写成“OOM 全部通过”。失败日志在 `build/s574-final-oom.log`、
+  `build/s574-wake-oom-2.log`、`build/s574-zombie-oom-diag.log` 等本轮
+  未入库文件中。下一步应先单独修 wait4 唤醒/恢复上下文协议，再做 OOM 重复
+  验收；不要把测试改成忽略 reap 失败。
+- **常规回归通过。** 最终回退 wait4 试验后的源码在 8 核、1024 MB 下通过
+  `vmlife stackguard`、完整 `vmlife`、`pthreadtest`、`mmaptest`（`mmap: ok`）；
+  `test_cow.ps1`、`test_fault.ps1`、`test_preempt.ps1`、`test_cache.ps1`
+  显式传 `-CpuCount 8` 后通过。`tlbfail 12` 注入下系统存活，观察到
+  `tlb-pinned=4`、`as-leaked=4`、`freed=0`。`proctest` 的 live=1000 目标
+  未作为短时验收；monitor 的 `/test` 镜像不存在，该次 fork/vfork 尝试无效。
+- **千轮 soak 曾通过，但不要混淆版本。** 在加入 `cd_map()` NULL 检查之前的
+  S574 VM 补丁上，8 核、1024 MB、1000 圈完成：5184 条命令、pthread/AIO 各
+  1000 个 PASS、17/17 个 30–510 秒检查点、539 秒，TRAP/wait4 FAIL/LIVE PD/
+  TLB timeout 均为 0，`pages inuse=1195` 与池计数稳定。最终只新增
+  `cd_map()` 两行并回退 wait4 试验后，已重跑上述常规回归，但尚未重跑
+  1000 圈；下一轮若继续修改，必须对最终 ISO 重跑。
+- **环境注意。** 本机无可用 Python/py launcher，`soak_p1.ps1` 不能直接运行。
+  本轮用 `build/s574_soak_driver.ps1`（未入库）完成等价串口负载和 17 点
+  查询；它不是仓库正式脚本。完整 userland 构建顺序必须是
+  `build_userland.ps1` → `build_sh.ps1 -Target sh` → `build_kernel.ps1` →
+  `build_iso.ps1`，否则可能缺 `/sbin/init` 或退回 tiny sh。
+  `run_qemu_test.ps1` 新增 `-CpuCount`，需要 8 核时必须显式传 `-CpuCount 8`；
+  不传仍是 1 CPU。
+
 **下次恢复顺序**
 
-1. 第 3、6 项一起设计：跨核 TLB ack/timeout 与 pinned AS pending 重试共用
-   “未完成则隔离”的原则；每步跑 `vmlife`、`test_pthread`、`test_preempt`、
-   `test_cow`，并做 8 核短压。
-2. 第 5 项先改 `demand_page()`/`mmap_fault()` 的用户缺页路径，再改 COW、
-   zcomp、exec 和页表增长；每一处都审查已取 cache 引用、已分配页和锁的回滚。
-3. 第 4 项补 pagecache 淘汰与父子退出排列；第 9 项再增加空闲位图/双重释放
-   检测，避免重复入链。
-4. 补第 8 项工作线程越界用例、第 7 项堆压力；最后跑全量 26 套验收。
-   历史基线为 24 PASSED / 2 FAILED；两个失败是已删除功能的
-   `test_subsys`/`test_ipl`，不得通过删测试转绿。
-5. 长压使用 `tools/soak_p1.ps1 -Loops 1000 -Smp 8 -Mem 1024`，默认在
-   30、60……510 秒主动查询 `ps`/`vmstat`/`date`。若修改 VM/SMP，必须对新
-   ISO 重新跑，不能沿用 S573 的旧镜像结果。
+1. 先复现并定位 OOM 下 wait4 的唤醒/保存上下文/僵尸发布竞争。必须区分
+   阻塞唤醒后直接 `resume_user(uk_regs)` 与返回 `do_wait4()` 重扫两条路径；
+   任何修改都要重复跑 OOM 和普通 shell 等待，不能只看单次 PASS。
+2. wait4 稳定后，再决定第 6 项是否做独立的 TCB/进程槽生命周期；不要恢复
+   已回退的 pending AS/softirq 状态机。
+3. 补 pagecache 淘汰、父子退出排列、工作线程越界和堆压力；第 9 项增加
+   空闲位图/双重释放检测。最后跑全量 26 套验收，历史基线为
+   24 PASSED / 2 FAILED；两个失败是已删除功能的 `test_subsys`/`test_ipl`，
+   不得通过删测试转绿。
+4. 对最终 ISO 重跑 `tools/soak_p1.ps1 -Loops 1000 -Smp 8 -Mem 1024`；
+   无 Python 时可用等价 PowerShell 驱动，但必须保留 30、60……510 秒的
+   `ps`/`vmstat`/`date` 实测记录。不能沿用上述旧版本千轮结果作为最终 SHA
+   的证明。
 
 **Windows 恢复命令**
 
@@ -163,14 +213,16 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\run_qemu_test.ps1 `
 `★ S574` 不匹配同步规则，继续留在 RESUME。然后提交并推
 `origin main`、`alloc main`，核对两个远端 SHA。
 
-### 一、当前状态（2026-12-13）
+### 一、当前状态（2026-12-14）
 
 - 客户机构建链：S561 → S567 连续七步打通（脚本能力、`execve` 透传环境、
   编译 73/73、JLFS 目录三处 bug、链接、启动、`mkfs.jlfs`、Ubuntu/bash 对齐）；
   流程文档见 [`docs/in-guest-kernel-build.md`](docs/in-guest-kernel-build.md)。
-- 当前唯一恢复任务：上方 “★ S574” 节。第 1/8 项主路径和第 7 项基础堆已实测；
-  第 2/4/9 项仍有边界，第 3/5/6 项未完成；17 时点、8.5 分钟 soak 已在 S572
-  镜像上通过，26 套全量验收和包含 S573 改动的新 ISO 长压仍待执行。
+- 当前唯一恢复任务：上方 “★ S574” 节。第 3 项票据/批量屏障已实现并通过
+  正常路径和故障注入；第 5 项已覆盖主要缺页、页表、exec 和 CD 窗口分配，
+  但不是全部 OOM 路径；第 6 项 pending 重试仍未完成。真实物理 OOM 已命中，
+  OOM 父子回收存在间歇 wait4 问题，不能记为稳定通过。千轮 soak 曾在
+  `cd_map()` 增量前的 S574 补丁上完成 17/17 检查点；最终 SHA 仍需重跑。
   S558 自举历史已由 S563/S565 覆盖，不再是待办。
 - 宿主 / 虚拟机双平台构建脚本已对齐：`build_*.ps1`、`build_*.sh`、`make arch=x86|arm|amd64|mips`。
 - 更早的提交流水（S557 → S547）已归档到
@@ -178,8 +230,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\run_qemu_test.ps1 `
 
 ### 二、下一步
 
-1. 按上方 “★ S574” 节继续 VM 加固：优先跨核 TLB/延迟回收、OOM 回滚，
-   再补栈边界与 cache 排列、完整回归和新 ISO 长压。客户机内自举流程文档仅作历史参考：
+1. 按上方 “★ S574” 节继续：先解决 OOM 下 wait4 的间歇停滞/PID 异常，
+   再评估第 6 项独立生命周期设计；补 cache/退出排列、栈与堆边界，并对最终
+   ISO 重跑完整回归和千轮 soak。客户机内自举流程文档仅作历史参考：
    [`docs/in-guest-kernel-build.md`](docs/in-guest-kernel-build.md)。
 2. 历史遗留待办（libc.a 归档、pcc ANSI 前端、ISO 深目录、JLFS 目录上限等）
    原文见 [TASKDETAILS 二、下一步](TASKDETAILS.md#next-steps)；已封板项见 §五，不要重做。

@@ -77,6 +77,8 @@ cd_map(unsigned size)
 	for (i = cd_mapped; i < need; i += PAGE_SIZE) {
 		unsigned pa = page_alloc();
 
+		if (pa == 0)
+			return (0);	/* keep cd_mapped: prior mappings stay valid */
 		page_diag_cd++;
 		pmap_as_kern_map(CD_IMAGE_VA + i, PAGE_SIZE, pa);
 	}

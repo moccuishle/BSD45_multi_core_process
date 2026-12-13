@@ -72,11 +72,19 @@ switch_pd_for(struct process *p)
  * 调用前须已切走 CR3。遍历本身在端口侧（pmap_as_next），"映射页怎么处理"属于
  * VM 策略，留在这里。
  */
-void
+int
 free_address_space(unsigned pdpa, const char *tag)
 {
 	struct pmap_pte p;
 	unsigned va = 0;
+
+	/* S574: never release a whole AS until every other active CPU has
+	 * completed a full TLB invalidation after the caller left this PD.
+	 * Failure leaves every PTE/page reference untouched for retry. */
+	if (ipi_tlb_sync_all(50) != 0) {
+		as_diag_leak++;
+		return (EBUSY);
+	}
 
 	/*
 	 * S7.8.5 probe: the shell (pid 1) once died with its own page
@@ -111,6 +119,7 @@ free_address_space(unsigned pdpa, const char *tag)
 	}
 	pmap_as_destroy(pdpa);
 	pmap_as_unlock();
+	return (0);
 }
 
 
@@ -134,11 +143,11 @@ user_pd_create(void)
  * 在指定页目录中映射一页，始终可写。必须显式传页目录：fork/exec 后每 CPU
  * 暂存窗口已不指向正在编辑的进程（那个 bug 曾静默解除父进程堆的映射）。
  */
-void
+int
 user_map(unsigned pdpa, unsigned va, unsigned pa)
 {
 
-	(void)pmap_as_map(pdpa, va, pa, PROT_READ | PROT_WRITE);
+	return (pmap_as_map(pdpa, va, pa, PROT_READ | PROT_WRITE));
 }
 
 
@@ -289,11 +298,11 @@ user_copy_noswitch(unsigned pdpa, unsigned va, void *kbuf, unsigned n,
 /* EN: Map va to pa in a specific page directory with write permission per prot, used by mmap
  * (unlike the always-writable user_map)
  */
-void
+int
 user_map_prot(unsigned pdpa, unsigned va, unsigned pa, int prot)
 {
 
-	(void)pmap_as_map(pdpa, va, pa, prot);
+	return (pmap_as_map(pdpa, va, pa, prot));
 }
 
 

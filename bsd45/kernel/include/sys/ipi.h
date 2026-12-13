@@ -69,6 +69,15 @@ int	ipi_broadcast(int act, unsigned mask);
  */
 int	ipi_wait_ack(int act, unsigned mask, unsigned timeout_ms);
 
+/*
+ * S574: send a TLB flush to every other active CPU and wait for those exact
+ * requests to finish.  Returns the number of CPUs whose flush could not be
+ * confirmed (including delivery failures).  Callers must treat nonzero as
+ * "do not free pages whose translations may still be cached".
+ */
+int	ipi_tlb_sync_all(unsigned timeout_ms);
+extern unsigned ipi_fail_next_tlb;
+
 /* Called from the arch ISR: clears the pending bit, runs the action, acks. */
 int	ipi_dispatch(int act);
 /* 1 when the interrupted CPU must halt after the ack (IPI_ACT_STOP). */

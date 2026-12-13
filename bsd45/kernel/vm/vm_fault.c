@@ -54,6 +54,7 @@ mmap_fault(unsigned va)
 	struct kvma *v = vma_find(cur, va);
 	unsigned idx, pa;
 	unsigned char *src;
+	int maprc;
 
 	if (v == 0)
 		return (0);
@@ -61,35 +62,48 @@ mmap_fault(unsigned va)
 	if (v->vp == 0) {
 		/* anonymous mapping: zero page on first touch */
 		pa = page_alloc();
+		if (pa == 0)
+			return (0);
 		page_diag_fault++;	/* S557 */
 		zero_page(pa);
-		/* S431: a concurrent touch of the same page may have won */
-		if (!user_map_if_absent(cur->uk_pd, va, pa, v->prot))
+		/* S431: a concurrent touch of the same page may have won.
+		 * A negative result is allocation failure, not a lost race. */
+		maprc = user_map_if_absent(cur->uk_pd, va, pa, v->prot);
+		if (maprc <= 0)
 			page_free(pa);
-		return (1);
+		return (maprc < 0 ? 0 : 1);
 	}
 	pa = pagecache_get(v->vp, idx, &src);
 	if (pa == 0)
 		return (0);
 	if (v->flags & MAP_SHARED) {
 		/* shared file page: the PTE owns this cache pin exactly once */
-		if (!user_map_if_absent(cur->uk_pd, va, pa, v->prot))
+		maprc = user_map_if_absent(cur->uk_pd, va, pa, v->prot);
+		if (maprc <= 0)
 			pagecache_unref(v->vp, idx);
-		return (1);
+		return (maprc < 0 ? 0 : 1);
 	}
 	/* private file page: copy the cache page into a process-owned page */
 	{
 		unsigned pa2 = page_alloc();
-		char *dst = pmap_as_kmap(pa2);
+		char *dst;
 
+		if (pa2 == 0) {
+			pagecache_unref(v->vp, idx);
+			return (0);
+		}
+		dst = pmap_as_kmap(pa2);
 		page_diag_fault++;	/* S557 */
 		zero_page(pa2);
 		bcopy(src, dst, PAGE_SIZE);
 		/* S431: idempotent install; on a lost race drop our copy but
 		 * still give back the page-cache reference taken above. */
-		if (!user_map_if_absent(cur->uk_pd, va, pa2, v->prot))
+		maprc = user_map_if_absent(cur->uk_pd, va, pa2, v->prot);
+		if (maprc <= 0)
 			page_free(pa2);
 		pagecache_unref(v->vp, idx);
+		if (maprc < 0)
+			return (0);
 	}
 	return (1);
 }
@@ -144,6 +158,10 @@ zcomp_refault(unsigned va)
 	}
 	slot = p.pa >> 12;
 	pa = page_alloc();
+	if (pa == 0) {
+		pmap_as_unlock();
+		return (0);		/* keep the compressed slot for retry */
+	}
 	page_diag_fault++;		/* S557 */
 	dst = pmap_as_kmap(pa);
 	if (zcomp_load(slot, dst) < 0) {
@@ -251,16 +269,21 @@ demand_page(unsigned va)
 {
 	unsigned page = va & ~(PAGE_SIZE - 1);
 	unsigned pa;
+	int maprc;
 
 	if (!demand_zero_addr(va))
 		return (0);
 	pa = page_alloc();
+	if (pa == 0)
+		return (0);
 	page_diag_fault++;		/* S557 */
 	zero_page(pa);
-	if (!user_map_if_absent(cur->uk_pd, page, pa,
-	    PROT_READ | PROT_WRITE)) {
-		page_free(pa);		/* S431: lost a race, drop our copy */
-	}
+	maprc = user_map_if_absent(cur->uk_pd, page, pa,
+	    PROT_READ | PROT_WRITE);
+	if (maprc <= 0)
+		page_free(pa);		/* lost race or PT allocation failure */
+	if (maprc < 0)
+		return (0);
 	hal_address_space_activate(cur->uk_pd);
 	return (1);
 }
@@ -319,6 +342,10 @@ cow_fault(unsigned va)
 		pmap_as_make_writable(cur->uk_pd, va & ~(PAGE_SIZE - 1));
 	} else {
 		npa = page_alloc();
+		if (npa == 0) {
+			pmap_as_unlock();
+			return (0);	/* original COW PTE and ref stay intact */
+		}
 		page_diag_fault++;	/* S557 */
 		s = pmap_as_kmap(pa);
 		d = pmap_as_kmap_alt(npa);

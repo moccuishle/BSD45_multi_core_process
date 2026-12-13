@@ -31,6 +31,17 @@
 /* One pending word per CPU: bit N set = action N requested, not yet done. */
 static volatile unsigned ipi_pend[MAXCPU];
 static struct ipi_stat ipi_stat[NIPI_ACT][MAXCPU];
+/*
+ * S574: pending is a level, not a completion record.  Coalesced requests can
+ * share one pending bit, and the receiver clears that bit before running the
+ * action.  Every send therefore takes a ticket and publishes its completion
+ * only after the action has run.  A waiter compares complete >= ticket; an
+ * older completion can never acknowledge a newer release request.
+ */
+static volatile unsigned ipi_ticket[NIPI_ACT][MAXCPU];
+static volatile unsigned ipi_complete[NIPI_ACT][MAXCPU];
+unsigned ipi_tlb_timeouts, ipi_tlb_delivery_fail;
+unsigned ipi_fail_next_tlb;
 
 /* Machines without a local APIC never get here, but keep the counter honest. */
 static unsigned ipi_no_lapic;
@@ -56,6 +67,8 @@ ipi_init(void)
 	for (i = 0; i < MAXCPU; i++) {
 		ipi_pend[i] = 0;
 		for (a = 0; a < NIPI_ACT; a++) {
+			ipi_ticket[a][i] = 0;
+			ipi_complete[a][i] = 0;
 			ipi_stat[a][i].is_sent = 0;
 			ipi_stat[a][i].is_ack = 0;
 			ipi_stat[a][i].is_stray = 0;
@@ -97,14 +110,26 @@ ipi_pend_test(int cpu, int act)
  * 中文：发给自己的请求直接就地执行——自发 IPI 默认根本不会被 LAPIC 投递，而
  * "让我自己的 TLB 失效"就是调用方已经做过的一次 invlpg。
  */
-int
-ipi_send(int cpu, int act)
+static unsigned
+ipi_send_ticket(int cpu, int act)
 {
+	unsigned ticket;
 	int me;
 
 	if (cpu < 0 || cpu >= MAXCPU || act < 0 || act >= NIPI_ACT)
-		return (-1);
+		return (0);
 	me = cpu_id();
+	if (cpu != me) {
+		if (!cpus[cpu].ci_active)
+			return (0);
+		if (ipi_vector_of(act) < 0) {
+			ipi_no_lapic++;
+			return (0);
+		}
+	}
+	ticket = (unsigned)atomic_fetch_add(
+	    (atomic_t *)&ipi_ticket[act][cpu], 1) + 1;
+	ipi_pend_set(cpu, act);
 	if (cpu == me) {
 		/*
 		 * Local request: publish the bit first so the completion is a
@@ -114,20 +139,19 @@ ipi_send(int cpu, int act)
 		 * 中文：本核请求也先把位置起来，这样完成计的是真正的 ack，而不是
 		 * "没人发过的应答"。用计数器证明握手有效时，这个区别很重要。
 		 */
-		ipi_pend_set(cpu, act);
 		(void)ipi_dispatch(act);
-		return (0);
+		return (ticket);
 	}
-	if (!cpus[cpu].ci_active)
-		return (-1);
-	if (ipi_vector_of(act) < 0) {
-		ipi_no_lapic++;
-		return (-1);
-	}
-	ipi_pend_set(cpu, act);
 	ipi_stat[act][cpu].is_sent++;
 	ipi_notify(cpu, act);
-	return (0);
+	return (ticket);
+}
+
+int
+ipi_send(int cpu, int act)
+{
+
+	return (ipi_send_ticket(cpu, act) != 0 ? 0 : -1);
 }
 
 int
@@ -210,6 +234,98 @@ ipi_wait_ack(int act, unsigned mask, unsigned timeout_ms)
 	}
 }
 
+/*
+ * Wait for exact tickets.  Sending all requests before waiting lets the
+ * receiver coalesce several same-vector interrupts; ticket comparison still
+ * makes the completion evidence exact for this caller.
+ */
+static int
+ipi_wait_tickets(const unsigned *tickets, unsigned mask, unsigned timeout_ms)
+{
+	unsigned long long deadline = 0, per_ms = ipi_tsc_per_ms();
+	unsigned spins = timeout_ms * 100000u;
+	unsigned outstanding = mask;
+	int i, unsafe = 0;
+
+	if (per_ms != 0)
+		deadline = (unsigned long long)hal_rdtsc() +
+		    (unsigned long long)per_ms * timeout_ms;
+	for (i = 0; i < MAXCPU; i++)
+		if (tickets[i] == 0)
+			outstanding &= ~(1u << i);
+	while (outstanding != 0) {
+		unsigned progressed = 0;
+
+		for (i = 0; i < MAXCPU; i++) {
+			if ((outstanding & (1u << i)) == 0)
+				continue;
+			if (ipi_complete[IPI_ACT_TLB][i] >= tickets[i]) {
+				outstanding &= ~(1u << i);
+				progressed = 1;
+			}
+		}
+		if (outstanding == 0)
+			break;
+		if (per_ms == 0) {
+			if (spins-- == 0)
+				break;
+		} else if ((unsigned long long)hal_rdtsc() >= deadline) {
+			break;
+		}
+		if (!progressed)
+			cpu_relax();
+	}
+	for (i = 0; i < MAXCPU; i++) {
+		if ((outstanding & (1u << i)) == 0)
+			continue;
+		unsafe++;
+		ipi_stat[IPI_ACT_TLB][cpu_id()].is_timeout++;
+		ipi_tlb_timeouts++;
+	}
+	if (unsafe)
+		sync_rmb();
+	return (unsafe);
+}
+
+static unsigned
+ipi_tlb_send_all(unsigned *tickets, unsigned *maskp)
+{
+	unsigned mask = 0;
+	int me = cpu_id(), i;
+	unsigned failed = 0;
+
+	for (i = 0; i < MAXCPU; i++) {
+		tickets[i] = 0;
+		if (i == me || !cpus[i].ci_active)
+			continue;
+		tickets[i] = ipi_send_ticket(i, IPI_ACT_TLB);
+		if (tickets[i] == 0) {
+			failed++;
+			ipi_tlb_delivery_fail++;
+		} else {
+			mask |= 1u << i;
+		}
+	}
+	*maskp = mask;
+	return (failed);
+}
+
+int
+ipi_tlb_sync_all(unsigned timeout_ms)
+{
+	unsigned tickets[MAXCPU], mask;
+	int unsafe;
+
+	if (ipi_fail_next_tlb != 0) {
+		ipi_fail_next_tlb--;
+		ipi_tlb_timeouts++;
+		return (1);
+	}
+	unsafe = (int)ipi_tlb_send_all(tickets, &mask);
+	unsafe += ipi_wait_tickets(tickets, mask, timeout_ms);
+	return (unsafe);
+}
+
 int
 ipi_is_stop(int act)
 {
@@ -233,71 +349,69 @@ ipi_dispatch(int act)
 {
 	int me = cpu_id();
 	unsigned bit;
+	int dispatched = 0;
 
 	if (act < 0 || act >= NIPI_ACT)
 		return (0);
 	bit = 1u << act;
-	if ((ipi_pend[me] & bit) == 0)
-		ipi_stat[act][me].is_stray++;
-	/*
-	 * Clear exactly one bit, with one snapshot.  The first version read
-	 * ipi_pend[me] twice inside the cmpxchg arguments, so a second action
-	 * arriving between the two reads made expected != new and the clear
-	 * silently failed - the sender then timed out on a request that had
-	 * already been executed (observed: 89 timeouts in one 15-loop soak,
-	 * all of them healthy CPUs).
-	 * 中文：只清一位，且只取一次快照。早先的写法在 cmpxchg 的两个实参里各读
-	 * 一次 ipi_pend[me]，中间若来第二个动作就 expected != new，清除静默失败，
-	 * 发送方于是对一个已经执行完的请求超时（一次 15 轮 soak 出现 89 次超时，
-	 * 全是健康 CPU）。
-	 */
 	for (;;) {
-		unsigned old = ipi_pend[me];
-		unsigned new = old & ~bit;
+		unsigned ticket, old, new;
 
-		if (old == new)
-			break;
-		if (atomic_cmpxchg((atomic_t *)&ipi_pend[me], (int)old,
-		    (int)new) == (int)old)
-			break;
-	}
+		/*
+		 * Only a set pending bit may produce a completion.  In
+		 * particular, do not sample a new ticket when old == new:
+		 * a sender can increment the ticket between those two reads
+		 * and the resulting empty dispatch would ack work it never
+		 * executed.
+		 */
+		for (;;) {
+			old = ipi_pend[me];
+			if ((old & bit) == 0) {
+				if (!dispatched)
+					ipi_stat[act][me].is_stray++;
+				return (dispatched);
+			}
+			new = old & ~bit;
+			if (atomic_cmpxchg((atomic_t *)&ipi_pend[me],
+			    (int)old, (int)new) == (int)old)
+				break;
+		}
+		/*
+		 * Snapshot after clearing.  A request whose send completed
+		 * before this read is covered by the action below; one that
+		 * arrives afterwards leaves the pending bit set and gets
+		 * another pass before we return.
+		 */
+		ticket = ipi_ticket[act][me];
 
-	switch (act) {
-	case IPI_ACT_RESCHED:
-		/*
-		 * Only set the flag.  Switching stacks from inside the IPI
-		 * frame would strand that frame; the scheduler consumes the
-		 * flag at its next safe point.
-		 * 只置标志：在 IPI 帧里换栈会把帧丢在那里；调度器在下一个安全点消费。
-		 */
-		smp_need_resched();
-		break;
-	case IPI_ACT_WAKEUP:
-		/* Nothing to do: taking the interrupt already left hlt. */
-		break;
-	case IPI_ACT_STOP:
-		/* The caller (smp_handle_ipi) halts after the ack. */
-		break;
-	case IPI_ACT_CACHE:
-		cpu_wbinvd();
-		break;
-	case IPI_ACT_TLB:
-		/*
-		 * Inclusive flush of every non-global entry: re-activating the
-		 * address space that is already current is the port's "reload
-		 * the page-table root" action (i386 reloads CR3; another port
-		 * flushes its TLB the same way).
-		 * 中文：刷新全部非全局项——重新激活当前已在用的地址空间，就是端口的
-		 * “重载页表根”动作（i386 重载 CR3，其它端口同样借此刷 TLB）。
-		 */
-		hal_address_space_activate(hal_address_space_current());
-		break;
-	default:
-		break;
+		switch (act) {
+		case IPI_ACT_RESCHED:
+			smp_need_resched();
+			break;
+		case IPI_ACT_WAKEUP:
+			/* Taking the interrupt already left hlt. */
+			break;
+		case IPI_ACT_STOP:
+			/* The arch caller parks after the ack. */
+			break;
+		case IPI_ACT_CACHE:
+			cpu_wbinvd();
+			break;
+		case IPI_ACT_TLB:
+			hal_address_space_activate(hal_address_space_current());
+			break;
+		default:
+			break;
+		}
+		/* Publish completion only AFTER the action and its barrier. */
+		sync_wmb();
+		ipi_complete[act][me] = ticket;
+		ipi_stat[act][me].is_ack++;
+		ipi_stat[act][me].is_last = (unsigned)hal_rdtsc();
+		dispatched = 1;
+		if ((ipi_pend[me] & bit) == 0)
+			return (1);
 	}
-	ipi_stat[act][me].is_ack++;
-	ipi_stat[act][me].is_last = (unsigned)hal_rdtsc();
-	return (1);
 }
 
 unsigned

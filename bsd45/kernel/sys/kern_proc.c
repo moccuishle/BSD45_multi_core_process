@@ -144,6 +144,7 @@ proc_table_init(void)
 	}
 	printf("usermode: fd slot locks at %x (%d KB)\n", (unsigned)KVA_FD_SLOT,
 	    (NPROC * FD_SLOT_LANES * (int)sizeof(struct qspinlock)) / 1024);
+	page_runtime_ready = 1;
 }
 
 

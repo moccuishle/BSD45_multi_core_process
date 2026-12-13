@@ -921,6 +921,9 @@ extern unsigned page_diag_pt_free;
  * 中文：kstack/cd/kern 永不归还（应恒定），aio 有释放点。
  */
 extern unsigned page_diag_kstack, page_diag_cd, page_diag_kern, page_diag_aio;
+extern unsigned page_diag_bad_ref, page_diag_bad_free;
+extern unsigned page_diag_tlb_pin, as_diag_deferred, as_diag_reclaimed;
+extern unsigned as_diag_leak, page_diag_oom, page_runtime_ready;
 extern unsigned short *page_ref;
 extern unsigned page_ref_pages;
 extern struct qspinlock pipe_lock;
