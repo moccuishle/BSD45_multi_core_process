@@ -799,9 +799,19 @@ struct pipe {
 	/* rpos/wpos/count：系统接口定义字段 rpos（类型 unsigned）；系统接口定义字段 wpos（类型 unsigned）；计数 */
 	unsigned	rpos, wpos, count;
 	/* rpid：系统接口定义字段 rpid（类型 int） */
-	int		rpid;		/* pid blocked in read */
+	int		rpid;		/* pid blocked in read (hint only, S574) */
 	/* wpid：系统接口定义字段 wpid（类型 int） */
-	int		wpid;		/* pid blocked in write */
+	int		wpid;		/* pid blocked in write (hint only, S574) */
+	/*
+	 * rwait/wwait：有多少进程正阻塞在本管道的读/写端（S574）。
+	 * rpid/wpid 只能记一个等待者，12 个读者挤一条管道时另外 11 个永远睡着；
+	 * 计数是"要不要扫描进程表"的开关，真正的权威是每个进程自己的
+	 * uk_pipeidx + uk_piperw（见 docs/block-wake-protocol.md 的 R1）。
+	 * 中文：rpid/wpid 只记一个等待者，多读者会睡死；计数只用来决定要不
+	 * 要扫描，权威信息在等待者自己的 uk_pipeidx/uk_piperw 上。
+	 */
+	int		rwait;
+	int		wwait;
 	/* buf/PIPESZ：数据缓冲区；系统接口定义字段 PIPESZ（类型 unsigned） */
 	unsigned char	buf[PIPESZ];
 };
@@ -927,7 +937,7 @@ extern unsigned as_diag_leak, page_diag_oom, page_runtime_ready;
 extern unsigned short *page_ref;
 extern unsigned page_ref_pages;
 extern struct qspinlock pipe_lock;
-extern struct pipe pipes[NPIPE];
+extern struct pipe *pipes;
 extern struct process *procs;
 extern char ps_snap_buf[32768];
 extern int ps_snap_len;

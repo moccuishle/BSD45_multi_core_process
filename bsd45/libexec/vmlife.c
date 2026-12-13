@@ -340,6 +340,173 @@ oom_child(void)
 	_exit(9);
 }
 
+/*
+ * S574: many readers on one pipe.  The old kernel remembered a single blocked
+ * reader per pipe (pp->rpid), so with 12 readers the other 11 slept forever and
+ * the system ended up with [no runnable process].  Every child must come back
+ * with exactly PMR_BYTES bytes - a short read, an EOF (0) or an error is a
+ * failure.  The children may already be asleep when the parent writes, or may
+ * arrive after it; both orders must work.
+ * 中文：S574：一条管道多个读者。旧内核每条管道只记一个阻塞读者（pp->rpid），
+ * 12 个读者时其余 11 个永远睡着，最后全系统 [no runnable process]。每个子进程
+ * 必须拿满 PMR_BYTES 字节，短读/EOF(0)/错误都算失败。子进程可能先睡下也可能
+ * 后到，两种顺序都要成立。
+ */
+static void
+test_pipe_multireader(void)
+{
+#define PMR_CHILDREN	12
+#define PMR_BYTES	4
+	pid_t pids[PMR_CHILDREN];
+	char wbuf[PMR_CHILDREN * PMR_BYTES];
+	int fd[2], st, i, nok = 0, bad = 0;
+	unsigned want;
+
+	if (pipe(fd) != 0) {
+		printf("vmlife: pipemr pipe FAIL errno %d\n", errno);
+		failures++;
+		return;
+	}
+	for (i = 0; i < PMR_CHILDREN; i++) {
+		pids[i] = fork();
+		if (pids[i] < 0) {
+			printf("vmlife: pipemr fork %d FAIL\n", i);
+			failures++;
+			break;
+		}
+		if (pids[i] == 0) {
+			char rbuf[PMR_BYTES];
+			int n;
+
+			close(fd[1]);
+			n = read(fd[0], rbuf, PMR_BYTES);
+			_exit(n == PMR_BYTES ? 0 : (n < 0 ? 2 : 1));
+		}
+		nok++;
+	}
+	close(fd[0]);			/* only the children read */
+	want = (unsigned)nok * PMR_BYTES;
+	for (i = 0; i < (int)want; i++)
+		wbuf[i] = (char)('a' + (i % 26));
+	if (write(fd[1], wbuf, want) != (int)want) {
+		printf("vmlife: pipemr write FAIL errno %d\n", errno);
+		failures++;
+	}
+	close(fd[1]);			/* EOF for anyone still asleep */
+	for (i = 0; i < nok; i++) {
+		st = 0;
+		if (wait4(pids[i], &st, 0, (struct rusage *)0) != pids[i]) {
+			printf("vmlife: pipemr wait4 %d FAIL errno %d\n", i, errno);
+			failures++;
+			return;
+		}
+		if (!WIFEXITED(st) || WEXITSTATUS(st) != 0) {
+			printf("vmlife: pipemr child %d status %x\n", i, st);
+			bad++;
+		}
+	}
+	if (nok < PMR_CHILDREN) {
+		printf("vmlife: pipemr only %d/%d children\n", nok, PMR_CHILDREN);
+		failures++;
+		return;
+	}
+	if (bad != 0) {
+		printf("vmlife: pipemr %d/%d readers short\n", bad, nok);
+		failures++;
+		return;
+	}
+	printf("vmlife: pipemr PASS (%d readers x %d bytes)\n", nok, PMR_BYTES);
+}
+
+/*
+ * S574: many writers on one pipe - the mirror of pipemr.  Every child writes
+ * PMW_BYTES, far more than the pipe holds, so all twelve block in write()
+ * and only the reader draining the pipe can release them.  The reader must
+ * see exactly children*PMW_BYTES bytes and then EOF; a short total, a hang
+ * (no EOF) or a bad exit status is a failure.
+ * 中文：S574：一条管道多个写者，与 pipemr 对称。每个子进程写 PMW_BYTES，远超
+ * 管道容量，12 个都会阻塞在 write() 里，只有读者把数据抽走才能放它们走。读者
+ * 必须收到恰好 children*PMW_BYTES 字节然后 EOF；总数不足、等不到 EOF（挂死）
+ * 或子进程退出状态异常都算失败。
+ */
+static void
+test_pipe_multiwriter(void)
+{
+#define PMW_CHILDREN	12
+#define PMW_BYTES	8192
+	pid_t pids[PMW_CHILDREN];
+	static char wbuf[PMW_BYTES];
+	char rbuf[1024];
+	int fd[2], st, i, nok = 0, bad = 0, n;
+	unsigned total = 0, want;
+
+	if (pipe(fd) != 0) {
+		printf("vmlife: pipemw pipe FAIL errno %d\n", errno);
+		failures++;
+		return;
+	}
+	for (i = 0; i < PMW_BYTES; i++)
+		wbuf[i] = (char)('A' + (i % 26));
+	for (i = 0; i < PMW_CHILDREN; i++) {
+		pids[i] = fork();
+		if (pids[i] < 0) {
+			printf("vmlife: pipemw fork %d FAIL\n", i);
+			failures++;
+			break;
+		}
+		if (pids[i] == 0) {
+			int done = 0, w;
+
+			close(fd[0]);
+			while (done < PMW_BYTES) {
+				w = write(fd[1], wbuf + done, PMW_BYTES - done);
+				if (w <= 0)
+					_exit(2);
+				done += w;
+			}
+			_exit(0);
+		}
+		nok++;
+	}
+	close(fd[1]);			/* only the children write */
+	want = (unsigned)nok * PMW_BYTES;
+	for (;;) {
+		n = read(fd[0], rbuf, sizeof(rbuf));
+		if (n < 0) {
+			printf("vmlife: pipemw read FAIL errno %d\n", errno);
+			failures++;
+			break;
+		}
+		if (n == 0)
+			break;		/* EOF: every writer closed */
+		total += (unsigned)n;
+	}
+	close(fd[0]);
+	for (i = 0; i < nok; i++) {
+		st = 0;
+		if (wait4(pids[i], &st, 0, (struct rusage *)0) != pids[i]) {
+			printf("vmlife: pipemw wait4 %d FAIL errno %d\n", i, errno);
+			failures++;
+			return;
+		}
+		if (!WIFEXITED(st) || WEXITSTATUS(st) != 0) {
+			printf("vmlife: pipemw child %d status %x\n", i, st);
+			bad++;
+		}
+	}
+	if (nok < PMW_CHILDREN) {
+		printf("vmlife: pipemw only %d/%d children\n", nok, PMW_CHILDREN);
+		failures++;
+		return;
+	}
+	if (bad != 0 || total != want) {
+		printf("vmlife: pipemw %d bad, %u/%u bytes\n", bad, total, want);
+		failures++;
+		return;
+	}
+	printf("vmlife: pipemw PASS (%d writers, %u bytes)\n", nok, total);
+}
+
 static void
 test_oom_survival(void)
 {
@@ -409,6 +576,10 @@ main(int argc, char **argv)
 		test_stack_guard();
 	} else if (argc > 1 && strcmp(argv[1], "oom") == 0) {
 		test_oom_survival();
+	} else if (argc > 1 && strcmp(argv[1], "pipemr") == 0) {
+		test_pipe_multireader();
+	} else if (argc > 1 && strcmp(argv[1], "pipemw") == 0) {
+		test_pipe_multiwriter();
 	} else {
 		test_anon_fork();
 		test_shared_fork();

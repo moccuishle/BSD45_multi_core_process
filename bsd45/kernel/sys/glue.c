@@ -892,6 +892,16 @@ main(vm_offset_t firstaddr)
 	kthread_init();
 	proc_table_init();		/* shared-window proc table (before pmap_create) */
 	/*
+	 * S574: the pipe table also lives in a fixed window now, so the image
+	 * stops paying for it (see the note at KVA_PIPE_TABLE).  It must exist
+	 * before the first pipe and before any user page directory is copied,
+	 * because kern_table_alloc() opens that window's page table itself.
+	 * 中文：管道表也放进固定窗口，镜像不再为它付账（见 KVA_PIPE_TABLE 注释）。
+	 * 必须在第一个管道之前、任何用户页目录拷贝之前建好——4MB 页表由
+	 * kern_table_alloc 自己开。
+	 */
+	pipe_table_init();
+	/*
 	 * S410: build the page tables for the upper halves of the 1024-slot
 	 * kernel stack pool.  Must happen before any user page directory is
 	 * created, because those copy the kernel PDEs once and the stacks

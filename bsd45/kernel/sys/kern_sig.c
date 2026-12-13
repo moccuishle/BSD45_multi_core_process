@@ -79,6 +79,15 @@ sig_send(struct process *p, int sig)
 		p->uk_wait_pid = 0;
 		p->uk_wait_status = 0;
 		p->uk_wait_options = 0;
+		/*
+		 * S574: same closure for a pipe wait.  The interrupted reader
+		 * never returns to pipe_wake_reader_locked(), so its rwait
+		 * credit has to be given back here, or the counter only ever
+		 * drifts up and every later write scans the process table.
+		 * 中文：管道等待同样要闭合。被打断的读者不会再走到
+		 * pipe_wake_reader_locked()，这里不退计数，rwait 就只增不减。
+		 */
+		pipe_wait_cancel(p);
 		proc_wake(p);
 		tf_ret(&p->uk_regs) = (unsigned)-EINTR;
 	}

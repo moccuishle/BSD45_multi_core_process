@@ -331,7 +331,8 @@ fd_close_common(int fd, int bklfree)
 		if (pp->writers <= 0)
 			pipe_wake_reader_locked(pp, 1);
 		if (pp->readers <= 0 && pp->writers <= 0 &&
-		    pp->wpid == 0 && pp->rpid == 0)
+		    pp->wpid == 0 && pp->rpid == 0 &&
+		    pp->rwait <= 0 && pp->wwait <= 0)
 			pp->used = 0;
 		qspin_unlock(&pipe_lock);
 	}

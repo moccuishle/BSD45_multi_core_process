@@ -52,8 +52,9 @@
    见本节下方 “★ S574（进行中——唯一恢复任务）”。** 该节逐项标明 1–9 的真实
    状态、未验证边界和恢复命令。最近交付一行一个（完整正文见 TASKDETAILS）：
 
-   - [S574 阻塞/唤醒协议](bsd45/docs/block-wake-protocol.md) — wait4 幻影返回 +
-     rdstress 唤醒早于发布，两条同源故障；千轮 soak 17/17、OOM 7/7（2026-12-14）
+   - [S574 阻塞/唤醒协议](bsd45/docs/block-wake-protocol.md) — 四条规则
+     R1/R2/R3/R4；wait4 幻影返回 + rdstress 唤醒早于发布 + 管道多读者/多写者；
+     千轮 soak 17/17、OOM、`pipemr`/`pipemw`（2026-12-14 两遍）
    - [S572](TASKDETAILS.md#s572) — fork/VMA/共享映射、zcomp 保守处理、页释放防护、可复用内核堆（2026-12-13）
    - [S568](docs/in-guest-kernel-build.md) — 客机构建流程文档 + `hdd/jlfs_extract.py` 入库（2026-12-13）
    - [S567](TASKDETAILS.md#s567) — Ubuntu/bash 链路补齐（VMware 实测；`-t sh|test|yacc|flex|pcc`、`hbuild.sh`）（2026-12-13）
@@ -214,12 +215,16 @@
 **下次恢复顺序**
 
 1. 按 [`bsd45/docs/block-wake-protocol.md`](bsd45/docs/block-wake-protocol.md)
-   §四 继续审计**同一规则**下的其余阻塞点，顺序建议：① 管道多读者/多写者
-   （`pp->rpid` 单槽是 R1 缺失，POSIX 允许多读者）② aio 完成与进程退出
-   ③ ipc 的 `-EIO` 与退出顺序 ④ `sig_stop` 的 `WUNTRACED` 二次扫描对偶。
-   每项都要「OOM 重复 + 千轮 soak」两条都跑。
-2. 第 6 项（pinned AS 延迟回收）单独做 pending 队列 + 安全点重试；同样受 R2
-   约束（先标"待回收"再检查），不要恢复已回退的 pending AS/softirq 状态机。
+   §四 继续审计**同一规则**下的其余阻塞点：① aio 完成与进程退出 ② ipc 的 `-EIO`
+   与退出顺序 ③ `sig_stop` 的 `WUNTRACED` 二次扫描对偶（第 1、2 项管道已完成）。
+   每项都要「OOM 重复 + 千轮 soak」两条都跑，并加一个像 `pipemr`/`pipemw` 那样
+   能自己造出并发形态的用户态用例——本轮 R4 就是被这种用例抓出来的，推理没抓到。
+2. 第 6 项（pinned AS 延迟回收 / `ipi_tlb_sync_all` 超时）单独做 pending 队列 +
+   安全点重试；同样受 R2 约束（先标"待回收"再检查），不要恢复已回退的
+   pending AS/softirq 状态机。**入口证据**：本轮千轮 soak 出现 `as-leaked 1`
+   （`vm_map.c:free_address_space` 的 `ipi_tlb_sync_all(50) != 0` 分支），
+   位置固定在 `kernel/vm/vm_map.c:85`。先做同条件 A/B（基线 ISO 跑同样 1000 圈）
+   再改，别先改代码。
 3. 补 pagecache 淘汰、父子退出排列、工作线程越界和堆压力；第 9 项增加
    空闲位图/双重释放检测。
 4. **triaged 5 项全量失败**（`test_s4`/`test_proc`/`test_tty`/`test_s10`/
@@ -263,8 +268,22 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\run_qemu_test.ps1 `
   [`bsd45/docs/block-wake-protocol.md`](bsd45/docs/block-wake-protocol.md)。
   真实物理 OOM 已确定性命中并通过 7/7 重复；最终 ISO 千轮 soak 17/17、
   `wait4_fail=0`；全量 26 套 19 PASSED / 7 FAILED（其中 5 项有 A/B 证据证明
-  是本轮之前就失败）。下一步按协议文档 §四 审计其余阻塞点（管道多读者、
-  aio、ipc、`sig_stop`）。
+  是本轮之前就失败）。
+- **管道多读者/多写者已封板（2026-12-14 第二遍）**：协议 §四 第 1、2 项完成。
+  `pp->rpid`/`pp->wpid` 单槽改为"等待者自己记原因（`uk_pipeidx`+`uk_piperw`）+
+  唤醒方扫进程表"，单槽字段降级成快路径提示、`rwait`/`wwait` 只当扫描开关。
+  本轮同时被测试抓出**规则 R4**（撤销武装必须在确定能交接之后），已写进协议。
+  验证：`/bin/vmlife pipemr`（12 读者）、`pipemw`（12 写者 × 8192 B）单核与
+  真 8 核（`smpon`+`smpuser 1`）各跑多轮全 PASS；OOM 2/2 PASS；千轮 soak
+  17/17、`pthread/aiotest` 各 1000/1000、`wait4_fail=0`、`[user exit 0]`；
+  全量 26 套仍是 **19 PASSED / 7 FAILED**，7 项与改前逐项同计数
+  （s4=1、proc=8、tty=4、s10=4、sig=8、subsys=3、ipl=9），无回归。
+  同一轮把 `pipes[]` 移出 `.bss` 放到 `KVA_PIPE_TABLE`——本轮只加一个字段就把
+  镜像末尾顶过 `atdevbase` 的余量，S462 护栏 panic 过一次（详见协议 §四 第 7 条）。
+  **待 triage**：该轮 soak 的 `vmstat` 出现一次 `as-leaked 1`（
+  `free_address_space` 的 `ipi_tlb_sync_all(50)` 超时，属第 6 项已知泄漏类），
+  之后 500+ 圈不再增长；上一轮千轮 soak 为 0。需要按第 6 项做 pending 重试，
+  并做一次同条件 A/B 确认不是本轮引入。
   S558 自举历史已由 S563/S565 覆盖，不再是待办。
 - 宿主 / 虚拟机双平台构建脚本已对齐：`build_*.ps1`、`build_*.sh`、`make arch=x86|arm|amd64|mips`。
 - 更早的提交流水（S557 → S547）已归档到
@@ -272,11 +291,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\run_qemu_test.ps1 `
 
 ### 二、下一步
 
-1. 按上方 “★ S574” 节继续：阻塞/唤醒协议已封板并通过 OOM + 千轮 soak，下一步
-   按 [`bsd45/docs/block-wake-protocol.md`](bsd45/docs/block-wake-protocol.md)
-   §四 审计其余阻塞点（管道多读者/多写者、aio、ipc、`sig_stop`），再评估第 6 项
-   独立生命周期；同时 triage 全量 26 套里那 5 项 S574 之前就失败的套件
-   （`test_s4` 判据已过期）。客户机内自举流程文档仅作历史参考：
+1. 按上方 “★ S574” 节继续：wait4 与管道的阻塞/唤醒协议都已封板并通过 OOM +
+   千轮 soak，下一步按
+   [`bsd45/docs/block-wake-protocol.md`](bsd45/docs/block-wake-protocol.md)
+   §四 审计 aio、ipc、`sig_stop`；第 6 项（`ipi_tlb_sync_all` 超时 → AS 泄漏，
+   本轮 soak 出现过一次 `as-leaked 1`）先做 A/B 再做 pending 重试；同时 triage
+   全量 26 套里那 5 项 S574 之前就失败的套件（`test_s4` 判据已过期）。客户机内
+   自举流程文档仅作历史参考：
    [`docs/in-guest-kernel-build.md`](docs/in-guest-kernel-build.md)。
 2. 历史遗留待办（libc.a 归档、pcc ANSI 前端、ISO 深目录、JLFS 目录上限等）
    原文见 [TASKDETAILS 二、下一步](TASKDETAILS.md#next-steps)；已封板项见 §五，不要重做。

@@ -35,8 +35,8 @@
 | --- | --- | --- |
 | wait4 | `uk_wait4` + `uk_wait_pid/status/options` | `proc_exit`、`sig_stop` |
 | vfork | `uk_vfork_wait` | `proc_exit` |
-| 管道读 | `uk_pipeidx` (+ `pp->rpid`) | `pipe_wake_reader_locked` |
-| 管道写 | 同上（写者侧） | 管道关闭/读空 |
+| 管道读 | `uk_pipeidx` + `uk_piperw`（`pp->rpid` 仅提示、`pp->rwait` 仅作开关） | `pipe_wake_reader_locked` |
+| 管道写 | 同上，`uk_piperw == 2` | `pipe_wake_writer_locked`（读端腾出空间/关闭） |
 | aio | aio 槽位 | aio 完成 |
 | ipc recv | `uk_ipc_waiting` + `uk_ipc_port` | `ipc_deliver_waiter` |
 
@@ -91,21 +91,62 @@
 `oom wait4 0 FAIL got 7`：一个已经返回过的 wait4 又"返回"了一次。
 留在队列里的幽灵节点同时会把运行队列链坏，表现为间歇性停滞。
 
+### R4 "撤销武装"必须发生在确定能交接之后（arm-last, disarm-on-handover）
+
+这条是 S574 第二遍审计时**被测试抓出来**的，不是推理出来的：12 个写者挤一条管道
+的用例当场把全系统挂成 `[no runnable process]`。
+
+唤醒方手里只有一次"撤销武装"的机会——摘掉等待者就意味着 `uk_piperw = 0`、
+`rwait--`，此后**没有任何人再认得出它**。所以顺序只能是：
+
+```
+   先确认资源可用（读方：count > 0；写方：count < PIPESZ）
+   再摘等待者并当场交接（拷数据 + tf_ret + proc_wake）
+   资源用完就"只返回、不摘人"——留着的那个仍然武装着，下一次还会被找到
+```
+
+反例（会让全体永久睡眠）：先摘人、再发现没有数据 → `return`。那个进程已经
+`P_BLOCKED` 却不再带标记，谁也不会来叫它；持有资源的对方以为"已经唤醒过了"。
+
+多等待者的唤醒循环因此必须先判资源、后摘人：
+
+```c
+	for (guard = 0; guard <= NPROC; guard++) {
+		if (pp->count == 0 && !eof)		/* 先看资源 */
+			return;
+		p = pipe_waiter(pp, 1);			/* 再摘人 */
+		if (p == 0)
+			return;
+		pipe_waiter_done(pp, p, 1);
+		...交接并 proc_wake(p)...
+	}
+```
+
+`guard` 只是防"零长度请求"这类病态输入把循环拖成死循环；正常路径每次迭代都
+唤醒一个人，所以最多 NPROC 次。
+
 ## 三、当前实现位置
 
 | 规则 | 位置 |
 | --- | --- |
-| R1 标记 | `kernel/include/sys/kprocess.h`（`uk_wait4` 等）、`kern_sig.c:sig_send/sig_stop` |
+| R1 标记 | `kernel/include/sys/kprocess.h`（`uk_wait4` 等）、`kern_sig.c:sig_send/sig_stop`、`vfs_pipe.c:pipe_waiter/pipe_waiter_done` |
 | R2 发布→唤醒 | `kern_exit.c:proc_exit()` 尾部 + `wait4_wake_parent()`；`do_wait4()` 的置位与二次扫描 |
-| 状态交接 | `kern_exit.c:wait4_hand_over()`（状态 4 字节经 SCRATCH 窗口写入 + `tf_ret` + 撤标记 + `proc_wake`） |
 | R3 就地解阻塞 | `kern_exit.c:do_wait4()` 二次扫描命中分支 |
+| R4 先资源后摘人 | `vfs_pipe.c:pipe_wake_reader_locked` / `pipe_wake_writer_locked` 的循环头 |
+| 状态交接 | `kern_exit.c:wait4_hand_over()`（状态 4 字节经 SCRATCH 窗口写入 + `tf_ret` + 撤标记 + `proc_wake`） |
+| 武装撤销（非唤醒路径） | `kern_sig.c:sig_send` 的 EINTR 分支、`kern_exit.c:proc_exit()` 入口（都调 `pipe_wait_cancel`） |
+| 管道表位置 | `vfs_pipe.c:pipe_table_init()` → `KVA_PIPE_TABLE`（见 §四 第 7 条的布局教训） |
 
 ## 四、还没按本页审计过的点（下一轮）
 
-1. **管道多读者**：`pp->rpid` 只记一个阻塞读者，12 个读者挤一条管道时另外 11 个
-   永远睡着（S574 测 OOM 屏障时实测到）。POSIX 允许多读者，这属于 R1 缺失，
-   不是"测试写错了"。修法：读者链表或按 pid 轮询扫描 `P_BLOCKED && uk_pipeidx`。
-2. **管道写者**：同样只有单侧记录，写满时多写者的唤醒要先审计。
+1. ~~**管道多读者**~~ **已完成（S574 第二遍）**：`pp->rpid` 只记一个阻塞读者，12 个
+   读者挤一条管道时另外 11 个永远睡着（实测会让全系统 `[no runnable process]`）。
+   现改为：等待者自己在 `uk_pipeidx`/`uk_piperw` 上记原因，唤醒方扫进程表（`pp->rpid`
+   降级成快路径提示，`pp->rwait`/`pp->wwait` 只决定"要不要扫"）。
+   用例：`/bin/vmlife pipemr`（12 读者 × 4 字节，全部必须拿满）。
+2. ~~**管道写者**~~ **已完成（S574 第二遍）**：写法同上（`pipe_wake_writer_locked`
+   循环交接、`uk_piperw == 2` 匹配）。用例：`/bin/vmlife pipemw`
+   （12 写者 × 8192 字节，读者必须收满 98304 字节然后 EOF）。
 3. **aio 完成与进程退出**：`aio_proc_exit()` 摘在途请求，但完成路径是否会向
    已 `P_FREE` 的槽位写结果，未按 R1 审计。
 4. **ipc**：`ipc_deliver_waiter()` 的遍历已按 `uk_ipc_waiting` 过滤（合 R1），
@@ -115,6 +156,12 @@
    再检查是否已可回收**，不能只看一次 `uk_pd_pinned`。
 6. **`sig_stop` 的停止状态交接**：已按 R1/R2 改过顺序（先置 `P_STOPPED` 再唤醒），
    但 `WUNTRACED` 的二次扫描没有 `do_wait4` 那样的对偶检查，需要补。
+7. **镜像布局余量**（S574 第二遍的教训，不是阻塞问题但同一类"静默失效"）：内核镜像
+   末尾、`atdevbase`（设备窗口基址随镜像末尾走）与 0xFE300000 的 scratch 组之间
+   只有几页余量。本轮只加了一个结构体字段和一个函数就越界，S462 护栏直接 panic
+   `device window ... overlaps scratch`。任何往内核里加静态量的改动都要先看这条：
+   大一点的表一律用 `kern_table_alloc()` 放到固定 VA 窗口（`procs[]`、
+   `fd_slot_locks`、`kthreads[]`、本轮新增的 `pipes[]` 都是这么做的）。
 
 ## 五、验证方式（本页规则的回归）
 
@@ -122,5 +169,8 @@
   `wait4_fail` 必须是 0。rdstress 是"发布→唤醒"的最敏感探针（每圈都跑）。
 - `tools/run_qemu_test.ps1 -Keys 'shell|/bin/vmlife oom|vmstat|ps|date'
   -MemMB 128 -CpuCount 8`：真实物理 OOM 下 12 个子进程按序回收。
+- `/bin/vmlife pipemr` 与 `/bin/vmlife pipemw`：多读者/多写者（R1 的扫描、R4 的
+  顺序）。这两个用例的价值在于**它们能抓到推理抓不到的错**：本轮 R4 就是被
+  `pipemw` 在单 CPU 下挂成 `[no runnable process]` 当场抓出来的。
 - 任何改动之后**两个都要跑**：只跑 OOM 会漏掉 rdstress 那条路径（子进程退得太快，
   父进程往往还没睡下），只跑 soak 不覆盖页耗尽。

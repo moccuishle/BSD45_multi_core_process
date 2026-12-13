@@ -81,5 +81,22 @@
 #define	KVA_KTHREAD_TABLE	0xFEF00000u
 #define	KVA_PROC_TABLE		0xFB000000u	/* S524: 1024 process slots */
 #define	KVA_FD_SLOT		0xFD000000u	/* S524: per-slot fd shard locks */
+/*
+ * S574: the eight pipe slots (NPIPE x sizeof(struct pipe) = 8 x 4136 B =
+ * 33 KB) used to live in .bss.  That is small, but the image already ended
+ * at 0xFE1FA000 with only a few pages to spare before the device window
+ * (1 MB, based at atdevbase which tracks the image end) would reach the
+ * scratch group at 0xFE300000 - adding one struct and one function crossed
+ * it and the S462 boot guard panicked.  The pipe table now lives in the free
+ * gap between the fd shard locks (0xFD000000, 512 KB) and the TCB pool
+ * (0xFEF00000), so pipes[] costs the image nothing and the next change to
+ * the pipe code cannot move atdevbase at all.
+ * 中文：S574：8 个管道槽（NPIPE x sizeof(struct pipe) = 8 x 4136B = 33KB）
+ * 原来在 .bss。镜像末尾已在 0xFE1FA000，距设备窗口（1MB，基址随镜像末尾走）
+ * 压到 0xFE300000 的 scratch 只剩几页余量——本轮只加了一个结构体字段和一个
+ * 函数就越界，S462 启动护栏当场 panic。现在管道表落在 fd 槽锁与 TCB 池之间
+ * 的空档，镜像不再为它付账，以后改管道代码也不会再抬 atdevbase。
+ */
+#define	KVA_PIPE_TABLE		0xFD100000u	/* S574: NPIPE pipe slots */
 
 #endif /* !_MACHINE_KVA_H_ */

@@ -223,6 +223,16 @@ proc_exit(int code)
 	struct process *p;
 	int i, reaped = 0;
 
+	/*
+	 * S574: an exiting process gives its pipe-wait credit back before it
+	 * stops looking like a waiter.  P_EXITING below already makes it
+	 * invisible to pipe_waiter(), so this must run first or rwait/wwait
+	 * would keep reporting a waiter that no longer exists.
+	 * 中文：退出进程在"不再像等待者"之前先退还管道等待额度。下面的
+	 * P_EXITING 会让它对 pipe_waiter() 失明，所以这行必须在前。
+	 */
+	pipe_wait_cancel(cur);
+
 	for (i = 0; i < NPROC; i++) {
 		p = &procs[i];
 		/*

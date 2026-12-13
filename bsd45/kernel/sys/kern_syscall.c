@@ -169,7 +169,8 @@ bsd45_syscall(struct sysregs *r)
 				cur->uk_piperw = 2;
 				cur->uk_pipeat = buf;
 				cur->uk_pipelen = len;
-				pp->wpid = cur->uk_pid;
+				pp->wpid = cur->uk_pid;		/* hint, S574 */
+				pp->wwait++;			/* scan switch */
 				kthread_block_tcb(0);
 				qspin_unlock(&pipe_lock);
 				proc_sched();
@@ -503,7 +504,8 @@ bsd45_syscall(struct sysregs *r)
 				cur->uk_piperw = 1;
 				cur->uk_pipeat = buf;
 				cur->uk_pipelen = len;
-				pp->rpid = cur->uk_pid;
+				pp->rpid = cur->uk_pid;		/* hint, S574 */
+				pp->rwait++;			/* scan switch */
 				kthread_block_tcb(0);
 				qspin_unlock(&pipe_lock);
 				proc_sched();
