@@ -13,5 +13,6 @@ struct file;
 struct pipe;
 
 void page_ref_init(void);
+void page_free_bitmap_init(void);
 
 #endif /* _VM_INIT_H_ */

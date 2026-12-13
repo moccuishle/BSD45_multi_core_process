@@ -8,6 +8,48 @@
 static void page_ref_set(unsigned pa, unsigned v);
 static unsigned page_ref_add(unsigned pa, int delta);
 
+/*
+ * S574 item 9: free bitmap accessors.  Bit 1 = frame on the free list; 0 =
+ * allocated (or untracked).  When the table is missing or the index is past
+ * the mapped range, the frame reads as allocated and writes are dropped: the
+ * bitmap must never turn a legitimate release into a false double-free.
+ * 中文：空闲位图读写。1 = 在空闲链表上；0 = 已分配（或未跟踪）。表缺失或
+ * 索引越界时读为已分配、写丢弃，位图绝不能把正常释放误判成重复释放。
+ */
+static int bm_free_test(unsigned pa);
+static void bm_free_set(unsigned pa);
+static void bm_free_clear(unsigned pa);
+
+static int
+bm_free_test(unsigned pa)
+{
+	unsigned i = pa >> 12;
+
+	if (page_free_bm == 0 || i >= page_bm_pages)
+		return (0);
+	return ((page_free_bm[i >> 3] >> (i & 7)) & 1u);
+}
+
+static void
+bm_free_set(unsigned pa)
+{
+	unsigned i = pa >> 12;
+
+	if (page_free_bm == 0 || i >= page_bm_pages)
+		return;
+	page_free_bm[i >> 3] |= 1u << (i & 7);
+}
+
+static void
+bm_free_clear(unsigned pa)
+{
+	unsigned i = pa >> 12;
+
+	if (page_free_bm == 0 || i >= page_bm_pages)
+		return;
+	page_free_bm[i >> 3] &= ~(1u << (i & 7));
+}
+
 
 unsigned next_pa;	/* first free physical page, set by main() */
 
@@ -209,6 +251,7 @@ page_alloc(void)
 		page_nalloc++;
 		page_ninuse++;
 		page_ref_set(pa, 1);
+		bm_free_clear(pa);
 		qspin_unlock(&page_lock);
 		return (pa);
 	}
@@ -243,6 +286,7 @@ page_alloc(void)
 		page_nalloc++;
 		page_ninuse++;
 		page_ref_set(pa, 1);
+		bm_free_clear(pa);
 		qspin_unlock(&page_lock);
 		return (pa);
 	}
@@ -304,6 +348,39 @@ page_free(unsigned pa)
 		page_low_report("free", pa, __builtin_return_address(0));
 		return;
 	}
+	/*
+	 * S574 item 9: free bitmap duplicate check.  The frame already shows as
+	 * free in the bitmap, which means one of two things happened:
+	 *   - a legal release was followed by another free of the same PA
+	 *     ("double free");
+	 *   - an already-free frame still sitting on the list was enqueued a
+	 *     second time ("second enqueue").
+	 * Why we can only reject, not fix: the free-list link lives in the first
+	 * word of the freed frame.  A second push would splice that same word in
+	 * twice, so the LIFO list would cycle or merge and every later alloc/free
+	 * would walk a corrupted list.  This allocator keeps no per-node ownership
+	 * record, so there is no safe way to detach the existing list entry; the
+	 * only correct action is to count the attempt, leave the existing list
+	 * and bit untouched, and return without enqueuing.  Do not call
+	 * page_ref_set() here either: the frame already reads free in the ref
+	 * table (or is untracked), and touching it would only add a second write
+	 * to a frame we do not own for this release.
+	 * 中文：位图重复检查。帧已被标记为空闲，只可能是两种形态之一：合法释放后
+	 * 又对同一 PA 释放一次（double free）；或仍在链表上的已空闲页被二次入链。
+	 * 为什么只能拒绝不能修：链表链接字就放在被释放帧的首字里，第二次入链会
+	 * 把同一个链接字挂两次，LIFO 链表成环/合并，之后每次分配释放都会踩坏链表。
+	 * 分配器不保存逐节点归属记录，没有安全办法摘出已有表项；只能计数、保持
+	 * 现有链表与位不变、不入链。这里也不要改引用计数表——该帧本来就已读为空闲
+	 * （或未跟踪），再写一次只是在不属于本次释放的帧上多落一笔。
+	 */
+	if (bm_free_test(pa)) {
+		page_diag_df++;
+		printf("page: double-free/second-enqueue pa %x pid %d tid %d cpu %d pc %p\n",
+		    pa, cur != 0 ? cur->uk_pid : -1,
+		    cur_thread != 0 ? cur_thread->t_tid : -1, cpu_id(),
+		    __builtin_return_address(0));
+		return;
+	}
 	/* S7.8.5.7: never give a kernel page table back to the pool */
 	page_pt_report("free", pa & ~(PAGE_SIZE - 1), __builtin_return_address(0));
 	/*
@@ -363,6 +440,7 @@ page_free(unsigned pa)
 	p = (unsigned *)pmap_as_kmap(pa);
 	*p = page_free_list;
 	page_free_list = pa;
+	bm_free_set(pa);	/* S574 item 9: record the frame as on the free list */
 	page_ref_set(pa, 0);
 	page_nfree++;
 	if (page_ninuse > 0)

@@ -99,4 +99,19 @@
  */
 #define	KVA_PIPE_TABLE		0xFD100000u	/* S574: NPIPE pipe slots */
 
+/*
+ * S574 item 9: per-page free bitmap.  One bit per tracked physical page,
+ * 1 = on the free list.  128 MB / 4 KiB = 32768 pages -> 4 KiB; a 4 GB
+ * guest needs 128 KiB (32 pages), so the window sits in the same free gap
+ * between the pipe table (0xFD100000, 33 KB) and the TCB pool
+ * (0xFEF00000).  It does not touch the kheap/uheap/mmap split: those are
+ * physical pools sized by mem_plan.c; the bitmap is another fixed kernel
+ * table window, just like the COW refcount table above.
+ * 中文：S574 第 9 项：每页 1 bit 的空闲位图。1 表示该页在空闲链表上。
+ * 128MB/4KiB=32768 页 -> 4KiB；4GB guest 需 128KiB（32 页）。窗口落在
+ * 管道表与 TCB 池之间的空档，不侵占 kheap 规划——位图和 COW 引用表一样
+ * 是固定内核表窗口，物理池划分由 mem_plan.c 负责。
+ */
+#define	KVA_FREE_BITMAP	0xFD200000u	/* S574 item 9: 1 bit/page, up to 128 KiB */
+
 #endif /* !_MACHINE_KVA_H_ */

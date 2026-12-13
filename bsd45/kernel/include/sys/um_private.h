@@ -364,6 +364,7 @@
  */
 #define	PAGE_REF_VA	KVA_PAGE_REF	/* S411: 2 MB window: 2 B/page -> 4 GB */
 #define	PAGE_REF_MAX	(2u * 1024 * 1024 / 2)	/* entries, not bytes */
+#define	PAGE_BITMAP_VA	KVA_FREE_BITMAP	/* S574 item 9: 1 bit/page free bitmap */
 
 #define	CD_IMAGE_VA	KVA_CD_IMAGE	/* kernel window for a file read from CD */
 #define	in_fault	(in_fault_cpu[cpu_id()])
@@ -936,6 +937,10 @@ extern unsigned page_diag_tlb_pin, as_diag_deferred, as_diag_reclaimed;
 extern unsigned as_diag_leak, page_diag_oom, page_runtime_ready;
 extern unsigned short *page_ref;
 extern unsigned page_ref_pages;
+/* S574 item 9: free bitmap (1 bit/page) and rejected double-free counter. */
+extern unsigned char *page_free_bm;
+extern unsigned page_bm_pages;
+extern unsigned page_diag_df;
 extern struct qspinlock pipe_lock;
 extern struct pipe *pipes;
 extern struct process *procs;
