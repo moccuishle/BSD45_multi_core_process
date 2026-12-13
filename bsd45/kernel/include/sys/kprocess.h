@@ -210,6 +210,25 @@ struct	process {
 	 */
 	/* uk_state：uk：状态 */
 	int		uk_state;
+	/*
+	 * S574/A: the P_STOPPED status of this child has already been handed to
+	 * its waiting parent through wait4(WUNTRACED), so it must not be
+	 * reported a second time.  Without this marker the wait scan kept
+	 * re-reporting the same stopped pid on every wait4: a parent blocked
+	 * with WUNTRACED got the pid back immediately instead of blocking, and
+	 * ash's nonblocking `showjobs()` reap loop (`while (dowait(0) > 0)`)
+	 * spun forever on one stopped background job.
+	 *
+	 * Lifetime: set by wait4_reap() when the stop status is reported;
+	 * cleared on SIGCONT resume, on SIGKILL against a stopped process, and
+	 * in sig_deliver()'s resume path; sig_stop() clears it on every fresh
+	 * stop so a later stop of the same process can be reported once more.
+	 * 中文：S574/A：本进程的停止状态已经 wait4(WUNTRACED) 报给父进程，不得重复
+	 * 报告。缺此标记时每次 wait4 扫描都会重报同一个停止 pid，父进程拿不到阻塞
+	 * 语义，ash 的非阻塞回收空转。报告后置位；恢复(SIGCONT)/强杀/投递路径清位；
+	 * 每次重新 stop 清位，下一次停止才可再报一次。
+	 */
+	int		uk_p_stopreported;
 	/* uk_pipeidx：进程机器相关状态字段 uk_pipeidx（类型 int） */
 	int		uk_pipeidx;
 	/* uk_piperw：进程机器相关状态字段 uk_piperw（类型 int） */
