@@ -156,6 +156,7 @@ R2 讲的是先后次序，R5 讲的是**原子性**：睡下的那一侧从"我
 | R2 发布→唤醒 | `kern_exit.c:proc_exit()` 尾部 + `wait4_wake_parent()`；`do_wait4()` 的置位与二次扫描 |
 | R3 就地解阻塞 | `kern_exit.c:do_wait4()` 二次扫描命中分支 |
 | R4 先资源后摘人 | `vfs_pipe.c:pipe_wake_reader_locked` / `pipe_wake_writer_locked` 的循环头 |
+| R5 arm 与发布连续 | `kern_syscall.c:ipc_recv` 的 1749–1753（无 BKL 释放）；`pipe_lock` 覆盖管道 arm |
 | 状态交接 | `kern_exit.c:wait4_hand_over()`（状态 4 字节经 SCRATCH 窗口写入 + `tf_ret` + 撤标记 + `proc_wake`） |
 | 武装撤销（非唤醒路径） | `kern_sig.c:sig_send` 的 EINTR 分支、`kern_exit.c:proc_exit()` 入口（都调 `pipe_wait_cancel`） |
 | 管道表位置 | `vfs_pipe.c:pipe_table_init()` → `KVA_PIPE_TABLE`（见 §四 第 7 条的布局教训） |
@@ -186,8 +187,19 @@ R2 讲的是先后次序，R5 讲的是**原子性**：睡下的那一侧从"我
 5. **第 6 项（pinned 地址空间延迟回收）**：`addrspace_quiesce()` 超时后永久保留，
    需要 pending 队列 + 安全点重试。它同样受 R2 约束：**先把 AS 标记成"待回收"
    再检查是否已可回收**，不能只看一次 `uk_pd_pinned`。
-6. **`sig_stop` 的停止状态交接**：已按 R1/R2 改过顺序（先置 `P_STOPPED` 再唤醒），
-   但 `WUNTRACED` 的二次扫描没有 `do_wait4` 那样的对偶检查，需要补。
+6. ~~**`sig_stop` 的停止状态交接**~~ **已审计（S574 第二遍），阻塞对偶安全**：
+   `sig_stop()` 先置 `P_STOPPED` 再唤醒（R2），唤醒门是 `uk_wait4` +
+   `WUNTRACED` + pid/`user_ok`（R1），唤醒前清标记。父侧不需要专门的
+   "停止二次扫描"——`do_wait4()` 阻塞后那次重扫调的是同一个 `wait4_reap()`，
+   它同时覆盖 `P_ZOMBIE` 与 `P_STOPPED`（`kern_exit.c:472` / `:481`），
+   所以"子进程在本核扫描之后、阻塞之前停下"也被兜住。
+   **遗留偏差（本轮不改，记录在案）**：`wait4_reap()` 报告停止状态后
+   **不清"已报告"标记**，同一个 `P_STOPPED` 子进程会被反复返回。POSIX 要求
+   一次停止只报告一次。`ash` 确实用 `WUNTRACED`
+   （`userland/src/bin/sh/jobs.c:833`），所以一旦真的把子进程 SIGSTOP，
+   `waitproc` 会拿着同一个 pid 空转。当前所有套件都没有真的 stop 过子进程，
+   所以未触发。真要修需要加 `uk_p_stopreported`（在 `SIGCONT` 恢复处清），
+   **必须与 `jobs.c` 的循环一起验证**，不要只改内核。
 7. **镜像布局余量**（S574 第二遍的教训，不是阻塞问题但同一类"静默失效"）：内核镜像
    末尾、`atdevbase`（设备窗口基址随镜像末尾走）与 0xFE300000 的 scratch 组之间
    只有几页余量。本轮只加了一个结构体字段和一个函数就越界，S462 护栏直接 panic

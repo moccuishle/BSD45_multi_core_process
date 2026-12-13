@@ -215,9 +215,11 @@
 **下次恢复顺序**
 
 1. 按 [`bsd45/docs/block-wake-protocol.md`](bsd45/docs/block-wake-protocol.md)
-   §四 继续审计**同一规则**下的其余阻塞点：只剩 ③ `sig_stop` 的 `WUNTRACED`
-   二次扫描对偶（第 1、2 项管道、第 3 项 aio、第 4 项 ipc 都已审计完；
-   aio 与 ipc 结论是"已合规"，证据与维护约束写在该文档里）。
+   §四 继续：协议 §四 的 1–6 项已全部审计完（管道多读者/多写者已改代码并封板；
+   aio、ipc、`sig_stop` 审计结论是"已合规"，证据与该守的约束写在该文档里）。
+   剩下真正要动的是：**`sig_stop` 的"重复报告停止"偏差**（`wait4_reap` 报完不清
+   标记，`ash` 用 `WUNTRACED` 会空转；要加 `uk_p_stopreported` 并与
+   `userland/src/bin/sh/jobs.c` 的循环一起验证），以及第 2 条的布局/泄漏类。
    每项都要「OOM 重复 + 千轮 soak」两条都跑，并加一个像 `pipemr`/`pipemw` 那样
    能自己造出并发形态的用户态用例——本轮 R4 就是被这种用例抓出来的，推理没抓到。
 2. 第 6 项（pinned AS 延迟回收 / `ipi_tlb_sync_all` 超时）单独做 pending 队列 +
