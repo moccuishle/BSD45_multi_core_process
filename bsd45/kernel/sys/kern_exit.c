@@ -479,9 +479,23 @@ wait4_reap(struct process *self, int want, unsigned statusp, int options,
 			return (1);
 		}
 		if (p->uk_state == P_STOPPED && (options & WUNTRACED)) {
+			/*
+			 * S574/A: report a stop exactly once.  Before this marker
+			 * the scan below re-reported the same P_STOPPED pid on every
+			 * wait4, so a parent waiting with WUNTRACED kept getting the
+			 * same pid back instead of blocking; ash's nonblocking reap
+			 * loop then spun on the one stopped job.  The marker is
+			 * cleared again when the child resumes, is killed, or stops
+			 * afresh (see kern_sig.c).
+			 * 中文：停止状态只报一次。旧逻辑每次扫描都重报同一个停止 pid，
+			 * 父进程不阻塞；恢复/强杀/重新 stop 时清位。
+			 */
+			if (p->uk_p_stopreported)
+				continue;
 			if (statusp != 0 && user_ok(statusp, 4))
 				*(int *)statusp =
 				    ((p->uk_p_stopsig & 0xff) << 8) | 0x7f;
+			p->uk_p_stopreported = 1;
 			tf_ret(r) = pid;
 			return (1);
 		}

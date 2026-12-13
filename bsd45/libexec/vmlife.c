@@ -10,6 +10,7 @@
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
+#include <signal.h>
 #include <unistd.h>
 
 static int failures;
@@ -569,10 +570,101 @@ test_oom_survival(void)
 	    before, after, statuses);
 }
 
+/*
+ * S574/A: a WUNTRACED wait must report a stopped child exactly once.  The
+ * old wait4_reap() re-reported the same P_STOPPED pid on every scan, so a
+ * parent waiting in WUNTRACED kept getting the same pid back instead of
+ * blocking; ash's nonblocking `showjobs()` reap loop then spun on one
+ * stopped background job.
+ *
+ * Flow: child blocks on a pipe read; parent stops it with SIGSTOP and takes
+ * the stop status once; a WNOHANG | WUNTRACED re-check must return 0 (no
+ * second report); SIGCONT releases it, the parent feeds the pipe and closes
+ * it so the child exits cleanly.  PASS requires exactly one stop report and
+ * a clean exit.  中文：S574/A：WUNTRACED 等待对同一个已停止子进程只报告一次。
+ * 先取一次停止状态，再用 WNOHANG 复查必须返回 0；CONT 后子进程干净退出。
+ */
+static void
+test_sig_stop(void)
+{
+	int fd[2], st = 0, second = 0, n;
+	pid_t pid, got;
+	char c;
+
+	if (pipe(fd) < 0) {
+		printf("vmlife: sigstop pipe FAIL errno %d\n", errno);
+		failures++;
+		return;
+	}
+	pid = fork();
+	if (pid < 0) {
+		printf("vmlife: sigstop fork FAIL\n");
+		failures++;
+		return;
+	}
+	if (pid == 0) {
+		close(fd[1]);
+		for (;;) {
+			n = read(fd[0], &c, 1);
+			if (n == 1)
+				break;
+			/* A stop/CONT cycle may leave the blocked read woken with
+			 * EINTR; restart it rather than treating that as failure. */
+			if (n < 0 && errno == EINTR)
+				continue;
+			_exit(2);
+		}
+		_exit(0);
+	}
+	close(fd[0]);
+	if (kill(pid, SIGSTOP) < 0) {
+		printf("vmlife: sigstop kill STOP FAIL errno %d\n", errno);
+		failures++;
+	}
+	st = 0;
+	got = wait4(pid, &st, WUNTRACED, (struct rusage *)0);
+	if (got != pid || !WIFSTOPPED(st) || WSTOPSIG(st) != SIGSTOP) {
+		printf("vmlife: sigstop first report FAIL got %d status %x\n",
+		    (int)got, st);
+		failures++;
+	}
+	/* Non-blocking re-check: the same stopped child must not be handed out
+	 * a second time.  WNOHANG returns pid==0 when there is nothing new. */
+	st = 0;
+	second = wait4(pid, &st, WUNTRACED | WNOHANG,
+	    (struct rusage *)0);
+	if (second == pid) {
+		printf("vmlife: sigstop repeated stop report status %x\n", st);
+		failures++;
+	} else if (second != 0) {
+		printf("vmlife: sigstop WNOHANG unexpected %d\n", second);
+		failures++;
+	}
+	if (kill(pid, SIGCONT) < 0) {
+		printf("vmlife: sigstop kill CONT FAIL errno %d\n", errno);
+		failures++;
+	}
+	if (write(fd[1], "x", 1) != 1)
+		printf("vmlife: sigstop release write (non-fatal)\n");
+	close(fd[1]);
+	st = 0;
+	got = wait4(pid, &st, 0, (struct rusage *)0);
+	if (got != pid || !WIFEXITED(st) || WEXITSTATUS(st) != 0) {
+		printf("vmlife: sigstop final reap FAIL got %d status %x\n",
+		    (int)got, st);
+		failures++;
+		return;
+	}
+	if (failures == 0)
+		printf("vmlife: sigstop PASS (one stop report, clean exit)\n");
+}
+
 int
 main(int argc, char **argv)
 {
-	if (argc > 1 && strcmp(argv[1], "stackguard") == 0) {
+	if (argc > 1 && strcmp(argv[1], "sigstop") == 0) {
+		test_sig_stop();
+	} else if (argc > 1 && strcmp(argv[1], "stackguard") == 0) {
 		test_stack_guard();
 	} else if (argc > 1 && strcmp(argv[1], "oom") == 0) {
 		test_oom_survival();

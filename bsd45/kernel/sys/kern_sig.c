@@ -49,6 +49,9 @@ sig_send(struct process *p, int sig)
 			p->uk_state = P_RUN;
 			p->uk_p_stopsig = 0;
 			p->uk_p_cont = 1;
+			/* S574/A: resume clears the stop-report marker, so a later
+			 * stop of this process can be reported once more. */
+			p->uk_p_stopreported = 0;
 		}
 		return;
 	}
@@ -62,6 +65,9 @@ sig_send(struct process *p, int sig)
 		if (sig == SIGKILL) {
 			p->uk_state = P_RUN;
 			p->uk_p_stopsig = 0;
+			/* S574/A: a killed stopped process drops its stop report;
+			 * the marker must not survive into the exit/zombie path. */
+			p->uk_p_stopreported = 0;
 		}
 		return;
 	}
@@ -202,6 +208,9 @@ sig_stop(struct process *p, int sig)
 
 	p->uk_state = P_STOPPED;
 	p->uk_p_stopsig = sig;
+	/* S574/A: a fresh stop is reportable again; wait4_reap() sets the
+	 * marker once the stop status is handed to the parent. */
+	p->uk_p_stopreported = 0;
 	pp = proc_find(p->uk_ppid);
 	/*
 	 * S574: same gate as proc_exit() - only a parent blocked in wait4 may
@@ -276,6 +285,9 @@ sig_deliver(struct process *p, struct sysregs *r)
 			if (p->uk_p_stopsig != 0) {
 				p->uk_p_stopsig = 0;
 				p->uk_state = P_RUN;
+				/* S574/A: resume through the deliver path clears the
+				 * stop-report marker alongside the stop state. */
+				p->uk_p_stopreported = 0;
 			}
 			continue;
 		}
