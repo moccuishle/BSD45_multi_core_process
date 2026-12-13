@@ -4,7 +4,7 @@
 > 遵守的同一条规则**。S574 的两处 wait4 故障（`got 7`、`rdstress` 挂死）都是
 > 违反这条规则的两个不同半边；按规则改，比按症状打补丁可靠。
 >
-> 适用范围：wait4、vfork、管道读/写、aio、ipc recv、以及第 6 项将来要做的
+> 适用范围：wait4、vfork、管道读/写、aio、ipc recv、以及第 6 项的
 > 地址空间延迟回收。新增任何阻塞点都必须按本页对照一遍。
 
 ## 一、状态模型（现状，不改）
@@ -184,9 +184,17 @@ R2 讲的是先后次序，R5 讲的是**原子性**：睡下的那一侧从"我
    `ipc_deliver_waiter()` / `ipc_fail_waiters()` 都按 `uk_ipc_waiting` +
    `uk_ipc_port` 扫（合 R1），`port_release()` 先置 `p_owner = 0` 再唤醒（合 R2）。
    **维护约束**：不要在这个窗口里加任何可能放 BKL 的调用。
-5. **第 6 项（pinned 地址空间延迟回收）**：`addrspace_quiesce()` 超时后永久保留，
-   需要 pending 队列 + 安全点重试。它同样受 R2 约束：**先把 AS 标记成"待回收"
-   再检查是否已可回收**，不能只看一次 `uk_pd_pinned`。
+5. **第 6 项（地址空间延迟回收）~~待做~~ 已实现（2026-12-14）**：
+   `free_address_space()` 拆成 `free_as_now()`（同步 + 遍历，失败时一个 PTE、
+   一个页引用都没动，可安全重试）与外层；外层在**每次释放**这个安全点上先
+   `as_pending_drain()` 再释放，失败则 `as_pending_push()` 入队（`NASFREE 32`）
+   并 `as_diag_deferred++`，队列满才 `as_diag_leak++`。`as_reclaim_busy` 防重入
+   （失败会把条目放回队列，重入会递归）。这正是 R2 的形状：**先把"待回收"
+   发布出去（入队），再在下一个安全点重试**，而不是"检查一次不行就永久放弃"。
+   实测：`tlbfail 400` + 8 次 `pipemr` → `deferred 13 / reclaimed 13 / pending 0
+   / leaked 0`；`tlbfail 30` → `deferred 1 / reclaimed 1`；OOM 2/2 与千轮 soak
+   17/17 全程 `as-leaked 0`。**未验证**：队列满（32）的降级路径没被触发过——
+   因为每次释放都顺带 drain，注入消耗得比堆积快；该路径退回旧行为并计数。
 6. ~~**`sig_stop` 的停止状态交接**~~ **已审计（S574 第二遍），阻塞对偶安全**：
    `sig_stop()` 先置 `P_STOPPED` 再唤醒（R2），唤醒门是 `uk_wait4` +
    `WUNTRACED` + pid/`user_ok`（R1），唤醒前清标记。父侧不需要专门的

@@ -73,7 +73,164 @@ switch_pd_for(struct process *p)
  * VM 策略，留在这里。
  */
 int
-free_address_space(unsigned pdpa, const char *tag)
+free_address_space(unsigned pdpa, const char *tag);
+static int free_as_now(unsigned pdpa, const char *tag);
+
+/*
+ * ======================================================================
+ * S574: 地址空间的延迟回收（deferred address-space reclaim）
+ * S574: deferred address-space reclaim
+ * ======================================================================
+ *
+ * 中文：free_as_now() 在"别的 CPU 还没确认换过 TLB"时只能拒绝（返回
+ * EBUSY，且一个 PTE、一个页引用都没动，可以安全重试）。但以前两个调用方
+ * （proc_exit、execve）都忽略返回值，于是一次 IPI 超时就永久泄漏整个地址
+ * 空间。实测：千轮 soak 里 vmstat 出现 as-leaked 1，而同一次启动里
+ * `ipi: tlb ... timeout` 本来就有 7–36 次——泄漏是被 IPI ack 超时率驱动的，
+ * 不是管道或 wait4 引入的。
+ *
+ * 现在改成 R2 的形状：**先把"这个地址空间待回收"这件事发布出去
+ * （入队），再在下一次安全点重试释放**。安全点就是"下一次有人释放地址
+ * 空间"——exit 和 exec 都在不停地释放，所以队列实际上几毫秒内就会被清空；
+ * 队列满（NASFREE）才退回"诚实地泄漏并计数"，不静默。
+ *
+ * EN: free_as_now() can only refuse while other CPUs have not confirmed a TLB
+ * switch (EBUSY, with every PTE and page reference untouched, so retrying is
+ * safe).  Both callers used to ignore that return value, so a single IPI
+ * timeout leaked a whole address space for good - the soak showed as-leaked 1,
+ * while the same boot counts 7-36 `ipi: tlb ... timeout` events, i.e. the leak
+ * is driven by the IPI ack timeout rate, not by pipes or wait4.
+ *
+ * This is now the R2 shape: publish "this address space is pending" (enqueue)
+ * first, then retry the release at the next safe point.  The safe point is
+ * "the next address-space free" - exits and execs free constantly, so the
+ * queue drains within milliseconds; only a full queue (NASFREE) falls back to
+ * an honest, counted leak instead of a silent one.
+ */
+#define	NASFREE	32
+
+static struct as_pending {
+	unsigned	ap_pdpa;
+	int		ap_pid;
+} as_pending[NASFREE];
+static int as_pending_n;
+static int as_reclaim_busy;
+static struct qspinlock as_pending_lock;
+
+
+/* 中文：把待回收地址空间入队；队列满返回 0 */
+/* EN: Queue an address space for deferred reclaim; 0 when the queue is full */
+static int
+as_pending_push(unsigned pdpa, int pid)
+{
+	int i, ok = 0;
+
+	qspin_lock(&as_pending_lock);
+	for (i = 0; i < NASFREE; i++)
+		if (as_pending[i].ap_pdpa == 0) {
+			as_pending[i].ap_pdpa = pdpa;
+			as_pending[i].ap_pid = pid;
+			as_pending_n++;
+			ok = 1;
+			break;
+		}
+	qspin_unlock(&as_pending_lock);
+	return (ok);
+}
+
+
+/* 中文：从队首取一个待回收地址空间；空返回 0 */
+/* EN: Take one pending address space; 0 when the queue is empty */
+static int
+as_pending_pop(unsigned *pdpap, int *pidp)
+{
+	int i, ok = 0;
+
+	qspin_lock(&as_pending_lock);
+	for (i = 0; i < NASFREE; i++)
+		if (as_pending[i].ap_pdpa != 0) {
+			*pdpap = as_pending[i].ap_pdpa;
+			*pidp = as_pending[i].ap_pid;
+			as_pending[i].ap_pdpa = 0;
+			as_pending[i].ap_pid = 0;
+			as_pending_n--;
+			ok = 1;
+			break;
+		}
+	qspin_unlock(&as_pending_lock);
+	return (ok);
+}
+
+
+/*
+ * 中文：安全点重试回收。不可重入（free_as_now 失败会把条目放回队列，外层
+ * 若再进来就会递归）；返回本次真正回收的数量。
+ * EN: Retry at a safe point.  Non-reentrant (a failed free_as_now puts the
+ * entry back, so a re-entering caller would recurse); returns how many were
+ * really reclaimed this time.
+ */
+static int
+as_pending_drain(void)
+{
+	unsigned pdpa;
+	int i, pid, done = 0, full = 0;
+
+	if (as_pending_n <= 0)
+		return (0);
+	qspin_lock(&as_pending_lock);
+	if (as_reclaim_busy || as_pending_n <= 0) {
+		qspin_unlock(&as_pending_lock);
+		return (0);
+	}
+	as_reclaim_busy = 1;
+	qspin_unlock(&as_pending_lock);
+
+	for (i = 0; i < NASFREE; i++) {
+		if (!as_pending_pop(&pdpa, &pid))
+			break;
+		if (free_as_now(pdpa, "deferred") == 0) {
+			as_diag_reclaimed++;
+			done++;
+			continue;
+		}
+		/*
+		 * Still unsafe: put it back for the next safe point.  If even
+		 * that fails the slot is gone, so the only honest thing left is
+		 * to say so out loud in the counter.
+		 * 中文：仍不安全就放回队列等下一个安全点；连槽位都拿不到时，
+		 * 唯一诚实的做法是把这件事记进计数器。
+		 */
+		if (as_pending_push(pdpa, pid))
+			full++;
+		else
+			as_diag_leak++;
+	}
+
+	qspin_lock(&as_pending_lock);
+	as_reclaim_busy = 0;
+	qspin_unlock(&as_pending_lock);
+	return (done);
+}
+
+
+/*
+ * 中文：队列里还有多少个待回收地址空间（供 vmstat/诊断读取）
+ * EN: How many address spaces are pending reclaim (for vmstat/diagnostics)
+ */
+int
+as_pending_count(void)
+{
+
+	return (as_pending_n);
+}
+
+
+/* 中文：真正释放（要求已切走 CR3）；失败时一个 PTE、一个页引用都没动，可重试 */
+/* EN: The actual release (caller must have switched CR3 away); on failure no PTE and no page
+ * reference has been touched, so retrying is safe
+ */
+static int
+free_as_now(unsigned pdpa, const char *tag)
 {
 	struct pmap_pte p;
 	unsigned va = 0;
@@ -81,10 +238,8 @@ free_address_space(unsigned pdpa, const char *tag)
 	/* S574: never release a whole AS until every other active CPU has
 	 * completed a full TLB invalidation after the caller left this PD.
 	 * Failure leaves every PTE/page reference untouched for retry. */
-	if (ipi_tlb_sync_all(50) != 0) {
-		as_diag_leak++;
+	if (ipi_tlb_sync_all(50) != 0)
 		return (EBUSY);
-	}
 
 	/*
 	 * S7.8.5 probe: the shell (pid 1) once died with its own page
@@ -120,6 +275,41 @@ free_address_space(unsigned pdpa, const char *tag)
 	pmap_as_destroy(pdpa);
 	pmap_as_unlock();
 	return (0);
+}
+
+
+/*
+ * 中文：释放整个用户地址空间。IPI 屏障没等到确认时不泄漏，而是把地址空间
+ * 入队、在下一次释放时重试（见上文 deferred reclaim）。
+ * EN: Release a whole user address space.  When the IPI barrier does not get
+ * its confirmation the space is queued instead of leaked, and retried on the
+ * next free (see deferred reclaim above).
+ */
+int
+free_address_space(unsigned pdpa, const char *tag)
+{
+	int r;
+
+	if (pdpa == 0)
+		return (EINVAL);
+	/*
+	 * Safe point: every free is a chance to reclaim what an earlier IPI
+	 * timeout had to defer.  The fast path costs one volatile read.
+	 * 中文：安全点：每次释放都顺手重试之前因 IPI 超时推迟的地址空间。
+	 * 快路径只是一次 volatile 读。
+	 */
+	(void)as_pending_drain();
+	r = free_as_now(pdpa, tag);
+	if (r == 0)
+		return (0);
+	if (as_pending_push(pdpa, cur != 0 ? cur->uk_pid : -1)) {
+		as_diag_deferred++;
+		return (EBUSY);
+	}
+	/* Queue full: this one really is lost; count it, never hide it. */
+	/* 中文：队列满，这一个是真的丢了；计数，不隐瞒。 */
+	as_diag_leak++;
+	return (EBUSY);
 }
 
 

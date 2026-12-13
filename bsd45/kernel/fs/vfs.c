@@ -1569,7 +1569,7 @@ vfs_cache_report(char *buf, unsigned len)
 	}
 	{
 		extern unsigned page_diag_oom, page_diag_tlb_pin;
-		extern unsigned as_diag_leak;
+		extern unsigned as_diag_leak, as_diag_deferred, as_diag_reclaimed;
 
 		o = app_str(buf, o, len, "oom: failures ");
 		o = app_num(buf, o, len, page_diag_oom);
@@ -1577,6 +1577,19 @@ vfs_cache_report(char *buf, unsigned len)
 		o = app_num(buf, o, len, page_diag_tlb_pin);
 		o = app_str(buf, o, len, " as-leaked ");
 		o = app_num(buf, o, len, as_diag_leak);
+		/*
+		 * S574: deferred reclaim is visible here too, not only in `mem`:
+		 * the soak greps this line, so a deferred space that never gets
+		 * reclaimed must show up as a pending count that does not fall.
+		 * 中文：延迟回收也在这里露出来，不只在 `mem` 里：soak 就是抓这一行，
+		 * 所以"推迟了却一直没回收"会表现为 pending 数不下降。
+		 */
+		o = app_str(buf, o, len, " as-deferred ");
+		o = app_num(buf, o, len, as_diag_deferred);
+		o = app_str(buf, o, len, " reclaimed ");
+		o = app_num(buf, o, len, as_diag_reclaimed);
+		o = app_str(buf, o, len, " pending ");
+		o = app_num(buf, o, len, (unsigned)as_pending_count());
 		o = app_str(buf, o, len, "\n");
 	}
 

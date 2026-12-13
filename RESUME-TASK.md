@@ -55,6 +55,9 @@
    - [S574 阻塞/唤醒协议](bsd45/docs/block-wake-protocol.md) — 四条规则
      R1/R2/R3/R4；wait4 幻影返回 + rdstress 唤醒早于发布 + 管道多读者/多写者；
      千轮 soak 17/17、OOM、`pipemr`/`pipemw`（2026-12-14 两遍）
+   - S574 第 6 项：地址空间延迟回收（`free_as_now` + `as_pending[]` 安全点重试），
+     `tlbfail` 注入 `deferred 13 / reclaimed 13 / leaked 0`；OOM 2/2、千轮 soak
+     17/17（`as-leaked 0` 全程）、全量 26 套 19/7 无回归（2026-12-14）
    - [S572](TASKDETAILS.md#s572) — fork/VMA/共享映射、zcomp 保守处理、页释放防护、可复用内核堆（2026-12-13）
    - [S568](docs/in-guest-kernel-build.md) — 客机构建流程文档 + `hdd/jlfs_extract.py` 入库（2026-12-13）
    - [S567](TASKDETAILS.md#s567) — Ubuntu/bash 链路补齐（VMware 实测；`-t sh|test|yacc|flex|pcc`、`hbuild.sh`）（2026-12-13）
@@ -112,9 +115,13 @@
    调用。先区分启动期与运行期，再逐个补失败回滚；不能只让分配返回 NULL。
    验收：小内存/页耗尽测试后，肇事进程收到 ENOMEM 或 SIGSEGV，shell 仍能
    执行 `ps`、`vmstat`、`date`。
-6. **pinned 地址空间延迟回收：未完成。** `addrspace_quiesce()` 超时设置
-   `uk_pd_pinned` 后永久保留；增加最小 pending 队列和安全点重试，超时继续
-   隔离，不能强行释放仍可能被其他 CPU 使用的页表。
+6. **pinned 地址空间延迟回收：已完成（最小版本，2026-12-14）。**
+   `free_address_space()` 拆成 `free_as_now()`（原同步+遍历，失败时一个 PTE/
+   页引用都没动，可安全重试）与外层；外层先 `as_pending_drain()` 再释放，
+   `EBUSY` 则入队（`NASFREE 32`）+ `as_diag_deferred++`，下次释放时重试，
+   队列满才 `as_diag_leak++`。**没有**恢复上次回退的 pending AS/softirq/TCB
+   状态机——延迟回收只在"释放地址空间"这一个安全点做，不引入新的调度状态。
+   未验证边界：队列满（32 深度）的降级路径未被任何测试触发过（见下）。
 7. **内核 malloc/free：基础版本完成并实测。** 256 KiB 块分配器，16 字节对齐、
    释放、相邻块合并、重复/越界 free 检查，耗尽返回 NULL；`kmalloctest` PASS。
    剩余是高碎片/长期压力、所有 `M_WAITOK` 调用点和分配失败 NULL 检查。
@@ -191,10 +198,36 @@
   `cd_map()` 已补 NULL/错误检查。`map_if_absent()` 的 `-1` 现在表示页表分配
   失败，与 `0` 的竞争失败区分。exec/fork 半成品 AS 选择隔离泄漏并计数，
   没有完整逐页回滚；其它直接 `phy_page_alloc()`/内核窗口路径也未全部审计。
-- **第 6 项完整延迟回收仍未完成。** `kern_exit.c` 和 exec 调用方目前忽略
-  `free_address_space()` 的 `EBUSY`；实际效果是剩余 AS/页面泄漏，不是安全
-  重试。此前 pending AS/softirq/TCB 状态机试验出现 wait4、fault 和 TRAP 12，
-  已全部回退，不要沿该状态机继续叠加。
+- **第 6 项（地址空间延迟回收）已实现并通过注入 + OOM + 千轮 soak + 全量回归。**
+  旧代码 `free_address_space()` 里 `ipi_tlb_sync_all(50) != 0` 就 `as_diag_leak++`
+  返回 `EBUSY`，而两个调用方（`kern_exit.c`、`kern_exec.c`）都忽略返回值，
+  于是一次 IPI ack 超时就永久泄漏整个地址空间——上一轮 soak 的 `as-leaked 1`
+  就是这么来的（同一次启动本就有 7–36 次 `ipi: tlb ... timeout`）。
+  - 改法（R2 形状）：`free_as_now()` 只做"同步 + 遍历释放"，失败路径**一个 PTE、
+    一个页引用都没动**，所以可重试；外壳 `free_address_space()` 先
+    `as_pending_drain()`（安全点），再 `free_as_now()`，失败则 `as_pending_push()`
+    入队并 `as_diag_deferred++`；队列满 `NASFREE 32` 才 `as_diag_leak++`。
+    `as_reclaim_busy` 防重入（失败会把条目放回队列，重入会递归）。
+  - **证据 1（注入，`tlbfail 30`）**：`as-leaked 0 as-deferred 1 reclaimed 1
+    pending 0`，日志里出现 `free_address_space 56e000 tag deferred`，说明确实是
+    下一个安全点把推迟的地址空间真释放了，不是丢弃。
+  - **证据 2（注入，`tlbfail 400` + 8 次 `/bin/vmlife pipemr`）**：`as-deferred 13
+    reclaimed 13 pending 0 leaked 0`。队列从未被填满——因为每次释放都顺带 drain，
+    注入被消耗得比堆积快，这是想要的性质；代价是**队列满的降级路径仍未实测**，
+    只有代码审读（会 `as_diag_leak++` 并返回 EBUSY，即退回旧行为）。
+  - **证据 3（OOM 2/2）**：`failures 0 -> 10`、`10 -> 17`，`pages alloc 234236
+    freed 233171 inuse 1065`（与改前一致），`as-leaked 0 pending 0`。
+  - **证据 4（千轮 soak，8 核 / 1024 MB，最终 ISO）**：536.1 s、5184 命令、
+    17/17 检查点、`pthread_pass=1000`、`aiotest_pass=1000`、
+    `trap=0 user_fault=0 triple_fault=0 stack_overflow=0 wait4_fail=0 live_pd=0
+    tlb_timeout=0`；17 次 `vmstat` 全是 `as-leaked 0 as-deferred 0 reclaimed 0
+    pending 0`，`pages inuse 1206` 恒定（无泄漏）。日志
+    `build/s574-soak-20261214-065714.*`（未入库）。
+  - **证据 5（全量 26 套）**：19 PASSED / 7 FAILED，7 项与改前逐项同计数
+    （s4=1、proc=8、tty=4、s10=4、sig=8、subsys=3、ipl=9），无回归。
+  - 改动文件：`kernel/vm/vm_map.c`（`free_as_now`/`as_pending_*`/`as_pending_count`）、
+    `kernel/vm/vm_map.h`、`kernel/fs/vfs.c`（vmstat 行尾加
+    ` as-deferred N reclaimed M pending N`，`as-leaked N` 保持原位供 grep）。
 
 - **常规回归（本轮最终 ISO，8 核 / 1024 MB）。** `vmlife`、`vmlife stackguard`
   在 26 套里分别由 `test_s4`/`test_mmap` 之外的单脚本覆盖；`test_mmap`、
@@ -222,12 +255,11 @@
    `userland/src/bin/sh/jobs.c` 的循环一起验证），以及第 2 条的布局/泄漏类。
    每项都要「OOM 重复 + 千轮 soak」两条都跑，并加一个像 `pipemr`/`pipemw` 那样
    能自己造出并发形态的用户态用例——本轮 R4 就是被这种用例抓出来的，推理没抓到。
-2. 第 6 项（pinned AS 延迟回收 / `ipi_tlb_sync_all` 超时）单独做 pending 队列 +
-   安全点重试；同样受 R2 约束（先标"待回收"再检查），不要恢复已回退的
-   pending AS/softirq 状态机。**入口证据**：本轮千轮 soak 出现 `as-leaked 1`
-   （`vm_map.c:free_address_space` 的 `ipi_tlb_sync_all(50) != 0` 分支），
-   位置固定在 `kernel/vm/vm_map.c:85`。先做同条件 A/B（基线 ISO 跑同样 1000 圈）
-   再改，别先改代码。
+2. **第 6 项已封板（见上）**，不要再改回"超时就泄漏"。要继续做的只有两件小事：
+   （a）给队列满的降级路径造一次真命中（现有注入被 drain 消耗得太快，堆不到 32），
+   可考虑加 monitor 开关一次把 drain 关掉或用更小的 `NASFREE` 做一次性试验；
+   （b）把 `as_deferred`/`as_reclaimed` 也纳入 soak 检查点的断言（现在只打印不判定）。
+   底线：任何往 `as_pending[]` 加状态的改动都要重跑注入 + OOM + 千轮 soak 三件套。
 3. 补 pagecache 淘汰、父子退出排列、工作线程越界和堆压力；第 9 项增加
    空闲位图/双重释放检测。
 4. **triaged 5 项全量失败**（`test_s4`/`test_proc`/`test_tty`/`test_s10`/
@@ -265,7 +297,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\run_qemu_test.ps1 `
   流程文档见 [`docs/in-guest-kernel-build.md`](docs/in-guest-kernel-build.md)。
 - 当前唯一恢复任务：上方 “★ S574” 节。第 3 项票据/批量屏障已实现并通过
   正常路径和故障注入；第 5 项已覆盖主要缺页、页表、exec 和 CD 窗口分配，
-  但不是全部 OOM 路径；第 6 项 pending 重试仍未完成。
+  但不是全部 OOM 路径；第 6 项延迟回收已实现并验证（注入 + OOM + 千轮 soak
+  + 全量 26 套无回归）。
 - **阻塞/唤醒协议已封板（2026-12-14）**：wait4 的幻影返回（`got 7`）与
   rdstress 挂死是同一条规则的两个半边，规则写成
   [`bsd45/docs/block-wake-protocol.md`](bsd45/docs/block-wake-protocol.md)。
@@ -283,10 +316,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\run_qemu_test.ps1 `
   （s4=1、proc=8、tty=4、s10=4、sig=8、subsys=3、ipl=9），无回归。
   同一轮把 `pipes[]` 移出 `.bss` 放到 `KVA_PIPE_TABLE`——本轮只加一个字段就把
   镜像末尾顶过 `atdevbase` 的余量，S462 护栏 panic 过一次（详见协议 §四 第 7 条）。
-  **待 triage**：该轮 soak 的 `vmstat` 出现一次 `as-leaked 1`（
-  `free_address_space` 的 `ipi_tlb_sync_all(50)` 超时，属第 6 项已知泄漏类），
-  之后 500+ 圈不再增长；上一轮千轮 soak 为 0。需要按第 6 项做 pending 重试，
-  并做一次同条件 A/B 确认不是本轮引入。
+  **已 triage 完成**：第 6 项延迟回收已实现并验证（`as-leaked` 由 IPI ack
+  超时驱动，现在超时只推迟不泄漏；本轮千轮 soak 17 次 vmstat 全 0）。
 - **aio / ipc 审计结论（2026-12-14 第二遍，无代码改动）**：两者都已是 R1/R2
   合规，结论与证据写进协议 §四 第 3、4 条。ipc 的安全性依赖一条新写下的硬约束
   **R5**（arm 与 `P_BLOCKED` 发布必须连续，中途不得放 BKL）——
@@ -300,13 +331,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\run_qemu_test.ps1 `
 
 ### 二、下一步
 
-1. 按上方 “★ S574” 节继续：wait4 与管道的阻塞/唤醒协议都已封板并通过 OOM +
-   千轮 soak，下一步按
-   [`bsd45/docs/block-wake-protocol.md`](bsd45/docs/block-wake-protocol.md)
-   §四 审计 aio、ipc、`sig_stop`；第 6 项（`ipi_tlb_sync_all` 超时 → AS 泄漏，
-   本轮 soak 出现过一次 `as-leaked 1`）先做 A/B 再做 pending 重试；同时 triage
-   全量 26 套里那 5 项 S574 之前就失败的套件（`test_s4` 判据已过期）。客户机内
-   自举流程文档仅作历史参考：
+1. 按上方 “★ S574” 节继续：wait4、管道、aio/ipc/`sig_stop` 审计、第 6 项延迟回收
+   都已封板并通过 OOM + 千轮 soak + 全量 26 套。还剩：`sig_stop` 的"重复报告停止"
+   偏差（`uk_p_stopreported`）、延迟回收队列满的降级路径实测、全量 26 套里那 7 项
+   既有失败的 triage（`test_s4` 判据已过期）。客户机内自举流程文档仅作历史参考：
    [`docs/in-guest-kernel-build.md`](docs/in-guest-kernel-build.md)。
 2. 历史遗留待办（libc.a 归档、pcc ANSI 前端、ISO 深目录、JLFS 目录上限等）
    原文见 [TASKDETAILS 二、下一步](TASKDETAILS.md#next-steps)；已封板项见 §五，不要重做。
