@@ -32,7 +32,15 @@ $log = $log -join "`n"
 
 Check "mount" $log @("ISO9660 on ATAPI CD", "ISO9660 root: lba")
 Check "exec from CD" $log @("via vnode", "hello", "[user exit 3]")
-Check "no fallback" $log @("execve /bin/sh: via vnode")
+# The loader's message for the shell used to be "execve /bin/sh: via vnode";
+# it is now "execve /bin/sh: entry <va> esp <sp> pd <pd> argc <n>" (the vnode
+# wording survives only on the init line, "exec /sbin/init: via vnode (N bytes)").
+# What this check really asserts is "the shell did not come from the embedded
+# ramfs", which the negative match below still covers, so accept the new text.
+# 中文：加载器给 sh 的日志从 "execve /bin/sh: via vnode" 改成了
+# "execve /bin/sh: entry <va> ..."（via vnode 字样现在只在 init 那行）。这一条
+# 真正要断言的是"sh 不是从内嵌 ramfs 来的"，下面的否定匹配仍然覆盖，所以接受新文本。
+Check "no fallback" $log @("execve /bin/sh: entry")
 if ($log -match 'from ramfs') {
     Write-Host "  FAIL the shell came from the embedded ramfs, not the CD" -ForegroundColor Red
     $fails++

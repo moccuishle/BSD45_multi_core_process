@@ -132,6 +132,18 @@ if (Test-Path $sh)    { Copy-Item $sh    "$isodir\bin\SH.ELF"   -Force }
 if (Test-Path $init)  { Copy-Item $init  "$isodir\sbin\INIT.ELF" -Force }
 if (Test-Path $hello) { Copy-Item $hello "$isodir\HELLO.ELF"    -Force }
 if (Test-Path $test)  { Copy-Item $test  "$isodir\TEST.ELF"     -Force }
+# Missing /test is not cosmetic: the kernel monitor's `test` command loads it,
+# and S5 (fork/vfork/wait4), S6 (tty), S10.1 and S10.2 (signals) all read its
+# output.  A userland tree that has sh.elf but no test.elf means the build order
+# skipped it (build_sh.ps1 -Target sh builds it since S574), so fail loudly here
+# instead of shipping an ISO whose acceptance suites die on "no image for /test".
+# 中文：缺 /test 不是小事——monitor 的 `test` 命令要加载它，S5/S6/S10.1/S10.2
+# 都读它的输出。userland 目录有 sh.elf 却没有 test.elf，说明构建顺序漏了它
+# （S574 起 `-Target sh` 会一并产出），这里必须报错，不能默默出一个让四个
+# 套件都停在 "no image for /test" 的 ISO。
+if ($Arch -eq "i386" -and (Test-Path $sh) -and !(Test-Path $test)) {
+    throw ("missing {0}: build_sh.ps1 -Target sh now builds it; rerun that step before build_iso.ps1" -f $test)
+}
 # S533/A4: real ELF64 /test comes from out\userland-amd64.  The A3 hello64
 # smoke image is only a fallback when that tree has not been built yet.
 # 中文：/test 取自 out\userland-amd64；该目录未构建时才退回 A3 的 hello64 冒烟镜像。

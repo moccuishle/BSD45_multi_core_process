@@ -22,7 +22,10 @@ echo "S4 acceptance: ISO9660 root + sh from the CD"
 log="$("$ws/tools/run_qemu_test.sh" -Iso "$iso" -Keys "cd|usermode" -WaitFor "user exit" -TimeoutSec 30)"
 check "mount" "$log" "ISO9660 on ATAPI CD" "ISO9660 root: lba"
 check "exec from CD" "$log" "via vnode" "hello" "[user exit 3]"
-check "no fallback" "$log" "execve /bin/sh: via vnode"
+# "execve /bin/sh: via vnode" became "execve /bin/sh: entry <va> ..." (the
+# vnode wording survives only on the init line); the negative ramfs match below
+# is what this check is really about.  See test_s4.ps1 for the long note.
+check "no fallback" "$log" "execve /bin/sh: entry"
 printf '%s' "$log" | grep -q 'from ramfs' && { echo "  FAIL the shell came from the embedded ramfs, not the CD" >&2; fails=$((fails+1)); }
 printf '%s' "$log" | grep -q 'TRAP' && { echo "  FAIL kernel trap" >&2; fails=$((fails+1)); }
 

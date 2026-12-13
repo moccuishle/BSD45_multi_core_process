@@ -547,6 +547,36 @@ if ($Target -eq "sh") {
             }
         }
     }
+
+    # /test: the program the kernel monitor's `test` command loads.  Its source
+    # is libexec\t_libc.c, not a libexec\<tool>.c of the same name, so it used to
+    # be produced only by `-Target test`; an ISO built with the documented order
+    # (build_userland -> build_sh -Target sh -> kernel -> iso) then had no /test
+    # at all and S5/S6/S10.1/S10.2 all failed at "no image for /test".  Build it
+    # here as one more bundled tool so the standard order cannot skip it.
+    # 中文：/test 是内核 monitor 的 `test` 命令加载的程序，源码是
+    # libexec\t_libc.c，以前只有 `-Target test` 才产出它，于是按标准顺序构建的
+    # ISO 里根本没有 /test，S5/S6/S10.1/S10.2 全部卡在 "no image for /test"。
+    # 在这里把它当成又一个内置工具建出来，标准顺序就不会漏。
+    $tstObj = "$obj\t_libc.o"
+    (Compile-CMany @(@{ Src = (Join-Path $ws "libexec\t_libc.c"); Out = $tstObj; Extra = @() })) | Out-Null
+    if (Test-Path $tstObj) {
+        $tstObjs = @($libobjs) + @($tstObj)
+        if ($Arch -eq "amd64") {
+            $rc = Invoke-LdRsp -Ld $LLD -LdFlags $ldflags -Out "$outd\test.elf" -Objects $tstObjs -RspPath "$bld\link_test.rsp"
+            if ($rc -eq 0) {
+                Write-Host ("built {0} ({1:N0} bytes)" -f "$outd\test.elf", (Get-Item "$outd\test.elf").Length)
+            }
+        } else {
+            $rc = Invoke-LdRsp -Ld $LD -LdFlags $ldflags -Out "$bld\test.pe" -Objects $tstObjs -Tail $libgcc -RspPath "$bld\link_test.rsp"
+            if ($rc -eq 0) {
+                & $OC -O elf32-i386 -R .idata -R .reloc "$bld\test.pe" "$outd\test.elf"
+                if ($LASTEXITCODE -eq 0) {
+                    Write-Host ("built {0} ({1:N0} bytes)" -f "$outd\test.elf", (Get-Item "$outd\test.elf").Length)
+                }
+            }
+        }
+    }
 }
 
 

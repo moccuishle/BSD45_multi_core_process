@@ -58,6 +58,9 @@
    - S574 第 6 项：地址空间延迟回收（`free_as_now` + `as_pending[]` 安全点重试），
      `tlbfail` 注入 `deferred 13 / reclaimed 13 / leaked 0`；OOM 2/2、千轮 soak
      17/17（`as-leaked 0` 全程）、全量 26 套 19/7 无回归（2026-12-14）
+   - S574 第三遍：全量 26 套 triage 结案，`/test` 漏建是 4 套失败的共同根因
+     （`-Target sh` 现在一并建 `test.elf`，ISO 缺它直接报错）；基线升到
+     **25 PASSED / 0 FAILED / 1 SKIP**（2026-12-14）
    - [S572](TASKDETAILS.md#s572) — fork/VMA/共享映射、zcomp 保守处理、页释放防护、可复用内核堆（2026-12-13）
    - [S568](docs/in-guest-kernel-build.md) — 客机构建流程文档 + `hdd/jlfs_extract.py` 入库（2026-12-13）
    - [S567](TASKDETAILS.md#s567) — Ubuntu/bash 链路补齐（VMware 实测；`-t sh|test|yacc|flex|pcc`、`hbuild.sh`）（2026-12-13）
@@ -229,6 +232,33 @@
     `kernel/vm/vm_map.h`、`kernel/fs/vfs.c`（vmstat 行尾加
     ` as-deferred N reclaimed M pending N`，`as-leaked N` 保持原位供 grep）。
 
+- **全量 26 套的 7 项失败已 triage 完（2026-12-14 第三遍），新基线 25 PASSED / 0 FAILED
+  / 1 SKIP。** 结论：**没有一项是内核缺陷**，其中 4 项是构建链没建 `/test`，1 项判据
+  过期，2 项测的是 S519 已移除的机制。
+  - **根因（4 项，S5/S6/S10.1/S10.2）**：`mon.c` 的 `test` 命令加载 `/test`，而
+    `/test` 的源码是 `libexec\t_libc.c`，只有 `build_sh.ps1 -Target test` 会产出
+    `out\userland\test.elf`；标准构建顺序（`-Target sh`）从没建它，`build_iso.ps1`
+    又只是 `if (Test-Path $test)` 静默跳过 → ISO 里没有 `TEST.ELF`，四个套件全部停在
+    `no image for /test`。实测修复前 `test` 命令的输出就是这一行。
+    修法：`build_sh.ps1 -Target sh` 把 `t_libc.c` 当又一个内置工具建出来（与
+    `$tools` 同一套链接/objcopy 分支，产出 `out\userland\test.elf`）；`build_iso.ps1`
+    在"userland 有 `sh.elf` 却没有 `test.elf`"时直接 `throw`，不再默默出 ISO。
+    修后 S5/S6/S10.1/S10.2 全部 PASSED，且耗时从 150 s 级掉到 5–13 s（不再等超时）。
+  - **`test_s4` 判据过期**：它找 `execve /bin/sh: via vnode`，现在加载器打的是
+    `execve /bin/sh: entry <va> esp <sp> pd <pd> argc <n>`（`via vnode` 字样只剩在
+    `exec /sbin/init: via vnode (N bytes)` 那一行）。这条真正要断言的是"sh 不是从
+    内嵌 ramfs 来的"，下面的否定匹配本来就覆盖，改判据后 PASSED。
+  - **`test_subsys`：内核侧三条检查退役**。`subsystest`/`subsys` 两个 monitor 命令
+    随 S519 的 subsys/ 人格层一起删掉了（`kernel/sys/glue.c:888` 有原文），user 侧
+    `/bin/subtest` 的四套 ABI 调用仍然全过 → 套件现在 PASSED，只退役内核侧三条。
+  - **`test_ipl`：整套 SKIP**。IPL 0–15 空间、pending 位图、线程 base_ipl/继承都是
+    S519 移除的（PIT 只是 plain tick source），`ipl`/`ipltest`/`ipltrace` 命令与
+    `itrace:` 记录一起消失，`kernel/thread/kthread.c:1455` 只剩一行死掉的 `ipltest:`
+    打印。套件保留成"若恢复 IPL 层要满足什么"的规格，改为报 SKIP；回归脚本新增
+    SKIP 列（`SUMMARY pass X fail Y skip Z`），这样 `fail` 才继续等于"真缺陷"。
+  - **教训（写进恢复流程）**：套件长期变红而没有 triage，等于把 7 个未知数当成
+    噪声；一次"缺一个用户态程序"就能让 4 个套件红几个月。以后构建链任何"静默跳过"
+    都要改成硬报错。
 - **常规回归（本轮最终 ISO，8 核 / 1024 MB）。** `vmlife`、`vmlife stackguard`
   在 26 套里分别由 `test_s4`/`test_mmap` 之外的单脚本覆盖；`test_mmap`、
   `test_cow`、`test_fault`、`test_preempt`、`test_cache`、`test_pthread`、
@@ -240,6 +270,9 @@
   未入库。完整 userland 构建顺序必须是
   `build_userland.ps1` → `build_sh.ps1 -Target sh` → `build_kernel.ps1` →
   `build_iso.ps1`，否则可能缺 `/sbin/init` 或退回 tiny sh。
+  **S574 第三遍起 `-Target sh` 会一并产出 `out\userland\test.elf`（`/test`）**，
+  `build_iso.ps1` 在"有 `sh.elf` 无 `test.elf`"时直接报错——此前漏这一步会让
+  S5/S6/S10.1/S10.2 四套全部停在 `no image for /test`。
   `run_qemu_test.ps1` 新增 `-CpuCount`，需要 8 核时必须显式传 `-CpuCount 8`；
   不传仍是 1 CPU。**内核内存规划是写死的 128 MB 规模**（kheap 48/uheap 64/
   mmap 16），`-MemMB 64` 会在启动后跑到规划之外并反复 SIGSEGV，不要用小内存
@@ -262,9 +295,11 @@
    底线：任何往 `as_pending[]` 加状态的改动都要重跑注入 + OOM + 千轮 soak 三件套。
 3. 补 pagecache 淘汰、父子退出排列、工作线程越界和堆压力；第 9 项增加
    空闲位图/双重释放检测。
-4. **triaged 5 项全量失败**（`test_s4`/`test_proc`/`test_tty`/`test_s10`/
-   `test_sig`）：先看判据是否过期（`test_s4` 已确认过期），再看是否真缺功能。
-   现有基线是 **19 PASSED / 7 FAILED**，不要再引用旧的 24/2。
+4. **全量 26 套已 triage 完（2026-12-14 第三遍），新基线 25 PASSED / 0 FAILED /
+   1 SKIP**。7 项旧失败没有一项是内核缺陷：4 项是构建链漏建 `/test`（已修）、
+   `test_s4` 判据过期（已改）、`test_subsys` 内核侧三条退役、`test_ipl` 整套 SKIP
+   （IPL 空间 S519 已移除）。**不要再引用 19/7 或 24/2 这两个旧基线。** 新增套件
+   或改判据时保持 `SUMMARY pass X fail Y skip Z` 的三列口径。
 5. 最终的 1000 圈 soak 已在 2026-12-14 的最终 ISO 上通过一次；之后再改内核
    必须重跑，并保留 30、60……510 秒的 `ps`/`vmstat`/`date` 实测记录。
 
@@ -303,8 +338,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\run_qemu_test.ps1 `
   rdstress 挂死是同一条规则的两个半边，规则写成
   [`bsd45/docs/block-wake-protocol.md`](bsd45/docs/block-wake-protocol.md)。
   真实物理 OOM 已确定性命中并通过 7/7 重复；最终 ISO 千轮 soak 17/17、
-  `wait4_fail=0`；全量 26 套 19 PASSED / 7 FAILED（其中 5 项有 A/B 证据证明
-  是本轮之前就失败）。
+  `wait4_fail=0`；当时全量 26 套 19 PASSED / 7 FAILED（5 项有 A/B 证据证明是
+  本轮之前就失败），第三遍 triage 后已升到 **25 PASSED / 0 FAILED / 1 SKIP**。
 - **管道多读者/多写者已封板（2026-12-14 第二遍）**：协议 §四 第 1、2 项完成。
   `pp->rpid`/`pp->wpid` 单槽改为"等待者自己记原因（`uk_pipeidx`+`uk_piperw`）+
   唤醒方扫进程表"，单槽字段降级成快路径提示、`rwait`/`wwait` 只当扫描开关。
@@ -312,8 +347,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\run_qemu_test.ps1 `
   验证：`/bin/vmlife pipemr`（12 读者）、`pipemw`（12 写者 × 8192 B）单核与
   真 8 核（`smpon`+`smpuser 1`）各跑多轮全 PASS；OOM 2/2 PASS；千轮 soak
   17/17、`pthread/aiotest` 各 1000/1000、`wait4_fail=0`、`[user exit 0]`；
-  全量 26 套仍是 **19 PASSED / 7 FAILED**，7 项与改前逐项同计数
-  （s4=1、proc=8、tty=4、s10=4、sig=8、subsys=3、ipl=9），无回归。
+  全量 26 套在当时是 **19 PASSED / 7 FAILED**，7 项与改前逐项同计数
+  （s4=1、proc=8、tty=4、s10=4、sig=8、subsys=3、ipl=9），无回归；这 7 项已在
+  第三遍 triage 全部结案（4 项是缺 `/test`、1 项判据过期、2 项测已移除机制）。
   同一轮把 `pipes[]` 移出 `.bss` 放到 `KVA_PIPE_TABLE`——本轮只加一个字段就把
   镜像末尾顶过 `atdevbase` 的余量，S462 护栏 panic 过一次（详见协议 §四 第 7 条）。
   **已 triage 完成**：第 6 项延迟回收已实现并验证（`as-leaked` 由 IPI ack
@@ -332,9 +368,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\run_qemu_test.ps1 `
 ### 二、下一步
 
 1. 按上方 “★ S574” 节继续：wait4、管道、aio/ipc/`sig_stop` 审计、第 6 项延迟回收
-   都已封板并通过 OOM + 千轮 soak + 全量 26 套。还剩：`sig_stop` 的"重复报告停止"
-   偏差（`uk_p_stopreported`）、延迟回收队列满的降级路径实测、全量 26 套里那 7 项
-   既有失败的 triage（`test_s4` 判据已过期）。客户机内自举流程文档仅作历史参考：
+   都已封板并通过 OOM + 千轮 soak + 全量 26 套（**现基线 25 PASSED / 0 FAILED /
+   1 SKIP**）。还剩：`sig_stop` 的"重复报告停止"偏差（`uk_p_stopreported`）、
+   延迟回收队列满的降级路径实测、第 9 项空闲位图/双重释放、pagecache 淘汰与
+   父子退出排列、工作线程槽越界与堆压力。客户机内自举流程文档仅作历史参考：
    [`docs/in-guest-kernel-build.md`](docs/in-guest-kernel-build.md)。
 2. 历史遗留待办（libc.a 归档、pcc ANSI 前端、ISO 深目录、JLFS 目录上限等）
    原文见 [TASKDETAILS 二、下一步](TASKDETAILS.md#next-steps)；已封板项见 §五，不要重做。
