@@ -125,6 +125,29 @@
 `guard` 只是防"零长度请求"这类病态输入把循环拖成死循环；正常路径每次迭代都
 唤醒一个人，所以最多 NPROC 次。
 
+### R5 "武装"与"发布阻塞"必须连续完成（同一把互斥内，中途不得放锁）
+
+R2 讲的是先后次序，R5 讲的是**原子性**：睡下的那一侧从"我记下原因"到
+"P_BLOCKED 被别人看见"这两步之间，绝不能放开那把让唤醒方也能拿到的锁。
+放开了就出现"我还没睡，你以为我睡了；我这就睡，再也看不到你"的缝。
+
+两条已经封板的路径正好是这张表的两面：
+
+| 路径 | 互斥 | arm → P_BLOCKED 之间放锁？ | 结论 |
+| --- | --- | --- | --- |
+| ipc recv | BKL | **没有**（`kern_syscall.c` 1749–1753 之间无 `smp_bkl_try_drop()`） | 天然原子，安全 |
+| 管道读/写 | `pipe_lock` | 有（`kern_syscall.c:443/492` 在阻塞前放 BKL） | 靠 `pipe_lock` 覆盖 arm，安全 |
+
+所以判据不是"有没有 BKL"，而是"arm 与发布之间那把锁，唤醒方也拿不到"。
+`ipc_recv()` 的整段在 BKL 内、`ipc_send()` 也在 BKL 内，所以发送方只会看到两种
+状态：完全没睡着（那它自己的入队发生在接收方检查队列之前，队列里看得见）或
+完全睡着了（`P_BLOCKED` + `uk_ipc_waiting` 同时可见，直接投递）。中间态不存在。
+
+**改动这一段时最容易犯的错**：在 `ipc_recv()` 返回 `-EAGAIN` 与
+`kthread_block_tcb()` 之间加任何可能放 BKL 的调用（打印、地址空间操作、
+`addrspace_quiesce`、甚至一次可能抢占的分配），就会重新打开这条缝。
+真需要放锁，就必须按 R4 补"放锁后二次检查队列"。
+
 ## 三、当前实现位置
 
 | 规则 | 位置 |
@@ -147,10 +170,19 @@
 2. ~~**管道写者**~~ **已完成（S574 第二遍）**：写法同上（`pipe_wake_writer_locked`
    循环交接、`uk_piperw == 2` 匹配）。用例：`/bin/vmlife pipemw`
    （12 写者 × 8192 字节，读者必须收满 98304 字节然后 EOF）。
-3. **aio 完成与进程退出**：`aio_proc_exit()` 摘在途请求，但完成路径是否会向
-   已 `P_FREE` 的槽位写结果，未按 R1 审计。
-4. **ipc**：`ipc_deliver_waiter()` 的遍历已按 `uk_ipc_waiting` 过滤（合 R1），
-   但返回 `-EIO` 的 `ipc_fail_waiters()` 与进程退出之间的顺序未审。
+3. ~~**aio 完成与进程退出**~~ **已审计（S574 第二遍），已是 R1/R2 合规**：
+   `aio_proc_exit()` 在地址空间释放之前（`kern_exit.c:305`，在 `mmap_teardown`
+   与 `free_address_space` 之前）把在途槽位标 `a_cancel` 并清 `a_proc`；
+   完成方复查 token + `a_pd`/`a_pid` 才写回，属主已退出则只释放槽位。
+   第 257–271 行还留着"token 属于某个进程但它不是 `P_BLOCKED`"的探针——
+   千轮 soak（1000 次 aiotest）里该探针 **0 次命中**，说明 arm/发布顺序在
+   实际负载下也是对的。本轮没有改动 aio。
+4. ~~**ipc**~~ **已审计（S574 第二遍），安全且原因明确**：见上文 R5 ——
+   `ipc_recv()` 从检查队列到 `kthread_block_tcb()` 之间没有
+   `smp_bkl_try_drop()`，`ipc_send()` 也在 BKL 内，中间态不存在。
+   `ipc_deliver_waiter()` / `ipc_fail_waiters()` 都按 `uk_ipc_waiting` +
+   `uk_ipc_port` 扫（合 R1），`port_release()` 先置 `p_owner = 0` 再唤醒（合 R2）。
+   **维护约束**：不要在这个窗口里加任何可能放 BKL 的调用。
 5. **第 6 项（pinned 地址空间延迟回收）**：`addrspace_quiesce()` 超时后永久保留，
    需要 pending 队列 + 安全点重试。它同样受 R2 约束：**先把 AS 标记成"待回收"
    再检查是否已可回收**，不能只看一次 `uk_pd_pinned`。

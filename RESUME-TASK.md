@@ -215,8 +215,9 @@
 **下次恢复顺序**
 
 1. 按 [`bsd45/docs/block-wake-protocol.md`](bsd45/docs/block-wake-protocol.md)
-   §四 继续审计**同一规则**下的其余阻塞点：① aio 完成与进程退出 ② ipc 的 `-EIO`
-   与退出顺序 ③ `sig_stop` 的 `WUNTRACED` 二次扫描对偶（第 1、2 项管道已完成）。
+   §四 继续审计**同一规则**下的其余阻塞点：只剩 ③ `sig_stop` 的 `WUNTRACED`
+   二次扫描对偶（第 1、2 项管道、第 3 项 aio、第 4 项 ipc 都已审计完；
+   aio 与 ipc 结论是"已合规"，证据与维护约束写在该文档里）。
    每项都要「OOM 重复 + 千轮 soak」两条都跑，并加一个像 `pipemr`/`pipemw` 那样
    能自己造出并发形态的用户态用例——本轮 R4 就是被这种用例抓出来的，推理没抓到。
 2. 第 6 项（pinned AS 延迟回收 / `ipi_tlb_sync_all` 超时）单独做 pending 队列 +
@@ -284,6 +285,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\run_qemu_test.ps1 `
   `free_address_space` 的 `ipi_tlb_sync_all(50)` 超时，属第 6 项已知泄漏类），
   之后 500+ 圈不再增长；上一轮千轮 soak 为 0。需要按第 6 项做 pending 重试，
   并做一次同条件 A/B 确认不是本轮引入。
+- **aio / ipc 审计结论（2026-12-14 第二遍，无代码改动）**：两者都已是 R1/R2
+  合规，结论与证据写进协议 §四 第 3、4 条。ipc 的安全性依赖一条新写下的硬约束
+  **R5**（arm 与 `P_BLOCKED` 发布必须连续，中途不得放 BKL）——
+  `ipc_recv()` 1749–1753 之间确实没有 `smp_bkl_try_drop()`，而管道读/写
+  （`kern_syscall.c:443/492`）会放 BKL，所以管道必须自己用 `pipe_lock` 覆盖 arm。
+  aio 的"token 属于某进程但它不是 P_BLOCKED"探针在千轮 soak 里 0 次命中。
   S558 自举历史已由 S563/S565 覆盖，不再是待办。
 - 宿主 / 虚拟机双平台构建脚本已对齐：`build_*.ps1`、`build_*.sh`、`make arch=x86|arm|amd64|mips`。
 - 更早的提交流水（S557 → S547）已归档到
