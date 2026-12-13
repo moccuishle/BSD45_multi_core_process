@@ -294,13 +294,59 @@ read_oom_failures(unsigned *value)
 	return (0);
 }
 
+/*
+ * S574: size each child's demand so the peak is real regardless of timing.
+ *
+ * The children are forked one after another and the early ones can exit
+ * (releasing every page they took) before the last is created, so a small
+ * per-child demand lets the peak slip under the ceiling: the test then
+ * reports `physical OOM NOT REACHED`, which says nothing about the kernel.
+ * A barrier would be the clean fix, but this port has NPIPE 8 / NFD 16 -
+ * twelve children cannot each hold a channel - so the demand is sized here
+ * instead: 16 MB of mappings plus a 48 MB demand-zero heap is 64 MB per
+ * child, i.e. two children alone exceed a 128 MB machine.
+ * 中文：把每个子进程的需求量放大，让峰值与调度时序无关。子进程是一个接一个
+ * fork 的，前面的可能在后一个创建前就退出并放光页，每个子进程需求一小，峰值
+ * 就滑到限额之下，测试便报 `physical OOM NOT REACHED`——那对内核毫无说明。
+ * 屏障才是干净的做法，但本端口 NPIPE 8 / NFD 16，12 个子进程各自持一条通道
+ * 不可能；于是改为把需求量定死：16 MB 映射 + 48 MB demand-zero 堆 = 每个
+ * 子进程 64 MB，两个子进程就超过 128 MB 的机器。
+ */
+static void
+oom_child(void)
+{
+	volatile char *p;
+	char *h;
+	int j, k;
+
+	/* Stay below the 8-VMA and mmap-window limits.  Once mmap returns
+	 * ENOMEM, continue into the demand-zero heap so the test still
+	 * reaches physical-page OOM. */
+	for (j = 0; j < 4; j++) {
+		p = (volatile char *)mmap((caddr_t)0,
+		    1024 * 4096, PROT_READ | PROT_WRITE,
+		    MAP_ANON | MAP_PRIVATE, -1, (off_t)0);
+		if (p == (volatile char *)-1)
+			break;
+		for (k = 0; k < 1024; k++)
+			p[k * 4096] = (char)(k);
+	}
+	h = (char *)sbrk(48 * 1024 * 1024);
+	if (h != (char *)-1) {
+		p = (volatile char *)h;
+		for (k = 0; k < 12288; k++)
+			p[k * 4096] = (char)(k);
+	}
+	_exit(9);
+}
+
 static void
 test_oom_survival(void)
 {
 #define OOM_CHILDREN 12
 	pid_t pids[OOM_CHILDREN];
 	unsigned before = 0, after = 0;
-	int st = 0, i, statuses = 0;
+	int st = 0, i, nok = 0, statuses = 0;
 
 	if (read_oom_failures(&before) < 0) {
 		printf("vmlife: oom setup/stat FAIL\n");
@@ -312,40 +358,18 @@ test_oom_survival(void)
 		if (pids[i] < 0) {
 			printf("vmlife: oom fork %d FAIL\n", i);
 			failures++;
-			return;
+			break;
 		}
-		if (pids[i] == 0) {
-			volatile char *p;
-			char *h;
-			int j, k;
-
-			/* Stay below the 8-VMA and mmap-window limits.  Once
-			 * mmap returns ENOMEM, continue into the demand-zero
-			 * heap so the test still reaches physical-page OOM. */
-			for (j = 0; j < 4; j++) {
-				p = (volatile char *)mmap((caddr_t)0,
-				    1024 * 4096, PROT_READ | PROT_WRITE,
-				    MAP_ANON | MAP_PRIVATE, -1, (off_t)0);
-				if (p == (volatile char *)-1)
-					break;
-				for (k = 0; k < 1024; k++)
-					p[k * 4096] = (char)(i + j + k);
-			}
-			h = (char *)sbrk(16 * 1024 * 1024);
-			if (h != (char *)-1) {
-				p = (volatile char *)h;
-				for (k = 0; k < 4096; k++)
-					p[k * 4096] = (char)(i + k);
-			}
-			_exit(9);
-		}
+		if (pids[i] == 0)
+			oom_child();
+		nok++;
 	}
-	for (i = 0; i < OOM_CHILDREN; i++) {
-		pid_t got = wait4(pids[i], &st, 0, (struct rusage *)0);
+	for (i = 0; i < nok; i++) {
+		pid_t gotpid = wait4(pids[i], &st, 0, (struct rusage *)0);
 
-		if (got != pids[i]) {
+		if (gotpid != pids[i]) {
 			printf("vmlife: oom wait4 %d FAIL got %d errno %d want %d\n",
-			    i, (int)got, errno, (int)pids[i]);
+			    i, (int)gotpid, errno, (int)pids[i]);
 			failures++;
 			return;
 		}
@@ -354,6 +378,11 @@ test_oom_survival(void)
 	}
 	/* Any child outcome is acceptable: ENOMEM, an OOM SIGSEGV, or a clean
 	 * bounded exit.  The parent must still be able to fork and reap. */
+	if (nok < OOM_CHILDREN) {
+		printf("vmlife: oom only %d/%d children\n", nok, OOM_CHILDREN);
+		failures++;
+		return;
+	}
 	pids[0] = fork();
 	if (pids[0] == 0)
 		_exit(0);

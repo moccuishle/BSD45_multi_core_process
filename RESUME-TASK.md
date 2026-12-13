@@ -52,6 +52,8 @@
    见本节下方 “★ S574（进行中——唯一恢复任务）”。** 该节逐项标明 1–9 的真实
    状态、未验证边界和恢复命令。最近交付一行一个（完整正文见 TASKDETAILS）：
 
+   - [S574 阻塞/唤醒协议](bsd45/docs/block-wake-protocol.md) — wait4 幻影返回 +
+     rdstress 唤醒早于发布，两条同源故障；千轮 soak 17/17、OOM 7/7（2026-12-14）
    - [S572](TASKDETAILS.md#s572) — fork/VMA/共享映射、zcomp 保守处理、页释放防护、可复用内核堆（2026-12-13）
    - [S568](docs/in-guest-kernel-build.md) — 客机构建流程文档 + `hdd/jlfs_extract.py` 入库（2026-12-13）
    - [S567](TASKDETAILS.md#s567) — Ubuntu/bash 链路补齐（VMware 实测；`-t sh|test|yacc|flex|pcc`、`hbuild.sh`）（2026-12-13）
@@ -127,6 +129,54 @@
 
 **S574 本轮实测状态（2026-12-14，Windows/QEMU）**
 
+- **[2026-12-14 续] wait4 阻塞/唤醒协议已修完并通过重复验证，这是本轮唯一的主线结论。**
+  两条故障是同一条规则的两个半边，规则本身写成独立文档
+  [`bsd45/docs/block-wake-protocol.md`](bsd45/docs/block-wake-protocol.md)
+  （R1 阻塞原因显式记录 / R2 先发布状态再检查唤醒 / R3 撤销阻塞必须就地）。
+  - **`got 7`（幻影返回）**：`do_wait4()` 二次扫描命中后用 `proc_wake(cur)` 撤销
+    阻塞，把**本核正在执行**的 TCB 挂上运行队列；该 TCB 还在照常 `iret` 回用户态，
+    于是同一 TCB 被恢复两次，第二次带着 `uk_regs` 里保存的旧 eax（wait4 的系统
+    调用号 7）返回。改为就地解阻塞：`uk_state = P_RUN` +
+    `sched_running(cur_thread, cpu_id())`，绝不入队；并加有界探针
+    `wait4: pid N reaped M after block (in place)`。
+  - **`rdstress` 每跑必挂（唤醒早于发布）**：`proc_exit()` 的唤醒循环跑在子进程
+    还是 `P_EXITING` 的时候，父进程若在那之后"扫描→置标记→阻塞"，既看不到僵尸、
+    又已经扫过该槽位，永远等不到唤醒。`/bin/rdstress` 的子进程几微秒就退完，父
+    进程进 wait4 时最后一个孩子还在 `proc_exit` 里，所以每圈必挂（上一版 soak 在
+    第 ~500 圈、`/bin/rdstress` 处静默停止，QEMU 仍在空转）。修法：在发布
+    `P_ZOMBIE` **之后**再查一次（`wait4_wake_parent()`），两段都在 BKL 里，
+    必有且只有一方看见另一方；命中则槽位直接 `P_FREE`。
+  - **阻塞原因门（防打错人）**：新增 `kprocess.h: uk_wait4`。`proc_exit()`/
+    `sig_stop()` 只唤醒**阻塞在 wait4 里**的父进程；`sig_send()` 的 EINTR 分支和
+    `do_wait4()` 入口/所有返回路径都清标记（标记生命周期必须闭合）。此前只看
+    `P_BLOCKED`，子进程退出会把 4 字节状态写进一个正在读管道的父进程的
+    `uk_wait_status`（上一次 wait4 残留的用户指针），并让 `read()` 返回一个 pid。
+  - 改动文件：`kernel/include/sys/kprocess.h`、`kernel/sys/kern_exit.c`
+    （`wait4_hand_over()` / `wait4_wake_parent()` 交接函数）、`kernel/sys/kern_sig.c`；
+    `libexec/vmlife.c`。
+- **OOM 用例已做到确定性命中物理上限（判据没有放松）。** 12 个子进程顺序 fork
+  时，前面的先退出放页，峰值压不到上限，用例会报 `physical OOM NOT REACHED`；
+  曾试过管道屏障，但本端口 `NPIPE 8` / `NFD 16`，12 个子进程各持一条通道不可能，
+  且单管道多读者只有 `pp->rpid` 一个槽位（11 个读者会永睡，已记入协议文档 §四）。
+  最终改为把需求量定死：每个子进程 16 MB 映射 + 48 MB demand-zero 堆 = 64 MB，
+  两个子进程即超过 128 MB。
+- **OOM 重复验收：7/7 通过。** 8 核、128 MB、`/bin/vmlife oom` 连续 6 次 PASS，
+  加上改前进解阻塞之前的 1 次 PASS；每次都命中 `vm: first runtime OOM allocation
+  failure`（`failures 0 -> 11`），12 个子进程按序回收（`status b` = SIGSEGV 或
+  `900`），父进程再次 fork/wait 成功，随后 `vmstat`/`ps`/`date` 正常。
+- **千轮 soak 通过（最终 ISO）。** 8 核、1024 MB、1000 圈：5184 条命令、
+  pthread 1000/1000、aiotest 1000/1000、**17/17 检查点（30–510 秒）**、543 秒；
+  `trap=0 user_fault=0 triple_fault=0 stack_overflow=0 **wait4_fail=0
+  live_pd=0 tlb_timeout=0`，`[user exit 0]` 正常。日志
+  `build/s574-soak-20261214-055052.*`（未入库）。
+- **全量 26 套：19 PASSED / 7 FAILED，本轮改动没有引入新失败（有 A/B 证据）。**
+  对 `test_s4(1)`、`test_proc(8)`、`test_tty(4)`、`test_s10(4)`、`test_sig(8)`
+  用 `git stash` 暂存本轮改动、重建基线 ISO 后逐项对比，**失败计数完全一致**，
+  即它们在 S574 代码上本来就失败，与本次 wait4 改造无关。加上既有的
+  `test_subsys(3)`、`test_ipl(9)`，共 7 项。`test_s4` 已定位为**过期判据**：
+  它找的 `execve /bin/sh: via vnode` 字样现在打的是 `execve /bin/sh: entry ...`
+  （行为仍是从 CD 装载，判据没跟上输出）。**旧的“24 PASSED / 2 FAILED”基线
+  不再适用于 S574 代码，不得再引用。**
 - **第 3 项主体已实现并通过正常路径/故障注入。** `ipi.c` 为每个 CPU/action
   发精确票据，接收方在刷新完成后发布完成值；`ipi_tlb_sync_all(50)` 对所有
   目标共用总截止时间并轮询未完成票据。`munmap`/`mmap_teardown` 每批最多
@@ -143,53 +193,40 @@
 - **第 6 项完整延迟回收仍未完成。** `kern_exit.c` 和 exec 调用方目前忽略
   `free_address_space()` 的 `EBUSY`；实际效果是剩余 AS/页面泄漏，不是安全
   重试。此前 pending AS/softirq/TCB 状态机试验出现 wait4、fault 和 TRAP 12，
-  已全部回退，不要沿该状态机继续叠加。本轮后来的 wait4 提前唤醒/僵尸协议
-  改造也在连续复现失败后回退；`kern_exit.c`、`kern_sig.c`、`kprocess.h`
-  当前无本轮差异。
-- **真实 OOM 已命中，但压力 reap 尚未稳定。** 8 核、128 MB 下
-  `/bin/vmlife oom` 曾完整通过：首次 `vm: first runtime OOM allocation
-  failure`，`oom: failures 0 -> 8`，12 个子进程均回收，父进程再次 fork/wait
-  成功，随后 `vmstat`/`ps`/`date` 正常。后续重复运行又出现过
-  `wait4` 停滞或返回不匹配 PID；因此该用例目前不是稳定的全绿验收，
-  RESUME 不得写成“OOM 全部通过”。失败日志在 `build/s574-final-oom.log`、
-  `build/s574-wake-oom-2.log`、`build/s574-zombie-oom-diag.log` 等本轮
-  未入库文件中。下一步应先单独修 wait4 唤醒/恢复上下文协议，再做 OOM 重复
-  验收；不要把测试改成忽略 reap 失败。
-- **常规回归通过。** 最终回退 wait4 试验后的源码在 8 核、1024 MB 下通过
-  `vmlife stackguard`、完整 `vmlife`、`pthreadtest`、`mmaptest`（`mmap: ok`）；
-  `test_cow.ps1`、`test_fault.ps1`、`test_preempt.ps1`、`test_cache.ps1`
-  显式传 `-CpuCount 8` 后通过。`tlbfail 12` 注入下系统存活，观察到
-  `tlb-pinned=4`、`as-leaked=4`、`freed=0`。`proctest` 的 live=1000 目标
-  未作为短时验收；monitor 的 `/test` 镜像不存在，该次 fork/vfork 尝试无效。
-- **千轮 soak 曾通过，但不要混淆版本。** 在加入 `cd_map()` NULL 检查之前的
-  S574 VM 补丁上，8 核、1024 MB、1000 圈完成：5184 条命令、pthread/AIO 各
-  1000 个 PASS、17/17 个 30–510 秒检查点、539 秒，TRAP/wait4 FAIL/LIVE PD/
-  TLB timeout 均为 0，`pages inuse=1195` 与池计数稳定。最终只新增
-  `cd_map()` 两行并回退 wait4 试验后，已重跑上述常规回归，但尚未重跑
-  1000 圈；下一轮若继续修改，必须对最终 ISO 重跑。
+  已全部回退，不要沿该状态机继续叠加。
+
+- **常规回归（本轮最终 ISO，8 核 / 1024 MB）。** `vmlife`、`vmlife stackguard`
+  在 26 套里分别由 `test_s4`/`test_mmap` 之外的单脚本覆盖；`test_mmap`、
+  `test_cow`、`test_fault`、`test_preempt`、`test_cache`、`test_pthread`、
+  `test_kthread`、`test_badptr` 全绿。`/bin/rdstress` 连跑两次 PASS（改前必挂）。
 - **环境注意。** 本机无可用 Python/py launcher，`soak_p1.ps1` 不能直接运行。
-  本轮用 `build/s574_soak_driver.ps1`（未入库）完成等价串口负载和 17 点
-  查询；它不是仓库正式脚本。完整 userland 构建顺序必须是
+  本轮用 `build/s574_soak_driver.ps1` 完成等价串口负载和 17 点查询，用
+  `build/s574b-regress.ps1` 串行跑 26 套（四个 SM 敏感套件走
+  `build/s574-test-*-run.ps1` 的 `-CpuCount 8` 版本）；两者都在 `build/`，
+  未入库。完整 userland 构建顺序必须是
   `build_userland.ps1` → `build_sh.ps1 -Target sh` → `build_kernel.ps1` →
   `build_iso.ps1`，否则可能缺 `/sbin/init` 或退回 tiny sh。
   `run_qemu_test.ps1` 新增 `-CpuCount`，需要 8 核时必须显式传 `-CpuCount 8`；
-  不传仍是 1 CPU。
+  不传仍是 1 CPU。**内核内存规划是写死的 128 MB 规模**（kheap 48/uheap 64/
+  mmap 16），`-MemMB 64` 会在启动后跑到规划之外并反复 SIGSEGV，不要用小内存
+  做 OOM 验收，用 128 MB + 放大后的子进程需求量。
 
 **下次恢复顺序**
 
-1. 先复现并定位 OOM 下 wait4 的唤醒/保存上下文/僵尸发布竞争。必须区分
-   阻塞唤醒后直接 `resume_user(uk_regs)` 与返回 `do_wait4()` 重扫两条路径；
-   任何修改都要重复跑 OOM 和普通 shell 等待，不能只看单次 PASS。
-2. wait4 稳定后，再决定第 6 项是否做独立的 TCB/进程槽生命周期；不要恢复
-   已回退的 pending AS/softirq 状态机。
+1. 按 [`bsd45/docs/block-wake-protocol.md`](bsd45/docs/block-wake-protocol.md)
+   §四 继续审计**同一规则**下的其余阻塞点，顺序建议：① 管道多读者/多写者
+   （`pp->rpid` 单槽是 R1 缺失，POSIX 允许多读者）② aio 完成与进程退出
+   ③ ipc 的 `-EIO` 与退出顺序 ④ `sig_stop` 的 `WUNTRACED` 二次扫描对偶。
+   每项都要「OOM 重复 + 千轮 soak」两条都跑。
+2. 第 6 项（pinned AS 延迟回收）单独做 pending 队列 + 安全点重试；同样受 R2
+   约束（先标"待回收"再检查），不要恢复已回退的 pending AS/softirq 状态机。
 3. 补 pagecache 淘汰、父子退出排列、工作线程越界和堆压力；第 9 项增加
-   空闲位图/双重释放检测。最后跑全量 26 套验收，历史基线为
-   24 PASSED / 2 FAILED；两个失败是已删除功能的 `test_subsys`/`test_ipl`，
-   不得通过删测试转绿。
-4. 对最终 ISO 重跑 `tools/soak_p1.ps1 -Loops 1000 -Smp 8 -Mem 1024`；
-   无 Python 时可用等价 PowerShell 驱动，但必须保留 30、60……510 秒的
-   `ps`/`vmstat`/`date` 实测记录。不能沿用上述旧版本千轮结果作为最终 SHA
-   的证明。
+   空闲位图/双重释放检测。
+4. **triaged 5 项全量失败**（`test_s4`/`test_proc`/`test_tty`/`test_s10`/
+   `test_sig`）：先看判据是否过期（`test_s4` 已确认过期），再看是否真缺功能。
+   现有基线是 **19 PASSED / 7 FAILED**，不要再引用旧的 24/2。
+5. 最终的 1000 圈 soak 已在 2026-12-14 的最终 ISO 上通过一次；之后再改内核
+   必须重跑，并保留 30、60……510 秒的 `ps`/`vmstat`/`date` 实测记录。
 
 **Windows 恢复命令**
 
@@ -220,9 +257,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\run_qemu_test.ps1 `
   流程文档见 [`docs/in-guest-kernel-build.md`](docs/in-guest-kernel-build.md)。
 - 当前唯一恢复任务：上方 “★ S574” 节。第 3 项票据/批量屏障已实现并通过
   正常路径和故障注入；第 5 项已覆盖主要缺页、页表、exec 和 CD 窗口分配，
-  但不是全部 OOM 路径；第 6 项 pending 重试仍未完成。真实物理 OOM 已命中，
-  OOM 父子回收存在间歇 wait4 问题，不能记为稳定通过。千轮 soak 曾在
-  `cd_map()` 增量前的 S574 补丁上完成 17/17 检查点；最终 SHA 仍需重跑。
+  但不是全部 OOM 路径；第 6 项 pending 重试仍未完成。
+- **阻塞/唤醒协议已封板（2026-12-14）**：wait4 的幻影返回（`got 7`）与
+  rdstress 挂死是同一条规则的两个半边，规则写成
+  [`bsd45/docs/block-wake-protocol.md`](bsd45/docs/block-wake-protocol.md)。
+  真实物理 OOM 已确定性命中并通过 7/7 重复；最终 ISO 千轮 soak 17/17、
+  `wait4_fail=0`；全量 26 套 19 PASSED / 7 FAILED（其中 5 项有 A/B 证据证明
+  是本轮之前就失败）。下一步按协议文档 §四 审计其余阻塞点（管道多读者、
+  aio、ipc、`sig_stop`）。
   S558 自举历史已由 S563/S565 覆盖，不再是待办。
 - 宿主 / 虚拟机双平台构建脚本已对齐：`build_*.ps1`、`build_*.sh`、`make arch=x86|arm|amd64|mips`。
 - 更早的提交流水（S557 → S547）已归档到
@@ -230,9 +272,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\run_qemu_test.ps1 `
 
 ### 二、下一步
 
-1. 按上方 “★ S574” 节继续：先解决 OOM 下 wait4 的间歇停滞/PID 异常，
-   再评估第 6 项独立生命周期设计；补 cache/退出排列、栈与堆边界，并对最终
-   ISO 重跑完整回归和千轮 soak。客户机内自举流程文档仅作历史参考：
+1. 按上方 “★ S574” 节继续：阻塞/唤醒协议已封板并通过 OOM + 千轮 soak，下一步
+   按 [`bsd45/docs/block-wake-protocol.md`](bsd45/docs/block-wake-protocol.md)
+   §四 审计其余阻塞点（管道多读者/多写者、aio、ipc、`sig_stop`），再评估第 6 项
+   独立生命周期；同时 triage 全量 26 套里那 5 项 S574 之前就失败的套件
+   （`test_s4` 判据已过期）。客户机内自举流程文档仅作历史参考：
    [`docs/in-guest-kernel-build.md`](docs/in-guest-kernel-build.md)。
 2. 历史遗留待办（libc.a 归档、pcc ANSI 前端、ISO 深目录、JLFS 目录上限等）
    原文见 [TASKDETAILS 二、下一步](TASKDETAILS.md#next-steps)；已封板项见 §五，不要重做。

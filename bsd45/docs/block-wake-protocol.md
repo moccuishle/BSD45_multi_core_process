@@ -1,0 +1,126 @@
+# 阻塞/唤醒协议（S574，系统级约定）
+
+> 这一页不是某个 bug 的记录，而是**内核里所有"进程睡下、别人叫醒它"的路径必须
+> 遵守的同一条规则**。S574 的两处 wait4 故障（`got 7`、`rdstress` 挂死）都是
+> 违反这条规则的两个不同半边；按规则改，比按症状打补丁可靠。
+>
+> 适用范围：wait4、vfork、管道读/写、aio、ipc recv、以及第 6 项将来要做的
+> 地址空间延迟回收。新增任何阻塞点都必须按本页对照一遍。
+
+## 一、状态模型（现状，不改）
+
+- 进程级 `uk_state`：`P_RUN / P_BLOCKED / P_STOPPED / P_ZOMBIE / P_EXITING / P_FREE`。
+- 线程级 `t_state`：`KT_RUNNING / KT_RUNNABLE / KT_BLOCK / KT_ZOMBIE`。
+- 单线程进程阻塞时**进程和主 TCB 一起阻塞**（`kthread_block_tcb`：
+  `uk_state = P_BLOCKED` + `sched_unrunnable(t, KT_BLOCK)`）。多线程进程只阻塞
+  调用者的 TCB，进程保持 `P_RUN`。
+- 阻塞系统调用在睡下之前把完整用户上下文存进 `uk_regs`；唤醒方**必须**把返回值
+  写进 `tf_ret(&p->uk_regs)`，因为被唤醒的进程是直接 `resume_user(uk_regs)`
+  回到用户态的，**不会**再从 `proc_sched()` 返回到系统调用里重扫。
+
+由此得到两条硬结论：
+
+1. **凡是被唤醒就必须带着结果**。没写 `tf_ret` 的唤醒 = 用户态拿到 `uk_regs`
+   里那份旧 eax（保存时的**系统调用号**）。wait4 = 7，所以症状是"wait4 返回 7"。
+2. **`P_BLOCKED` 是"睡了"，不是"在等孩子"**。它同时覆盖管道、aio、ipc、wait4，
+   任何按 `P_BLOCKED` 泛扫所有进程的唤醒都会打错人。
+
+## 二、规则（三条，缺一不可）
+
+### R1 阻塞原因必须显式记录
+
+唤醒方按"原因标记 + 目标匹配"选人，不按 `P_BLOCKED` 猜。现有标记：
+
+| 阻塞点 | 标记 | 唤醒方 |
+| --- | --- | --- |
+| wait4 | `uk_wait4` + `uk_wait_pid/status/options` | `proc_exit`、`sig_stop` |
+| vfork | `uk_vfork_wait` | `proc_exit` |
+| 管道读 | `uk_pipeidx` (+ `pp->rpid`) | `pipe_wake_reader_locked` |
+| 管道写 | 同上（写者侧） | 管道关闭/读空 |
+| aio | aio 槽位 | aio 完成 |
+| ipc recv | `uk_ipc_waiting` + `uk_ipc_port` | `ipc_deliver_waiter` |
+
+`uk_wait4` 是 S574 新加的：在此之前 `proc_exit()` 只看 `P_BLOCKED`，会把 4 字节
+退出状态写进一个正在读管道的父进程的 `uk_wait_status`（上一次 wait4 残留的
+用户指针），再把它唤醒，让 `read()` 返回一个 pid。
+
+**标记的生命周期必须闭合**：置位只在真正要睡的那一句之前，清除在**每一个**
+离开阻塞状态的出口——自己返回（`do_wait4` 入口/回收成功）、唤醒方交接
+（`wait4_hand_over`）、信号打断（`sig_send` 的 EINTR 分支）。漏一个出口，标记
+就会跟着进程走到下一个阻塞点，把无关唤醒放进来。
+
+### R2 先发布状态，再检查并唤醒（publish-then-wake）
+
+子进程退出要让父进程看见，必须按这个顺序：
+
+```
+   (BKL 内)  把"可被回收"的状态写进进程槽（P_ZOMBIE）
+   (BKL 内)  再查一次：有没有父进程阻塞在等这个 pid？有就写结果 + 唤醒
+```
+
+父进程那一侧是：
+
+```
+   (BKL 内)  扫描一遍（回收已发布的僵尸）
+   (BKL 内)  置原因标记 → 发布 P_BLOCKED / KT_BLOCK
+   (BKL 内)  再扫一遍（补齐"扫描之后、阻塞之前"发布的那个）
+              命中就地解阻塞（见 R3），否则 proc_sched()
+```
+
+两段都在 BKL 里，所以"发布"和"扫描"不可能交错，必有且只有一方看见另一方。
+缺任何半边就是一个永久睡眠：
+
+- 只做"扫描后阻塞"（S434 之前）：子进程在扫描后发布僵尸 → 没人唤醒。
+- 只做"唤醒在发布之前"（S574 之前的 `proc_exit`）：唤醒循环跑的时候自己还是
+  `P_EXITING`，父进程扫描看不到僵尸、之后又睡下 → **`/bin/rdstress` 每跑必挂**
+  （子进程几微秒就退完，父进程进 wait4 时最后一个孩子还在 `proc_exit` 里）。
+
+### R3 撤销阻塞必须"就地"，不得重新入队
+
+阻塞系统调用如果在 `proc_sched()` **之前**就拿到了结果（R2 的第二次扫描命中），
+它必须**就地**回到运行态：
+
+```c
+	cur->uk_state = P_RUN;
+	(void)sched_running(cur_thread, cpu_id());	/* 不入运行队列 */
+```
+
+不能用 `proc_wake(cur)`：那会把**本核正在执行**的 TCB 挂到运行队列上，而这个核
+接下来还要照常 `iret` 回用户态——于是同一个 TCB 被两个核（或本核稍后）各恢复
+一次，第二次带着 `uk_regs` 里那份旧 eax（系统调用号 7）返回。这就是
+`oom wait4 0 FAIL got 7`：一个已经返回过的 wait4 又"返回"了一次。
+留在队列里的幽灵节点同时会把运行队列链坏，表现为间歇性停滞。
+
+## 三、当前实现位置
+
+| 规则 | 位置 |
+| --- | --- |
+| R1 标记 | `kernel/include/sys/kprocess.h`（`uk_wait4` 等）、`kern_sig.c:sig_send/sig_stop` |
+| R2 发布→唤醒 | `kern_exit.c:proc_exit()` 尾部 + `wait4_wake_parent()`；`do_wait4()` 的置位与二次扫描 |
+| 状态交接 | `kern_exit.c:wait4_hand_over()`（状态 4 字节经 SCRATCH 窗口写入 + `tf_ret` + 撤标记 + `proc_wake`） |
+| R3 就地解阻塞 | `kern_exit.c:do_wait4()` 二次扫描命中分支 |
+
+## 四、还没按本页审计过的点（下一轮）
+
+1. **管道多读者**：`pp->rpid` 只记一个阻塞读者，12 个读者挤一条管道时另外 11 个
+   永远睡着（S574 测 OOM 屏障时实测到）。POSIX 允许多读者，这属于 R1 缺失，
+   不是"测试写错了"。修法：读者链表或按 pid 轮询扫描 `P_BLOCKED && uk_pipeidx`。
+2. **管道写者**：同样只有单侧记录，写满时多写者的唤醒要先审计。
+3. **aio 完成与进程退出**：`aio_proc_exit()` 摘在途请求，但完成路径是否会向
+   已 `P_FREE` 的槽位写结果，未按 R1 审计。
+4. **ipc**：`ipc_deliver_waiter()` 的遍历已按 `uk_ipc_waiting` 过滤（合 R1），
+   但返回 `-EIO` 的 `ipc_fail_waiters()` 与进程退出之间的顺序未审。
+5. **第 6 项（pinned 地址空间延迟回收）**：`addrspace_quiesce()` 超时后永久保留，
+   需要 pending 队列 + 安全点重试。它同样受 R2 约束：**先把 AS 标记成"待回收"
+   再检查是否已可回收**，不能只看一次 `uk_pd_pinned`。
+6. **`sig_stop` 的停止状态交接**：已按 R1/R2 改过顺序（先置 `P_STOPPED` 再唤醒），
+   但 `WUNTRACED` 的二次扫描没有 `do_wait4` 那样的对偶检查，需要补。
+
+## 五、验证方式（本页规则的回归）
+
+- `build/s574_soak_driver.ps1 -Loops 1000 -Smp 8 -Mem 1024`：17 个检查点，
+  `wait4_fail` 必须是 0。rdstress 是"发布→唤醒"的最敏感探针（每圈都跑）。
+- `tools/run_qemu_test.ps1 -Keys 'shell|/bin/vmlife oom|vmstat|ps|date'
+  -MemMB 128 -CpuCount 8`：真实物理 OOM 下 12 个子进程按序回收。
+- 任何改动之后**两个都要跑**：只跑 OOM 会漏掉 rdstress 那条路径（子进程退得太快，
+  父进程往往还没睡下），只跑 soak 不覆盖页耗尽。

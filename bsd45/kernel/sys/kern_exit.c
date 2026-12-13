@@ -6,6 +6,12 @@
 
 /* static forward declarations (same file only) */
 static int wait4_reap(struct process *self, int want, unsigned statusp, int options, struct sysregs *r);
+static void wait4_hand_over(struct process *p, struct process *child, int code);
+static int wait4_wake_parent(struct process *child, int code);
+
+/* S574: how often the post-block re-scan produced the result itself (bounded
+ * print, so a soak log shows the path was exercised without flooding). */
+static int wait4_inplace;
 
 
 /*
@@ -111,6 +117,106 @@ addrspace_quiesce(struct process *p)
 /* EN: Process exit: wake vfork/wait4 waiters with status, close all fds, free
  * thread/mmap/address space, then mark zombie or free
  */
+/*
+ * S574: hand one exiting child over to a parent that is blocked in wait4.
+ *
+ * Everything the woken parent needs - the 4-byte status in its own address
+ * space, the pid in uk_regs, and the cleared wait arm - is written here, then
+ * the parent is made runnable.  Called from two places in proc_exit(): the
+ * loop at the top (parent already asleep) and the tail after the zombie state
+ * is published (parent arrived while this child was still exiting).  Both
+ * callers run with the BKL, which is what makes the pair airtight: the
+ * parent's scan-then-arm section and this hand-over cannot interleave, so
+ * exactly one of them sees the other.
+ * 中文：把一个正在退出的子进程交给阻塞在 wait4 里的父进程：状态 4 字节写进父
+ * 进程自己的地址空间、pid 写进 uk_regs、撤掉等待标记，然后唤醒父进程。
+ * proc_exit() 在两个地方调用它——开头的循环（父进程已睡下）和发布僵尸状态之后
+ * 的尾部（父进程在本子进程还在退出时才到位）。两处都在 BKL 里，这正是关键：
+ * 父进程"扫描→置标记→阻塞"这一整段与这里的交接不可能交错，所以两者必有且
+ * 只有一个看见对方。
+ */
+static void
+wait4_hand_over(struct process *p, struct process *child, int code)
+{
+	int st;
+
+	/*
+	 * S7.8.2.1: the 4-byte status goes through the SCRATCH
+	 * windows.  7.8.2 could not do this: map_page() then went
+	 * through pmap_enter_internal(), whose splimp()/splx()
+	 * bracket writes the global 8259A PIC mask and ends with
+	 * sti, unbalancing proc_exit()'s critical section (pid 1
+	 * died with sig 11 every ~120 soak rounds).  map_page() now
+	 * rewrites the window PTE in place (pmap_kmap_fast) and
+	 * touches neither the PIC nor CR3, and user_copy_noswitch()
+	 * holds the per-CPU preemption count across map+copy so no
+	 * thread can steal the window in between.
+	 * A COW page still falls back to the old switch: it has to
+	 * be privatised for the parent, which only user_page_fault()
+	 * does, and only for cur.
+	 */
+	/* 中文：S7.8.2.1：4 字节退出状态改经 SCRATCH 窗口写入。7.8.2 做不到是因为 map_page() 走
+	 * pmap_enter_internal()，后者用 splimp()/splx() 写全局 8259 PIC 掩码并以 sti 结束，打乱了
+	 * proc_exit() 的临界区（约 120 轮 soak 必崩，pid 1 收 sig 11）。现在 map_page() 直接改窗口
+	 * PTE（pmap_kmap_fast），既不碰 PIC 也不动 CR3；user_copy_noswitch() 在
+	 * map+拷贝全程持有每核抢占计数，别的线程无法中途抢走窗口。COW
+	 * 页仍回退老路径：它必须替父进程私有化，而只有 user_page_fault() 会做、且只对 cur 做。
+	 */
+	if (p->uk_wait_status != 0 && user_ok(p->uk_wait_status, 4)) {
+		st = child->uk_p_termsig ?
+		    (child->uk_p_termsig & 0x7f) : ((code & 0xff) << 8);
+
+		if (user_copy_noswitch(p->uk_pd, p->uk_wait_status,
+		    &st, 4, 1) != 0) {
+			unsigned save = hal_address_space_current();
+
+			hal_address_space_activate(p->uk_pd);
+			*(int *)p->uk_wait_status = st;
+			hal_address_space_activate(save);
+			cur_pd = save;
+		}
+	}
+	tf_ret(&p->uk_regs) = child->uk_pid;
+	/*
+	 * S574: disarm before the wake.  The parent is about to be dispatched
+	 * and will return from wait4() by itself, so the next child to exit
+	 * must not repeat this write.
+	 * 中文：唤醒前先撤标记。父进程马上会被派发、自己从 wait4 返回，下一个
+	 * 子进程退出不得再重复这次写入。
+	 */
+	p->uk_wait4 = 0;
+	p->uk_wait_pid = 0;
+	p->uk_wait_status = 0;
+	p->uk_wait_options = 0;
+	proc_wake(p);
+}
+
+/*
+ * S574: is there a parent that is blocked in wait4 and is waiting for this
+ * child?  If so, hand the child over and report 1 (the caller may then release
+ * its own slot: nobody is left to reap it).
+ * 中文：是否有父进程正阻塞在 wait4 里、等的就是这个子进程？有就交接并返回 1
+ * （调用方随即可以释放自己的槽位：已经没人需要回收它了）。
+ */
+static int
+wait4_wake_parent(struct process *child, int code)
+{
+	struct process *p;
+	int i;
+
+	for (i = 0; i < NPROC; i++) {
+		p = &procs[i];
+		if (p == child || p->uk_state != P_BLOCKED ||
+		    p->uk_pid != child->uk_ppid || !p->uk_wait4)
+			continue;
+		if (p->uk_wait_pid != 0 && p->uk_wait_pid != child->uk_pid)
+			continue;
+		wait4_hand_over(p, child, code);
+		return (1);
+	}
+	return (0);
+}
+
 void
 proc_exit(int code)
 {
@@ -119,6 +225,17 @@ proc_exit(int code)
 
 	for (i = 0; i < NPROC; i++) {
 		p = &procs[i];
+		/*
+		 * S574: only a parent that is blocked *in wait4* may be woken
+		 * here.  P_BLOCKED alone also covers a pipe read/write or an
+		 * aio wait, and waking one of those would write this 4-byte
+		 * status into whatever pointer the earlier wait4 left in
+		 * uk_wait_status and hand its syscall a pid as the result.
+		 * 中文：只有**阻塞在 wait4 里**的父进程才能在这里被唤醒。P_BLOCKED
+		 * 也覆盖管道读/写、aio 等待，唤醒那些会把 4 字节退出状态写进上一次
+		 * wait4 残留的 uk_wait_status 指针，并让那个系统调用拿一个 pid 当
+		 * 返回值。
+		 */
 		if (p->uk_state != P_BLOCKED || p->uk_pid != cur->uk_ppid)
 			continue;
 		if (p->uk_vfork_wait) {
@@ -127,46 +244,11 @@ proc_exit(int code)
 			proc_wake(p);
 			continue;
 		}
+		if (!p->uk_wait4)
+			continue;
 		if (p->uk_wait_pid != 0 && p->uk_wait_pid != cur->uk_pid)
 			continue;
-		/*
-		 * S7.8.2.1: the 4-byte status goes through the SCRATCH
-		 * windows.  7.8.2 could not do this: map_page() then went
-		 * through pmap_enter_internal(), whose splimp()/splx()
-		 * bracket writes the global 8259A PIC mask and ends with
-		 * sti, unbalancing proc_exit()'s critical section (pid 1
-		 * died with sig 11 every ~120 soak rounds).  map_page() now
-		 * rewrites the window PTE in place (pmap_kmap_fast) and
-		 * touches neither the PIC nor CR3, and user_copy_noswitch()
-		 * holds the per-CPU preemption count across map+copy so no
-		 * thread can steal the window in between.
-		 * A COW page still falls back to the old switch: it has to
-		 * be privatised for the parent, which only user_page_fault()
-		 * does, and only for cur.
-		 */
-		/* 中文：S7.8.2.1：4 字节退出状态改经 SCRATCH 窗口写入。7.8.2 做不到是因为 map_page() 走
-		 * pmap_enter_internal()，后者用 splimp()/splx() 写全局 8259 PIC 掩码并以 sti 结束，打乱了
-		 * proc_exit() 的临界区（约 120 轮 soak 必崩，pid 1 收 sig 11）。现在 map_page() 直接改窗口
-		 * PTE（pmap_kmap_fast），既不碰 PIC 也不动 CR3；user_copy_noswitch() 在
-		 * map+拷贝全程持有每核抢占计数，别的线程无法中途抢走窗口。COW
-		 * 页仍回退老路径：它必须替父进程私有化，而只有 user_page_fault() 会做、且只对 cur 做。
-		 */
-		if (p->uk_wait_status != 0 && user_ok(p->uk_wait_status, 4)) {
-			int st = cur->uk_p_termsig ?
-			    (cur->uk_p_termsig & 0x7f) : ((code & 0xff) << 8);
-
-			if (user_copy_noswitch(p->uk_pd, p->uk_wait_status,
-			    &st, 4, 1) != 0) {
-				unsigned save = hal_address_space_current();
-
-				hal_address_space_activate(p->uk_pd);
-				*(int *)p->uk_wait_status = st;
-				hal_address_space_activate(save);
-				cur_pd = save;
-			}
-		}
-		tf_ret(&p->uk_regs) = cur->uk_pid;
-		proc_wake(p);
+		wait4_hand_over(p, cur, code);
 		reaped = 1;		/* the parent's wait4 gets the status */
 	}
 
@@ -305,6 +387,50 @@ proc_exit(int code)
 		cur->uk_state = P_FREE;
 	else
 		cur->uk_state = P_ZOMBIE;
+	/*
+	 * S574: publish first, then wake - the second half of the hand-over.
+	 *
+	 * The loop at the top of this function ran while this child was still
+	 * P_EXITING, so a parent that scanned before that and then armed and
+	 * blocked would see no zombie and, because that scan of the child is
+	 * over, never be woken: the parent sleeps with a zombie child and the
+	 * whole shell waits forever.  Measured exactly once per rdstress run
+	 * (`/bin/rdstress` children finish in microseconds, so the parent
+	 * reaches wait4 while the last child is still in proc_exit) and it is
+	 * the same shape as the OOM `wait4` stall.
+	 *
+	 * Now that the zombie state is visible, look again.  Both this check
+	 * and the parent's scan-then-block run under the BKL, so they cannot
+	 * interleave and one of them is guaranteed to see the other.
+	 * 中文：先发布僵尸状态，再唤醒——交接的另一半。本函数开头的那个循环运行时，
+	 * 本子进程仍是 P_EXITING；父进程若在那之前扫描、然后置标记并阻塞，就既看不
+	 * 到僵尸、又已经"扫过"这个槽位，于是永远等不到唤醒：父进程抱着僵尸子进程
+	 * 睡死，整个 shell 跟着挂住。rdstress 每次都能命中（`/bin/rdstress` 的子进程
+	 * 几微秒就跑完，父进程进入 wait4 时最后一个子进程还在 proc_exit 里），与 OOM
+	 * 的 `wait4` 停滞是同一个形状。
+	 *
+	 * 现在僵尸状态已经可见，再查一次。这一次检查和父进程"扫描→置标记→阻塞"都在
+	 * BKL 里，不可能交错，两者必有且只有一个看见对方。
+	 */
+	if (cur->uk_state == P_ZOMBIE) {
+		/*
+		 * addrspace_quiesce() above may have dropped the BKL, so take
+		 * it for the check explicitly; nesting is counted, so this is
+		 * free when it is already held.
+		 * 中文：上面的 addrspace_quiesce() 可能放过 BKL，这里显式再取一次；
+		 * 嵌套会计数，已持有时等于空操作。
+		 */
+		smp_bkl_enter();
+		if (wait4_wake_parent(cur, code)) {
+			/*
+			 * The parent took the pid and the status; nobody is
+			 * left to reap this slot.
+			 * 中文：父进程已经拿走 pid 和状态，没有回收者了，直接释放槽位。
+			 */
+			cur->uk_state = P_FREE;
+		}
+		smp_bkl_exit();
+	}
 	proc_sched();
 }
 
@@ -376,6 +502,19 @@ do_wait4(int want, unsigned statusp, int options, struct sysregs *r)
 	 * 一次系统调用加一次切换。
 	 */
 	for (;;) {
+		/*
+		 * S574: entering wait4 means "not blocked in wait4" until the
+		 * arm below.  Closes the case where the previous wait4 was
+		 * interrupted by a signal: it left the arm set, and a later
+		 * pipe read must not be woken by a child exit.
+		 * 中文：一进 wait4 就表示"当前并未阻塞在 wait4 里"，直到下面重新置位。
+		 * 这一句覆盖住"上一次 wait4 被信号打断、标记还留着"的情形：之后读管道
+		 * 不能再被子进程退出唤醒。
+		 */
+		cur->uk_wait4 = 0;
+		cur->uk_wait_pid = 0;
+		cur->uk_wait_status = 0;
+		cur->uk_wait_options = 0;
 		if (wait4_reap(cur, want, statusp, options, r))
 			return (0);
 		if (proc_children(cur->uk_pid) == 0) {
@@ -390,6 +529,15 @@ do_wait4(int want, unsigned statusp, int options, struct sysregs *r)
 		cur->uk_wait_pid = (want > 0) ? want : 0;
 		cur->uk_wait_status = statusp;
 		cur->uk_wait_options = options;
+		/*
+		 * S574: arm last, right before the block.  This is the flag
+		 * proc_exit() consults, so it must describe the truthful state:
+		 * it goes up only when nothing was reapable and we really are
+		 * about to sleep.
+		 * 中文：最后才置位，就在阻塞之前。这是 proc_exit 判定的标记，必须
+		 * 如实描述：只有在无可回收子进程、确实要睡下去时才置。
+		 */
+		cur->uk_wait4 = 1;
 		kthread_block_tcb(0);
 		/*
 		 * S434: re-check *after* publishing P_BLOCKED.
@@ -409,9 +557,42 @@ do_wait4(int want, unsigned statusp, int options, struct sysregs *r)
 		 *
 		 * Same BKL note as the first call: this is still inside the
 		 * syscall, no lock is held across a context switch.
+		 *
+		 * S574: a child that dies from a user fault runs proc_exit()
+		 * from the trap path *without* the BKL, so this window really is
+		 * reachable - and the old code closed it with proc_wake(cur),
+		 * which was wrong twice over: it put this very TCB on a run
+		 * queue while this CPU was still executing it, and it resumed
+		 * with the uk_regs snapshot taken above whose eax still held the
+		 * syscall number (7).  The observed failure was exactly
+		 * `oom wait4 FAIL got 7`: a second, phantom return from a
+		 * wait4() that had already returned, or a run queue left
+		 * holding a ghost entry (the intermittent "stall").
+		 * 中文：无 BKL 的用户态缺页路径也会调 proc_exit，这道窗口是真的能
+		 * 命中的。老代码用 proc_wake(cur) 关窗口，错了两次：它把**本核正在
+		 * 执行**的 TCB 挂到运行队列上，而且恢复用的是上面那份 uk_regs 快照，
+		 * 其中 eax 还是系统调用号 7。现场正是 `oom wait4 FAIL got 7`——
+		 * 一个已经返回过的 wait4 又"返回"了一次，或者运行队列里留下一个幽灵
+		 * 节点（间歇性"停滞"）。
+		 *
+		 * The fix is to undo the block *in place*: this CPU owns the TCB and
+		 * is running it, so it must go back to KT_RUNNING without ever
+		 * entering a run queue.
+		 * 中文：修法是**就地**撤销阻塞：本核持有并正在执行这个 TCB，它必须
+		 * 直接回到 KT_RUNNING，绝不经过运行队列。
 		 */
 		if (wait4_reap(cur, want, statusp, options, r)) {
-			proc_wake(cur);		/* undo the block we just took */
+			cur->uk_wait4 = 0;
+			cur->uk_wait_pid = 0;
+			cur->uk_wait_status = 0;
+			cur->uk_wait_options = 0;
+			cur->uk_state = P_RUN;
+			if (!sched_running(cur_thread, cpu_id()))
+				printf("wait4: pid %d cannot re-claim its own TCB\n",
+				    cur->uk_pid);
+			if (wait4_inplace++ < 4)
+				printf("wait4: pid %d reaped %d after block (in place)\n",
+				    cur->uk_pid, (int)tf_ret(r));
 			return (0);
 		}
 		proc_sched();

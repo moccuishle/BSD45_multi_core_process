@@ -266,6 +266,15 @@ struct	process {
 	int		uk_p_cont;
 	/* uk_wait_options：uk：wait：选项标志 */
 	unsigned	uk_wait_options;
+	/*
+	 * uk_wait4：S574 本进程正阻塞在 wait4 里。
+	 * 进程只有一种“阻塞”状态（P_BLOCKED），却有很多种阻塞原因（wait4、
+	 * 管道读、管道写、aio……）。proc_exit() 过去只看 P_BLOCKED，于是子进程
+	 * 一退出就会把退出码写进一个正在读管道的父进程的 uk_regs，并把它唤醒，
+	 * 让 read() 返回一个 pid。这个标记是唯一允许 proc_exit()/sig_stop()
+	 * 唤醒的门；do_wait4() 在真正阻塞前置位，任何返回路径和唤醒方都清掉它。
+	 */
+	int		uk_wait4;
 	/* uk_p_mmap_base：uk：指针：内存映射：基址 */
 	unsigned	uk_p_mmap_base;
 	/* kvma/uk_p_vma/KPROC_NMAP：进程机器相关状态字段 kvma（类型

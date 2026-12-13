@@ -67,6 +67,18 @@ sig_send(struct process *p, int sig)
 	}
 	/* a blocked process gets EINTR and is made runnable again */
 	if (p->uk_state == P_BLOCKED) {
+		/*
+		 * S574: an interrupted wait4 leaves the "blocked in wait4"
+		 * arm set unless it is cleared here, and the next blocking
+		 * call (a pipe read) would then be woken by a child exit and
+		 * handed a pid.  The arm only describes a *current* wait4.
+		 * 中文：被信号打断的 wait4 若不清标记，下一次阻塞（管道读）就会被
+		 * 子进程退出的唤醒打中、拿到一个 pid。标记只描述"当前正在 wait4"。
+		 */
+		p->uk_wait4 = 0;
+		p->uk_wait_pid = 0;
+		p->uk_wait_status = 0;
+		p->uk_wait_options = 0;
 		proc_wake(p);
 		tf_ret(&p->uk_regs) = (unsigned)-EINTR;
 	}
@@ -182,7 +194,15 @@ sig_stop(struct process *p, int sig)
 	p->uk_state = P_STOPPED;
 	p->uk_p_stopsig = sig;
 	pp = proc_find(p->uk_ppid);
-	if (pp != 0 && pp->uk_state == P_BLOCKED && pp->uk_wait_status != 0 &&
+	/*
+	 * S574: same gate as proc_exit() - only a parent blocked in wait4 may
+	 * be woken with a stop status.  Waking a pipe reader here would write
+	 * four bytes into a stale status pointer.
+	 * 中文：与 proc_exit 同一道门——只有阻塞在 wait4 里的父进程才能被停止
+	 * 状态唤醒。唤醒一个读管道的进程会把 4 字节写进过期的状态指针。
+	 */
+	if (pp != 0 && pp->uk_state == P_BLOCKED && pp->uk_wait4 &&
+	    pp->uk_wait_status != 0 &&
 	    (pp->uk_wait_options & WUNTRACED) &&
 	    (pp->uk_wait_pid == 0 || pp->uk_wait_pid == p->uk_pid) &&
 	    user_ok(pp->uk_wait_status, 4)) {
@@ -201,6 +221,7 @@ sig_stop(struct process *p, int sig)
 			hal_address_space_activate(cur->uk_pd);
 		}
 		tf_ret(&pp->uk_regs) = p->uk_pid;
+		pp->uk_wait4 = 0;	/* S574: disarmed before the wake */
 		proc_wake(pp);
 	}
 }
