@@ -117,6 +117,18 @@ static int as_pending_n;
 static int as_reclaim_busy;
 static struct qspinlock as_pending_lock;
 
+/*
+ * S574-B: controlled-experiment switch.  When nonzero, as_pending_drain()
+ * returns immediately and leaves every entry in the queue, so a burst of
+ * deferred frees can be stacked until the queue actually fills and the
+ * full-queue fallback is exercised for real (instead of every entry being
+ * drained off by the next free).  Set from the monitor with `asnodrain 1`,
+ * back to normal with `asnodrain 0`; it defaults to 0 (normal drain on every
+ * free).  中文：受控试验开关；非零时 drain 直接返回、条目留在队列里，
+ * 用来真打到队列满的降级路径；monitor 里 `asnodrain 1/0` 切换。
+ */
+volatile int as_drain_off;
+
 
 /* 中文：把待回收地址空间入队；队列满返回 0 */
 /* EN: Queue an address space for deferred reclaim; 0 when the queue is full */
@@ -175,6 +187,14 @@ as_pending_drain(void)
 	unsigned pdpa;
 	int i, pid, done = 0, full = 0;
 
+	/*
+	 * S574-B: experiment switch held.  Do not pop anything; entries stay
+	 * queued so the queue can be driven to NASFREE on purpose.  The fast
+	 * path is one volatile read.
+	 * 中文：试验开关合上时不取条目，全部留在队列里，供受控试验堆到满。
+	 */
+	if (as_drain_off)
+		return (0);
 	if (as_pending_n <= 0)
 		return (0);
 	qspin_lock(&as_pending_lock);
@@ -198,12 +218,23 @@ as_pending_drain(void)
 		 * that fails the slot is gone, so the only honest thing left is
 		 * to say so out loud in the counter.
 		 * 中文：仍不安全就放回队列等下一个安全点；连槽位都拿不到时，
-		 * 唯一诚实的做法是把这件事记进计数器。
+		 * 唯一诚实的做法是把这件事记进计数器并打到控制台。
+		 *
+		 * S574-B: 队列满时这个条目也是永久丢了——它的页与页目录不再
+		 * 被任何人遍历或回收，也不会重新挂到分配器上；这里绝不再次
+		 * 尝试释放（free_as_now 上次失败时一个 PTE、一个页引用都没动，
+		 * 但现在也没有安全的重试入口了）。计入总的泄漏数与专门的
+		 * 队列满计数，并打一行可见日志。
 		 */
-		if (as_pending_push(pdpa, pid))
+		if (as_pending_push(pdpa, pid)) {
 			full++;
-		else
+		} else {
+			as_diag_qfull++;
 			as_diag_leak++;
+			printf("as-qfull: deferred AS pd %x pid %d lost on requeue "
+			    "(leaked %u qfull %u pending %d)\n", pdpa, pid,
+			    as_diag_leak, as_diag_qfull, as_pending_n);
+		}
 	}
 
 	qspin_lock(&as_pending_lock);
@@ -306,9 +337,27 @@ free_address_space(unsigned pdpa, const char *tag)
 		as_diag_deferred++;
 		return (EBUSY);
 	}
-	/* Queue full: this one really is lost; count it, never hide it. */
-	/* 中文：队列满，这一个是真的丢了；计数，不隐瞒。 */
+	/*
+	 * Queue full: this one really is lost; count it, never hide it.
+	 * 中文：队列满，这一个是真的丢了；计数，不隐瞒。
+	 *
+	 * What happens to this address space once the enqueue fails:
+	 * 入队失败后这个地址空间的去向——
+	 *  - free_as_now() 本次拒绝时没有动任何 PTE、页引用或页目录，所以
+	 *    这里不能再安全地调它重试；
+	 *  - 它的用户页、页表和页目录就此被扣留，既不遍历回收，也不会被
+	 *    分配器重新发出去（PD 物理地址不会回到空闲链表）；进程侧已经
+	 *    走过 exit/exec 的状态交接，不会再有任何人等待或访问这个地址
+	 *    空间；
+	 *  - 这是退回旧行为的诚实降级：计入总泄漏数 as_diag_leak 与专门的
+	 *    队列满计数 as_diag_qfull，并打一行控制台日志；调用方收到
+	 *    EBUSY。系统不崩，其余队列里的条目等 drain 恢复后照常回收。
+	 */
+	as_diag_qfull++;
 	as_diag_leak++;
+	printf("as-qfull: queue full, AS pd %x pid %d lost (leaked %u qfull %u pending %d)\n",
+	    pdpa, cur != 0 ? cur->uk_pid : -1,
+	    as_diag_leak, as_diag_qfull, as_pending_count());
 	return (EBUSY);
 }
 

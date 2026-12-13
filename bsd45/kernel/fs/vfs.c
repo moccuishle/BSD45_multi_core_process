@@ -1570,6 +1570,7 @@ vfs_cache_report(char *buf, unsigned len)
 	{
 		extern unsigned page_diag_oom, page_diag_tlb_pin;
 		extern unsigned as_diag_leak, as_diag_deferred, as_diag_reclaimed;
+		extern unsigned as_diag_qfull;
 
 		o = app_str(buf, o, len, "oom: failures ");
 		o = app_num(buf, o, len, page_diag_oom);
@@ -1590,6 +1591,8 @@ vfs_cache_report(char *buf, unsigned len)
 		o = app_num(buf, o, len, as_diag_reclaimed);
 		o = app_str(buf, o, len, " pending ");
 		o = app_num(buf, o, len, (unsigned)as_pending_count());
+		o = app_str(buf, o, len, " qfull ");
+		o = app_num(buf, o, len, as_diag_qfull);
 		o = app_str(buf, o, len, "\n");
 	}
 
