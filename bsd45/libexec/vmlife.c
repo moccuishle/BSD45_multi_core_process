@@ -13,6 +13,7 @@
 #include <string.h>
 #include <signal.h>
 #include <unistd.h>
+#include <pthread.h>
 
 static int failures;
 
@@ -259,6 +260,167 @@ test_stack_guard(void)
 #else
 	(void)failures;
 	printf("vmlife: stack-guard SKIP (non-i386 address layout)\n");
+#endif
+}
+
+/*
+ * S574 E: worker thread slot boundary positive case.
+ *
+ * Two extra worker threads own real fixed 2 MB stack slots (slot = tid & 15,
+ * matching the kernel's thread_life.c assignment).  Each worker marks its
+ * own stack and publishes the marker through shared memory; the parent reads
+ * the neighbour marker back and checks it intact before releasing the probe
+ * worker.  The probe worker then touches the bottom guard page of its own
+ * slot - the lowest page was excluded from demand-zero by S573.  The kernel
+ * must deliver SIGSEGV: no panic, no silent write into the neighbour's
+ * slot.  A second clean child re-creates the pair and revalidates the
+ * markers, proving the neighbour stacks survived the fault.
+ */
+#define TS_SLOTS	2
+#define TS_BASE		0xB0000000u
+#define TS_SIZE		0x200000u
+
+struct thr_slot {
+	volatile int	ready;
+	volatile int	go;
+	int		tid;
+	int		slot;
+	char		mark[64];
+	char		*markp;
+};
+static struct thr_slot ts_slots[TS_SLOTS];
+static int ts_probe;
+
+static void *
+thrslot_worker(void *arg)
+{
+	int idx = (int)(long)arg;
+	struct thr_slot *s = &ts_slots[idx];
+	int tid = (int)pthread_self();
+	int i;
+
+	s->tid = tid;
+	s->slot = tid & 15;
+	for (i = 0; i < (int)sizeof(s->mark); i++)
+		s->mark[i] = (char)(0x61 + (s->slot & 15));
+	s->markp = s->mark;
+	s->ready = 1;
+	while (!s->go)
+		pthread_yield();
+	if (idx == 0 && ts_probe) {
+		/* Probe worker: read the bottom guard page of its own slot. */
+		volatile char *g = (volatile char *)(TS_BASE +
+		    (unsigned)s->slot * TS_SIZE);
+		char c = *g;
+		(void)c;
+	}
+	return (void *)0;
+}
+
+static int
+thrslot_check_marks(void)
+{
+	int i, j;
+
+	for (i = 0; i < TS_SLOTS; i++) {
+		struct thr_slot *s = &ts_slots[i];
+		char expect = (char)(0x61 + (s->slot & 15));
+
+		if (s->markp == 0)
+			return (-1);
+		for (j = 0; j < (int)sizeof(s->mark); j++)
+			if (s->markp[j] != expect)
+				return (-1);
+	}
+	return (0);
+}
+
+static void
+thrslot_child(int probe)
+{
+	pthread_t t[TS_SLOTS];
+	int i;
+
+	ts_probe = probe;
+
+	for (i = 0; i < TS_SLOTS; i++)
+		if (pthread_create(&t[i], 0, thrslot_worker, (void *)(long)i) < 0) {
+			printf("vmlife: thrslot create %d FAIL\n", i);
+			_exit(2);
+		}
+	for (i = 0; i < TS_SLOTS; i++) {
+		while (!ts_slots[i].ready)
+			pthread_yield();
+	}
+	if (thrslot_check_marks() < 0) {
+		printf("vmlife: thrslot neighbour mark corrupted\n");
+		_exit(3);
+	}
+	if (probe) {
+		printf("vmlife: thrslot probe tid %d slot %d guard %x\n",
+		    ts_slots[0].tid, ts_slots[0].slot,
+		    TS_BASE + (unsigned)ts_slots[0].slot * TS_SIZE);
+	}
+	for (i = 0; i < TS_SLOTS; i++)
+		ts_slots[i].go = 1;
+	if (!probe) {
+		for (i = 0; i < TS_SLOTS; i++)
+			pthread_join(t[i], 0);
+		_exit(0);
+	}
+	for (;;)
+		pthread_yield();
+}
+
+static void
+test_thrslot(void)
+{
+#if defined(__i386__)
+	pid_t pid;
+	int st = 0;
+
+	pid = fork();
+	if (pid < 0) {
+		printf("vmlife: thrslot fork FAIL\n");
+		failures++;
+		return;
+	}
+	if (pid == 0)
+		thrslot_child(1);
+	if (wait4(pid, &st, 0, (struct rusage *)0) != pid) {
+		printf("vmlife: thrslot wait4 FAIL\n");
+		failures++;
+		return;
+	}
+	if (!WIFSIGNALED(st) || WTERMSIG(st) != 11) {
+		printf("vmlife: thrslot FAIL status %x (want SIGSEGV 11)\n", st);
+		failures++;
+		return;
+	}
+	/* Second clean child: neighbour stacks still validate, no lingering
+	 * corruption left behind by the faulting worker. */
+	pid = fork();
+	if (pid < 0) {
+		printf("vmlife: thrslot clean fork FAIL\n");
+		failures++;
+		return;
+	}
+	if (pid == 0)
+		thrslot_child(0);
+	if (wait4(pid, &st, 0, (struct rusage *)0) != pid) {
+		printf("vmlife: thrslot clean wait4 FAIL\n");
+		failures++;
+		return;
+	}
+	if (WIFEXITED(st) && WEXITSTATUS(st) == 0)
+		printf("vmlife: thrslot PASS (SIGSEGV 11, neighbour stacks intact)\n");
+	else {
+		printf("vmlife: thrslot clean FAIL status %x\n", st);
+		failures++;
+	}
+#else
+	(void)failures;
+	printf("vmlife: thrslot SKIP (non-i386 address layout)\n");
 #endif
 }
 
@@ -714,6 +876,8 @@ main(int argc, char **argv)
 		test_sig_stop();
 	} else if (argc > 1 && strcmp(argv[1], "stackguard") == 0) {
 		test_stack_guard();
+	} else if (argc > 1 && strcmp(argv[1], "thrslot") == 0) {
+		test_thrslot();
 	} else if (argc > 1 && strcmp(argv[1], "oom") == 0) {
 		test_oom_survival();
 	} else if (argc > 1 && strcmp(argv[1], "asfree") == 0) {

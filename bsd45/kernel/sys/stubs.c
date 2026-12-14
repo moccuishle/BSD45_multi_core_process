@@ -139,7 +139,7 @@ malloc(unsigned long size, int type, int flags)
 	}
 	size = (size + HEAP_ALIGN - 1) & ~(unsigned long)(HEAP_ALIGN - 1);
 	qspin_lock(&heap_lock);
-	if (heap[0] == 0) {
+	if (((struct heap_hdr *)heap)->magic != HEAP_MAGIC) {
 		h = (struct heap_hdr *)heap;
 		h->size = HEAP_SIZE - sizeof(*h);
 		h->flags = 0;

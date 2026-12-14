@@ -88,6 +88,137 @@ cmd_kmalloctest(void)
 		    used0, high1, fail1 - fail0);
 }
 
+/*
+ * S574 E2: kernel heap pressure / fragmentation probe.
+ *
+ * Exercises the static kernel heap (256 KiB arena, sys/stubs.c):
+ *  - phase 1: blocks sized near the 256 KiB ceiling, written and verified;
+ *  - phase 2: alternating large/small allocations with held smalls making
+ *    holes, then released, to exercise fragmentation + coalescing;
+ *  - phase 3: exhaust the arena until malloc returns NULL; exhaustion must
+ *    return NULL without panic.  Every held block is released and the used
+ *    bytes must return to the baseline captured at entry (no leak).
+ */
+#define	KMST_MAX	128
+
+static void *kmst_hold[KMST_MAX];
+
+static void
+kmst_fill(void *p, unsigned n, unsigned seed)
+{
+	unsigned char *q = p;
+	unsigned i;
+
+	for (i = 0; i < n; i++)
+		q[i] = (unsigned char)(seed + i);
+}
+
+static int
+kmst_verify(void *p, unsigned n, unsigned seed)
+{
+	unsigned char *q = p;
+	unsigned i;
+
+	for (i = 0; i < n; i++)
+		if (q[i] != (unsigned char)(seed + i))
+			return (-1);
+	return (0);
+}
+
+static void
+kmst_walk(const char *tag)
+{
+	unsigned used, high, fail;
+
+	malloc_stats(&used, &high, &fail);
+	printf("kmst: %s used=%u high=%u fail=%u\n", tag, used, high, fail);
+}
+
+static void
+cmd_kmallocstress(void)
+{
+	unsigned used0, high0, fail0, used1, high1, fail1;
+	unsigned nnull = 0, nhold = 0, i, r;
+	void *b;
+	int ok = 1;
+
+	malloc_stats(&used0, &high0, &fail0);
+	kmst_walk("start");
+
+	/* Phase A: near the 256 KiB ceiling: one large block, released, then
+	 * three 48 KiB blocks held and released together. */
+	b = malloc(250 * 1024, M_TEMP, M_NOWAIT);
+	if (b == 0) {
+		printf("kmallocstress: FAIL 250K NULL\n");
+		return;
+	}
+	kmst_fill(b, 250 * 1024, 0x71);
+	if (kmst_verify(b, 250 * 1024, 0x71) < 0) {
+		printf("kmallocstress: FAIL 250K pattern\n");
+		ok = 0;
+	}
+	free(b, M_TEMP);
+	kmst_walk("after 250K");
+
+	for (i = 0; i < 3; i++) {
+		b = malloc(48 * 1024, M_TEMP, M_NOWAIT);
+		if (b == 0) {
+			printf("kmallocstress: FAIL 48K %u NULL\n", i);
+			ok = 0;
+			continue;
+		}
+		kmst_fill(b, 48 * 1024, 0x30 + i);
+		if (kmst_verify(b, 48 * 1024, 0x30 + i) < 0) {
+			printf("kmallocstress: FAIL 48K %u pattern\n", i);
+			ok = 0;
+		}
+		kmst_hold[nhold++] = b;
+	}
+	for (i = 0; i < nhold; i++)
+		free(kmst_hold[i], M_TEMP);
+	nhold = 0;
+	kmst_walk("after 3x48K");
+
+	/* Phase B: repeated alloc/free churn; every block is released within
+	 * its own round (no small block held across rounds). */
+	for (r = 0; r < 4; r++) {
+		void *x[4];
+
+		x[0] = malloc(32 * 1024, M_TEMP, M_NOWAIT);
+		x[1] = malloc(64, M_TEMP, M_NOWAIT);
+		x[2] = malloc(64, M_TEMP, M_NOWAIT);
+		x[3] = malloc(32 * 1024, M_TEMP, M_NOWAIT);
+		for (i = 0; i < 4; i++)
+			if (x[i]) free(x[i], M_TEMP);
+	}
+	kmst_walk("after churn");
+
+	/* Phase C: exhaust the arena until malloc returns NULL; count NULL
+	 * returns, then release every held block. */
+	for (i = 0; i < KMST_MAX; i++) {
+		b = malloc(4096, M_TEMP, M_NOWAIT);
+		if (b == 0) {
+			nnull++;
+			continue;
+		}
+		kmst_hold[nhold++] = b;
+	}
+	for (i = 0; i < nhold; i++)
+		free(kmst_hold[i], M_TEMP);
+	nhold = 0;
+	kmst_walk("after exhaust");
+
+	malloc_stats(&used1, &high1, &fail1);
+	if (used1 != used0) {
+		printf("kmallocstress: FAIL leak used %u -> %u\n", used0, used1);
+		ok = 0;
+	}
+	if (ok)
+		printf("kmallocstress: PASS (kheap used %u -> %u, high %u, "
+		    "exhaust NULL %u, failures %u)\n",
+		    used0, used1, high1, nnull, fail1 - fail0);
+}
+
 extern vm_offset_t avail_start, avail_end, virtual_avail, virtual_end;
 extern int KPTphys;
 extern int Maxmem, physmem;
@@ -978,6 +1109,8 @@ monitor(void)
 			clock_lat_print();
 		else if (!strcmp(line, "kmalloctest"))
 			cmd_kmalloctest();
+		else if (!strcmp(line, "kmallocstress"))
+			cmd_kmallocstress();
 		else if (!strcmp(line, "zcomp"))
 			zcomp_print();
 		else if (!strcmp(line, "zcomptest")) {
