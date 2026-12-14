@@ -1,0 +1,2030 @@
+/******************************************************************************
+*                                                             \  ___  /       *
+*                                                               /   \         *
+* Edison Design Group C++/C Front End                        - | \^/ | -      *
+*                                                               \   /         *
+* Proprietary information of Edison Design Group Inc.         /  | |  \       *
+* Copyright 2000-2002 Edison Design Group Inc.                   [_]          *
+*                                                                             *
+******************************************************************************/
+
+/*
+
+lower_c99.c -- Routines to transform C99 IL constructs into constructs
+               available in classic ANSI/ISO C ("C89").  Some GNU C
+               extensions are also lowered here.
+
+*/
+
+#include "basic_hdrs.h"
+
+#ifdef PCH_PRAGMA_GUARD
+/* Mark the end of the sequence of headers subject to precompiled header
+   processing. */
+#pragma hdrstop
+#endif /* ifdef PCH_PRAGMA_GUARD */
+
+/* Only include this code if it is needed: */
+#if DO_C99_IL_LOWERING
+
+/* Header files common to all files. */
+#include "fe_common.h"
+/* Header files used by files involved in IL lowering. */
+#include "lower_hdrs.h"
+/* Additional header files. */
+#include "exprutil.h"
+#if MAINTAIN_NEEDED_FLAGS
+#include "il_walk.h"
+#endif /* MAINTAIN_NEEDED_FLAGS */
+
+/* Forward declarations (needed because of mutual recursion situations). */
+static void lower_c99_constant_list(a_constant_ptr constant_list);
+static void lower_c99_statement(a_statement_ptr statement);
+static void lower_c99_cast(an_expr_node_ptr expr);
+
+#if LOWER_COMPLEX
+
+/* Pointers to lowered versions of complex types, once allocated. */
+static a_type_ptr lowered_complex_float = NULL;
+static a_type_ptr lowered_complex_double = NULL;
+static a_type_ptr lowered_complex_long_double = NULL;
+
+
+static a_type_ptr make_lowered_complex_type(a_float_kind  fkind,
+                                            char          *name)
+/*
+Create a struct type with the given name to represent a complex type of the
+given precision.  The struct contains a single field that is an array of two
+floating point elements.
+*/
+{
+  a_type_ptr   result = alloc_type((a_type_kind)tk_struct);
+  a_type_ptr   array_type;
+  a_field_ptr  last_field = NULL;
+
+  result->source_corresp.name = alloc_il((sizeof_t)(strlen(name)+1));
+  strcpy(result->source_corresp.name, name);
+  /* Create a type "array of two real values". */
+  array_type = alloc_type((a_type_kind)tk_array);
+  array_type->variant.array.variant.number_of_elements = 2;
+  array_type->variant.array.element_type = float_type(fkind);
+  set_type_size(array_type);
+  /* Add the field. */
+  make_lowered_field("_Vals", array_type, result, &last_field);
+  finish_class_type(result);
+  return result;
+}  /* make_lowered_complex_type */
+
+
+static a_type_ptr lowered_complex_type(a_float_kind fkind)
+/*
+Return the structure used to represent a complex type of the kind fkind in
+lowered IL.
+*/
+{
+  a_type_ptr  result = NULL;
+
+  switch (fkind) {
+    case fk_float:
+      if (lowered_complex_float == NULL) {
+        lowered_complex_float = make_lowered_complex_type(
+                                                     fkind, "_Complex_float");
+      }  /* if */
+      result = lowered_complex_float;
+      break;
+    case fk_double:
+      if (lowered_complex_double == NULL) {
+        lowered_complex_double = make_lowered_complex_type(
+                                                    fkind, "_Complex_double");
+      }  /* if */
+      result = lowered_complex_double;
+      break;
+    case fk_long_double:
+      if (lowered_complex_long_double == NULL) {
+        lowered_complex_long_double = make_lowered_complex_type(
+                                               fkind, "_Complex_long_double");
+      }  /* if */
+      result = lowered_complex_long_double;
+      break;
+    default:
+      unexpected_condition_str("lowered_complex_type: invalid float kind");
+  }  /* switch */
+  return result;
+}  /* lowered_complex_type */
+
+
+/* Complex arithmetic and comparison routines. */
+static a_routine_ptr  xnegate_routine[(int)fk_last];
+static a_routine_ptr  xadd_routine[(int)fk_last];
+static a_routine_ptr  xsubtract_routine[(int)fk_last];
+static a_routine_ptr  xmultiply_routine[(int)fk_last];
+static a_routine_ptr  xdivide_routine[(int)fk_last];
+static a_routine_ptr  xeq_routine[(int)fk_last];
+static a_routine_ptr  xne_routine[(int)fk_last];
+
+/* Complex-to-complex conversion routines. */
+static a_routine_ptr  cast_cfloat_to_cdouble_routine = NULL;
+static a_routine_ptr  cast_cfloat_to_clong_double_routine = NULL;
+static a_routine_ptr  cast_cdouble_to_cfloat_routine = NULL;
+static a_routine_ptr  cast_cdouble_to_clong_double_routine = NULL;
+static a_routine_ptr  cast_clong_double_to_cfloat_routine = NULL;
+static a_routine_ptr  cast_clong_double_to_cdouble_routine = NULL;
+
+/* Non-complex to complex conversion routines. */
+static a_routine_ptr  cast_float_to_cfloat = NULL;
+static a_routine_ptr  cast_double_to_cdouble = NULL;
+static a_routine_ptr  cast_long_double_to_clong_double = NULL;
+static a_routine_ptr  cast_ifloat_to_cfloat = NULL;
+static a_routine_ptr  cast_idouble_to_cdouble = NULL;
+static a_routine_ptr  cast_ilong_double_to_clong_double = NULL;
+
+/* Complex to non-complex conversion routines. */
+static a_routine_ptr  cast_cfloat_to_float = NULL;
+static a_routine_ptr  cast_cdouble_to_double = NULL;
+static a_routine_ptr  cast_clong_double_to_long_double = NULL;
+static a_routine_ptr  cast_cfloat_to_ifloat = NULL;
+static a_routine_ptr  cast_cdouble_to_idouble = NULL;
+static a_routine_ptr  cast_clong_double_to_ilong_double = NULL;
+
+
+static an_expr_node_ptr make_prototyped_runtime_call(
+                                               char             *name,
+                                               a_routine_ptr    *routine,
+                                               a_type_ptr       return_type,
+                                               a_type_ptr       param1_type,
+                                               a_type_ptr       param2_type,
+                                               an_expr_node_ptr arg_expr_list)
+/*
+Create a call node to a runtime routine with arguments given by arg_expr_list.
+The called routine is *routine and is created with the given name and types if
+*routine is NULL (*routine is updated to point to the new routine).  Parameters
+can be left out by passing NULL parameter types (e.g., a non-NULL param1_type
+and a NULL param2_type creates a prototype for a function taking a single
+argument).
+*/
+{
+  an_expr_node_ptr  result;
+  if (*routine == NULL) {
+    /* Make the routine entry if it does not exist already. */
+    a_type_ptr        rout_type;
+    (void)make_runtime_routine(name, routine, return_type);
+    rout_type = (*routine)->type;
+    /* Prototype parameter list. */
+    rout_type->variant.routine.extra_info->prototyped = TRUE;
+    if (param1_type != NULL) {
+      a_param_type_ptr  first_param = alloc_param_type(param1_type);
+      rout_type->variant.routine.extra_info->param_type_list = first_param;
+      if (param2_type != NULL) {
+        first_param->next = alloc_param_type(param2_type);
+      }  /* if */
+    } else {
+      check_assertion(param2_type == NULL);
+    }  /* if */
+  }  /* if */
+  /* Make the call node. */
+  result = make_call_node(*routine, arg_expr_list, /*honor_virtual=*/FALSE,
+                          (an_insert_location *)NULL);
+  return result;
+}  /* make_prototyped_runtime_call */
+
+
+static an_expr_node_ptr add_c99_lowered_cast_if_necessary(
+                                                    an_expr_node_ptr node,
+                                                    a_type_ptr       new_type)
+/*
+If the given node represents an expression of a type identical to new_type,
+return the node unchanged.  Otherwise, modify the node to add a cast on top
+of it and lower that cast.
+*/
+{
+  if (!il_identical_types(node->type, new_type)) {
+    if (!is_bool_type(new_type)) {
+      /* Normal cast. */
+      node = add_cast(node, new_type);
+    } else {
+      /* Cast to bool. */
+      node = make_operator_node((an_expr_operator_kind)eok_bool_cast,
+                                new_type, node);
+    }  /* if */
+    lower_c99_cast(node);
+  }  /* if */
+  return node;
+}  /* add_c99_lowered_cast_if_necessary */
+
+
+static char* select_name_from_float_kind(a_float_kind  fkind,
+                                         char          *names[3])
+/*
+Return one of the three given strings depending on the given floating-point
+precision.
+*/
+{
+  char  *result;
+
+  switch (fkind) {
+    case fk_float:
+      result = names[0];
+      break;
+    case fk_double:
+      result = names[1];
+      break;
+    case fk_long_double:
+      result = names[2];
+      break;
+    default:
+      unexpected_condition_str("invalid floating-point kind");
+  }  /* switch */
+  return result;
+}  /* select_name_from_float_kind */
+
+
+/* Names of the complex negate runtime routines. */
+static char *xnegate_routine_name[3] = {"__c99_complex_float_negate",
+                                        "__c99_complex_double_negate",
+                                        "__c99_complex_long_double_negate"};
+
+
+static void lower_c99_xnegate(an_expr_node_ptr  expr)
+/*
+Transform the given complex expression ("-z") into a function call (compatible
+with C89).
+*/
+{
+  a_type_ptr        return_type = skip_typerefs(expr->type);
+  a_float_kind      fkind;
+  char              *rout_name;
+  an_expr_node_ptr  xnegate_call;
+
+  check_assertion(is_complex_type(return_type));
+  fkind = return_type->variant.float_kind;
+  rout_name = select_name_from_float_kind(fkind, xnegate_routine_name);
+  xnegate_call = make_prototyped_runtime_call(
+                                rout_name, &xnegate_routine[(int)fkind],
+                                return_type, return_type, (a_type_ptr)NULL,
+                                expr->variant.operation.operands);
+  overwrite_node(expr, xnegate_call);
+}  /* lower_c99_xnegate */
+
+
+/* Names of the complex add runtime routines. */
+static char *xadd_routine_name[3] = {"__c99_complex_float_add",
+                                     "__c99_complex_double_add",
+                                     "__c99_complex_long_double_add"};
+
+
+static void lower_c99_xadd(an_expr_node_ptr  expr)
+/*
+Transform the given complex expression ("z1+z2") into a function call
+(compatible with C89).
+*/
+{
+  a_type_ptr        return_type = skip_typerefs(expr->type);
+  a_float_kind      fkind;
+  char              *rout_name;
+  an_expr_node_ptr  xadd_call;
+
+  check_assertion(is_complex_type(return_type));
+  fkind = return_type->variant.float_kind;
+  rout_name = select_name_from_float_kind(fkind, xadd_routine_name);
+  xadd_call = make_prototyped_runtime_call(
+                                        rout_name, &xadd_routine[(int)fkind],
+                                        return_type, return_type, return_type,
+                                        expr->variant.operation.operands);
+  overwrite_node(expr, xadd_call);
+}  /* lower_c99_xadd */
+
+
+/* Names of the complex subtract runtime routines. */
+static char *xsubtract_routine_name[3] = {
+                                         "__c99_complex_float_subtract",
+                                         "__c99_complex_double_subtract",
+                                         "__c99_complex_long_double_subtract"};
+
+
+static void lower_c99_xsubtract(an_expr_node_ptr  expr)
+/*
+Transform the given complex expression ("z1-z2") into a function call
+(compatible with C89).
+*/
+{
+  a_type_ptr        return_type = skip_typerefs(expr->type);
+  a_float_kind      fkind;
+  char              *rout_name;
+  an_expr_node_ptr  xsubtract_call;
+
+  check_assertion(is_complex_type(return_type));
+  fkind = return_type->variant.float_kind;
+  rout_name = select_name_from_float_kind(fkind, xsubtract_routine_name);
+  xsubtract_call = make_prototyped_runtime_call(
+                                     rout_name, &xsubtract_routine[(int)fkind],
+                                     return_type, return_type, return_type,
+                                     expr->variant.operation.operands);
+  overwrite_node(expr, xsubtract_call);
+}  /* lower_c99_xsubtract */
+
+
+/* Names of the complex multiply runtime routines. */
+static char *xmultiply_routine_name[3] = {
+                                         "__c99_complex_float_multiply",
+                                         "__c99_complex_double_multiply",
+                                         "__c99_complex_long_double_multiply"};
+
+
+static void lower_c99_xmultiply(an_expr_node_ptr  expr)
+/*
+Transform the given complex expression ("z1*z2") into a function call
+(compatible with C89).
+*/
+{
+  a_type_ptr        return_type = skip_typerefs(expr->type);
+  a_float_kind      fkind;
+  char              *rout_name;
+  an_expr_node_ptr  xmultiply_call;
+
+  check_assertion(is_complex_type(return_type));
+  fkind = return_type->variant.float_kind;
+  rout_name = select_name_from_float_kind(fkind, xmultiply_routine_name);
+  xmultiply_call = make_prototyped_runtime_call(
+                                     rout_name, &xmultiply_routine[(int)fkind],
+                                     return_type, return_type, return_type,
+                                     expr->variant.operation.operands);
+  overwrite_node(expr, xmultiply_call);
+}  /* lower_c99_xmultiply */
+
+
+/* Names of the complex divide runtime routines. */
+static char *xdivide_routine_name[3] = {
+                                        "__c99_complex_float_divide",
+                                        "__c99_complex_double_divide",
+                                        "__c99_complex_long_double_divide"};
+
+
+static void lower_c99_xdivide(an_expr_node_ptr  expr)
+/*
+Transform the given complex expression ("z1/z2") into a function call
+(compatible with C89).
+*/
+{
+  a_type_ptr        return_type = skip_typerefs(expr->type);
+  a_float_kind      fkind;
+  char              *rout_name;
+  an_expr_node_ptr  xdivide_call;
+
+  check_assertion(is_complex_type(return_type));
+  fkind = return_type->variant.float_kind;
+  rout_name = select_name_from_float_kind(fkind, xdivide_routine_name);
+  xdivide_call = make_prototyped_runtime_call(
+                                       rout_name, &xdivide_routine[(int)fkind],
+                                       return_type, return_type, return_type,
+                                       expr->variant.operation.operands);
+  overwrite_node(expr, xdivide_call);
+}  /* lower_c99_xdivide */
+
+
+/* Names of the complex == runtime routines. */
+static char *xeq_routine_name[3] = {"__c99_complex_float_eq",
+                                    "__c99_complex_double_eq",
+                                    "__c99_complex_long_double_eq"};
+
+
+static void lower_c99_xeq(an_expr_node_ptr  expr)
+/*
+Transform the given complex expression ("z1==z2") into a function call
+(compatible with C89).
+*/
+{
+  a_type_ptr        return_type = skip_typerefs(expr->type);
+  a_type_ptr        op_type = expr->variant.operation.operands->type;
+  a_float_kind      fkind;
+  char              *rout_name;
+  an_expr_node_ptr  xeq_call;
+
+  op_type = skip_typerefs(op_type);
+  check_assertion(is_complex_type(op_type));
+  fkind = op_type->variant.float_kind;
+  rout_name = select_name_from_float_kind(fkind, xeq_routine_name);
+  xeq_call = make_prototyped_runtime_call(rout_name, &xeq_routine[(int)fkind],
+                                          return_type, op_type, op_type,
+                                          expr->variant.operation.operands);
+  overwrite_node(expr, xeq_call);
+}  /* lower_c99_xeq */
+
+
+/* Names of the complex != runtime routines. */
+static char *xne_routine_name[3] = {"__c99_complex_float_ne",
+                                    "__c99_complex_double_ne",
+                                    "__c99_complex_long_double_ne"};
+
+
+static void lower_c99_xne(an_expr_node_ptr  expr)
+/*
+Transform the given complex expression ("z1!=z2") into a function call
+(compatible with C89).
+*/
+{
+  a_type_ptr        return_type = skip_typerefs(expr->type);
+  a_type_ptr        op_type = expr->variant.operation.operands->type;
+  a_float_kind      fkind;
+  char              *rout_name;
+  an_expr_node_ptr  xne_call;
+
+  op_type = skip_typerefs(op_type);
+  check_assertion(is_complex_type(op_type));
+  fkind = op_type->variant.float_kind;
+  rout_name = select_name_from_float_kind(fkind, xne_routine_name);
+  xne_call = make_prototyped_runtime_call(rout_name, &xne_routine[(int)fkind],
+                                          return_type, op_type, op_type,
+                                          expr->variant.operation.operands);
+  overwrite_node(expr, xne_call);
+}  /* lower_c99_xne */
+
+
+static a_boolean is_fixed_address(an_expr_node_ptr expr)
+/*
+Return TRUE if the given expression (an lvalue) is for a simple variable
+whose address does not change.  x[i], for example, is changeable because
+the value of "i" might change.  The expression must also have no side
+effects to be considered simple.  The safe answer is FALSE.
+*/
+{
+  a_boolean is_fixed = FALSE;
+
+  if (is_variable_address_node(expr)) {
+    /* Simple variable address. */
+    is_fixed = TRUE;
+  }  /* if */
+  return is_fixed;
+}  /* is_fixed_address */
+
+
+static void lower_c99_compound_assignment(an_expr_node_ptr  expr,
+                                          char              *rout_name,
+                                          a_routine_ptr     *xop_routine)
+/*
+Rewrite a compound assignment x @= y as x = op@(x, y).  The original
+expression is given by expr.  If necessary, use a temporary to avoid
+evaluating the left side more than once.  The name and IL entry for the
+called routine (op@) are rout_name and xop_routine, respectively.
+*/
+{
+  an_expr_node_ptr  lhs = expr->variant.operation.operands, rhs = lhs->next;
+  an_expr_node_ptr  lhs_copy, lhs_for_init = NULL, xop_call, assignment;
+  a_type_ptr        op_type = skip_typerefs(rhs->type);
+
+  if (!is_fixed_address(lhs)) {
+    /* The left-hand-side expression address is not invariant, so copy it to
+       a temporary to avoid evaluating it more than once. */
+    lhs_for_init = lhs;
+    lhs = make_lvalue_reusable_copy(lhs_for_init, /*vars_can_change=*/TRUE);
+  }  /* if */
+  lhs_copy = make_lvalue_reusable_copy(lhs, /*vars_can_change=*/TRUE);
+  lhs_copy = add_indirection_to_node(lhs_copy);
+  lhs_copy = add_c99_lowered_cast_if_necessary(lhs_copy, op_type);
+  lhs_copy->next = rhs;
+  xop_call = make_prototyped_runtime_call(rout_name, xop_routine,
+                                          op_type, op_type, op_type,
+                                          lhs_copy);
+  xop_call = add_c99_lowered_cast_if_necessary(xop_call, expr->type);
+  lhs->next = xop_call;
+  assignment =  make_operator_node(which_binary_operator(tok_assign, 
+                                                         expr->type),
+                                   expr->type, lhs);
+  if (lhs_for_init != NULL) {
+    /* Add a comma expression to force the initialization of the temporary
+       before any part of the compound assignment is evaluated. */
+    assignment = make_comma_node(lhs_for_init, assignment);
+  }  /* if */
+  overwrite_node(expr, assignment);
+}  /* lower_c99_compound_assignment */
+
+
+static void lower_c99_xadd_assign(an_expr_node_ptr  expr)
+/*
+Transform the given complex expression ("z1 += z2") into a simple assignment
+and a function call (compatible with C89).
+*/
+{
+  a_type_ptr    op_type = expr->variant.operation.operands->next->type;
+  char          *rout_name;
+  a_float_kind  fkind;
+
+  op_type = skip_typerefs(op_type);
+  check_assertion(is_complex_type(op_type));
+  fkind = op_type->variant.float_kind;
+  rout_name = select_name_from_float_kind(fkind, xadd_routine_name);
+  lower_c99_compound_assignment(expr, rout_name, &xadd_routine[(int)fkind]);
+}  /* lower_c99_xadd_assign */
+
+
+static void lower_c99_xsubtract_assign(an_expr_node_ptr  expr)
+/*
+Transform the given complex expression ("z1 -= z2") into a simple assignment
+and a function call (compatible with C89).
+*/
+{
+  a_type_ptr    op_type = expr->variant.operation.operands->next->type;
+  char          *rout_name;
+  a_float_kind  fkind;
+
+  op_type = skip_typerefs(op_type);
+  check_assertion(is_complex_type(op_type));
+  fkind = op_type->variant.float_kind;
+  rout_name = select_name_from_float_kind(fkind, xsubtract_routine_name);
+  lower_c99_compound_assignment(expr, rout_name,
+                                &xsubtract_routine[(int)fkind]);
+}  /* lower_c99_xsubtract_assign */
+
+
+static void lower_c99_xmultiply_assign(an_expr_node_ptr  expr)
+/*
+Transform the given complex expression ("z1 *= z2") into a simple assignment
+and a function call (compatible with C89).
+*/
+{
+  a_type_ptr    op_type = expr->variant.operation.operands->next->type;
+  char          *rout_name;
+  a_float_kind  fkind;
+
+  op_type = skip_typerefs(op_type);
+  check_assertion(is_complex_type(op_type));
+  fkind = op_type->variant.float_kind;
+  rout_name = select_name_from_float_kind(fkind, xmultiply_routine_name);
+  lower_c99_compound_assignment(expr, rout_name,
+                                &xmultiply_routine[(int)fkind]);
+}  /* lower_c99_xmultiply_assign */
+
+
+static void lower_c99_xdivide_assign(an_expr_node_ptr  expr)
+/*
+Transform the given complex expression ("z1 /= z2") into a simple assignment
+and a function call (compatible with C89).
+*/
+{
+  a_type_ptr    op_type = expr->variant.operation.operands->next->type;
+  char          *rout_name;
+  a_float_kind  fkind;
+
+  op_type = skip_typerefs(op_type);
+  check_assertion(is_complex_type(op_type));
+  fkind = op_type->variant.float_kind;
+  rout_name = select_name_from_float_kind(fkind, xdivide_routine_name);
+  lower_c99_compound_assignment(expr, rout_name, &xdivide_routine[(int)fkind]);
+}  /* lower_c99_xdivide_assign */
+
+
+static void lower_c99_jmultiply(an_expr_node_ptr  expr)
+/*
+Turn the given multiplication of two imaginary values into a real multiply
+followed by a sign inversion ( (__I__*a)*(__I__*b) = -(a*b) ).
+*/
+{
+  expr->variant.operation.operands =
+                  make_operator_node((an_expr_operator_kind)eok_fmultiply,
+                                     expr->type,
+                                     expr->variant.operation.operands);
+  expr->variant.operation.kind = (an_expr_operator_kind)eok_fnegate;
+}  /* lower_c99_jmultiply */
+
+
+static void lower_c99_jdivide(an_expr_node_ptr  expr)
+/*
+Turn the given division of a real value by an imaginary value into a real
+division followed by a sign inversion ( a/(b*__I__) = -(a/b)*__I__ ).
+*/
+{
+  expr->variant.operation.operands =
+                  make_operator_node((an_expr_operator_kind)eok_fdivide,
+                                     expr->type,
+                                     expr->variant.operation.operands);
+  expr->variant.operation.kind = (an_expr_operator_kind)eok_fnegate;
+}  /* lower_c99_jdivide */
+
+
+static void lower_c99_complex_cast(an_expr_node_ptr  expr)
+/*
+Transform the given complex cast expression into a function call
+(compatible with C89).
+*/
+{
+  an_expr_node_ptr  src = expr->variant.operation.operands, cast_call;
+  a_type_ptr        src_type = skip_typerefs(src->type);
+  a_type_ptr        dst_type = skip_typerefs(expr->type);
+  a_routine_ptr     *routine;
+  char              *routine_name;
+
+  if (il_identical_types(src_type, dst_type) || is_void_type(dst_type)) {
+    /* Nothing needs to be done. */
+  } else if (is_complex_type(dst_type)) {
+    if (is_complex_type(src_type)) {
+      /* A change in floating-point precision, complex to complex. */
+      switch (src_type->variant.float_kind) {
+        case fk_float:
+          switch (dst_type->variant.float_kind) {
+            case fk_double:
+              routine_name = "__c99_cfloat_to_cdouble";
+              routine = &cast_cfloat_to_cdouble_routine;
+              break;
+            case fk_long_double:
+              routine_name = "__c99_cfloat_to_clong_double";
+              routine = &cast_cfloat_to_clong_double_routine;
+              break;
+            default:
+              unexpected_condition_str("invalid floating-point kind");
+          }  /* switch */
+          break;
+        case fk_double:
+          switch (dst_type->variant.float_kind) {
+            case fk_float:
+              routine_name = "__c99_cdouble_to_cfloat";
+              routine = &cast_cdouble_to_cfloat_routine;
+              break;
+            case fk_long_double:
+              routine_name = "__c99_cdouble_to_clong_double";
+              routine = &cast_cdouble_to_clong_double_routine;
+              break;
+            default:
+              unexpected_condition_str("invalid floating-point kind");
+          }  /* switch */
+          break;
+        case fk_long_double:
+          switch (dst_type->variant.float_kind) {
+            case fk_float:
+              routine_name = "__c99_clong_double_to_cfloat";
+              routine = &cast_clong_double_to_cfloat_routine;
+              break;
+            case fk_double:
+              routine_name = "__c99_clong_double_to_cdouble";
+              routine = &cast_clong_double_to_cdouble_routine;
+              break;
+            default:
+              unexpected_condition_str("invalid floating-point kind");
+          }  /* switch */
+          break;
+          default:
+            unexpected_condition_str("invalid floating-point kind");
+      }  /* switch */
+      cast_call = make_prototyped_runtime_call(
+                                         routine_name, routine,
+                                         dst_type, src->type, (a_type_ptr)NULL,
+                                         src);
+    } else if (is_imaginary_type(src_type)) {
+      /* Convert imaginary to complex. */
+      /* Create a new complex value 0.0 + x*__I__. */
+      switch (dst_type->variant.float_kind) {
+        case fk_float:
+          routine_name = "__c99_ifloat_to_cfloat";
+          routine = &cast_ifloat_to_cfloat;
+          break;
+        case fk_double:
+          routine_name = "__c99_idouble_to_cdouble";
+          routine = &cast_idouble_to_cdouble;
+          break;
+        case fk_long_double:
+          routine_name = "__c99_ilong_double_to_clong_double";
+          routine = &cast_ilong_double_to_clong_double;
+          break;
+        default:
+          unexpected_condition_str("invalid floating-point kind");
+      }  /* switch */
+      /* Before creating a complex value, be sure the imaginary value is cast
+         to the needed precision. */
+      src = add_cast_if_necessary(src,
+                                 imaginary_type(dst_type->variant.float_kind));
+      cast_call = make_prototyped_runtime_call(
+                                         routine_name, routine,
+                                         dst_type, src->type, (a_type_ptr)NULL,
+                                         src);
+    } else {
+      /* Convert float to complex. */
+      /* Create a new complex value x + 0.0*__I__. */
+      switch (dst_type->variant.float_kind) {
+        case fk_float:
+          routine_name = "__c99_float_to_cfloat";
+          routine = &cast_float_to_cfloat;
+          break;
+        case fk_double:
+          routine_name = "__c99_double_to_cdouble";
+          routine = &cast_double_to_cdouble;
+          break;
+        case fk_long_double:
+          routine_name = "__c99_long_double_to_clong_double";
+          routine = &cast_long_double_to_clong_double;
+          break;
+        default:
+          unexpected_condition_str("invalid floating-point kind");
+      }  /* switch */
+      /* Before creating a complex value, be sure the real value is cast
+         to the needed precision. */
+      src = add_cast_if_necessary(src,
+                                  float_type(dst_type->variant.float_kind));
+      cast_call = make_prototyped_runtime_call(
+                                         routine_name, routine,
+                                         dst_type, src->type, (a_type_ptr)NULL,
+                                         src);
+    }  /* if */
+    overwrite_node(expr, cast_call);
+  } else if (is_imaginary_type(dst_type)) {
+    if (is_complex_type(src_type)) {
+      /* Converting a complex value to an imaginary type.  This amounts to
+         keeping the imaginary part of the given value. */
+      switch (src_type->variant.float_kind) {
+        case fk_float:
+          routine_name = "__c99_cfloat_to_ifloat";
+          routine = &cast_cfloat_to_ifloat;
+          break;
+        case fk_double:
+          routine_name = "__c99_cdouble_to_idouble";
+          routine = &cast_cdouble_to_idouble;
+          break;
+        case fk_long_double:
+          routine_name = "__c99_clong_double_to_ilong_double";
+          routine = &cast_clong_double_to_ilong_double;
+          break;
+        default:
+          unexpected_condition_str("invalid floating-point kind");
+      }  /* switch */
+      cast_call = make_prototyped_runtime_call(
+                           routine_name, routine,
+                           imaginary_type(src_type->variant.float_kind),
+                           src->type, (a_type_ptr)NULL, src);
+      cast_call = add_cast_if_necessary(cast_call, dst_type);
+      overwrite_node(expr, cast_call);
+    } else if (is_real_floating_type(src_type)) {
+      /* A real value converted to an imaginary type is always zero.  Use a
+         comma operator to preserve side-effects of the source expression. */
+      a_constant        zero_constant;
+      an_expr_node_ptr  new_expr;
+      make_zero_of_proper_type(float_type(dst_type->variant.float_kind),
+                               &zero_constant);
+      new_expr = make_comma_node(src, alloc_node_for_constant(&zero_constant));
+      overwrite_node(expr, new_expr);
+    } else {
+      /* Nothing to be done (imaginary->imaginary). */
+    }  /* if */
+  } else {
+    if (is_complex_type(src_type)) {
+      /* Converting a complex value to a real type.  This amounts to keeping
+         the real part of the given value. */
+      switch (src_type->variant.float_kind) {
+        case fk_float:
+          routine_name = "__c99_cfloat_to_float";
+          routine = &cast_cfloat_to_float;
+          break;
+        case fk_double:
+          routine_name = "__c99_cdouble_to_double";
+          routine = &cast_cdouble_to_double;
+          break;
+        case fk_long_double:
+          routine_name = "__c99_clong_double_to_long_double";
+          routine = &cast_clong_double_to_long_double;
+          break;
+        default:
+          unexpected_condition_str("invalid floating-point kind");
+      }  /* switch */
+      cast_call = make_prototyped_runtime_call(
+                           routine_name, routine,
+                           imaginary_type(src_type->variant.float_kind),
+                           src->type, (a_type_ptr)NULL, src);
+      cast_call = add_cast_if_necessary(cast_call, dst_type);
+      overwrite_node(expr, cast_call);
+    } else if (is_imaginary_type(src_type)) {
+      /* An imaginary value converted to a real type is always zero.  Use a
+         comma operator to preserve side-effects of the source expression. */
+      a_constant        zero_constant;
+      an_expr_node_ptr  new_expr;
+      make_zero_of_proper_type(dst_type, &zero_constant);
+      new_expr = make_comma_node(src, alloc_node_for_constant(&zero_constant));
+      overwrite_node(expr, new_expr);
+    } else {
+      /* Nothing to be done (real->real). */
+    }  /* if */
+  }  /* if */
+}  /* lower_c99_complex_cast */
+
+#endif /* LOWER_COMPLEX */
+
+static void lower_c99_cast(an_expr_node_ptr  expr)
+/*
+Transform the given cast expression into a function call (compatible with C89).
+*/
+{
+  if (expr->variant.operation.kind == (an_expr_operator_kind)eok_bool_cast) {
+    /* Change a cast to bool to a "!= 0" test. */
+    transform_bool_cast(expr);
+#if LOWER_COMPLEX
+    if (is_operation_node(expr) &&
+        expr->variant.operation.kind == (an_expr_operator_kind)eok_xne) {
+      /* Do further lowering for complex != 0. */
+      /* Lower the complex zero constant. */
+      lower_c99_expr(expr->variant.operation.operands->next,
+                     /*used_as_lvalue=*/FALSE);
+      lower_c99_xne(expr);
+    } else if (is_operation_node(expr) &&
+               expr->variant.operation.kind == (an_expr_operator_kind)eok_fne&&
+               is_imaginary_type(
+                               expr->variant.operation.operands->next->type)) {
+      /* Do further lowering for imaginary != 0. */
+      /* Lower the imaginary zero constant. */
+      lower_c99_expr(expr->variant.operation.operands->next,
+                     /*used_as_lvalue=*/FALSE);
+    }  /* if */
+#endif /* LOWER_COMPLEX */
+#if LOWER_COMPLEX
+  } else if (expr->variant.operation.kind == (an_expr_operator_kind)eok_cast) {
+    if (is_nonreal_floating_type(expr->type) ||
+        is_nonreal_floating_type(expr->variant.operation.operands->type)) {
+      lower_c99_complex_cast(expr);
+    }  /* if */
+#endif /* LOWER_COMPLEX */
+  }  /* if */
+}  /* lower_c99_cast */
+
+#if GNU_EXTENSIONS_ALLOWED
+
+static void lower_binary_conditional(an_expr_node_ptr  expr)
+/*
+The given expression is a GNU-style binary conditional expression of the form
+"op1 ?: op2".  Turn it into "(tmp = op1, tmp) ? tmp : op2".
+*/
+{
+  an_expr_node_ptr  op1 = expr->variant.operation.operands, op2 = op1->next;
+  an_expr_node_ptr  tmp;
+
+  tmp = make_reusable_copy(op1, /*vars_can_change=*/TRUE);
+  /* The first operand of a binary question operator has not been converted
+     to the result type nor has it been transformed into a boolean expression.
+     Those operations must therefore be applied here. */
+  tmp = add_cast_if_necessary(tmp, expr->type);
+  op1 = normalize_boolean_controlling_expr(op1);
+  op1->next = tmp;
+  tmp->next = op2;
+  expr->variant.operation.operands = op1;
+  expr->variant.operation.kind = (an_expr_operator_kind)eok_question;
+}  /* lower_binary_conditional */
+
+#endif /* GNU_EXTENSIONS_ALLOWED */
+
+static void lower_c99_operator(an_expr_node_ptr  expr)
+/*
+The given expression should be an operation.  If it is a complex or an
+imaginary operation, replace it by IL that is compatible with C89 IL.
+Otherwise, do nothing.
+*/
+{
+  check_assertion(expr->kind == (an_expr_node_kind)enk_operation);
+  switch (expr->variant.operation.kind) {
+#if LOWER_COMPLEX
+    case eok_xnegate:
+      lower_c99_xnegate(expr);
+      break;
+    case eok_xadd:
+      lower_c99_xadd(expr);
+      break;
+    case eok_xsubtract:
+      lower_c99_xsubtract(expr);
+      break;
+    case eok_xmultiply:
+      lower_c99_xmultiply(expr);
+      break;
+    case eok_xdivide:
+      lower_c99_xdivide(expr);
+      break;
+    case eok_xeq:
+      lower_c99_xeq(expr);
+      break;
+    case eok_xne:
+      lower_c99_xne(expr);
+      break;
+    case eok_xassign:
+      expr->variant.operation.kind = (an_expr_operator_kind)eok_sassign;
+      break;
+    case eok_xadd_assign:
+      lower_c99_xadd_assign(expr);
+      break;
+    case eok_xsubtract_assign:
+      lower_c99_xsubtract_assign(expr);
+      break;
+    case eok_xmultiply_assign:
+      lower_c99_xmultiply_assign(expr);
+      break;
+    case eok_xdivide_assign:
+      lower_c99_xdivide_assign(expr);
+      break;
+    case eok_jmultiply:
+      lower_c99_jmultiply(expr);
+      break;
+    case eok_jdivide:
+      lower_c99_jdivide(expr);
+      break;
+#endif /* LOWER_COMPLEX */
+    case eok_cast:
+    case eok_bool_cast:
+      lower_c99_cast(expr);
+      break;
+    case eok_iadd_assign:
+    case eok_isubtract_assign:
+    case eok_imultiply_assign:
+    case eok_idivide_assign:
+    case eok_remainder_assign:
+    case eok_shiftl_assign:
+    case eok_shiftr_assign:
+    case eok_and_assign:
+    case eok_or_assign:
+    case eok_xor_assign:
+    case eok_fadd_assign:
+    case eok_fsubtract_assign:
+    case eok_fmultiply_assign:
+    case eok_fdivide_assign:
+      /* Compound assignments to bool don't exist in C89, and
+         must be lowered to get the value reduced to 0/1. */
+      if (is_bool_type(expr->type)) {
+        lower_bool_compound_assignment(expr, /*is_lvalue=*/FALSE);
+      }  /* if */
+      break;
+    case eok_ipost_incr:
+    case eok_ipre_incr:
+    case eok_ipost_decr:
+    case eok_ipre_decr:
+      /* Increments/decrements of bool set the value to 1 or 0. */
+      if (is_bool_type(expr->type)) {
+        lower_bool_incr_decr(expr);
+      }  /* if */
+      break;
+#if GNU_EXTENSIONS_ALLOWED
+    case eok_binary_question:
+      lower_binary_conditional(expr);
+      break;
+#endif /* GNU_EXTENSIONS_ALLOWED */
+    default:
+      /* Nothing needs to be done. */
+      break;
+  }  /* switch */
+}  /* lower_c99_operator */
+
+#if LOWER_COMPLEX
+
+static void lower_c99_complex_constant(a_constant_ptr  constant)
+/*
+Replace the given ck_complex constant by a ck_aggregate constant structure
+that can initialize a lowered complex variable.  (Since complex constants are
+allocated in file scope, the lowered structure must also be placed there.)
+*/
+{
+  a_constant_ptr  real_part, imag_part, pair;
+  a_float_kind    fkind = skip_typerefs(constant->type)->variant.float_kind;
+  a_type_ptr      lowered_type = lowered_complex_type(fkind);
+
+  real_part = fs_constant((a_constant_repr_kind)ck_float);
+  real_part->type = float_type(fkind);
+  memcpy((char *)&real_part->variant.float_value,
+         (char *)&constant->variant.complex_value->real,
+         sizeof(an_internal_float_value));
+  imag_part = fs_constant((a_constant_repr_kind)ck_float);
+  imag_part->type = float_type(fkind);
+  memcpy((char *)&imag_part->variant.float_value,
+         (char *)&constant->variant.complex_value->imag,
+         sizeof(an_internal_float_value));
+  real_part->next = imag_part;
+
+  pair = fs_constant((a_constant_repr_kind)ck_aggregate);
+  pair->type = lowered_type->variant.class_struct_union.field_list->type;
+  check_assertion(is_array_type(pair->type));
+  pair->variant.aggregate.first_constant = real_part;
+  pair->variant.aggregate.last_constant = imag_part;
+
+  set_constant_kind(constant, (a_constant_repr_kind)ck_aggregate);
+  constant->type = lowered_type;
+  constant->variant.aggregate.first_constant = pair;
+  constant->variant.aggregate.last_constant = pair;
+}  /* lower_c99_complex_constant */
+
+#endif /* LOWER_COMPLEX */
+
+void lower_c99_constant(a_constant_ptr  constant)
+/*
+If the given constant contains C99-specific constructs (like _Complex values),
+replace them by a representation compatible with C89.
+*/
+{
+  switch (constant->kind) {
+    case ck_complex:
+#if LOWER_COMPLEX
+      lower_c99_complex_constant(constant);
+#endif /* LOWER_COMPLEX */
+      break;
+    case ck_aggregate:
+      lower_c99_constant_list(constant->variant.aggregate.first_constant);
+      break;
+    case ck_imaginary:
+#if LOWER_COMPLEX
+      /* Represent the constant as a regular floating-point constant.
+         Its type will similarly be adjusted. */
+      constant->kind = (a_constant_repr_kind)ck_float;
+#endif /* LOWER_COMPLEX */
+      break;
+    case ck_address:
+      switch (constant->variant.address.kind) {
+        case abk_routine:
+          /* Routines will be visited from the scope. */
+          break;
+        case abk_variable:
+          /* Variables will be visited from the scope. */
+          break;
+        case abk_constant:
+          /* Nothing to be done (appears only for addresses of string
+             constants). */
+          break;
+        case abk_label:
+          /* Nothing to be done. */
+          break;
+        default:
+          unexpected_condition_str("Bad c99 address const kind");
+      }  /* switch */
+      break;
+    case ck_init_repeat:
+      lower_c99_constant(constant->variant.init_repeat.constant);
+      break;
+    case ck_designator:
+      /* Note that designated initializers for unions remain even when
+         LOWER_DESIGNATED_INITIALIZERS is TRUE. */
+      break;
+    case ck_error:
+    case ck_integer:
+    case ck_float:
+    case ck_string:
+      /* Nothing to be done. */
+      break;
+    case ck_dynamic_init:  /* Not expected here. */
+    default:
+      unexpected_condition_str("Invalid C99 constant");
+      break;
+  }  /* switch */
+}  /* lower_c99_constant */
+
+
+#if !LOWER_COMPLEX
+/*ARGSUSED*/  /* <-- expr is not used in that case. */
+#endif /* !LOWER_COMPLEX */
+static void lower_c99_constant_expr(an_expr_node_ptr  expr)
+/*
+Transform the given enk_constant expression to remove certain C99-specific
+constructs.
+*/
+{
+#if LOWER_COMPLEX
+  if (is_imaginary_type(expr->type)) {
+    /* Turn the imaginary constant into a real floating point constant. */
+    lower_c99_constant(expr->variant.constant);
+  } else if (is_complex_type(expr->type)) {
+    /* Replace this node by a reference to a static variable initialized
+       with an aggregate representing the constant complex value. */
+    a_variable_ptr  tmp;
+    a_constant_ptr  constant = expr->variant.constant;
+    if (constant->source_corresp.assoc_info == NULL) {
+      /* No static variable was created for this constant yet. */
+      tmp = make_temporary_in_scope(expr->type,
+                                    scope_stack[DEPTH_OF_FILE_SCOPE].il_scope,
+                                    /*force_static=*/FALSE);
+      tmp->init_kind = (an_init_kind)initk_static;
+      if (!in_file_scope(constant)) {
+        /* The constant is local to a function (this happens, for example,
+           when RECORD_CONSTANT_EXPRESSIONS_IN_IL is TRUE).  Make a copy
+           in the file scope so it can be pointed to from the file-scope
+           variable. */
+        a_memory_region_number region_to_switch_back_to;
+        switch_to_file_scope_region(&region_to_switch_back_to);
+        constant = alloc_unshared_constant(constant);
+        switch_back_to_original_region(region_to_switch_back_to);
+      }  /* if */
+      tmp->initializer.constant = constant;
+      lower_c99_constant(tmp->initializer.constant);
+      constant->source_corresp.assoc_info = (char*)tmp;
+    } else {
+      /* Reuse the previously created temporary. */
+      tmp = (a_variable_ptr)constant->source_corresp.assoc_info;
+    }  /* if */
+    overwrite_node(expr, var_rvalue_expr(tmp));
+  }  /* if */
+#endif /* LOWER_COMPLEX */
+}  /* lower_c99_constant_expr */
+
+
+/*
+A list of statements that initialize temporaries for lowered
+compound literals, to be inserted once we get back up to statement
+level.
+*/
+static a_statement_ptr temp_init_statements;
+
+
+static void add_to_end_of_temp_init_statements_list(a_statement_ptr stmt)
+/*
+Add the indicated statement to the end of the temp_init_statements list.
+*/
+{
+  if (temp_init_statements == NULL) {
+    temp_init_statements = stmt;
+  } else {
+    a_statement_ptr end_of_list = temp_init_statements;
+    while (end_of_list->next != NULL) end_of_list = end_of_list->next;
+    end_of_list->next = stmt;
+  }  /* if */
+  stmt->next = NULL;
+}  /* add_to_end_of_temp_init_statements_list */
+
+
+static void lower_c99_temp_init(an_expr_node_ptr expr)
+/*
+Lower the given enk_temp_init expression.  An enk_temp_init is used
+in C99 mode to represent a compound literal.
+*/
+{
+  a_dynamic_init_ptr dip = expr->variant.init.dynamic_init;
+  a_variable_ptr     var;
+  a_type_ptr         temp_type;
+  a_boolean          result_is_addr;
+  an_insert_location insert_location;
+  an_init_pos_descr  ipd;
+  a_boolean          keep_dynamic_init;
+
+  /* This routine is similar to lower_temp_init. */
+  /* The compound literal is rewritten to use a temporary.  The temporary
+     is initialized to the constant part of the aggregate, and code is
+     generated for any non-constant parts. */
+  /* Determine the type of the temporary. */
+  temp_type = expr->type;
+  result_is_addr = expr->variant.init.result_is_addr;
+  if (result_is_addr) {
+    /* The value of the enk_temp_init node is the address of the
+       temporary, so drop the pointer-to to get the temporary type. */
+    temp_type = type_pointed_to(temp_type);
+  }  /* if */
+  /* Create the temporary variable.  Note that compound literals created
+     outside of functions do not use enk_temp_init so they are not
+     seen here (the front end creates an initialized static variable
+     for them). */
+  dip->variable = var = make_lowered_temporary(temp_type);
+  if (dip->is_partially_initialized_compound_literal) {
+    var->is_partially_initialized = TRUE;
+  }  /* if */
+  if (is_variably_modified_type(temp_type)) {
+    var->has_variably_modified_type = TRUE;
+  }  /* if */
+  /* Change the enk_temp_init to a reference to the value or address
+     of the temporary. */
+  if (result_is_addr) {
+    set_expr_node_kind(expr, (an_expr_node_kind)enk_variable_address);
+    /* The address of the temporary escapes (or might escape) into the
+       surrounding context, so set its address_taken flag. */
+    set_variable_address_taken(var);
+  } else {
+    set_expr_node_kind(expr, (an_expr_node_kind)enk_variable);
+  }  /* if */
+  expr->variant.variable = var;
+  /* Set the insert point preceding the (modified) original expression. */
+  set_expr_insert_location(expr, &insert_location);
+  set_var_init_pos_descr(var, &ipd);
+  /* Lower the initialization. */
+  if (dip->kind == (a_dynamic_init_kind)dik_constant ||
+      dip->kind == (a_dynamic_init_kind)dik_nonconstant_aggregate) {
+    lower_designated_initializers(dip->variant.constant);
+  }  /* if */
+  lower_dynamic_init(dip, &ipd,
+                     (an_expr_node_ptr)NULL, (an_expr_node_ptr)NULL,
+                     (a_constructor_init_ptr)NULL, LDIO_NONE,
+                     /*others_follow_in_aggr=*/FALSE,
+                     &insert_location,
+                     &keep_dynamic_init,
+                     (a_constant **)NULL);
+
+  if (var->has_variably_modified_type) {
+    /* If the variable has variably-modified type, put out an stmk_vla_decl
+       for it. */
+    a_statement_ptr stmk_vla_decl_stmt =
+                              alloc_statement((a_statement_kind)stmk_vla_decl);
+    stmk_vla_decl_stmt->variant.vla.is_typedef_decl = FALSE;
+    stmk_vla_decl_stmt->variant.vla.variant.variable = var;
+    add_to_end_of_temp_init_statements_list(stmk_vla_decl_stmt);
+  }  /* if */
+  if (keep_dynamic_init) {
+    /* Add an stmk_init statement for the constant part of the temporary
+       initialization. */
+    a_statement_ptr stmk_init_stmt =
+                                  alloc_statement((a_statement_kind)stmk_init);
+    stmk_init_stmt->variant.dynamic_init = dip;
+    /* Put the statement on a list to be inserted when we get back to
+       statement level. */
+    add_to_end_of_temp_init_statements_list(stmk_init_stmt);
+    var->init_kind = (an_init_kind)initk_dynamic;
+    var->initializer.dynamic = dip;
+  }  /* if */
+}  /* lower_c99_temp_init */
+
+
+static void lower_c99_expr_list(an_expr_node_ptr  list,
+                                unsigned int      lvalue_mask)
+/*
+*/
+{
+  an_expr_node_ptr  expr;
+
+  for (expr = list; expr != NULL; expr = expr->next) {
+    a_boolean  used_as_lvalue = (lvalue_mask & 1);
+    lower_c99_expr(expr, used_as_lvalue);
+    lvalue_mask >>= 1;
+  }  /* if */
+}  /* lower_c99_expr_list */
+
+
+#if !MINIMAL_INLINING
+/*ARGSUSED*/ /* <-- statement is not used in this case. */
+#endif /* !MINIMAL_INLINING */
+static void lower_c99_expr_full(an_expr_node_ptr  expr,
+                                a_statement_ptr   statement,
+                                a_boolean         used_as_lvalue)
+/*
+Transform the given expression to remove certain C99-specific constructs.
+If statement is non-NULL, expr is the expression of the expression
+statement "statement".  See lower_c99_expr for an interface without the
+second parameter.
+*/
+{
+  unsigned int  lvalue_mask = 0, bool_controlling_expr_mask = 0;
+
+  switch (expr->kind) {
+    case enk_operation:
+      /* First lower all the operands (if any). */
+      /* Determine which operands if any are lvalues, and whether or not
+         the operand has boolean-controlling-expression operands. */
+      set_lvalue_and_boolean_controlling_expr_masks(
+                                                 expr, used_as_lvalue,
+                                                 &lvalue_mask,
+                                                 &bool_controlling_expr_mask);
+      lower_c99_expr_list(expr->variant.operation.operands, lvalue_mask);
+      /* Then transform the current operator if needed. */
+      lower_c99_operator(expr);
+#if LOWER_LVALUE_RETURNING_OPERATIONS
+      /* Transform lvalue-returning "?" and "," operators into valid C. */
+      lower_operations_returning_lvalue_instead_of_usual_rvalue(
+                                                        expr, used_as_lvalue);
+#endif /* LOWER_LVALUE_RETURNING_OPERATIONS */
+#if MINIMAL_INLINING
+      if (expr->variant.operation.kind == (an_expr_operator_kind)eok_call) {
+        /* Do inlining of a call if appropriate. */
+        if (inlining_enabled) do_inlining_of_call(expr, statement);
+      }  /* if */
+#endif /* MINIMAL_INLINING */
+      break;
+    case enk_constant:
+      lower_c99_constant_expr(expr);
+      break;
+    case enk_temp_init:
+      lower_c99_temp_init(expr);
+      break;
+    case enk_routine_address:
+    case enk_variable:
+    case enk_variable_address:
+    case enk_field:
+    case enk_address_of_ellipsis:
+      /* Nothing to be done. */
+      break;
+    case enk_runtime_sizeof:
+      if (!expr->variant.runtime_sizeof.is_type) {
+        lower_c99_expr(expr->variant.runtime_sizeof.variant.expr,
+                       /*used_as_lvalue=*/FALSE);
+      }  /* if */
+      break;
+#if GNU_EXTENSIONS_ALLOWED
+    case enk_statement:
+      /* GNU C statement expression, ({...}). */
+      lower_c99_statement(expr->variant.statement);
+      break;
+#endif /* GNU_EXTENSIONS_ALLOWED */
+    default:
+      unexpected_condition_str("Invalid C99 IL expression kind");
+      break;
+  }  /* switch */
+}  /* lower_c99_expr_full */
+
+
+void lower_c99_expr(an_expr_node_ptr  expr,
+                    a_boolean         used_as_lvalue)
+/*
+Do C99 lowering on the indicated expression.  If used_as_lvalue is TRUE, the
+given expression is used as an lvalue (e.g., assigned to).
+*/
+{
+  lower_c99_expr_full(expr, (a_statement_ptr)NULL, used_as_lvalue);
+}  /* lower_c99_expr */
+
+
+static void end_of_c99_full_expr(void)
+/*
+Do end-of-full-expression processing for C99 lowering.
+*/
+{
+  /* Release any reable temporaries that were allocated. */
+  release_reusable_temporaries();
+}  /* end_of_c99_full_expr */
+
+
+void lower_c99_full_expr(an_expr_node_ptr expr)
+/*
+Do C99 lowering on the indicated full expression.  A full expression is
+one not contained inside another expression.
+*/
+{
+  lower_c99_expr(expr, /*used_as_lvalue=*/FALSE);
+  end_of_c99_full_expr();
+}  /* lower_c99_full_expr */
+
+
+static void lower_c99_vla_dimension(a_vla_dimension_ptr vdp)
+/*
+Lower the expression in a VLA dimension entry.
+*/
+{
+  lower_c99_full_expr(vdp->dimension_expr);
+#if MINIMAL_INLINING
+  /* Catch constant nonpositive sizes introduced by inlining. */
+  { an_expr_node_ptr expr = vdp->dimension_expr;
+    if (is_constant_node(expr)) {
+      a_constant_ptr con = expr->variant.constant;
+      if (con->kind == (a_constant_repr_kind)ck_integer &&
+	  sign_of_integer_constant(con) <= 0) {
+	pos_error(ec_array_size_must_be_positive, &vdp->position);
+      }  /* if */
+    }  /* if */
+  }
+#endif /* MINIMAL_INLINING */
+}  /* lower_c99_vla_dimension */
+
+
+static void lower_c99_stmk_init(a_statement_ptr statement)
+/*
+Do C99 lowering on the indicated stmk_init statement.
+*/
+{
+  a_dynamic_init_ptr dip = statement->variant.dynamic_init;
+
+  /* This routine is similar to lower_stmk_init. */
+  switch (dip->kind) {
+    case dik_constant:
+      /* A case that's valid in C89.  Lower the subtree but leave the
+         stmk_init statement. */
+      lower_c99_constant(dip->variant.constant);
+      break;
+    case dik_expression:
+      /* A case that's valid in C89.  Lower the subtree but leave the
+         stmk_init statement. */
+      lower_c99_full_expr(dip->variant.expression);
+      break;
+    case dik_nonconstant_aggregate:
+      /* An aggregate containing some non-constant parts. */
+      /* This is not valid in C89, so convert the nonconstant parts to
+         executable code. */
+      { an_insert_location insert_location;
+        a_boolean          keep_dynamic_init;
+        an_init_pos_descr  ipd;
+        a_variable_ptr     var = dip->variable;
+
+        check_assertion(var != NULL);
+        set_insert_location(statement, &insert_location);
+        set_var_init_pos_descr(var, &ipd);
+        lower_dynamic_init(dip, &ipd,
+                           (an_expr_node_ptr)NULL, (an_expr_node_ptr)NULL,
+                           (a_constructor_init_ptr)NULL, LDIO_FULL_EXPR,
+                           /*others_follow_in_aggr=*/FALSE,
+                           &insert_location, &keep_dynamic_init,
+                           (a_constant **)NULL);
+        if (!keep_dynamic_init) {
+          /* Delete the stmk_init statement. */
+          turn_statement_into_noop(statement);
+        }  /* if */
+      }
+      break;
+    default:
+      unexpected_condition_str("lower_c99_stmk_init: bad kind");
+  }  /* switch */
+}  /* lower_c99_stmk_init */
+
+
+static void lower_c99_constant_list(a_constant_ptr constant_list)
+/*
+Do C99 lowering on a constant list.
+*/
+{
+  a_constant_ptr constant;
+
+  for (constant = constant_list;
+       constant != NULL;
+       constant = constant->next) {
+    lower_c99_constant(constant);
+  }  /* if */
+}  /* lower_c99_constant_list */
+
+
+static void lower_c99_statement_list(a_statement_ptr statement_list)
+/*
+Do C99 lowering on the indicated statement list.
+*/
+{
+  a_statement_ptr statement;
+
+  for (statement = statement_list;
+       statement != NULL;
+       statement = statement->next) {
+    lower_c99_statement(statement);
+  }  /* for */
+}  /* lower_c99_statement_list */
+
+
+static void lower_c99_statement(a_statement_ptr statement)
+/*
+Do C99 lowering on the indicated statement.
+*/
+{
+  if (statement != NULL) {
+    a_statement_ptr   saved_temp_init_statements = temp_init_statements;
+    a_source_position saved_error_position;
+
+    temp_init_statements = NULL;
+    /* Set the error position to the statement position, in case there is
+       an error in lowering. */
+    saved_error_position = error_position;
+    set_position_from_stmt_source_position(error_position,
+                                           statement->position);
+    if (statement->expr != NULL) {
+      /* Lower the expression.  For an expression statement, pass the
+         statement pointer to allow better inlining. */
+      lower_c99_expr_full(statement->expr,
+                          (statement->kind == (a_statement_kind)stmk_expr) ?
+                                            statement : (a_statement_ptr)NULL,
+                          /*used_as_lvalue=*/FALSE);
+      end_of_c99_full_expr();
+    }  /* if */
+    switch (statement->kind) {
+      case stmk_expr:
+      case stmk_goto:
+      case stmk_label:
+#if GNU_EXTENSIONS_ALLOWED
+      case stmk_assigned_goto:
+#endif /* GNU_EXTENSIONS_ALLOWED */
+      case stmk_return:
+      case stmk_asm:
+#if ASM_FUNCTION_ALLOWED
+      case stmk_asm_func_body:
+#endif /* ASM_FUNCTION_ALLOWED */
+#if GENERATE_SOURCE_SEQUENCE_LISTS
+      case stmk_decl:
+#endif /* GENERATE_SOURCE_SEQUENCE_LISTS */
+      case stmk_set_vla_size:
+      case stmk_vla_decl:
+      case stmk_vla_dealloc:
+#if REPRESENT_EMPTY_STATEMENTS_IN_IL
+      case stmk_empty:
+#endif /* REPRESENT_EMPTY_STATEMENTS_IN_IL */
+        /* Nothing to lower. */
+        break; 
+      case stmk_if:
+        lower_c99_statement(statement->variant.if_stmt.then_statement);
+        if (statement->variant.if_stmt.else_statement != NULL) {
+          lower_c99_statement(statement->variant.if_stmt.else_statement);
+        }  /* if */
+        break;
+      case stmk_while:
+      case stmk_end_test_while:
+        lower_c99_statement(statement->variant.loop_statement);
+        break;
+      case stmk_for:
+        { a_for_loop_ptr flp = statement->variant.for_loop.extra_info;
+          if (flp->initialization != NULL) {
+            a_statement_ptr init_stmt = flp->initialization, init_stmt_next;
+            lower_c99_statement(init_stmt);
+            /* If the initialization was rewritten as a sequence of statements,
+               make it into a block, because the stmk_for can only point at a
+               single statement. */
+            init_stmt_next = init_stmt->next;
+            if (init_stmt_next != NULL) {
+              init_stmt->next = NULL;
+              change_statement_into_block(init_stmt, &init_stmt);
+              init_stmt->next = init_stmt_next;
+            }  /* if */
+          }  /* if */
+          if (flp->increment != NULL) {
+            lower_c99_full_expr(flp->increment);
+          }  /* if */
+        }
+        lower_c99_statement(statement->variant.for_loop.statement);
+        break;
+      case stmk_block:
+        { a_context context;
+          a_scope_ptr scope = statement->variant.block.extra_info->assoc_scope;
+          if (scope != NULL) {
+            /* The block has an associated scope.  Push it. */
+            push_context(&context, scope, (an_object_lifetime_ptr)NULL);
+          }  /* if */
+          lower_c99_statement_list(statement->variant.block.statements);
+          if (scope != NULL) pop_context();
+        }
+        break;
+      case stmk_switch:
+        { a_switch_clause_ptr scp;
+          /* Walk the switch clause list. */
+          for (scp = statement->variant.switch_stmt.clause_list;
+               scp != NULL;
+               scp = scp->next) {
+            lower_c99_constant_list(scp->constant_list);
+            lower_c99_statement_list(scp->statements);
+          }  /* for */
+        }
+        lower_c99_statement(statement->variant.switch_stmt.body_statement);
+        break;
+      case stmk_init:
+        lower_c99_stmk_init(statement);
+        break;
+      default:
+        unexpected_condition_str("lower_c99_statement: bad statement kind");
+    }  /* switch */
+    if (temp_init_statements != NULL) {
+      /* Insert statements generated for lowering of compound literals.
+         They are inserted preceding the current statement. */
+      an_insert_location insert_location;
+      a_statement_ptr    orig_stmt;
+      change_statement_into_block(statement, &orig_stmt);
+      set_block_start_insert_location(statement, &insert_location);
+      while (temp_init_statements != NULL) {
+        a_statement_ptr stmt = temp_init_statements;
+        temp_init_statements = stmt->next;
+        stmt->next = NULL;
+        insert_statement(stmt, &insert_location);
+      }  /* while */
+    }  /* if */
+    temp_init_statements = saved_temp_init_statements;
+    error_position = saved_error_position;
+  }  /* if */
+}  /* lower_c99_statement */
+
+
+static void lower_c99_initializer(an_init_kind    init_kind,
+                                  an_initializer  *initializer)
+/*
+Do C99 lowering for an initializer (e.g., from a variable).  init_kind
+indicates the kind of initialization, and *initializer provides the details.
+*/
+{
+  switch (init_kind) {
+    case initk_static:
+      /* The initializer is a constant. */
+      lower_c99_constant(initializer->constant);
+      break;
+    case initk_dynamic:
+      /* The initializer is dynamic. */
+      /* That's handled when the stmk_init statement comes up. */
+      break;
+    case initk_function_local:
+      /* Local static variable inits are handled at the scope level. */
+      break;
+    case initk_none:
+      /* Nothing to be done. */
+      break;
+    case initk_zero:
+      /* Should only appear when lowering C++ IL. */
+    default:
+      unexpected_condition_str("lower_c99_initializer: bad init kind");
+  }  /* switch */
+}  /* lower_c99_initializer */
+
+
+static void lower_c99_source_correspondence(
+                                       a_source_correspondence *source_corresp)
+/*
+Do C99 lowering on the indicated source correspondence entry.
+*/
+{
+#if REWRITE_UCN_ESCAPE_CHAR_IN_LOWERING
+  rewrite_ucns_in_name(source_corresp);
+#endif /* REWRITE_UCN_ESCAPE_CHAR_IN_LOWERING */
+}  /* lower_c99_source_correspondence */
+
+
+static void lower_c99_variable(a_variable_ptr var)
+/*
+Do C99 lowering on the indicated variable and its subtree.
+*/
+{
+  a_source_position saved_error_position;
+
+  /* Set the error position to the variable position, in case there is
+     an error in lowering. */
+  saved_error_position = error_position;
+  error_position = var->source_corresp.decl_position;
+  lower_c99_source_correspondence(&var->source_corresp);
+  lower_c99_initializer(var->init_kind, &var->initializer);
+#if GNU_EXTENSIONS_ALLOWED
+  if (force_variable_definition_via_zeroing && var->is_not_common &&
+      var->storage_class == (a_storage_class)sc_unspecified &&
+      var->init_kind == (an_init_kind)initk_none) {
+    /* GNU C allows variables without initializers to be marked as "nocommon",
+       which indicates that such variables are nontentative definitions.
+       This can be translated to plain C IL by providing an explicitly
+       zeroing initializer. */
+    var->init_kind = (an_init_kind)initk_zero;
+  }  /* if */
+#endif /* GNU_EXTENSIONS_ALLOWED */
+  error_position = saved_error_position;
+}  /* lower_c99_variable */
+
+
+static void lower_c99_type(a_type_ptr type)
+/*
+Do C99 lowering on the indicated type.  Note that, at present, this
+need be called only for named types and tags, i.e., the things that are
+on the scope types list.
+*/
+{
+#if REWRITE_UCN_ESCAPE_CHAR_IN_LOWERING
+  /* As of now, the only reason types are lowered is to handle UCNs
+     in names, so if there are no UCNs avoid some processing. */
+  if (il_header.UCN_identifiers_used) {
+    lower_c99_source_correspondence(&type->source_corresp);
+    if (type->kind == (a_type_kind)tk_struct ||
+        type->kind == (a_type_kind)tk_union) {
+      /* Visit fields of structs and unions to rewrite UCNs in their names. */
+      a_field_ptr field = type->variant.class_struct_union.field_list;
+      for (; field != NULL; field = field->next) {
+        lower_c99_source_correspondence(&field->source_corresp);
+      }  /* for */
+    }  /* if */
+  }  /* if */
+#endif /* REWRITE_UCN_ESCAPE_CHAR_IN_LOWERING */
+}  /* lower_c99_type */
+
+
+static void lower_c99_routine(a_routine_ptr routine)
+/*
+Do C99 lowering on the indicated routine (the header, not the body).
+*/
+{
+  lower_c99_source_correspondence(&routine->source_corresp);
+}  /* lower_c99_routine */
+
+
+static void lower_c99_scope(a_scope_ptr scope)
+/*
+Do C99 lowering for all entities in and under the given scope.
+*/
+{
+  a_variable_ptr                   variable;
+  a_type_ptr                       type;
+  a_routine_ptr                    routine;
+  a_scope_ptr                      block_scope;
+  a_vla_dimension_ptr              vla_dim;
+  a_local_static_variable_init_ptr lsvip;
+  a_context                        context;
+  a_scope_ptr                      saved_innermost_function_scope =
+                                                      innermost_function_scope;
+
+  if (scope->kind == (a_scope_kind)sck_function) {
+    /* Visit all VLA dimension expressions for parameters before pushing the
+       function scope.  This matters when there are compound literals in
+       the dimension expression. */
+    for (vla_dim = scope->vla_dimensions;
+         vla_dim != NULL;
+         vla_dim = vla_dim->next) {
+      /* Entries from prototype scopes are handled above. */
+      if (vla_dim->in_prototype_scope) {
+        /* Temporarily indicate that we're not inside a function. */
+        innermost_function_scope = NULL;
+        lower_c99_vla_dimension(vla_dim);
+        innermost_function_scope = saved_innermost_function_scope;
+      }  /* if */
+    }  /* for */
+  }  /* if */
+  push_context(&context, scope, (an_object_lifetime_ptr)NULL);
+  /* Mark the scope as lowered.  This is used by
+     check_for_done_with_memory_region to tell whether the code for a function
+     has been lowered yet. */
+  mark_as_visited(scope);
+  switch (scope->kind) {
+    case sck_file:
+    case sck_block:
+      /* Nothing to lower. */
+      break;
+    case sck_function:
+      innermost_function_scope = scope;
+      /* Lower all parameters. */
+      for (variable = scope->variant.routine.parameters;
+           variable != NULL;
+           variable = variable->next) {
+        lower_c99_variable(variable);
+      }  /* for */
+      break;
+    default:
+      unexpected_condition_str("lower_c99_scope: bad scope kind");
+  }  /* switch */
+  /* Visit all nonstatic variables. */
+  for (variable = scope->nonstatic_variables;
+       variable != NULL;
+       variable = variable->next) {
+    lower_c99_variable(variable);
+  }  /* for */
+  /* Visit all static variables. */
+  for (variable = scope->variables;
+       variable != NULL;
+       variable = variable->next) {
+    lower_c99_variable(variable);
+  }  /* for */
+  /* Visit all types. */
+  for (type = scope->types;
+       type != NULL;
+       type = type->next) {
+    lower_c99_type(type);
+  }  /* for */
+  /* Visit all routines (the headers, not the bodies). */
+  for (routine = scope->routines;
+       routine != NULL;
+       routine = routine->next) {
+    lower_c99_routine(routine);
+  }  /* for */
+  /* Visit all block scopes (only present in function and block scopes). */
+  for (block_scope = scope->scopes;
+       block_scope != NULL;
+       block_scope = block_scope->next) {
+    lower_c99_scope(block_scope);
+  }  /* for */
+  /* Visit all VLA dimension expressions. */
+  for (vla_dim = scope->vla_dimensions;
+       vla_dim != NULL;
+       vla_dim = vla_dim->next) {
+    /* Entries from prototype scopes are handled above. */
+    if (!vla_dim->in_prototype_scope) {
+      lower_c99_vla_dimension(vla_dim);
+    }  /* if */
+  }  /* for */
+  /* Visit all initializers for local static variables. */
+  for (lsvip = scope->local_static_variable_inits;
+       lsvip != NULL;
+       lsvip = lsvip->next) {
+    lower_c99_initializer(lsvip->init_kind, &lsvip->initializer);
+  }  /* for */
+  if (scope->kind == (a_scope_kind)sck_function) {
+    /* Lower the function block statement. */
+    lower_c99_statement(scope->assoc_block);
+#if MINIMAL_INLINING
+    if (inlining_enabled && scope->variant.routine.ptr->is_inline) {
+      /* For an inline routine, set the inlinable flag now that the body has
+         been processed. */
+      set_up_routine_for_inlining(scope);
+    }  /* if */
+#endif /* MINIMAL_INLINING */
+  } else if (scope->kind == (a_scope_kind)sck_file) {
+#if MINIMAL_INLINING
+    if (inlining_enabled) {
+      /* For any inline routines for which all calls were expanded inline,
+         mark the routines as being unreferenced. */
+      mark_inlined_routines_as_unreferenced();
+    }  /* if */
+#endif /* MINIMAL_INLINING */
+  }  /* if */
+  pop_context();
+  innermost_function_scope = saved_innermost_function_scope;
+}  /* lower_c99_scope */
+
+#if LOWER_COMPLEX
+
+static void lower_c99_imaginary_type(a_float_kind  kind,
+                                     char          *name)
+/*
+Lower the C99 imaginary type whose precision is given by kind.
+The lowered form is a typedef to one of the floating-point types.
+The lowered type is given the name indicated by "name".
+*/
+{
+  if (imaginary_type_used_in_primary_IL(kind)) {
+    a_type_ptr  im_type = imaginary_type(kind);
+
+    set_type_kind(im_type, (a_type_kind)tk_typeref);
+    im_type->variant.typeref.type = float_type(kind);
+    im_type->source_corresp.name = alloc_il((sizeof_t)(strlen(name)+1));
+    strcpy(im_type->source_corresp.name, name);
+    add_to_front_of_file_scope_types_list(im_type);
+  }  /* if */
+}  /* lower_c99_imaginary_type */
+
+
+static void lower_c99_complex_type(a_float_kind  kind,
+                                   char          *name)
+/*
+Lower the C99 complex type whose precision is given by kind (if it was used).
+The lowered form is a typedef to a struct containing an array of
+two floating-point values of the appropriate kind.
+The lowered type is given the name indicated by "name".
+*/
+{
+  if (complex_type_used_in_primary_IL(kind)) {
+    a_type_ptr   cmplx_type = complex_type(kind);
+    a_type_ptr   lowered_repr = lowered_complex_type(kind);
+
+    /* Typedef the complex type to its lowered representation. */
+    set_type_kind(cmplx_type, (a_type_kind)tk_typeref);
+    cmplx_type->source_corresp.name = alloc_il((sizeof_t)(strlen(name)+1));
+    strcpy(cmplx_type->source_corresp.name, name);
+    cmplx_type->variant.typeref.type = lowered_repr;
+#if MAINTAIN_NEEDED_FLAGS
+    if (needed_flag_is_set(&cmplx_type->source_corresp)) {
+      mark_as_needed((char *)lowered_repr, iek_type);
+      set_class_definition_needed_flag(lowered_repr);
+      set_class_keep_definition_in_il(lowered_repr);
+    }  /* if */
+#endif /* MAINTAIN_NEEDED_FLAGS */
+    /* Link the types into the IL (in the right order). */
+    add_to_front_of_file_scope_types_list(cmplx_type);
+    add_to_front_of_file_scope_types_list(cmplx_type->variant.typeref.type);
+  }  /* if */
+}  /* lower_c99_complex_type */
+
+#endif /* LOWER_COMPLEX */
+#if LOWER_COMPLEX
+
+static void lower_c99_nonreal_float_types(void)
+/*
+Replace the imaginary and complex C99 types by their lowered representations.
+*/
+{
+  lower_c99_imaginary_type((a_float_kind)fk_float, "_Imaginary_float");
+  lower_c99_imaginary_type((a_float_kind)fk_double, "_Imaginary_double");
+  lower_c99_imaginary_type((a_float_kind)fk_long_double,
+                           "_Imaginary_long_double");
+  lower_c99_complex_type((a_float_kind)fk_float, "_Complex_float");
+  lower_c99_complex_type((a_float_kind)fk_double, "_Complex_double");
+  lower_c99_complex_type((a_float_kind)fk_long_double, "_Complex_long_double");
+}  /* lower_c99_nonreal_float_types */
+
+#endif /* LOWER_COMPLEX */
+
+static void lower_c99_bool_type(void)
+/*
+Replace the C99 _Bool type by its lowered representation.
+*/
+{
+  if (bool_type_used_in_primary_IL()) {
+    a_type_ptr type = bool_type();
+    /* Clear the bool flag and make this a simple integral type. */
+    type->variant.integer.bool_type = FALSE;
+  }  /* if */
+}  /* lower_c99_bool_type */
+
+
+void lower_c99_il_memory_region(a_memory_region_number region_number)
+/*
+Do C99 lowering for a memory region (for the file scope or a function scope).
+*/
+{
+  a_scope_ptr scope = il_header.region_scope_entry[region_number];
+  a_context   context;
+  a_scope_ptr saved_innermost_function_scope = innermost_function_scope;
+
+  il_lowering_underway = TRUE;
+  curr_context = NULL;
+  innermost_function_scope = NULL;
+  curr_object_lifetime = NULL;
+  switch_il_region(region_number);
+  if (scope->kind == (a_scope_kind)sck_function) {
+    /* Push the file scope around lowering of a function scope. */
+    push_context(&context, il_header.primary_scope,
+                 (an_object_lifetime_ptr)NULL);
+  }  /* if */
+  lower_c99_scope(scope);
+  if (scope->kind == (a_scope_kind)sck_file) {
+#if LOWER_COMPLEX
+    lower_c99_nonreal_float_types();
+#endif /* LOWER_COMPLEX */
+    lower_c99_bool_type();
+  }  /* if */
+  if (scope->kind == (a_scope_kind)sck_function) {
+    pop_context();
+  }  /* if */
+  innermost_function_scope = saved_innermost_function_scope;
+  il_lowering_underway = FALSE;
+}  /* lower_c99_il_memory_region */
+
+
+void lower_c99_one_time_init(void)
+/*
+Do one-time initialization of variables related to C99 IL lowering.
+*/
+{
+#if LOWER_COMPLEX
+  /* Save variables from lower_c99.c that are needed for precompiled headers */
+  if (precompiled_header_processing_required) {
+    static a_pch_saved_variable saved_vars[] = {
+      pch_saved_var_array_elem(lowered_complex_float),
+      pch_saved_var_array_elem(lowered_complex_double),
+      pch_saved_var_array_elem(lowered_complex_long_double),
+      pch_array_saved_var_array_elem(xnegate_routine),
+      pch_array_saved_var_array_elem(xadd_routine),
+      pch_array_saved_var_array_elem(xsubtract_routine),
+      pch_array_saved_var_array_elem(xmultiply_routine),
+      pch_array_saved_var_array_elem(xdivide_routine),
+      pch_saved_var_array_elem(cast_cfloat_to_cdouble_routine),
+      pch_saved_var_array_elem(cast_cfloat_to_clong_double_routine),
+      pch_saved_var_array_elem(cast_cdouble_to_cfloat_routine),
+      pch_saved_var_array_elem(cast_cdouble_to_clong_double_routine),
+      pch_saved_var_array_elem(cast_clong_double_to_cfloat_routine),
+      pch_saved_var_array_elem(cast_clong_double_to_cdouble_routine),
+      pch_saved_var_array_elem(cast_float_to_cfloat),
+      pch_saved_var_array_elem(cast_double_to_cdouble),
+      pch_saved_var_array_elem(cast_long_double_to_clong_double),
+      pch_saved_var_array_elem(cast_ifloat_to_cfloat),
+      pch_saved_var_array_elem(cast_idouble_to_cdouble),
+      pch_saved_var_array_elem(cast_ilong_double_to_clong_double),
+      pch_saved_var_array_elem(cast_cfloat_to_float),
+      pch_saved_var_array_elem(cast_cdouble_to_double),
+      pch_saved_var_array_elem(cast_clong_double_to_long_double),
+      pch_saved_var_array_elem(cast_cfloat_to_ifloat),
+      pch_saved_var_array_elem(cast_cdouble_to_idouble),
+      pch_saved_var_array_elem(cast_clong_double_to_ilong_double),
+      pch_saved_var_array_terminating_elem()
+    };
+    register_pch_saved_variables(saved_vars);
+  }  /* if */
+#endif /* LOWER_COMPLEX */
+#if MINIMAL_INLINING
+  /* Do inline.c initialization. */
+  if (inlining_enabled) inline_one_time_init();
+#endif /* MINIMAL_INLINING */
+}  /* lower_c99_one_time_init */
+
+
+void lower_c99_trans_unit_init(void)
+/*
+Initialize static variables related to C99 IL that must be initialized
+for each translation unit.
+*/
+{
+#if LOWER_COMPLEX
+  int k;
+
+  for (k = 0; k < (int)fk_last; ++k) {
+    xnegate_routine[k] = NULL;
+    xadd_routine[k] = NULL;
+    xsubtract_routine[k] = NULL;
+    xmultiply_routine[k] = NULL;
+    xdivide_routine[k] = NULL;
+    xeq_routine[k] = NULL;
+    xne_routine[k] = NULL;
+  }  /* for */
+  cast_cfloat_to_cdouble_routine = NULL;
+  cast_cfloat_to_clong_double_routine = NULL;
+  cast_cdouble_to_cfloat_routine = NULL;
+  cast_cdouble_to_clong_double_routine = NULL;
+  cast_clong_double_to_cfloat_routine = NULL;
+  cast_clong_double_to_cdouble_routine = NULL;
+  cast_float_to_cfloat = NULL;
+  cast_double_to_cdouble = NULL;
+  cast_long_double_to_clong_double = NULL;
+  cast_ifloat_to_cfloat = NULL;
+  cast_idouble_to_cdouble = NULL;
+  cast_ilong_double_to_clong_double = NULL;
+  cast_cfloat_to_float = NULL;
+  cast_cdouble_to_double = NULL;
+  cast_clong_double_to_long_double = NULL;
+  cast_cfloat_to_ifloat = NULL;
+  cast_cdouble_to_idouble = NULL;
+  cast_clong_double_to_ilong_double = NULL;
+  lowered_complex_float = NULL;
+  lowered_complex_double = NULL;
+  lowered_complex_long_double = NULL;
+#endif /* LOWER_COMPLEX */
+
+  temp_init_statements = NULL;
+#if MINIMAL_INLINING
+  /* Do inline.c initialization. */
+  if (inlining_enabled) inline_init();
+#endif /* MINIMAL_INLINING */
+  /* The following is also cleared in il_lower_init, but clear it here also
+     to be sure. */
+  il_lowering_underway = FALSE;
+}  /* lower_c99_trans_unit_init */
+
+
+void lower_c99_init(void)
+/*
+Initialize static variables related to C99 IL lowering that must be
+initialized for each compilation.
+*/
+{
+}  /* lower_c99_init */
+
+#endif /* DO_C99_IL_LOWERING */
+
+/******************************************************************************
+*                                                             \  ___  /       *
+*                                                               /   \         *
+* Edison Design Group C++/C Front End                        - | \^/ | -      *
+*                                                               \   /         *
+* Proprietary information of Edison Design Group Inc.         /  | |  \       *
+* Copyright 2000-2002 Edison Design Group Inc.                   [_]          *
+*                                                                             *
+******************************************************************************/

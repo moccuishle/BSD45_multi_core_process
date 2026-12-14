@@ -1,0 +1,13277 @@
+/******************************************************************************
+*                                                             \  ___  /       *
+*                                                               /   \         *
+* Edison Design Group C++/C Front End                        - | \^/ | -      *
+*                                                               \   /         *
+* Proprietary information of Edison Design Group Inc.         /  | |  \       *
+* Copyright 1988-2002 Edison Design Group Inc.                   [_]          *
+*                                                                             *
+******************************************************************************/
+/*
+
+lower_il.c -- Lower C++ intermediate language to C intermediate language.
+
+*/
+
+#include "basic_hdrs.h"
+#if NEED_NAME_MANGLING
+/* Header files common to all files. */
+#include "fe_common.h"
+/* Header files used by files involved in IL lowering. */
+#include "lower_hdrs.h"
+#endif /* NEED_NAME_MANGLING */
+
+#ifdef PCH_PRAGMA_GUARD
+/* Mark the end of the sequence of headers subject to precompiled header
+   processing. */
+#pragma hdrstop
+#endif /* ifdef PCH_PRAGMA_GUARD */
+
+#if DO_IL_LOWERING
+/* Additional header files. */
+#include "exprutil.h"
+#include "class_decl.h"
+#include "layout.h"
+#include "il_walk.h"
+#include "templates.h"
+#endif /* DO_IL_LOWERING */
+
+/* Only include this code if it is needed.  The first few routines are
+   needed if name mangling is needed, even if IL lowering is not. */
+/* NEED_NAME_MANGLING is always TRUE if DO_IL_LOWERING is TRUE. */
+#if NEED_NAME_MANGLING
+
+static a_targ_ptrdiff_t pm_cast_offset(a_constant_ptr constant)
+/*
+constant is a pointer to member constant.  Return the byte offset to be
+added to the basic member offset to account for casts done on the pointer
+to member.
+*/
+{
+  a_targ_ptrdiff_t offset;
+  a_base_class_ptr bcp;
+
+  bcp = constant->variant.ptr_to_member.casting_base_class;
+  if (bcp == NULL) {
+    offset = 0;
+  } else {
+    offset = bcp->offset;
+    if (constant->variant.ptr_to_member.cast_to_base) offset = -offset;
+  }  /* if */
+  return offset;
+}  /* pm_cast_offset */
+
+
+void repr_for_ptr_to_data_member_constant(a_constant_ptr   constant, 
+                                          a_targ_ptrdiff_t *delta)
+/*
+Determine the lowered representation of the indicated pointer-to-data-member
+constant, and return information about it in *delta.
+*/
+{
+  a_field_ptr      field;
+  a_targ_ptrdiff_t offset = 0;
+
+  check_assertion(constant->kind == (a_constant_repr_kind)ck_ptr_to_member &&
+                  !constant->variant.ptr_to_member.is_function_ptr);
+  field = constant->variant.ptr_to_member.variant.field;
+  /* Use offset == 0 for NULL, otherwise the field offset. */
+  if (field != NULL) {
+    /* Determine the offset of the field within the class. */
+    /* If the field is a member of an anonymous union, add in the offset of
+       the anonymous union.  Several may be nested inside one another. */
+    for (;;) {
+      a_type_ptr field_class = field->source_corresp.parent.class_type;
+      a_class_type_supplement_ptr
+                 ctsp = field_class->variant.class_struct_union.extra_info;
+      offset += (a_targ_ptrdiff_t)field->offset;
+      if (ctsp->anonymous_union_kind != (an_anonymous_union_kind)auk_field) {
+        break;
+      }  /* if */
+      field = ctsp->anonymous_union_field;
+    }  /* for */
+    /* Add the offset of the field class relative to the pointer-to-member
+       class and the offset of the field relative to its class.  Final
+       "+1" is to reserve zero for NULL pointers. */
+    offset = pm_cast_offset(constant) + offset + 1;
+  }  /* if */
+  *delta = offset;
+}  /* repr_for_ptr_to_data_member_constant */
+
+
+void repr_for_ptr_to_member_function_constant(a_constant_ptr   constant,
+                                              a_targ_ptrdiff_t *delta,
+                                              a_targ_ptrdiff_t *index,
+                                              a_routine_ptr    *func,
+                                              a_targ_ptrdiff_t *offset)
+/*
+Determine the lowered representation of the indicated pointer-to-member
+function constant, and return information about it in *delta, *index,
+*func, and *offset.  *offset is only meaningful if *func is returned
+NULL.
+*/
+{
+  a_routine_ptr routine;
+
+  check_assertion(constant->kind == (a_constant_repr_kind)ck_ptr_to_member &&
+                  constant->variant.ptr_to_member.is_function_ptr);
+  routine = constant->variant.ptr_to_member.variant.routine;
+  /* The first field is the delta value, the offset of the class of the
+     routine relative to the class pointed to by the pointer-to-member. */
+  if (routine == NULL) {
+    /* For a NULL ptr-to-member, delta is zero. */
+    *delta = 0;
+  } else {
+    *delta = pm_cast_offset(constant);
+  }  /* if */
+  /* The second field is
+       0 for a NULL pointer;
+       an index into the virtual function table (>0) is the function is
+         virtual;
+       -1 if the function is non-virtual.
+  */
+  if (routine == NULL) {
+    /* For a NULL ptr-to-member, index is zero. */
+    *index = 0;
+  } else if (!routine->is_virtual) {
+    /* For a non-virtual function, index is -1. */
+    *index = (-1);
+  } else {
+    /* For a virtual function, index is the index in the virtual function
+       table.  No "+1" to reserve the value zero for NULL pointers is
+       needed, because the indices start with 1. */
+    *index = routine->virtual_function_number;
+  }  /* if */
+  /* The third field is
+       NULL for a null pointer;
+       the offset of the virtual function table pointer in the class of
+         the routine if the function is virtual;
+       a pointer to the function if the function is non-virtual.
+  */
+  *offset = 0;
+  if (routine == NULL) {
+    /* For a NULL ptr-to-member, *func == NULL, *offset == 0. */
+    *func = NULL;
+  } else if (!routine->is_virtual) {
+    /* For a non-virtual function, *func points to the routine. */
+    *func = routine;
+  } else {
+    /* For a virtual function, the offset of the virtual function table
+       pointer in the class of the routine is returned in *offset,
+       *func == NULL. */
+    a_type_ptr class_type = routine->source_corresp.parent.class_type;
+    check_assertion_str(class_type->variant.class_struct_union.
+                                                         any_virtual_functions,
+   "repr_for_ptr_to_member_function_constant: class has no virtual functions");
+    *offset = class_type->variant.class_struct_union.extra_info->
+                                                  virtual_function_info_offset;
+    *func = NULL;
+  }  /* if */
+}  /* repr_for_ptr_to_member_function_constant */
+
+
+#if DEBUG && DO_IL_LOWERING
+/*
+Count of entries allocated, for debugging purposes.
+*/
+static unsigned long
+		allocated_name_string_length,
+		num_return_memos_allocated;
+#endif /* DEBUG && DO_IL_LOWERING */
+
+
+char *alloc_lowered_name_string(sizeof_t size)
+/*
+Allocate a name string of length "size" and return a pointer to it.
+This is used for names added or replaced (e.g., mangled names) during
+IL lowering.
+*/
+{
+  /* Force allocation in primary IL when used for name mangling in secondary
+     translation units. */
+  char *ptr = alloc_primary_file_scope_il(size);
+#if DEBUG && DO_IL_LOWERING
+  allocated_name_string_length += size;
+#endif /* DEBUG && DO_IL_LOWERING */
+  return ptr;
+}  /* alloc_lowered_name_string */
+
+
+/* The things above this point are the routines needed for name mangling
+   even if lowering is not done. */
+/* Everything below this point is related to IL lowering. */
+#if DO_IL_LOWERING
+
+
+a_boolean il_lowering_needed(void)
+/*
+Return TRUE if IL lowering is needed.  IL lowering is only needed in
+this compilation if the source language is C++, there are no errors, and
+lowering hasn't been suppressed.  Note that this function considers
+only C++ lowering; there is also lowering done for C99 and GNU C,
+but this routine does not indicate that.
+*/
+{
+  a_boolean needed = (C_dialect == C_dialect_cplusplus &&
+                      !suppress_il_lowering &&
+                      total_errors == 0);
+  return needed;
+}  /* il_lowering_needed */
+
+
+/*
+Macro used to test for crossing over into the file scope, i.e., a
+reference to a file-scope memory region entity from somewhere in a
+function scope memory region.
+*/
+#define crossing_into_file_scope(entry_ptr)                           \
+  (!lowering_file_scope && in_file_scope((char *)(entry_ptr)))
+
+
+static a_return_memo_ptr
+		avail_return_memos;
+			/* List of return memo entries that have been freed
+			   and are available for reuse. */
+
+static a_temporary_list_entry_ptr
+		avail_temporary_list_entries;
+			/* List of temporary list entries that have been
+			   freed and are available for reuse. */
+
+static a_scopeless_compound_stmt_ptr
+		avail_scopeless_compound_stmts;
+			/* List of scopeless compound statement entries that
+			   have been freed and are available for reuse. */
+
+#if DEBUG
+/*
+Count of entries allocated, for debugging purposes.
+*/
+static unsigned long
+		num_temporary_list_entries_allocated,
+		num_scopeless_compound_stmts_allocated;
+#endif /* DEBUG */
+
+
+/* Declarations needed because of forward references: */
+static void change_node_to_operation(an_expr_node_ptr      node,
+                                     an_expr_operator_kind op,
+                                     a_type_ptr            type,
+                                     an_expr_node_ptr      operand);
+static void lower_type(a_type_ptr type);
+static void lower_os_constant(a_constant_ptr constant);
+static void lower_variable(a_variable_ptr variable);
+static void lower_field_list(a_type_ptr class_type);
+static void lower_field(a_field_ptr field);
+static void lower_routine(a_routine_ptr routine);
+static void lower_label(a_label_ptr label);
+static void lower_asm_entry(an_asm_entry_ptr asm_entry);
+static void lower_scope(a_scope_ptr scope);
+static a_boolean any_cleanup_actions(an_object_lifetime_ptr outer_lifetime);
+static a_boolean check_for_troublesome_ptr_to_member_constant(
+                                                     a_constant_ptr constant,
+                                                     a_variable_ptr *temp_var);
+static void promote_class_members(a_type_ptr  class_type,
+                                  a_scope_ptr promotion_scope,
+                                  a_type_ptr  *insert_pointer);
+static void lower_boolean_controlling_expr(an_expr_node_ptr expr,
+                                           a_boolean        is_full_expr);
+static void lower_related_class_cast(an_expr_node_ptr node,
+                                     a_boolean        is_lvalue,
+                                     a_boolean        lower_source);
+static void adjust_bool_operation_types(an_expr_node_ptr expr,
+                                        a_boolean        *p_adjusted,
+                                        a_boolean        see_if_possible);
+static void lower_pm_comparison(an_expr_node_ptr expr,
+                                a_boolean        operand1_lowered);
+static void do_scope_namespace_member_promotion(a_scope_ptr scope);
+
+static void clear_insert_location(an_insert_location      *insert_location,
+                                  an_insert_location_kind kind)
+/*
+Clear an insert location, set its kind to the indicated value, and set
+the associated variant fields to default values.
+*/
+{
+  insert_location->kind = kind;
+  switch (kind) {
+    case ilk_after_statement:
+    case ilk_block_start:
+    case ilk_statement_creation:
+      insert_location->variant.stmt = NULL;
+      break;
+    case ilk_switch_clause_start:
+      insert_location->variant.switch_clause = NULL;
+      break;
+    case ilk_before_expr:
+    case ilk_after_expr:
+    case ilk_expr_creation:
+      insert_location->variant.expr = NULL;
+      break;
+    default:
+      unexpected_condition();
+  }  /* switch */
+}  /* clear_insert_location */
+
+
+void set_insert_location(a_statement_ptr    stmt,
+                         an_insert_location *insert_location)
+/*
+Set *insert_location to indicate an insert location following stmt.
+Note that stmt must be a statement in a statement sequence (e.g., in
+block); it may not be a statement in a position that requires a single
+statement rather than a sequence (e.g., the dependent statement of an "if").
+*/
+{
+  check_assertion_str(stmt != NULL, "set_insert_location: NULL stmt");
+  clear_insert_location(insert_location, ilk_after_statement);
+  insert_location->variant.stmt = stmt;
+}  /* set_insert_location */
+
+
+void set_block_start_insert_location(a_statement_ptr    stmt,
+                                     an_insert_location *insert_location)
+/*
+Set *insert_location to indicate an insert location at the start of
+the block stmt.
+*/
+{
+  check_assertion_str(stmt != NULL,
+                      "set_block_start_insert_location: NULL stmt");
+  check_assertion_str(stmt->kind == (a_statement_kind)stmk_block,
+                      "set_block_start_insert_location: stmt not block");
+  clear_insert_location(insert_location, ilk_block_start);
+  insert_location->variant.stmt = stmt;
+}  /* set_block_start_insert_location */
+
+
+static void set_switch_clause_start_insert_location(
+                                          a_switch_clause_ptr scp,
+                                          an_insert_location  *insert_location)
+/*
+Set *insert_location to indicate an insert location at the start of
+the indicated switch clause.
+*/
+{ 
+  check_assertion_str(scp != NULL,
+                      "set_switch_clause_start_insert_location: NULL clause");
+  clear_insert_location(insert_location, ilk_switch_clause_start);
+  insert_location->variant.switch_clause = scp;
+}  /* set_switch_clause_start_insert_location */
+
+
+void set_statement_creation_insert_location(
+                                           an_insert_location *insert_location)
+/*
+Set *insert_location to a state that allows statement insertion and captures
+the first inserted statement as the base statement.  This is used to create,
+via insertion, a list of statements unattached to the existing IL tree.
+*/
+{
+  clear_insert_location(insert_location, ilk_statement_creation);
+}  /* set_statement_creation_insert_location */
+
+
+void set_expr_insert_location(an_expr_node_ptr   node,
+                              an_insert_location *insert_location)
+/*
+Set *insert_location to indicate an insert location before the indicated
+expression node.
+*/
+{
+  clear_insert_location(insert_location, ilk_before_expr);
+  insert_location->variant.expr = node;
+}  /* set_expr_insert_location */
+
+
+static void set_after_expr_insert_location(an_expr_node_ptr   node,
+                                           an_insert_location *insert_location)
+/*
+Set *insert_location to indicate an insert location after the indicated
+expression node.  This is a special and tricky mode, and should only be
+used at the top of an expression tree, since it may change the type of
+the node (and it wouldn't be possible to change the types of parent comma
+and question-mark nodes).  The expression must have type void
+or an assignable type.  In the assignable case, the value of the
+original expression is saved in a temporary and then fetched after
+the inserted code has been executed.  Since this changes the
+expression tree, this routine should only be called when it is known
+that an insertion will be made.
+*/
+{
+  a_type_ptr       node_type;
+  a_variable_ptr   temp_var;
+  an_expr_node_ptr assign_node, node_copy;
+
+  clear_insert_location(insert_location, ilk_after_expr);
+  insert_location->variant.expr = node;
+  node_type = node->type;
+  if (node->result_is_not_used || is_void_type(node_type)) {
+    /* The expression is a void expression.  Nothing special is required. */
+    /* Also true if the expression result is not used. */
+  } else {
+    /* The expression has a non-void type.  Rewrite it to store the value
+       in a temporary, then pick it up later, e.g.,
+         x
+       is rewritten as
+         ((temp = x) , temp)
+       and the insert point is set to insert after the assignment.
+       When x looks like "y != 0", keep the "!= 0" on top, by doing the
+       rewriting under the test:
+         (((temp = y), temp) != 0)
+       This avoids the need to add another "!= 0" later, and avoids some bugs
+       in the Sun cc compiler.
+    */
+    if (is_operation_node(node) &&
+        node->variant.operation.kind == (an_expr_operator_kind)eok_ine) {
+      a_constant_ptr   con = NULL;
+      an_expr_node_ptr first_op = node->variant.operation.operands;
+      an_expr_node_ptr second_op = first_op->next;
+      an_expr_node_ptr other_op;
+      if (first_op->kind == (an_expr_node_kind)enk_constant) {
+        con = first_op->variant.constant;
+        other_op = second_op;
+      } else if (second_op->kind == (an_expr_node_kind)enk_constant) {
+        con = second_op->variant.constant;
+        other_op = first_op;
+      }  /* if */
+      if (con != NULL) {
+        /* This is "y != 0" or "0 != y".  Do the transformation on y. */
+        node = other_op;
+        node_type = node->type;
+      }  /* if */
+    }  /* if */        
+    temp_var = make_lowered_temporary(node_type);
+    /* Make a copy of the original node, then assign it to the temporary. */
+    node_copy = copy_node(node);
+    assign_node = make_var_assignment_expr(temp_var,
+                                           (an_expr_operator_kind)eok_last,
+                                           node_copy);
+    /* Change the original node to a comma expression. */
+    assign_node->next = var_rvalue_expr(temp_var);
+    change_node_to_operation(node, (an_expr_operator_kind)eok_comma,
+                             node_type, assign_node);
+    /* The insert point is after the assignment. */
+    insert_location->variant.expr = assign_node;
+  }  /* if */
+}  /* set_after_expr_insert_location */
+
+
+void set_expr_creation_insert_location(an_insert_location *insert_location)
+/*
+Set *insert_location to a state that allows expression insertion and captures
+the first inserted expression as the base expression of the tree.  This is
+used to create, via insertion, an expression tree unattached to the existing
+IL tree.
+*/
+{
+  clear_insert_location(insert_location, ilk_expr_creation);
+}  /* set_expr_creation_insert_location */
+
+
+void add_to_return_memo_list(a_statement_ptr return_stmt)
+/*
+Allocate a return memo entry to record the existence of the indicated return
+statement, and add it to the list of memo entries.
+*/
+{
+  a_return_memo_ptr rmp;
+
+  check_assertion_str(return_stmt != NULL &&
+                      return_stmt->kind == (a_statement_kind)stmk_return,
+                      "add_to_return_memo_list: bad stmt");
+  if (avail_return_memos != NULL) {
+    /* Reuse a freed entry. */
+    rmp = avail_return_memos;
+    avail_return_memos = rmp->next;
+  } else {
+    /* Allocate a new entry. */
+    rmp = (a_return_memo_ptr)alloc_fe(sizeof(a_return_memo));
+#if DEBUG
+    num_return_memos_allocated++;
+#endif /* DEBUG */
+  }  /* if */
+  rmp->next = return_memo_list;
+  return_memo_list = rmp;
+  rmp->stmt = return_stmt;
+}  /* add_to_return_memo_list */
+
+
+void free_return_memo_list(a_return_memo_ptr rmp)
+/*
+Free a list of return memo entries by putting them on the available list.
+*/
+{
+  a_return_memo_ptr rmp_next;
+
+  for (; rmp != NULL; rmp = rmp_next) {
+    rmp_next = rmp->next;
+    rmp->next = avail_return_memos;
+    avail_return_memos = rmp;
+  }  /* for */
+}  /* free_return_memo_list */
+
+
+a_dynamic_init_ptr normalize_cleanup_state_for_outer_lifetimes(
+                                              a_dynamic_init_ptr cleanup_state)
+/*
+cleanup_state is a cleanup state limited to the current lifetime, i.e.,
+it's NULL if there are no cleanups in the current lifetime.  Normalize
+it to a cleanup state that isn't limited to the current lifetime,
+and return that.
+*/
+{
+  /* The current lifetime can be NULL if there are no lifetimes at all. */
+  if (cleanup_state == NULL && curr_context->lifetime != NULL) {
+    /* No cleanups at this level, so the cleanup state is the position at which
+       the current lifetime fits into the cleanup lists of its parents. */
+    an_object_lifetime_ptr lifetime;
+    for (lifetime = curr_context->lifetime;
+         lifetime != NULL;
+         lifetime = lifetime->parent_lifetime) {
+      cleanup_state = lifetime->parent_destruction_sublist;
+      if (long_lifetime_temps &&
+          lifetime->kind == (an_object_lifetime_kind)olk_block_after_label) {
+        /* When going up into a lifetime preceding a label, in long lifetime
+           temporaries mode, skip temporaries, since they have been
+           destroyed. */
+        while (cleanup_state != NULL &&
+               cleanup_state->has_temporary_lifetime) {
+          cleanup_state = cleanup_state->next_in_destruction_list;
+        }  /* while */
+      }  /* if */
+      if (cleanup_state != NULL &&
+          cleanup_state->overlaps_temps_in_inner_lifetime &&
+          cleanup_state->destructible_entity_descr != NULL &&
+          !cleanup_state->destructible_entity_descr->initialization_done) {
+        /* The entity in the parent list is considered to be on the cleanup
+           list only once it has been initialized, and it hasn't been
+           initialized yet. */
+        cleanup_state = cleanup_state->next_in_destruction_list;
+      }  /* if */
+      if (cleanup_state != NULL) break;
+    }  /* for */
+  }  /* if */
+  return cleanup_state;
+}  /* normalize_cleanup_state_for_outer_lifetimes */
+
+
+void set_curr_cleanup_state_to_latest_initialization(void)
+/*
+Set curr_context->curr_cleanup_state to match
+curr_context->latest_initialization.  If the latest initialization pointer is
+NULL, set the current cleanup state to the proper pointer from the parent
+lifetime.
+*/
+{
+  curr_context->curr_cleanup_state =
+                          normalize_cleanup_state_for_outer_lifetimes(
+                                          curr_context->latest_initialization);
+}  /* set_curr_cleanup_state_to_latest_initialization */
+
+
+void push_context(a_context              *context,
+                  a_scope_ptr            scope,
+                  an_object_lifetime_ptr lifetime)
+/*
+Add the context entry "context" to the context stack.  The associated scope
+is "scope"; if scope is NULL, curr_context->scope is used.  The associated
+object lifetime is "lifetime"; if lifetime is NULL, the lifetime from the
+scope, or the lifetime from the parent context, will be used.
+*/
+{
+  a_context_ptr parent_context = curr_context;
+  a_boolean     new_lifetime;
+
+  curr_context = context;
+  /* Set the fields. */
+  context->parent = parent_context;
+  /* For the scope, use (1) the parameter passed in, or (2) the scope from
+     the parent context. */
+  if (scope == NULL) scope = parent_context->scope;
+  context->scope = scope;
+  /* For the lifetime, use (1) the parameter passed in, (2) the lifetime from
+     the scope, or (3) the lifetime from the parent context. */
+  if (lifetime == NULL) lifetime = scope->lifetime;
+  new_lifetime = (lifetime != NULL);
+  if (lifetime == NULL && parent_context != NULL) {
+    lifetime = parent_context->lifetime;
+  }  /* if */
+  context->lifetime = lifetime;
+  context->new_lifetime = new_lifetime;
+  /* If this context begins a new object lifetime, set curr_object_lifetime.
+     Also save the old value for restoration by pop_context. */
+  context->saved_curr_object_lifetime = curr_object_lifetime;
+  if (new_lifetime) curr_object_lifetime = lifetime;
+  context->is_function_try_block = FALSE;
+  /* The latest_initialization list starts at NULL for a new object lifetime,
+     or is inherited from the parent if there is no new object lifetime. */
+  context->latest_initialization = NULL;
+  if (!new_lifetime && parent_context != NULL) {
+    context->latest_initialization = parent_context->latest_initialization;
+  }  /* if */
+  if (parent_context == NULL) {
+    context->curr_cleanup_state = NULL;
+  } else if (new_lifetime) {
+    set_curr_cleanup_state_to_latest_initialization();
+  } else {
+    context->curr_cleanup_state = parent_context->curr_cleanup_state;
+  }  /* if */
+  context->successor_lifetime_at_statement = NULL;
+#if DO_FULL_PORTABLE_EH_LOWERING
+  context->try_frame = NULL;
+#endif /* DO_FULL_PORTABLE_EH_LOWERING */
+  if (parent_context == NULL || parent_context->scope != context->scope) {
+    /* New scope.  Start a new list of local temporaries and of
+       scopeless compound statements. */
+    context->local_temporaries = NULL;
+    context->scopeless_compound_stmts = NULL;
+  } else {
+    /* Same scope as parent.  Use the same list of local temporaries and of
+       scopeless compound statements. */
+    context->local_temporaries = parent_context->local_temporaries;
+    context->scopeless_compound_stmts =
+                                      parent_context->scopeless_compound_stmts;
+  }  /* if */
+}  /* push_context */
+
+
+static void free_temporary_list_entry_list(a_temporary_list_entry_ptr tlep)
+/*
+Free a list of temporary list entries by putting them on the available list.
+*/
+{
+  if (tlep != NULL) {
+    /* Find the last entry on the list. */
+    a_temporary_list_entry_ptr tlep_last = tlep;
+    while (tlep_last->next != NULL) tlep_last = tlep_last->next;
+    /* Put the whole list on the front of the available list. */
+    tlep_last->next = avail_temporary_list_entries;
+    avail_temporary_list_entries = tlep;
+  }  /* if */
+}  /* free_temporary_list_entry_list */
+
+
+void pop_context(void)
+/*
+Pop an entry off the context stack.
+*/
+{
+  a_context_ptr context = curr_context, parent_context = context->parent;
+
+  if (context->new_lifetime) {
+    /* This context has its own object lifetime, so curr_object_lifetime
+       is restored to what it was at push_context time. */
+    curr_object_lifetime = context->saved_curr_object_lifetime;
+  } else {
+    /* This context does not have its own object lifetime, so the
+       latest_initialization and curr_cleanup_state pointers are propagated
+       up to the parent (they're lifetime-related). */
+    if (parent_context != NULL) {
+      parent_context->latest_initialization = context->latest_initialization;
+      parent_context->curr_cleanup_state = context->curr_cleanup_state;
+    }  /* if */
+  }  /* if */
+  if (parent_context == NULL || parent_context->scope != curr_context->scope) {
+    /* Different scope than parent.  All local temporaries are no longer
+       reusable.  Free the list entries. */
+    free_temporary_list_entry_list(curr_context->local_temporaries);
+    /* Make sure all the scopeless compound statement entries were popped
+       off. */
+    check_assertion(curr_context->scopeless_compound_stmts == NULL);
+  } else {
+    /* Same scope as parent.  Update the parent list of local temporaries. */
+    parent_context->local_temporaries = curr_context->local_temporaries;
+    /* Update the parent list of scopeless compound statements. */
+    parent_context->scopeless_compound_stmts =
+                                        curr_context->scopeless_compound_stmts;
+  }  /* if */
+  /* Pop to the surrounding context. */
+  curr_context = parent_context;
+}  /* pop_context */
+
+
+static a_base_class_ptr find_virtual_base_class_of(a_type_ptr derived_class,
+                                                   a_type_ptr virt_base_class)
+/*
+Find the base class entry of derived_type that corresponds to the
+virtual base class virt_base_class (not necessarily a direct base class)
+and return a pointer to the base class entry.  It must be found.
+*/
+{
+  a_base_class_ptr virt_bcp;
+
+#if CHECKING
+  if (!is_immediate_class_type(derived_class)) {
+    internal_error("find_virtual_base_class_of: bad derived_class type");
+  }  /* if */
+  if (!is_immediate_class_type(virt_base_class)) {
+    internal_error("find_virtual_base_class_of: bad virt_base_class type");
+  }  /* if */
+#endif /* CHECKING */
+  for (virt_bcp = derived_class->variant.class_struct_union.
+                                                      extra_info->base_classes;
+       ;
+       virt_bcp = virt_bcp->next) {
+#if CHECKING
+    if (virt_bcp == NULL) {
+      internal_error(
+                   "find_virtual_base_class_of: virtual base class not found");
+    }  /* if */
+#endif /* CHECKING */
+    if (virt_bcp->type == virt_base_class && virt_bcp->is_virtual) break;
+  }  /* for */
+  return virt_bcp;
+}  /* find_virtual_base_class_of */
+
+
+static a_base_class_ptr find_direct_or_virtual_base_class_of(
+                                                   a_type_ptr  derived_class,
+                                                   a_type_ptr  base_class_type)
+/*
+Return a pointer to the direct or virtual base class of derived_class with
+a type identical to base_class_type.  It must be found.
+*/
+{
+  a_base_class_ptr  bcp;
+
+  bcp = base_classes_of(derived_class);
+  for (;;) {
+    check_assertion(bcp != NULL);
+    if ((bcp->direct || bcp->is_virtual) && bcp->type == base_class_type) {
+      /* Found. */
+      break;
+    }  /* if */
+    bcp = bcp->next;
+  }  /* for */
+  return bcp;
+}  /* find_direct_or_virtual_base_class_of */
+
+
+/*
+Macro to test for a zero-length field.  This includes zero-length bit fields
+and (where allowed) incomplete array fields.
+*/
+#if MICROSOFT_EXTENSIONS_ALLOWED
+/* The Microsoft version of this macro also eliminates fields declared with
+   __declspec(property(...)). */
+#define field_has_zero_length(field)                         \
+  ((field)->is_bit_field ? (field)->bit_size == 0 :          \
+                           (skip_typerefs((field)->type)->size == 0 || \
+                            field->get_property_name != NULL || \
+                            field->put_property_name != NULL))
+#else /* !MICROSOFT_EXTENSIONS_ALLOWED */
+#define field_has_zero_length(field)                         \
+  ((field)->is_bit_field ? (field)->bit_size == 0 :          \
+                           skip_typerefs((field)->type)->size == 0)
+#endif /* MICROSOFT_EXTENSIONS_ALLOWED */
+
+
+static void add_field(char          *field_name,
+                      a_type_ptr    field_type,
+                      a_targ_size_t field_offset,
+                      a_type_ptr    struct_type)
+/*
+Make a field with the given type and add it at the right spot in the
+list of fields attached to struct_type.  field_name gives the field name
+(already allocated in the IL memory region).  field_offset gives the byte
+offset for the field.  The field allocated is not a bit field.
+*/
+{
+  a_field_ptr prev_field, next_field;
+  a_field_ptr field_ptr;
+
+  /* Make the field. */
+  field_ptr = alloc_field();
+  field_ptr->source_corresp.name = field_name;
+  field_ptr->type = field_type;
+  field_ptr->offset = field_offset;
+  set_class_membership((a_symbol_ptr)NULL, &field_ptr->source_corresp,
+                       struct_type);
+  /* Find the spot at which to insert the field. */
+  for (prev_field = NULL,
+               next_field = struct_type->variant.class_struct_union.field_list;
+       next_field != NULL && next_field->offset <= field_offset;
+       prev_field = next_field, next_field = next_field->next) {
+#if CHECKING
+    /* Check for fields with the same offset, but watch out for zero-length
+       fields. */
+    if (next_field->offset == field_offset &&
+        next_field->offset_bit_remainder == 0 &&
+        !field_has_zero_length(next_field)) {
+#if DEBUG
+      db_abbreviated_type(struct_type);
+      fprintf(f_debug, ", offset = %lu, new field = %s, old field = ",
+                       (unsigned long)field_offset, field_name);
+      db_name(&next_field->source_corresp);
+      fputc('\n', f_debug);
+#endif /* DEBUG */
+      internal_error("add_field: two fields have the same offset");
+    }  /* if */
+#endif /* CHECKING */
+  }  /* for */
+  /* Insert the field at the right spot. */
+  if (prev_field == NULL) {
+    struct_type->variant.class_struct_union.field_list = field_ptr;
+  } else {
+    prev_field->next = field_ptr;
+  }  /* if */
+  field_ptr->next = next_field;
+}  /* add_field */
+
+
+static void add_dummy_field(char          *field_name,
+                            a_type_ptr    field_type,
+                            a_targ_size_t field_offset,
+                            a_type_ptr    struct_type)
+/*
+Make a dummy field with the given type and add it at the right spot in the
+list of fields attached to struct_type.  field_name gives the field name
+(not allocated in the IL memory region, i.e., it must be copied).
+field_offset gives the byte offset for the field.
+*/
+{
+  sizeof_t name_length, alloc_length;
+  char     *name_ptr;
+
+  /* Determine the length of the name. */
+  check_assertion(field_name != NULL);
+  name_length = strlen(field_name);
+  /* Allocate space for the name. */
+  alloc_length = name_length + 1;
+  name_ptr = alloc_lowered_name_string(alloc_length);
+  /* Copy in the name. */
+  (void)strcpy(name_ptr, field_name);
+  /* Create the field. */
+  add_field(name_ptr, field_type, field_offset, struct_type);
+}  /* add_dummy_field */
+
+
+static void add_base_class_dummy_field(a_type_ptr    base_class_type,
+                                       char          *field_prefix,
+                                       a_type_ptr    field_type,
+                                       a_targ_size_t field_offset,
+                                       a_type_ptr    struct_type)
+/*
+Make a dummy field for a base class or pointer thereto, and add it at the
+right spot in the list of fields attached to struct_type.  The field name
+is formed by concatenating field_prefix and the name from base_class_type.
+field_type gives the type for the field.  field_offset gives the byte
+offset for the field.
+*/
+{
+  sizeof_t prefix_length, alloc_length;
+  char     *temp_name, *name_ptr;
+
+  /* Build the name for the field.  This is done by combining the
+     field_prefix and the (possibly mangled) base class name. */
+  prefix_length = strlen(field_prefix);
+  /* Develop the (possibly mangled) name. */
+  /* Note: it *is* necessary to include nested class information on these
+     names. */
+  temp_name = mangled_class_name(base_class_type);
+  /* Allocate space for the whole name. */
+  alloc_length = prefix_length + strlen(temp_name) + 1;
+  name_ptr = alloc_lowered_name_string(alloc_length);
+  /* Copy in the prefix. */
+  (void)strcpy(name_ptr, field_prefix);
+  /* Store the base class name. */
+  (void)strcpy(name_ptr+prefix_length, temp_name);
+  /* Create the field. */
+  add_field(name_ptr, field_type, field_offset, struct_type);
+}  /* add_base_class_dummy_field */
+
+
+static void copy_field(a_field_ptr old_field_ptr,
+                       a_type_ptr  struct_type,
+                       a_field_ptr *last_field)
+/*
+Make a copy of the field old_field_ptr and add it to the end of the
+list of fields attached to struct_type.  *last_field points to the
+last field, or is NULL if there are no fields yet; it is updated
+on return.
+*/
+{
+  char        *field_name;
+  sizeof_t    name_length, alloc_length;
+  a_field_ptr field_ptr;
+
+  /* Copy the name into the file-scope IL memory region. */
+  field_name = old_field_ptr->source_corresp.name;
+  /* Watch out for anonymous union fields -- they have no name. */
+  if (field_name != NULL) {
+    name_length = strlen(field_name);
+    alloc_length = name_length + 1;
+    field_name = strcpy(alloc_lowered_name_string(alloc_length), field_name);
+  }  /* if */
+  /* Make the field entry. */
+  field_ptr = alloc_field();
+  /* Copy the whole entry, then adjust a few fields. */
+  *field_ptr = *old_field_ptr;
+  field_ptr->source_corresp.name = field_name;
+  field_ptr->source_corresp.parent.class_type = struct_type;
+  field_ptr->source_corresp.has_associated_pragma = FALSE;
+  field_ptr->next = NULL;
+  /* Add the field to the end of the struct field list. */
+  if (*last_field == NULL) {
+    struct_type->variant.class_struct_union.field_list = field_ptr;
+  } else {
+    (*last_field)->next = field_ptr;
+  }  /* if */
+  *last_field = field_ptr;
+}  /* copy_field */
+
+
+void make_lowered_field(char          *field_name,
+                        a_type_ptr    field_type,
+                        a_type_ptr    struct_type,
+                        a_field_ptr   *last_field)
+/*
+Make a field with the given name and type and add it to the end of the list
+of fields attached to struct_type.  The name pointed to by field_name is
+copied into the file-scope IL memory region.  *last_field points to the
+last field, or is NULL if there are no fields yet; it is updated on exit.
+*byte_offset gives the next available position in the structure, both on
+entry and (updated) on exit.  If struct_type is a union, each field is
+added at offset 0, and *byte_offset is used to hold the size of the
+largest field seen so far.  This routine is used for creating fields of
+wholly-generated structs, not for adding fields to existing structs.
+It cannot create bit fields.  field_name may not be NULL.
+*/
+{
+  sizeof_t                   name_length, alloc_length;
+  a_field_ptr                field_ptr;
+
+  /* Copy the name into the file-scope IL memory region. */
+  name_length = strlen(field_name);
+  alloc_length = name_length + 1;
+  field_name = strcpy(alloc_lowered_name_string(alloc_length), field_name);
+  /* Make the field entry. */
+  field_ptr = alloc_field();
+  field_ptr->source_corresp.name = field_name;
+  field_ptr->type = field_type;
+  set_class_membership((a_symbol_ptr)NULL, &field_ptr->source_corresp,
+                       struct_type);
+  /* Add the field to the end of the struct field list. */
+  if (*last_field == NULL) {
+    struct_type->variant.class_struct_union.field_list = field_ptr;
+  } else {
+    (*last_field)->next = field_ptr;
+  }  /* if */
+  *last_field = field_ptr;
+}  /* make_lowered_field */
+
+
+void finish_class_type(a_type_ptr    class_type)
+/*
+Finish off a created class type by doing final alignment and storing the
+size and alignment.  Works for both structs and unions.
+*/
+{
+  do_class_layout(class_type);
+}  /* finish_class_type */
+
+
+a_type_ptr void_star_type(void)
+/*
+Make and return a "void *" type.
+*/
+{
+  return make_pointer_type(void_type());
+}  /* void_star_type */
+
+
+a_type_ptr char_star_type(void)
+/*
+Make and return a "char *" type.
+*/
+{
+  return make_pointer_type(integer_type(plain_char_int_kind));
+}  /* char_star_type */
+
+
+/*
+Pointer to the generic function pointer type used in virtual function tables
+and pointers to member functions, once it is created.  NULL until created.
+*/
+static a_type_ptr
+		vptp_type;
+
+
+a_type_ptr make_vptp_type(void)
+/*
+Make a type that is used as a generic function pointer in virtual function
+tables and pointers to member functions if it has not been made already,
+and return a pointer to it.  The type looks like
+
+  typedef void (*__vptp)();
+
+except that it doesn't actually have a name.
+*/
+{
+  a_type_ptr function_type;
+
+  if (vptp_type == NULL) {
+    /* Make function-of-no-parameters-returning-void. */
+    function_type = alloc_type((a_type_kind)tk_routine);
+    function_type->variant.routine.return_type = void_type();
+    /* Make pointer to function-returning-void. */
+    vptp_type = make_pointer_type(function_type);
+  }  /* if */
+  return vptp_type;
+}  /* make_vptp_type */
+
+
+void add_to_front_of_file_scope_types_list(a_type_ptr type)
+/*
+Add the indicated type to the beginning of the file-scope types list.
+This is used for simple lowering-generated structs that might be used
+inside other user-written structs.
+*/
+{
+  type->next = il_header.primary_scope->types;
+  il_header.primary_scope->types = type;
+  /* The in_front_end test deals with cases where this routine is
+     called from a back end, e.g., when make_typeinfo_type is called
+     from a back end. */
+  if (in_front_end && type->next == NULL) {
+    /* There are no types on the file scope list, so this type is also the
+       last type on the list. */
+    curr_translation_unit->file_scope_pointers_block.last_type = type;
+  }  /* if */
+}  /* add_to_front_of_file_scope_types_list */
+
+
+/*
+Pointer to the struct type that defines pointers to member functions,
+once it is created.  NULL until created.
+*/
+static a_type_ptr
+		mptr_type;
+static a_field_ptr
+		mptr_d_field,
+		mptr_i_field,
+		mptr_f_field;
+
+a_type_ptr make_mptr_type(void)
+/*
+Make the struct type used in pointers to member functions if it has not been
+made already, and return a pointer to it.  Its definition is
+
+  struct __mptr { short d; short i; __vptp f; };
+
+"d" is the offset delta, "i" is the index into the virtual function table
+(or -1 for a nonvirtual function, or 0 for a NULL pointer), "f" is the
+nonvirtual function pointer or the offset to the virtual table pointer
+(appropriately cast) for the virtual function case; see ARM 8.1.2c.
+This type is also used as the entry type in virtual function tables.
+There, the "i" field is never needed.  (cfront does it that way, so for
+compatibility we do too.)
+*/
+{
+  a_field_ptr   last_field;
+
+  if (mptr_type == NULL) {
+    /* Make the __mptr struct type.  It doesn't actually have a name. */
+    mptr_type = alloc_type((a_type_kind)tk_struct);
+    add_to_front_of_file_scope_types_list(mptr_type);
+    last_field = NULL;
+    /* field: short d; (delta) */
+    make_lowered_field("d", integer_type(TARG_DELTA_INT_KIND), mptr_type,
+                       &last_field);
+    mptr_d_field = last_field;
+    /* field: short i; (index into virtual function table) */
+    make_lowered_field("i", integer_type(TARG_VIRTUAL_FUNCTION_INDEX_INT_KIND),
+                       mptr_type, &last_field);
+    mptr_i_field = last_field;
+    /* field: __vptp f; (pointer to function for nonvirtual case, or
+       offset to vtbl ptr, appropriately cast, in nonvirtual case) */
+    make_lowered_field("f", make_vptp_type(), mptr_type, &last_field);
+    mptr_f_field = last_field;
+    finish_class_type(mptr_type);
+#if CHECKING
+    if (mptr_type->size != targ_sizeof_ptr_to_member_function ||
+        mptr_type->alignment != targ_alignof_ptr_to_member_function) {
+      internal_error(
+ "make_mptr_type: target config of pointer-to-member-function is incorrect");
+    }  /* if */
+#endif /* CHECKING */
+  }  /* if */
+  return mptr_type;
+}  /* make_mptr_type */
+
+
+a_type_ptr underlying_type(a_type_ptr type)
+/*
+Drop typerefs, watching out for a typeref with orig_type set.  For that
+case, return the original type that was rewritten into that typeref.
+*/
+{
+  /* Drop typerefs, but look for a special entry that indicates that
+     it was some other type rewritten by IL lowering. */
+  while (type->kind == (a_type_kind)tk_typeref) {
+    if (type->variant.typeref.orig_type != NULL) {
+      /* A type transformed to something else (e.g., a pointer to
+         data member changed to a small integer). */
+      type = type->variant.typeref.orig_type;
+      break;
+    }  /* if */
+    type = type->variant.typeref.type;
+  }  /* while */
+  return type;
+}  /* underlying_type */
+
+
+static a_type_ptr pm_member_type_possibly_lowered(a_type_ptr type)
+/*
+type is (or was, before lowering) a pointer-to-member type.  Get and return
+its member type.
+*/
+{
+  a_type_ptr member_type;
+
+  type = underlying_type(type);
+  member_type = pm_member_type(type);
+  return member_type;
+}  /* pm_member_type_possibly_lowered */
+
+
+static a_type_ptr pm_class_type_possibly_lowered(a_type_ptr type)
+/*
+type is (or was, before lowering) a pointer-to-member type.  Get and return
+its class type.
+*/
+{
+  a_type_ptr class_type;
+
+  type = underlying_type(type);
+  class_type = pm_class_type(type);
+  return class_type;
+}  /* pm_class_type_possibly_lowered */
+
+
+a_boolean is_or_was_ptr_to_data_member_type(a_type_ptr type)
+/*
+Return TRUE if type is (or was, before lowering) a pointer to data member.
+*/
+{
+  a_boolean is_ptr_to_data = FALSE;
+
+  /* Drop typerefs, but look for a special entry that indicates that
+     it was some other type rewritten by IL lowering. */
+  while (type->kind == (a_type_kind)tk_typeref) {
+    if (type->variant.typeref.orig_type != NULL) {
+      /* A type transformed to something else (e.g., a pointer to
+         data member changed to a small integer). */
+      type = type->variant.typeref.orig_type;
+      break;
+    }  /* if */
+    type = type->variant.typeref.type;
+  }  /* while */
+  if (is_ptr_to_member_type(type)) {
+    /* The type is a pointer-to-member type.  See if the member type is
+       a non-function type. */
+    if (!is_function_type(pm_member_type(type))) is_ptr_to_data = TRUE;
+  }  /* if */
+  return is_ptr_to_data;
+}  /* is_or_was_ptr_to_data_member_type */
+
+
+a_boolean is_or_was_ptr_to_member_function_type(a_type_ptr type)
+/*
+Return TRUE if type is (or was, before lowering) a pointer to member
+function.
+*/
+{
+  a_boolean is_ptr_to_func = FALSE;
+
+  type = skip_typerefs(type);
+  if (type == mptr_type) {
+    /* The type is the struct used for pointers to members, so this is
+       a pointer to member function that has been lowered. */
+    is_ptr_to_func = TRUE;
+  } else if (is_ptr_to_member_type(type)) {
+    /* The type is a pointer-to-member type.  See if the member type is
+       a function type. */
+    if (is_function_type(pm_member_type(type))) {
+      is_ptr_to_func = TRUE;
+    }  /* if */
+  }  /* if */
+  return is_ptr_to_func;
+}  /* is_or_was_ptr_to_member_function_type */
+
+
+void add_temporary_to_scope(a_variable_ptr temp,
+                            a_scope_ptr    scope)
+/*
+Add the indicated temporary variable to the variables list of the indicated
+scope.  If scope is NULL, use the nearest enclosing scope.
+*/
+{
+  a_scope_stack_entry_ptr ssep;
+  a_variable_ptr          *prev_ptr_ptr, *last_ptr_ptr;
+
+  if (scope == NULL) {
+    a_scopeless_compound_stmt_ptr scsp;
+    /* Determine the nearest enclosing scope. */
+    scope = curr_context->scope;
+    /* We may be able to take a scopeless compound statement inside the
+       nearest existing scope and add a scope to it. */
+    scsp = curr_context->scopeless_compound_stmts;
+    if (scsp != NULL) {
+      a_statement_ptr stmt = scsp->stmt;
+      a_block_ptr     block = stmt->variant.block.extra_info;
+      if (block->assoc_scope != NULL) {
+        /* This statement has already had a scope added to it, so use that. */
+        scope = block->assoc_scope;
+      } else {
+        /* If the nearest scope has subscopes we don't try to add a scope,
+           because it's a little difficult to figure out where the new scope
+           should go in the list of subscopes.  Likewise for pragmas. */
+        if (scope->scopes == NULL && scope->pragmas == NULL
+#if MINIMAL_INLINING
+            /* Don't add the scope if the current routine is inline, because
+               having block scopes disqualifies a routine for inlining. */ 
+            && !innermost_function_scope->variant.routine.ptr->is_inline
+#endif /* MINIMAL_INLINING */
+                                                                        ) {
+          /* We have a compound statement we can use.  Add the scope. */
+          a_scope_ptr parent_scope = curr_context->scope;
+          scope = alloc_scope((a_scope_kind)sck_block,
+                              take_next_scope_number(),
+                              (a_routine_ptr)NULL);
+          block->assoc_scope = scope;
+          scope->assoc_block = stmt;
+          parent_scope->scopes = scope;
+        }  /* if */
+      }  /* if */
+    }  /* if */
+  }  /* if */
+  if (scope->kind == (a_scope_kind)sck_function ||
+      scope->kind == (a_scope_kind)sck_block ||
+      scope->kind == (a_scope_kind)sck_condition) {
+    /* Mark local variables of functions. */
+    temp->source_corresp.is_local_to_function = TRUE;
+  }  /* if */
+  /* See if the scope we are adding to is active on the scope stack.
+     If so, we have to maintain the "last" pointer too. */
+  ssep = NULL;
+  if (scope->depth_in_scope_stack != NO_SCOPE_DEPTH) {
+    ssep = &scope_stack[scope->depth_in_scope_stack];
+  }  /* if */
+  /* Add the temporary to the scope list (at the front).  We cannot use
+     add_to_variables_list because we might be working on a scope that is
+     not on the stack. */
+  /* The variable goes on either the static or the nonstatic variables list,
+     so determine the proper pointers to adjust. */
+  last_ptr_ptr = NULL;
+  if (temp->storage_class == (a_storage_class)sc_static) {
+    prev_ptr_ptr = &scope->variables;
+    if (ssep != NULL) {
+      last_ptr_ptr = &(assoc_pointers_block_of(ssep)->last_variable);
+    }  /* if */
+  } else {
+    prev_ptr_ptr = &scope->nonstatic_variables;
+    if (ssep != NULL) last_ptr_ptr = &ssep->last_nonstatic_variable;
+  }  /* if */
+  /* The temporary goes at the front, but after any unnamed entities.  That
+     ensures that temporaries built later come after temporaries built
+     earlier, which is needed when record_needed_destruction is called
+     for a temporary. */
+  while (*prev_ptr_ptr != NULL && !has_name(*prev_ptr_ptr)) {
+    prev_ptr_ptr = &(*prev_ptr_ptr)->next;
+  }  /* while */
+  temp->next = *prev_ptr_ptr;
+  *prev_ptr_ptr = temp;
+  if (last_ptr_ptr != NULL && temp->next == NULL) *last_ptr_ptr = temp;
+}  /* add_temporary_to_scope */
+
+
+a_variable_ptr make_temporary(a_type_ptr temp_type,
+                              a_boolean  force_static)
+/*
+Make a temporary variable whose type is "temp_type" and whose storage
+class is static if force_static is TRUE.  Return a pointer to it.
+*/
+{
+  a_variable_ptr  temp;
+  a_storage_class storage_class;
+
+  /* Allocate the variable, using auto storage unless force_static is TRUE. */
+  if (!force_static) {
+    storage_class = (a_storage_class)sc_auto;
+  } else {
+    storage_class = (a_storage_class)sc_static;
+  }  /* if */
+  temp = make_variable(temp_type, storage_class, NO_SCOPE_DEPTH);
+  temp->source_corresp.name_linkage = (a_name_linkage_kind)nlk_none;
+  return temp;
+}  /* make_temporary */
+
+
+a_variable_ptr make_temporary_in_scope(a_type_ptr  temp_type,
+                                       a_scope_ptr scope,
+                                       a_boolean   force_static)
+/*
+Make a temporary variable in scope "scope" whose type is "temp_type" and
+whose storage class is static if force_static is TRUE or if the scope
+is not a function-local scope.  Return a pointer to it.  If scope is
+NULL, use the nearest enclosing scope.
+*/
+{
+  a_variable_ptr  temp;
+  a_boolean       local_to_function =
+                              (scope == NULL) ?
+                                  (innermost_function_scope != NULL) :
+                                  (scope->kind == (a_scope_kind)sck_function ||
+                                   scope->kind == (a_scope_kind)sck_block ||
+                                   scope->kind == (a_scope_kind)sck_condition);
+
+  if (!local_to_function) force_static = TRUE;
+  temp = make_temporary(temp_type, force_static);
+  /* Add the temporary variable to the list of variables for the scope. */
+  add_temporary_to_scope(temp, scope);
+  return temp;
+}  /* make_temporary_in_scope */
+
+
+a_variable_ptr make_lowered_temporary(a_type_ptr temp_type)
+/*
+Interface to make_temporary_in_scope for the common case where the
+nearest scope should be used and the temporary need not be static.
+Allocates a temporary variable of the indicated type and returns a
+pointer to the variable.
+*/
+{
+  return make_temporary_in_scope(temp_type, (a_scope_ptr)NULL,
+                                 /*force_static=*/FALSE);
+}  /* make_lowered_temporary */
+
+
+a_variable_ptr make_file_scope_temporary(a_type_ptr temp_type)
+/*
+Make an unnamed static variable of type temp_type in the file scope.
+Return a pointer to the variable.
+*/
+{
+  a_variable_ptr temp_var;
+
+  /* Note that the allocation will be in the file scope memory region
+     regardless of the current IL region. */
+  temp_var = make_temporary_in_scope(temp_type, il_header.primary_scope,
+                                     /*force_static=*/TRUE);
+  return temp_var;
+}  /* make_file_scope_temporary */
+
+
+a_variable_ptr find_reusable_temporary(a_type_ptr                 temp_type,
+                                       a_temporary_list_entry_ptr *ptlep)
+/*
+Find an existing reusable temporary with the given type, and return
+a pointer to it.  If there is no such temporary, return NULL.
+*ptlep is set to point to the corresponding temporary list entry.
+If the temporary is then used, the caller should set in_use in that entry.
+On entry, if *ptlep is non-NULL, the scan starts with the entry
+following that one; this allows the user to call this routine,
+examine the temporary selected, and if it's inappropriate scan again
+starting after the entry found to find another temporary.
+*/
+{
+  a_variable_ptr             temp_var = NULL;
+  a_temporary_list_entry_ptr tlep;
+
+  if (*ptlep == NULL) {
+    /* Start at the beginning of the list. */
+    tlep = curr_context->local_temporaries;
+  } else {
+    /* Start after the entry last returned. */
+    tlep = (*ptlep)->next;
+  }  /* if */
+  for (; tlep != NULL; tlep = tlep->next) {
+    if (!tlep->in_use && tlep->var->type == temp_type) {
+      /* Found a temporary with the proper type that we can reuse. */
+      temp_var = tlep->var;
+      break;
+    }  /* if */
+  }  /* for */
+  *ptlep = tlep;
+  return temp_var;
+}  /* find_reusable_temporary */
+
+
+void add_to_reusable_temporaries_list(a_variable_ptr temp_var)
+/*
+Add the indicated temporary variable to the list of reusable temporaries.
+*/
+{
+  a_temporary_list_entry_ptr tlep;
+
+  if (avail_temporary_list_entries != NULL) {
+    /* Reuse a freed entry. */
+    tlep = avail_temporary_list_entries;
+    avail_temporary_list_entries = tlep->next;
+  } else {
+    /* Allocate a new entry. */
+    tlep = (a_temporary_list_entry_ptr)
+                                      alloc_fe(sizeof(a_temporary_list_entry));
+#if DEBUG
+    num_temporary_list_entries_allocated++;
+#endif /* DEBUG */
+  }  /* if */
+  tlep->var = temp_var;
+  tlep->in_use = TRUE;
+  tlep->next = curr_context->local_temporaries;
+  curr_context->local_temporaries = tlep;
+}  /* add_to_reusable_temporaries_list */
+
+
+a_variable_ptr make_local_temporary(a_type_ptr temp_type)
+/*
+Make a temporary of type temp_type that is used only within the current
+full expression, and can be reused after that.
+*/
+{
+  a_variable_ptr             temp_var;
+  a_temporary_list_entry_ptr tlep = NULL;
+
+  /* Look for a previously-allocated temporary we can reuse. */
+  temp_var = find_reusable_temporary(temp_type, &tlep);
+  if (temp_var == NULL) {
+    /* Allocate a new temporary variable. */
+    temp_var = make_lowered_temporary(temp_type);
+    /* Put the variable on a list of reusable local temporaries. */
+    add_to_reusable_temporaries_list(temp_var);
+  } else {
+    /* Reuse an existing temporary. */
+    tlep->in_use = TRUE;
+  }  /* if */
+  return temp_var;
+}  /* make_local_temporary */
+  
+
+a_variable_ptr make_unnamed_local_static_variable(a_type_ptr type,
+                                                  a_boolean  in_function_scope)
+/*
+Make an unnamed local static variable with the indicated type and return
+a pointer to it.  If in_function_scope is TRUE, add it to the function scope
+instead of the current context (which might be a block scope).
+*/
+{
+  check_assertion_str(curr_context != NULL,
+                   "make_unnamed_local_static_variable: curr_context is NULL");
+  return make_temporary_in_scope(type,
+                                 in_function_scope ? innermost_function_scope :
+                                                     (a_scope_ptr)NULL,
+                                 /*force_static=*/TRUE);
+}  /* make_unnamed_local_static_variable */
+
+
+a_variable_ptr make_lowered_variable(char            *var_name,
+                                     a_boolean       already_il_name,
+                                     a_type_ptr      var_type,
+                                     a_storage_class var_storage_class)
+/*
+Make a file-scope variable whose name is var_name, whose type is var_type,
+and whose storage class is var_storage_class.  Return a pointer to it.
+already_il_name is TRUE if the name has already been allocated in the IL;
+if not, it has to be allocated and copied.  var_name may be NULL if
+already_il_name is TRUE.
+*/
+{
+  a_variable_ptr var;
+  sizeof_t       alloc_length;
+
+  /* Allocate the variable.  Note that the subroutine allocates the variable
+     in the file scope if the storage class is static. */
+  var = make_variable(var_type, var_storage_class, DEPTH_OF_FILE_SCOPE);
+  if (!already_il_name) {
+    /* Copy the name to the IL region. */
+    alloc_length = strlen(var_name)+1;
+    var_name = strcpy(alloc_lowered_name_string(alloc_length), var_name);
+  }  /* if */
+  var->source_corresp.name = var_name;
+  var->source_corresp.name_linkage =
+        (var_storage_class == (a_storage_class)sc_unspecified ||
+         var_storage_class == (a_storage_class)sc_extern) ?
+                                            (a_name_linkage_kind)nlk_external :
+        (var_storage_class == (a_storage_class)sc_static && var_name != NULL) ?
+                                            (a_name_linkage_kind)nlk_internal :
+        /* Otherwise: */
+                                            (a_name_linkage_kind)nlk_none;
+#if CHECKING
+  if (var_storage_class != (a_storage_class)sc_static &&
+      var_storage_class != (a_storage_class)sc_extern &&
+      var_storage_class != (a_storage_class)sc_unspecified) {
+    internal_error(
+                "make_lowered_variable: bad storage class for file scope var");
+  }  /* if */
+#endif /* CHECKING */
+  return var;
+}  /* make_lowered_variable */
+
+
+a_variable_ptr make_lowered_param_variable(a_type_ptr type)
+/*
+Make a variable for a parameter of type "type" and return a pointer to
+it.  The variable has no name.
+*/
+{
+  a_variable_ptr param_var;
+
+  param_var = make_variable(type, (a_storage_class)sc_auto, NO_SCOPE_DEPTH);
+  param_var->is_parameter = TRUE;
+  param_var->source_corresp.name_linkage = (a_name_linkage_kind)nlk_none;
+  return param_var;
+}  /* make_lowered_param_variable */
+
+/* Determine whether or not we need make_global_var_with_prefixed_name, and if
+   so, whether or not it needs to be external. */
+#if TEMPLATE_STATIC_DATA_MEMBER_INIT_GUARD_CODE || LOWER_EXTERN_INLINE
+#define MAKE_GLOBAL_VAR_WITH_PREFIXED_NAME_LINKAGE /*external*/
+#else /* !TEMPLATE_STATIC_DATA_MEMBER_INIT_GUARD_CODE */
+#if AUTOMATIC_TEMPLATE_INSTANTIATION
+#define MAKE_GLOBAL_VAR_WITH_PREFIXED_NAME_LINKAGE static
+#endif /* AUTOMATIC_TEMPLATE_INSTANTIATION */
+#endif /* TEMPLATE_STATIC_DATA_MEMBER_INIT_GUARD_CODE || LOWER_EXTERN_INLINE */
+#ifdef MAKE_GLOBAL_VAR_WITH_PREFIXED_NAME_LINKAGE
+
+MAKE_GLOBAL_VAR_WITH_PREFIXED_NAME_LINKAGE
+a_variable_ptr make_global_var_with_prefixed_name(
+                                      char                    *prefix,
+                                      an_integer_kind         ikind,
+                                      a_source_correspondence *source_corresp)
+/*
+Create a global variable whose name is the concatenation of the indicated
+prefix and the mangled name of the entity whose source correspondence
+is given by source_corresp.  The variable has the integral type indicated
+by ikind.  This is used, for example, for variables that record information
+about potential template instantiations.
+*/
+{
+  a_variable_ptr var;
+  char           *mangled_name, *info_name;
+  sizeof_t       mangled_name_length, info_name_length;
+  sizeof_t       prefix_length, alloc_length;
+
+  /* The name of the entity should be mangled already. */
+  check_assertion(source_corresp->name_has_been_mangled);
+  mangled_name = source_corresp->name;
+  mangled_name_length = strlen(mangled_name);
+  prefix_length = strlen(prefix);
+  info_name_length = prefix_length + mangled_name_length;
+  /* Allocate space for the info name, including the final null. */
+  alloc_length = info_name_length + 1;
+  info_name = alloc_lowered_name_string(alloc_length);
+  /* Build the mangled name. */
+  (void)strcpy(info_name, prefix);
+  (void)strcpy(info_name+prefix_length, mangled_name);
+  /* Make the variable.  Note that it is a definition of an external name. */  
+  var = make_lowered_variable(info_name, /*already_il_name=*/TRUE,
+                              integer_type(ikind),
+                              (a_storage_class)sc_unspecified);
+  return var;
+}  /* make_global_var_with_prefixed_name */
+
+#endif /* ifdef MAKE_GLOBAL_VAR_WITH_PREFIXED_NAME_LINKAGE */
+#if AUTOMATIC_TEMPLATE_INSTANTIATION
+
+void make_instantiation_info_var(char                    *prefix,
+                                 a_source_correspondence *source_corresp)
+/*
+Create a variable whose name records information on instantiation of some
+entity.  Such variables are used as part of the automatic instantiation scheme.
+source_corresp identifies the entity (variable or routine) for which some
+information is to be encoded.  The name of the generated variable encodes
+the information about that entity; it consists of the indicated prefix
+(e.g., something like "__DNI__" to indicate "do not instantiate") followed
+by the mangled name of the entity.  The variable has type char (arbitrarily).
+*/
+{
+#if MAINTAIN_NEEDED_FLAGS
+  a_variable_ptr  var;
+
+  var =
+#else /* !MAINTAIN_NEEDED_FLAGS */
+  (void)
+#endif /* MAINTAIN_NEEDED_FLAGS */
+        make_global_var_with_prefixed_name(prefix, (an_integer_kind)ik_char,
+                                           source_corresp);
+#if MAINTAIN_NEEDED_FLAGS
+  /* Since this routine is always called after normal needed flag processing
+     (since the determination of which instantiation info variables to put
+     out is dependent on what is needed), update the needed and keep-in-IL
+     flags now. */
+  mark_as_needed((char *)var, (an_il_entry_kind)iek_variable);
+  mark_to_keep_in_il((char *)var, (an_il_entry_kind)iek_variable);
+#endif /* MAINTAIN_NEEDED_FLAGS */
+}  /* make_instantiation_info_var */
+
+#endif /* AUTOMATIC_TEMPLATE_INSTANTIATION */
+
+an_expr_node_ptr make_node_for_il_constant(a_constant_ptr constant)
+/*
+Make an expression node for the given constant and return a pointer to it.
+This is used when the constant is already an allocated IL constant.
+*/
+{
+  an_expr_node_ptr node;
+  a_variable_ptr   temp_var;
+
+  /* Check whether the constant is a converted pointer-to-member-function
+     constant.  If so, it is now a ck_aggregate constant, which cannot be
+     used directly in an expression.  For that case, create a temporary
+     variable initialized with the ck_aggregate, and use the value of the
+     variable. */
+  if (check_for_troublesome_ptr_to_member_constant(constant, &temp_var)) {
+    node = var_rvalue_expr(temp_var);
+  } else {
+    /* Normal case; make a constant node. */
+    node = alloc_node_for_allocated_constant(constant);
+  }  /* if */
+  return node;
+}  /* make_node_for_il_constant */
+
+
+static void promote_integer_constant(a_constant *cp)
+/*
+Do integral promotion on the indicated integer constant.
+*/
+{
+  a_type_ptr promoted_type = type_after_integral_promotion(cp->type);
+  a_boolean  did_not_fold;
+
+  if (promoted_type != cp->type) {
+    type_change_constant(cp, promoted_type,
+                         /*is_implicit_cast=*/TRUE,
+                         /*constant_context=*/TRUE,
+                         /*evaluated_context=*/TRUE,
+                         /*fold_constant_addr_exprs=*/TRUE,
+                         /*is_reinterpret_cast=*/FALSE,
+                         /*maintain_expression=*/FALSE,
+                         &did_not_fold, &error_position);
+  }  /* if */
+}  /* promote_integer_constant */
+
+
+static
+an_expr_node_ptr node_for_promoted_integer_constant(long            value,
+                                                    an_integer_kind kind)
+/*
+Make a node for an integer constant with value "value" and kind "kind",
+applying any applicable integral promotions, and return a pointer to it.
+*/
+{
+  an_expr_node_ptr node;
+  a_constant       constant;
+
+  set_integer_constant(&constant, (a_host_large_integer)value, kind);
+  promote_integer_constant(&constant);
+  node = alloc_node_for_constant(&constant);
+
+  return node;
+}  /* node_for_promoted_integer_constant */
+
+
+/*
+Macro that is TRUE if the integer kind chosen to represent pointers to
+data members is a promoted integral type.
+*/
+#define targ_ptr_to_data_member_is_promoted_integral_type()           \
+  ((int)targ_ptr_to_data_member_int_kind >= (int)ik_int)
+
+
+static an_expr_node_ptr node_to_select_field_from_rvalue(
+                                                        an_expr_node_ptr node,
+                                                        a_field_ptr      field)
+/*
+node is an rvalue.  Create an expression to select the value of the indicated
+field from it, and return a pointer to the expression created.  Note that
+this is not normal field selection; usually, field selection is done from
+an address for the struct, and produces the address of the field.
+*/
+{
+  an_expr_operator_kind op;
+  an_expr_node_ptr      field_node;
+  a_type_ptr            selection_type;
+
+  /* This routine is similar to field_lvalue_selection_expr. */
+  /* Make the expression node for the field. */
+  field_node = alloc_expr_node((an_expr_node_kind)enk_field);
+  field_node->type = field->type;
+  field_node->variant.field = field;
+  node->next = field_node;
+  /* Use a different operator for bit field references. */
+  op = (field->is_bit_field) ? (an_expr_operator_kind)eok_value_bit_field :
+                               (an_expr_operator_kind)eok_value_field;
+  /* The selected field has all the type qualifiers of both the field
+     and the selecting pointer. */
+  selection_type = type_plus_qualifiers_from_second_type(field->type,
+                                                         node->type);
+  /* Make the field selection node. */
+  node = make_operator_node(op, selection_type, node);
+  return node;
+}  /* node_to_select_field_from_rvalue */
+
+
+static void adjust_field_selection_for_anonymous_union_references(
+                                                         an_expr_node_ptr node)
+/*
+node is a field selection expression.  If it refers to a field in an anonymous
+union, adjust it to make the anonymous union reference(s) explicit.
+*/
+{
+  a_field_ptr                 field, au_field;
+  an_expr_node_ptr            op2;
+  a_type_ptr                  field_class;
+  a_class_type_supplement_ptr ctsp;
+
+  /* The loop here is for cases where there are several nested anonymous
+     unions. */
+  for (;;) {
+    op2 = node->variant.operation.operands->next;
+    field = op2->variant.field;
+    /* See if the field is from an anonymous union. */
+    field_class = field->source_corresp.parent.class_type;
+    ctsp = field_class->variant.class_struct_union.extra_info;
+    if (ctsp == NULL || /* Avoid abort when this code is used to lower
+                           C code in Microsoft mode. */
+        ctsp->anonymous_union_kind != (an_anonymous_union_kind)auk_field) {
+      /* Stop when the field is not from an anonymous union. */
+      break;
+    }  /* if */
+    /* Yes, it is from an anonymous union.  Rewrite the reference.
+       Basically, we keep the field selection we have, but rewrite its
+       first operand as a field selection of the proper anonymous union out
+       of the original first operand. */
+    au_field = ctsp->anonymous_union_field;
+    /* Change "x.y" to "x.au_field.y". */
+    adjust_anonymous_union_field_selection(node, au_field);
+    /* Loop to see if the rewritten first operand still refers to an
+       anonymous union field (because there are several nested anonymous
+       unions), and if so, to rewrite it. */
+    node = node->variant.operation.operands;
+  }  /* for */
+}  /* adjust_field_selection_for_anonymous_union_references */
+
+
+an_expr_node_ptr au_field_lvalue_selection_expr(an_expr_node_ptr node,
+                                                a_field_ptr      field)
+/*
+Make an expression for an lvalue reference to field "field" of "node" and
+return a pointer to it.  Differs from field_lvalue_selection_expr in that
+it will deal with fields of anonymous unions (both standard ones and the
+nonstandard Microsoft anonymous structs) by adding the necessary
+intermediate field selections.
+*/
+{
+  node = field_lvalue_selection_expr(node, field);
+#if ALLOW_NONSTANDARD_ANONYMOUS_UNIONS
+  { a_symbol_ptr field_sym = (a_symbol_ptr)field->source_corresp.assoc_info;
+    adjust_nonstandard_anonymous_object_field_references(node, field_sym,
+                                                         /*std_also=*/TRUE);
+  }
+#else /* !ALLOW_NONSTANDARD_ANONYMOUS_UNIONS */
+  adjust_field_selection_for_anonymous_union_references(node);
+#endif /* ALLOW_NONSTANDARD_ANONYMOUS_UNIONS */
+  return node;
+}  /* au_field_lvalue_selection_expr */
+
+
+void change_to_cast(an_expr_node_ptr node,
+                    an_expr_node_ptr operand_node,
+                    a_type_ptr       new_type)
+/*
+Change an existing node into a cast of operand_node to new_type.
+*/
+{
+  set_expr_node_kind(node, (an_expr_node_kind)enk_operation);
+  set_node_operator(node, (an_expr_operator_kind)eok_cast,
+                    new_type, operand_node);
+  node->variant.operation.compiler_generated = TRUE;
+}  /* change_to_cast */
+
+
+static an_expr_node_ptr add_cast_to_char_star(an_expr_node_ptr node)
+/*
+Add a cast to "char *" to the node and return the cast node.  If the
+type of the node is already "char *" return the original node.
+*/
+{
+  return add_cast_if_necessary(node, char_star_type());
+}  /* add_cast_to_char_star */
+
+
+static an_expr_node_ptr integral_promote_node(an_expr_node_ptr expr)
+/*
+Add a cast to do integral promotion to expr, if necessary.
+*/
+{
+  /* Note that this doesn't handle bit fields. */
+  expr = add_cast_if_necessary(expr,
+                               type_after_integral_promotion(expr->type));
+  return expr;
+}  /* integral_promote_node */
+
+
+static an_expr_node_ptr integral_promote_pm_node(an_expr_node_ptr expr)
+/*
+Add a cast to do integral promotion on expr, which is a pointer-to-data-member
+node.  integral_promote_node can't be used because the source type is
+still pointer to member and therefore doesn't look promotable.
+*/
+{
+  expr = add_cast(expr,
+                  type_after_integral_promotion(
+                              integer_type(targ_ptr_to_data_member_int_kind)));
+  return expr;
+}  /* integral_promote_pm_node */
+
+#if DO_FULL_PORTABLE_EH_LOWERING || ABI_CHANGES_FOR_CONSTRUCTION_VTBLS
+
+an_expr_node_ptr array_var_lvalue_expr(a_variable_ptr var)
+/*
+Create an expression tree for the address of the array associated with the
+variable var, and return a pointer to it.  This differs from var_lvalue_expr
+in that it does the cast to pointer-to-element.
+*/
+{
+  an_expr_node_ptr node;
+
+  node = var_lvalue_expr(var);
+  node = add_cast(node, make_pointer_type(array_element_type(var->type)));
+  return node;
+}  /* array_var_lvalue_expr */
+
+#endif /* DO_FULL_PORTABLE_EH_LOWERING || ABI_CHANGES_FOR_CONSTRUCTION_VTBLS */
+
+static a_field_ptr field_at_offset_if_any(a_type_ptr    class_type,
+                                          a_targ_size_t byte_offset)
+/*
+Return a pointer to a field at the indicated byte offset of the indicated
+class type or NULL if there is no such field.
+*/
+{
+  a_field_ptr field_ptr;
+
+#if CHECKING
+  if (!is_immediate_class_type(class_type)) {
+    internal_error("field_at_offset_if_any: bad class type");
+  }  /* if */
+#endif /* CHECKING */
+  /* It may be necessary to come up with a faster way of doing this, such
+     as storing two field pointers in the base class entry and a pointer to
+     the virtual function table pointer field in the class type supplement. */
+  for (field_ptr = class_type->variant.class_struct_union.field_list;
+       field_ptr != NULL;
+       field_ptr = field_ptr->next) {
+    /* Don't pick a zero-length field as the answer.  The field
+       following it is probably what's wanted. */
+    if (field_ptr->offset == byte_offset &&
+        field_ptr->offset_bit_remainder == 0 &&
+        !field_has_zero_length(field_ptr)) break;
+  }  /* for */
+  return field_ptr;
+}  /* field_at_offset_if_any */
+
+
+static a_field_ptr field_at_offset(a_type_ptr    class_type,
+                                   a_targ_size_t byte_offset)
+/*
+Return a pointer to the field at the indicated byte offset of the indicated
+class type.  Such a field must exist.
+*/
+{
+  a_field_ptr  result = field_at_offset_if_any(class_type, byte_offset);
+
+#if CHECKING
+  if (result == NULL) {
+#if DEBUG
+    db_abbreviated_type(class_type);
+    fprintf(f_debug, ", byte offset = %lu\n", (unsigned long)byte_offset);
+#endif /* DEBUG */
+    internal_error("field_at_offset: field not found");
+  }  /* if */
+#endif /* CHECKING */
+  check_assertion(result != NULL);
+  return result;
+}  /* field_at_offset */
+
+
+an_expr_node_ptr make_vbptr_field_lvalue(an_expr_node_ptr node,
+                                         a_base_class_ptr bcp)
+/*
+Make an lvalue for the virtual base class pointer field for the base class
+indicated by bcp of the object pointed to by node.
+The class object is not known to be a complete object (but we couldn't do
+any better if we did know it was a complete object).
+*/
+{
+  a_type_ptr       class_type, pointer_class_type;
+  a_base_class_ptr pointer_bcp;
+  a_targ_size_t    pointer_offset;
+
+  class_type = type_pointed_to(node->type);
+  class_type = skip_typerefs(class_type);
+#if CHECKING
+  if (!is_immediate_class_type(class_type)) {
+    internal_error("make_vbptr_field_lvalue: not class type");
+  }  /* if */
+#endif /* CHECKING */
+  prelower_class_type(class_type);
+  pointer_class_type = class_type;
+  pointer_offset = bcp->pointer_offset;
+  pointer_bcp = bcp->pointer_base_class;
+  if (pointer_bcp != NULL) {
+    /* The pointer to the virtual base class is allocated in a base class.
+       Cast down to the proper base class. */
+    check_assertion(!any_virtual_steps_in_derivation(pointer_bcp));
+    node = make_base_class_lvalue(node, pointer_bcp,
+                                  /*complete_object=*/FALSE);
+    /* The following line does not use pointer_bcp->type because the type here
+       could be either that type or the corresponding type-as-subobject. */
+    pointer_class_type = f_skip_typerefs(type_pointed_to(node->type));
+    pointer_offset -= pointer_bcp->offset;
+  }  /* if */
+  /* Generate the field selection in the original class or the base class
+     we got to. */
+  node = field_lvalue_selection_expr(node,
+                                     field_at_offset(pointer_class_type,
+                                                     pointer_offset));
+  return node;
+}  /* make_vbptr_field_lvalue */
+
+
+an_expr_node_ptr make_vbptr_field_lvalue_from_var(a_variable_ptr   var,
+                                                  a_base_class_ptr bcp)
+/*
+Make an lvalue for the virtual base class pointer field for the base class
+indicated by bcp of the object pointed to by var.
+*/
+{
+  an_expr_node_ptr node = var_rvalue_expr(var);
+
+  node = make_vbptr_field_lvalue(node, bcp);
+  return node;
+}  /* make_vbptr_field_lvalue_from_var */
+
+
+an_expr_node_ptr make_vptr_field_lvalue(an_expr_node_ptr node)
+/*
+Make an lvalue for the virtual table pointer of the object pointed to by node.
+The class object is not known to be a complete object (but we couldn't do
+any better if we did know it was a complete object).
+*/
+{
+  a_type_ptr                  class_type, vptr_class_type;
+  a_targ_size_t               vptr_offset;
+  a_base_class_ptr            vptr_bcp;
+  a_class_type_supplement_ptr ctsp;
+
+  class_type = type_pointed_to(node->type);
+  class_type = skip_typerefs(class_type);
+#if CHECKING
+  if (!is_immediate_class_type(class_type)) {
+    internal_error("make_vptr_field_lvalue: not class type");
+  }  /* if */
+#endif /* CHECKING */
+  prelower_class_type(class_type);
+  ctsp = class_type->variant.class_struct_union.extra_info;
+  vptr_class_type = class_type;
+  check_assertion_str(class_type->variant.class_struct_union.
+                                                         any_virtual_functions,
+                     "make_vptr_field_lvalue: class has no virtual functions");
+  vptr_offset = ctsp->virtual_function_info_offset;
+  vptr_bcp = ctsp->virtual_function_info_base_class;
+  if (vptr_bcp != NULL) {
+    /* The pointer to the virtual function table is allocated in a base
+       class.  Cast down to the proper base class. */
+    check_assertion(!any_virtual_steps_in_derivation(vptr_bcp));
+    node = make_base_class_lvalue(node, vptr_bcp, /*complete_object=*/FALSE);
+    /* The following line does not use vptr_bcp->type because the type here
+       could be either that type or the corresponding type-as-subobject. */
+    vptr_class_type = f_skip_typerefs(type_pointed_to(node->type));
+    vptr_offset -= vptr_bcp->offset;
+  }  /* if */
+  /* Generate the field selection in the original class or the base class
+     we got to. */
+  node = field_lvalue_selection_expr(node,
+                                     field_at_offset(vptr_class_type,
+                                                     vptr_offset));
+  return node;
+}  /* make_vptr_field_lvalue */
+
+
+an_expr_node_ptr make_vptr_field_lvalue_from_var(a_variable_ptr var)
+/*
+Make an lvalue for the virtual table pointer of the object pointed to by var.
+*/
+{
+  an_expr_node_ptr node = var_rvalue_expr(var);
+
+  node = make_vptr_field_lvalue(node);
+  return node;
+}  /* make_vptr_field_lvalue_from_var */
+
+#if ABI_CHANGES_FOR_RTTI
+
+an_expr_node_ptr make_any_vptr_rvalue(an_expr_node_ptr expr,
+                                      an_expr_node_ptr *other_expr)
+/*
+Make an expression tree for the value of the virtual function table pointer
+from the class object whose address is given by the expression expr.
+If the class does not itself have a virtual function table pointer,
+use the pointer from any base class.  This is used for typeid and
+dynamic_cast, to get a virtual function table from which information
+on the type of the complete object can be extracted.  Since all base
+class virtual function tables will indicate the same complete object
+type, it doesn't matter which is selected.  If other_expr is non-NULL,
+it points to another copy of expr (e.g., via make_reusable_copy), and
+casts are added to that copy to make it point to the base class whose
+virtual function table pointer address is returned; *other_expr is
+set to point to the updated expression.
+*/
+{
+  a_type_ptr class_type = f_skip_typerefs(type_pointed_to(expr->type));
+
+  check_assertion_str(is_immediate_class_type(class_type),
+                      "make_any_vptr_rvalue: not class");
+  if (class_type->variant.class_struct_union.any_virtual_functions) {
+    /* The class has virtual functions and therefore has a virtual function
+       table pointer (possibly shared with a base class). */
+  } else {
+    /* The class has no virtual functions.  Look for a virtual function table
+       in any base class. */
+    a_base_class_ptr bcp;
+    for (bcp = class_type->variant.class_struct_union.extra_info->base_classes;
+         bcp != NULL;
+         bcp = bcp->next) {
+      a_type_ptr base_class = bcp->type;
+      if (base_class->variant.class_struct_union.any_virtual_functions) {
+        /* Cast down to the base class. */
+        expr = make_base_class_lvalue(expr, bcp, /*complete_object=*/FALSE);
+        if (other_expr != NULL) {
+          /* Do the same thing to *other_expr. */
+          *other_expr = make_base_class_lvalue(*other_expr, bcp,
+                                               /*complete_object=*/FALSE);
+        }  /* if */
+        goto found_base_class;
+      }  /* if */
+    }  /* for */
+    unexpected_condition_str(
+                    "make_any_vptr_rvalue: no base class with virtuals found");
+found_base_class:;
+  }  /* if */
+  /* Pick the virtual function pointer out of the class. */
+  expr = make_vptr_field_lvalue(expr);
+  expr = add_indirection_to_node(expr);
+  return expr;
+}  /* make_any_vptr_rvalue */
+
+#endif /* ABI_CHANGES_FOR_RTTI */
+
+static an_expr_node_ptr make_vbase_class_lvalue(
+                                              an_expr_node_ptr node,
+                                              a_base_class_ptr bcp,
+                                              a_boolean        complete_object)
+/*
+Make an expression node that is an lvalue for the virtual base class bcp
+of the class pointed to by node.  The class object is known to be a complete
+object if complete_object is TRUE.  Return a pointer to the new node.
+*/
+{
+  a_type_ptr    class_type, data_section_class_type;
+  a_targ_size_t data_section_offset;
+
+  class_type = type_pointed_to(node->type);
+  class_type = skip_typerefs(class_type);
+#if CHECKING
+  if (!is_immediate_class_type(class_type)) {
+    internal_error("make_vbase_class_lvalue: not class type");
+  }  /* if */
+#endif /* CHECKING */
+  prelower_class_type(class_type);
+  if (complete_object) {
+    /* We have a complete object, so we know exactly where the virtual
+       base class is (we don't have to go indirect through a pointer). */
+    data_section_class_type = class_type;
+    data_section_offset = bcp->offset;
+#if CFRONT_OBJECT_CODE_COMPATIBILITY
+    { a_base_class_ptr data_section_bcp = bcp->data_section_base_class;
+      if (data_section_bcp != NULL) {
+        /* The virtual base class is allocated in a base class.  Get the 
+           address of the proper base class. */
+        node = make_base_class_lvalue(node, data_section_bcp,
+                                      /*complete_object=*/TRUE);
+        /* The following line does not use data_section_bcp->type because the
+           type here could be either that type or the corresponding
+           type-as-subobject. */
+        data_section_class_type = f_skip_typerefs(type_pointed_to(node->type));
+        data_section_offset -= data_section_bcp->offset;
+      }  /* if */
+    }
+#endif /* CFRONT_OBJECT_CODE_COMPATIBILITY */
+    /* Select the data section for the virtual base class. */
+    node = field_lvalue_selection_expr(node,
+                                       field_at_offset(data_section_class_type,
+                                                       data_section_offset));
+  } else {
+    /* We do not know whether or not we have a complete object, so we must
+       go indirect through a pointer to get to the virtual base class. */
+    node = make_vbptr_field_lvalue(node, bcp);
+    node = add_indirection_to_node(node);
+  }  /* if */
+  return node;
+}  /* make_vbase_class_lvalue */
+
+
+an_expr_node_ptr make_vbase_class_lvalue_from_var(
+                                              a_variable_ptr   var,
+                                              a_base_class_ptr bcp,
+                                              a_boolean        complete_object)
+/*
+Make an expression node that is an lvalue for the base class bcp of the
+class pointed to by var.  The class object is known to be a complete
+object if complete_object is TRUE.  Return a pointer to the new node.
+*/
+{
+  an_expr_node_ptr node = var_rvalue_expr(var);
+
+  node = make_vbase_class_lvalue(node, bcp, complete_object);
+  return node;
+}  /* make_vbase_class_lvalue_from_var */
+
+
+an_expr_node_ptr make_base_class_lvalue(an_expr_node_ptr node,
+                                        a_base_class_ptr bcp,
+                                        a_boolean        complete_object)
+/*
+Make an expression node that is an lvalue for the base class bcp of the
+class object pointed to by node.  bcp may be a direct or indirect base
+class, and its derivation may include virtual steps.  The class object
+is known to be a complete object if complete_object is TRUE.  Return a
+pointer to the new node.
+*/
+{
+  a_type_ptr            class_type, step_class_type, node_class_type;
+  a_derivation_step_ptr dsp;
+  a_base_class_ptr      derivation_bcp, step_bcp;
+
+  class_type = type_pointed_to(node->type);
+  class_type = skip_typerefs(class_type);
+#if CHECKING
+  if (!is_immediate_class_type(class_type)) {
+    internal_error("make_base_class_lvalue: not class type");
+  }  /* if */
+#endif /* CHECKING */
+  prelower_class_type(class_type);
+  if (bcp->is_virtual) {
+    /* The base class is a virtual base class.  Generate the code
+       to get to it. */
+    node = make_vbase_class_lvalue(node, bcp, complete_object);
+  } else {
+    /* The base class is not a virtual base class (so it has only one
+       derivation). */
+    step_class_type = class_type;
+    dsp = bcp->derivation->path;
+    /* See if there are any virtual steps in the derivation of the base class.
+       If so, the first step is to a virtual base class (the front end
+       standardizes the derivation steps up to the last virtual step into
+       an initial "leap" to the virtual base class). */
+    step_bcp = dsp->base_class;
+    if (step_bcp->is_virtual) {
+      /* Generate code for the hop to the virtual base class. */
+      node = make_vbase_class_lvalue(node, step_bcp, complete_object);
+      step_class_type = step_bcp->type;
+      /* The non-virtual steps start after the virtual step. */
+      dsp = dsp->next;
+    }  /* if */
+    /* Now any initial virtual hop has been done.  dsp indicates the
+       remaining derivation steps.  step_class_type is the unqualified
+       class type we've gotten to so far. */
+    /* Put out a field selection for each step in the derivation. */
+    /* Two class type variables are needed because the fields for the base
+       classes may have the type of the base class as a subobject or the type
+       of the base class itself (that's what node_class_type will contain)
+       and the base class entries have the type of the base class itself
+       (that's what step_class_type will contain). */
+    for (; dsp != NULL; dsp = dsp->next) {
+      a_field_ptr  base_field;
+      /* The base class entry pointed to by dsp->base_class is the base
+         class entry relative to the original class type.  Find the base
+         class entry for this step relative to the intermediate class we
+         have gotten to. */
+      step_bcp = derivation_bcp = dsp->base_class;
+      /* For the first step the information is already correct. */
+      if (dsp != bcp->derivation->path) {
+        step_bcp = find_direct_base_class_of(step_class_type, step_bcp->type);
+        check_assertion(step_bcp != NULL);
+      }  /* if */
+      node_class_type = type_pointed_to(node->type);
+      node_class_type = skip_typerefs(node_class_type);
+#if CHECKING
+      if (node_class_type != step_class_type &&
+          node_class_type != step_class_type->variant.class_struct_union.
+                                               extra_info->type_as_subobject) {
+        internal_error("make_base_class_lvalue: node has wrong type");
+      }  /* if */
+#endif /* CHECKING */
+      /* There usually exists a field at the right offset.  There won't be
+         one in some cases involving empty base class optimizations. */
+      base_field = field_at_offset_if_any(node_class_type, step_bcp->offset);
+      if (base_field == NULL || base_field->is_bit_field) {
+        /* No appropriate field; use some pointer arithmetic instead. */
+        if (step_bcp->offset != 0) {
+          a_type_ptr char_ptr_type =
+                     make_pointer_type(integer_type((an_integer_kind)ik_char));
+          node = add_cast_if_necessary(node, char_ptr_type);
+          node->next = node_for_integer_constant((long)step_bcp->offset,
+                                                 targ_size_t_int_kind);
+          node = make_operator_node((an_expr_operator_kind)eok_padd,
+                                    char_ptr_type, node);
+        }  /* if */
+        node = add_cast_if_necessary(node,
+                                     make_pointer_type(step_bcp->type));
+      } else {
+        /* Create a field selection to select the next non-virtual base
+           class. */
+        node = field_lvalue_selection_expr(node, base_field);
+        if (step_bcp->type != base_field->type) {
+          /* Presumably this is an optimized empty base class: it has no
+             associated field and instead we use the field whose offset it
+             shares. */
+          node = add_cast_if_necessary(node,
+                                       make_pointer_type(step_bcp->type));
+        }  /* if */
+      }  /* if */
+      step_class_type = derivation_bcp->type;
+    }  /* for */
+  }  /* if */
+  return node;
+}  /* make_base_class_lvalue */
+
+
+an_expr_node_ptr make_base_class_lvalue_from_var(
+                                              a_variable_ptr   var,
+                                              a_base_class_ptr bcp,
+                                              a_boolean        complete_object)
+/*
+Make an expression node that is an lvalue for the base class bcp of the
+class pointed to by var.  The class object is known to be a complete
+object if complete_object is TRUE.  Return a pointer to the node.
+*/
+{
+  an_expr_node_ptr node = var_rvalue_expr(var);
+
+  node = make_base_class_lvalue(node, bcp, complete_object);
+  return node;
+}  /* make_base_class_lvalue_from_var */
+
+
+static a_boolean cannot_be_null(an_expr_node_ptr expr)
+/*
+Return TRUE if the value of the indicated expression cannot be NULL (0).
+This routine is used for an optimization, so it doesn't have to be perfect.
+The safe return value is FALSE.
+*/
+{
+  a_boolean cannot_be = FALSE;
+
+  if (expr->kind == (an_expr_node_kind)enk_constant) {
+    a_constant_ptr con = expr->variant.constant;
+    if (con->kind == (a_constant_repr_kind)ck_integer) {
+      /* An integer constant is non-NULL if it's non-zero. */
+      cannot_be = !eqlit_integer_constant(con, (a_host_large_integer)0);
+    } else if (con->kind == (a_constant_repr_kind)ck_address) {
+      /* An address constant cannot be NULL. */
+      cannot_be = TRUE;
+    }  /* if */
+  } else if (expr->kind == (an_expr_node_kind)enk_variable_address ||
+             expr->kind == (an_expr_node_kind)enk_routine_address ||
+             expr->kind == (an_expr_node_kind)enk_address_of_ellipsis) {
+    /* A variable or routine cannot have an address that's NULL, nor can
+       "&...". */
+    cannot_be = TRUE;
+  } else if (is_operation_node(expr)) {
+    an_expr_operator_kind op = expr->variant.operation.kind;
+    an_expr_node_ptr      operand = expr->variant.operation.operands;
+    if (op == (an_expr_operator_kind)eok_field) {
+      /* The address of a field reference can't be NULL in a legal program,
+         but watch out for ((struct s *)0)->i. */
+      cannot_be = (operand->next->variant.field->offset != 0 ||
+                   cannot_be_null(operand));
+    } else if (op == (an_expr_operator_kind)eok_base_class_cast ||
+               op == (an_expr_operator_kind)eok_derived_class_cast) {
+      /* A cast to a related class will not turn a non-NULL into a NULL. */
+      cannot_be = cannot_be_null(operand);
+    }  /* if */
+  } else if (expr->kind == (an_expr_node_kind)enk_variable) {
+    /* If the expression is the "this" variable for the current function,
+       it cannot be null. */
+    if (innermost_function_scope != NULL &&
+        innermost_function_scope->variant.routine.this_param_variable ==
+                                                      expr->variant.variable) {
+      cannot_be = TRUE;
+    }  /* if */
+  }  /* if */
+  return cannot_be;
+}  /* cannot_be_null */
+
+
+static an_expr_operator_kind lowered_ptr_to_member_assignment_operator(
+                                                               a_type_ptr type)
+/*
+type is (or was, before lowering) a pointer-to-member type.  Return the
+expression operator that does assignment (in lowered form) for that type.
+*/
+{
+  an_expr_operator_kind op;
+
+  if (is_or_was_ptr_to_member_function_type(type)) {
+    /* Pointer to member function assignment. */
+    op = (an_expr_operator_kind)eok_sassign;
+  } else {
+    /* Pointer to data member assignment. */
+    op = (an_expr_operator_kind)eok_iassign;
+  }  /* if */
+  return op;
+}  /* lowered_ptr_to_member_assignment_operator */
+
+
+an_expr_operator_kind lowered_assignment_operator(a_type_ptr type)
+/*
+Return the expression operator that does assignment for operands of the
+indicated type.
+*/
+{
+  an_expr_operator_kind op;
+
+  op = which_binary_operator(tok_assign, type);
+  if (op == (an_expr_operator_kind)eok_pmassign) {
+    /* Pointer-to-member assignment.  Lower now. */
+    op = lowered_ptr_to_member_assignment_operator(type);
+  }  /* if */
+  return op;
+}  /* lowered_assignment_operator */
+
+
+static a_boolean is_assignment_to_temp(an_expr_node_ptr expr,
+                                       a_variable_ptr   *temp_var)
+/*
+If the expression expr is an assignment to a temporary, set *temp_var
+pointing to the temporary variable and return TRUE.  Otherwise, return
+FALSE.
+*/
+{
+  a_boolean is_assign_to_temp = FALSE;
+
+  *temp_var = NULL;
+  if (is_operation_node(expr)) {
+    an_expr_operator_kind op = expr->variant.operation.kind;
+    if (op == (an_expr_operator_kind)eok_iassign ||
+        op == (an_expr_operator_kind)eok_fassign ||
+        op == (an_expr_operator_kind)eok_passign ||
+        op == (an_expr_operator_kind)eok_sassign) {
+      /* The expression is an assignment */
+      an_expr_node_ptr operand1 = expr->variant.operation.operands;
+      if (is_variable_address_node(operand1) &&
+          operand1->variant.variable->source_corresp.name == NULL) {
+        /* The destination is a temporary. */
+        is_assign_to_temp = TRUE;
+        *temp_var = operand1->variant.variable;
+      }  /* if */
+    }  /* if */
+  }  /* if */
+  return is_assign_to_temp;
+}  /* is_assignment_to_temp */
+
+
+an_expr_node_ptr assign_expr_to_temp_and_make_expr_for_reuse(
+                                                         an_expr_node_ptr expr)
+/*
+Change the indicated expression into an assignment of the expression to a
+temporary, then create and return a new expression that refers to the
+temporary.
+*/
+{
+  an_expr_node_ptr expr_copy, temp_node;
+  a_variable_ptr   temp;
+  a_type_ptr       temp_type;
+
+  temp_type = expr->type;
+#if CHECKING
+  /* Values of class types that have copy constructors can't be copied this
+     way.  If such things did come up, they would probably come up
+     as enk_temp_init nodes, and one could change to the address of the
+     class temporary and store that in the temporary here. */
+  if (is_class_struct_union_type(temp_type) &&
+      /* Watch out for types created by IL lowering. */
+      temp_type->source_corresp.assoc_info != NULL) {
+    if (!symbol_supplement_for_class(temp_type)->
+                                        construction_by_bitwise_copy_allowed) {
+      internal_error(
+ "assign_expr_to_temp_and_make_expr_for_reuse: temp of class type with cctor");
+    }  /* if */
+  }  /* if */
+#endif /* CHECKING */
+  temp = make_lowered_temporary(temp_type);
+  temp_node = var_lvalue_expr(temp);
+  expr_copy = copy_node(expr);
+  temp_node->next = expr_copy;
+  set_expr_node_kind(expr, (an_expr_node_kind)enk_operation);
+  set_node_operator(expr, lowered_assignment_operator(temp_type),
+                    temp_type, temp_node);
+  /* Make a reference to the temporary as the copy. */
+  expr_copy = var_rvalue_expr(temp);
+  return expr_copy;
+}  /* assign_expr_to_temp_and_make_expr_for_reuse */
+
+
+an_expr_node_ptr make_reusable_copy(an_expr_node_ptr expr,
+                                    a_boolean        vars_can_change)
+/*
+Return a copy of the expression tree pointed to by expr.  If the expression
+has side effects, or if its value is affected by the values of variables
+and vars_can_change is TRUE, the original expression will be changed so
+that its value is stored in a temporary, and the copy will reference the
+temporary.  expr should be an rvalue (although make_lvalue_reusable_copy
+calls this routine after it has discarded the troublesome lvalue cases).
+vars_can_change TRUE is used when arbitrary user code might be
+executed in the interval between the original use of the variable and
+the use of the copy.  If, on the other hand, only code generated by
+IL lowering will execute in that interval, one can know that no variables
+used in the expression will be altered and vars_can_change should be
+FALSE.
+*/
+{
+  an_expr_node_ptr expr_copy;
+  a_variable_ptr   temp_var;
+
+  if (is_assignment_to_temp(expr, &temp_var)) {
+    /* The expression is an assignment to a temporary, probably generated
+       by a previous call of make_reusable_copy.  Use the value of
+       the temporary. */
+    expr_copy = var_rvalue_expr(temp_var);
+  } else if (is_invariant_expr(expr, vars_can_change)) {
+    /* The expression has no side effects and will give the same value if
+       evaluated more than once. */
+    /* A straight copy will work. */
+    /* Note that this expression will not have temporaries or object lifetimes
+       in it since it has no side effects. */
+    expr_copy = copy_expr_tree(expr, CE_NO_OPTIONS);
+  } else {
+    /* Change the original expression to assign the value to a temporary,
+       and use the temporary for the reuse. */
+    expr_copy = assign_expr_to_temp_and_make_expr_for_reuse(expr);
+  }  /* if */
+  return expr_copy;
+}  /* make_reusable_copy */
+
+
+an_expr_node_ptr make_lvalue_reusable_copy(an_expr_node_ptr expr,
+                                           a_boolean        vars_can_change)
+/*
+Return a copy of the expression tree pointed to by expr.  If the expression
+has side effects, or if its value is affected by the values of variables
+and vars_can_change is TRUE, the original expression will be changed so
+that its value is stored in a temporary, and the copy will reference the
+temporary.  expr should be an lvalue.
+*/
+{
+  a_boolean             special_case = FALSE;
+  an_expr_node_ptr      expr_copy, operand1, operand2, operand3;
+  an_expr_node_ptr      operand1_copy, operand2_copy, operand3_copy;
+  an_expr_operator_kind op;
+
+  if (is_operation_node(expr)) {
+    op = expr->variant.operation.kind;
+    operand1 = expr->variant.operation.operands;
+    if (op == (an_expr_operator_kind)eok_bit_field) {
+      /* For a bit-field reference, make a reusable copy of the struct
+         address, then add the bit field selection to that. */
+      special_case = TRUE;
+      operand2 = operand1->next;
+      operand1_copy = make_lvalue_reusable_copy(operand1, vars_can_change);
+      expr_copy = field_lvalue_selection_expr(operand1_copy,
+                                              operand2->variant.field);
+    } else if (op == (an_expr_operator_kind)eok_question) {
+      /* For a "?" operator, make reusable copies of all three operands,
+         and a new "?" that uses the reusable copies. */
+      special_case = TRUE;
+      operand2 = operand1->next;
+      operand3 = operand2->next;
+      operand3_copy = make_lvalue_reusable_copy(operand3, vars_can_change);
+      operand2_copy = make_lvalue_reusable_copy(operand2, vars_can_change);
+      operand2_copy->next = operand3_copy;
+      operand1_copy = make_reusable_copy(operand1, vars_can_change);
+      operand1_copy->next = operand2_copy;
+      expr_copy = make_operator_node((an_expr_operator_kind)eok_question,
+                                     expr->type, operand1_copy);
+    } else if (op == (an_expr_operator_kind)eok_comma) {
+      /* For a "," operator, make a reusable copy of the second operand. */
+      special_case = TRUE;
+      operand2 = operand1->next;
+      expr_copy = make_lvalue_reusable_copy(operand2, vars_can_change);
+    }  /* if */
+  }  /* if */
+  if (!special_case) {
+    /* For other cases, use the rvalue copy. */
+    expr_copy = make_reusable_copy(expr, vars_can_change);
+  }  /* if */
+  return expr_copy;
+}  /* make_lvalue_reusable_copy */
+
+
+void overwrite_node(an_expr_node_ptr node,
+                    an_expr_node_ptr source_node)
+/*
+Overwrite the expression node "node" with the contents of the node
+"source_node".  This is used to remove do-nothing nodes by promoting
+their operands.
+*/
+{
+  an_expr_node_ptr node_next = node->next;
+  a_boolean        result_is_not_used = node->result_is_not_used;
+
+  /* Copy the node.  Preserve the original "next" field and the 
+     result_is_not_used flag. */
+  /* Note that the new/delete supplement from the source node is used
+     by the destination node; no copy is needed. */
+  *node = *source_node;
+  node->next = node_next;
+  node->result_is_not_used = result_is_not_used;
+  if (result_is_not_used) set_expr_result_not_used(node);
+}  /* overwrite_node */
+
+
+static void change_node_to_operation(an_expr_node_ptr      node,
+                                     an_expr_operator_kind op,
+                                     a_type_ptr            type,
+                                     an_expr_node_ptr      operand)
+/*
+Change node to an operation node with operator op, type type, and operand
+list as given by operand.
+*/
+{
+  an_expr_node_ptr node_next;
+  a_boolean        node_result_is_not_used;
+
+  /* Preserve the next pointer and the result_is_not_used flag. */
+  node_next = node->next;
+  node_result_is_not_used = node->result_is_not_used;
+  clear_expr_node(node, (an_expr_node_kind)enk_operation);
+  node->next = node_next;
+  /* Don't need to call set_expr_result_not_used here; set_node_operator
+     calls it. */
+  node->result_is_not_used = node_result_is_not_used;
+  set_node_operator(node, op, type, operand);
+}  /* change_node_to_operation */
+
+
+void insert_expr(an_expr_node_ptr       inserted_expr,
+                 an_insert_location_ptr insert_location)
+/*
+Insert the expression inserted_expr at *insert_location, which is an insert
+location within an expression.  Update *insert_location so the next insertion
+will be after the expression added.
+*/
+{
+  an_expr_node_ptr        orig_expr, orig_expr_copy;
+  an_expr_node_ptr        first_operand, second_operand;
+  an_insert_location_kind kind = insert_location->kind;
+
+  check_assertion_str(is_expr_insert_location_kind(kind),
+                      "insert_expr: insert location is not expr insert");
+  if (kind == ilk_expr_creation) {
+    /* Special mode used to create an expression unattached to anything
+       else.  The first insertion defines the start of the expression. */
+    insert_location->variant.expr = inserted_expr;
+    /* Subsequent insertions are after this expression. */
+    insert_location->kind = ilk_after_expr;
+  } else {
+    /* Normal case (insertion before/after an existing expression). */
+    orig_expr = insert_location->variant.expr;
+    /* Make a comma node that has the original node and the expression
+       being inserted as its operands.  The original node is actually copied
+       so that the comma node can be put at the address of the original
+       node. */
+    orig_expr_copy = copy_node(orig_expr);
+    /* Order the operands of the comma operator depending on whether the
+       insertion is supposed to be before or after the original expression. */
+    if (kind == ilk_before_expr) {
+      first_operand = inserted_expr;
+      second_operand = orig_expr_copy;
+      /* Change the insert location so that it inserts before the second
+         expression (the original one).  Note that we cannot make an "after"
+         insertion implicitly; they are tricky and must be made explicitly. */
+      insert_location->variant.expr = second_operand;
+    } else {
+      first_operand = orig_expr_copy;
+      second_operand = inserted_expr;
+      /* The insert location is left as it is, for insertion after the original
+         node, which will be the comma node.  That's used instead of the
+         second operand to avoid problems with keeping the type of comma
+         nodes up to date when inserts are done under them in their second
+         operands. */
+    }  /* if */
+    first_operand->next = second_operand;
+    second_operand->next = NULL;
+    /* Turn the original node into a comma node. */
+    change_node_to_operation(orig_expr, (an_expr_operator_kind)eok_comma,
+                             second_operand->type, first_operand);
+    if (second_operand->kind == (an_expr_operator_kind)enk_operation) {
+      orig_expr->variant.operation.returns_lvalue_instead_of_usual_rvalue =
+      second_operand->variant.operation.returns_lvalue_instead_of_usual_rvalue;
+    }  /* if */
+  }  /* if */
+}  /* insert_expr */
+
+
+void mark_stmk_inits_as_following_exec_statement(a_statement_ptr statement)
+/*
+An executable statement has been inserted preceding the indicated statement.
+If that statement is an stmk_init, set follows_an_exec_statement in it.
+Do the same for any other stmk_inits immediately following it.
+*/
+{
+  a_statement_ptr foll_stmt;
+
+  for (foll_stmt = statement;
+       foll_stmt != NULL;
+       foll_stmt = foll_stmt->next) {
+    if (foll_stmt->kind == (a_statement_kind)stmk_init) {
+      foll_stmt->variant.dynamic_init->follows_an_exec_statement = TRUE;
+#if GENERATE_SOURCE_SEQUENCE_LISTS
+    } else if (foll_stmt->kind == (a_statement_kind)stmk_decl) {
+      /* Ignore stmk_decl statements. */
+#endif /* GENERATE_SOURCE_SEQUENCE_LISTS */
+    } else {
+      /* Some other kind of statement. */
+      break;
+    }  /* if */
+  }  /* for */
+}  /* mark_stmk_inits_as_following_exec_statement */
+
+
+void insert_statement(a_statement_ptr        statement,
+                      an_insert_location_ptr insert_location)
+/*
+Insert the statement "statement" at *insert_location.  Update *insert_location
+so the next insertion will be after the statement added.
+*/
+{
+  a_statement_ptr         insert_stmt;
+  a_switch_clause_ptr     scp;
+  an_insert_location_kind kind = insert_location->kind;
+
+  if (is_expr_insert_location_kind(kind)) {
+    /* Insert within an expression. */
+#if CHECKING
+    if (statement->kind != (a_statement_kind)stmk_expr) {
+      internal_error("insert_statement: cannot insert non-expr statement");
+    }  /* if */
+#endif /* CHECKING */
+    /* Note that the expression statement is just discarded. */
+    insert_expr(statement->expr, insert_location);
+  } else {
+    /* Insert in a statement sequence. */
+    if (kind == ilk_statement_creation) {
+      /* Create new statement. */
+      insert_location->variant.stmt = statement;
+      insert_location->kind = ilk_after_statement;
+    } else if (kind == ilk_switch_clause_start) {
+      /* Insert at the start of a switch clause. */
+      scp = insert_location->variant.switch_clause;
+      statement->next = scp->statements;
+      scp->statements = statement;
+    } else {
+      insert_stmt = insert_location->variant.stmt;
+      if (kind == ilk_block_start) {
+        /* Insert at the start of a block. */
+        statement->next = insert_stmt->variant.block.statements;
+        insert_stmt->variant.block.statements = statement;
+      } else {
+        check_assertion_str(kind == ilk_after_statement,
+                            "insert_statement: bad insert location kind");
+        /* Normal case -- insert after insert_stmt. */
+        statement->next = insert_stmt->next;
+        insert_stmt->next = statement;
+      }  /* if */
+    }  /* if */
+    /* Set *insert_location for the next insertion. */
+    set_insert_location(statement, insert_location);
+    if (statement->kind != (a_statement_kind)stmk_init) {
+      /* Set follows_an_exec_statement on any stmk_inits following this
+         insertion. */
+      mark_stmk_inits_as_following_exec_statement(statement->next);
+    }  /* if */
+  }  /* if */
+}  /* insert_statement */
+
+
+a_statement_ptr insert_expr_statement(an_expr_node_ptr       node,
+                                      an_insert_location_ptr insert_location)
+/*
+Make a statement from expression expr.  Insert the statement at
+*insert_location and update *insert_location.  Return a pointer to the
+statement, or NULL if no statement was created (in an expression insert
+context).  The result of the expression is marked as not used if a statement
+is created.
+*/
+{
+  a_statement_ptr stmt;
+
+  if (is_expr_insert_location_kind(insert_location->kind)) {
+    /* Insert within an expression.  The statement need not be created. */
+    insert_expr(node, insert_location);
+    stmt = NULL;
+  } else {
+    /* Make the expression statement. */
+    stmt = alloc_expr_statement(node);
+    /* Insert the statement at the right location. */
+    insert_statement(stmt, insert_location);
+  }  /* if */
+  return stmt;
+}  /* insert_expr_statement */
+
+
+a_statement_ptr insert_expr_statement_set_pos(
+                                      an_expr_node_ptr       node,
+                                      an_insert_location_ptr insert_location)
+/*
+Make a statement from expression expr.  Insert the statement at
+*insert_location and update *insert_location.  Return a pointer to the
+statement, or NULL if no statement was created (in an expression insert
+context).  The result of the expression is marked as not used if a statement
+is created.  The current lowering source position is recorded in the
+statement.
+*/
+{
+  a_statement_ptr stmt;
+
+  stmt = insert_expr_statement(node, insert_location);
+  if (stmt != NULL) set_stmt_pos_to_code_pos_for_lowering(stmt);
+  return stmt;
+}  /* insert_expr_statement_set_pos */
+
+
+an_expr_node_ptr make_var_assignment_expr(a_variable_ptr         lvalue_var,
+                                          an_expr_operator_kind  op,
+                                          an_expr_node_ptr       rvalue_expr)
+/*
+Make an expression that assigns rvalue_expr to the variable lvalue_var using
+assignment operator op, and return a pointer to it.  If op is eok_last,
+determine the assignment operator from the type.
+*/
+{
+  an_expr_node_ptr lvalue_expr, assign_node;
+
+  if (op == (an_expr_operator_kind)eok_last) {
+    op = lowered_assignment_operator(lvalue_var->type);
+  }  /* if */
+  /* Make an expression for the lvalue address. */
+  lvalue_expr = var_lvalue_expr(lvalue_var);
+  /* If this variable is a parameter, mark it as having been changed. */
+  if (lvalue_var->is_parameter) {
+    lvalue_var->param_value_has_been_changed = TRUE;
+  }  /* if */
+  /* Make the assignment node. */
+  assign_node = make_assignment_expr(lvalue_expr, op, rvalue_expr);
+  return assign_node;
+}  /* make_var_assignment_expr */
+
+
+a_statement_ptr insert_assignment_statement(
+                                        an_expr_node_ptr       lvalue_expr,
+                                        an_expr_operator_kind  op,
+                                        an_expr_node_ptr       rvalue_expr,
+                                        an_insert_location_ptr insert_location)
+/*
+Make a statement that assigns rvalue_expr to lvalue_expr using assignment
+operator op.  Insert the statement at *insert_location and update
+*insert_location.  Return a pointer to the statement, or NULL if no
+statement was created (in an expression insert context).
+*/
+{
+  a_statement_ptr  assign_stmt;
+  an_expr_node_ptr assign_node;
+
+  assign_node = make_assignment_expr(lvalue_expr, op, rvalue_expr);
+  /* Make and insert the expression statement. */
+  assign_stmt = insert_expr_statement(assign_node, insert_location);
+  return assign_stmt;
+}  /* insert_assignment_statement */
+
+
+a_statement_ptr insert_var_assignment_statement(
+                                        a_variable_ptr         lvalue_var,
+                                        an_expr_operator_kind  op,
+                                        an_expr_node_ptr       rvalue_expr,
+                                        an_insert_location_ptr insert_location)
+/*
+Make a statement that assigns rvalue_expr to lvalue_var using assignment
+operator op.  Insert the statement at *insert_location and update
+*insert_location.  Return a pointer to the statement, or NULL if no
+statement was created (in an expression insert context).  If op is
+eok_last, determine the assignment operator from the type.
+*/
+{
+  a_statement_ptr  assign_stmt;
+  an_expr_node_ptr assign_node;
+
+  /* Make the assignment node. */
+  assign_node = make_var_assignment_expr(lvalue_var, op, rvalue_expr);
+  /* Make and insert the statement for the assignment. */
+  assign_stmt = insert_expr_statement(assign_node, insert_location);
+  return assign_stmt;
+}  /* insert_var_assignment_statement */
+
+
+a_statement_ptr last_statement_in_block(a_statement_ptr block_statement)
+/*
+Return a pointer to the last statement in the block pointed to by
+block_statement, or NULL if there are no statements in the block.
+*/
+{
+  a_statement_ptr last_statement;
+
+  check_assertion_str(block_statement->kind == (a_statement_kind)stmk_block,
+                      "last_statement_in_block: statement not block");
+  last_statement = block_statement->variant.block.statements;
+  if (last_statement != NULL) {
+    while (last_statement->next != NULL) last_statement = last_statement->next;
+  }  /* if */
+  return last_statement;
+}  /* last_statement_in_block */
+
+#if REWRITE_UCN_ESCAPE_CHAR_IN_LOWERING
+
+void rewrite_ucns_in_name(a_source_correspondence *source_corresp)
+/*
+Rewrite any UCNs (universal character names, e.g., \uxxxx) in the name
+in the given source correspondence entry.
+*/
+{
+  if (il_header.UCN_identifiers_used) {
+    /* Rewrite the escape character in UCNs. */
+    char *p;
+    p = source_corresp->name;
+    if (p != NULL) {
+      while ((p = strchr(p, '\\')) != NULL) {
+        *p++ = UCN_ESCAPE_REWRITE_CHAR;
+      }  /* while */
+    }  /* if */
+    p = source_corresp->unmangled_name;
+    if (p != NULL) {
+      while ((p = strchr(p, '\\')) != NULL) {
+        *p++ = UCN_ESCAPE_REWRITE_CHAR;
+      }  /* while */
+    }  /* if */
+  }  /* if */
+}  /* rewrite_ucns_in_name */
+
+#endif /* REWRITE_UCN_ESCAPE_CHAR_IN_LOWERING */
+
+static void lower_source_correspondence(
+                                       a_source_correspondence *source_corresp)
+/*
+Do IL lowering of the indicated source correspondence.
+*/
+{
+  /* Track the source position for internal errors. */
+  if (source_corresp->decl_position.seq != 0) {
+    error_position = source_corresp->decl_position;
+  }  /* if */
+  if (source_corresp->name_linkage ==
+                                 (a_name_linkage_kind)nlk_cplusplus_external) {
+    source_corresp->name_linkage = (a_name_linkage_kind)nlk_external;
+  }  /* if */
+#if REWRITE_UCN_ESCAPE_CHAR_IN_LOWERING
+  rewrite_ucns_in_name(source_corresp);
+#endif /* REWRITE_UCN_ESCAPE_CHAR_IN_LOWERING */
+}  /* lower_source_correspondence */
+
+
+void set_integer_constant_with_overflow_check(
+					a_constant_ptr		con,
+                                        a_host_large_integer	con_val,
+                                        an_integer_kind		ikind)
+/*
+Set the constant "con" to the integer value "con_val" with integer kind
+"ikind".  Check to make sure that the value will fit an integer of that size,
+and if not, issue an error.  This version is for signed integer kinds.
+*/
+{
+  a_boolean did_not_fold;
+
+  /* Create the constant as a long and then change its type to get any
+     truncation error. */
+  set_integer_constant(con, con_val, (an_integer_kind)ik_long);
+  type_change_constant(con, integer_type(ikind),
+                       /*is_implicit_cast=*/TRUE,
+                       /*constant_context=*/TRUE,
+                       /*evaluated_context=*/TRUE,
+                       /*fold_constant_addr_exprs=*/TRUE,
+                       /*is_reinterpret_cast=*/FALSE,
+                       /*maintain_expression=*/FALSE,
+                       &did_not_fold, &error_position);
+}  /* set_integer_constant_with_overflow_check */
+
+
+void set_unsigned_integer_constant_with_overflow_check(
+                                          a_constant_ptr	con,
+                                          a_host_large_unsigned	con_val,
+                                          an_integer_kind	ikind)
+/*
+Set the constant "con" to the integer value "con_val" with integer kind
+"ikind".  Check to make sure that the value will fit an integer of that size,
+and if not, issue an error.  This version is for unsigned integer kinds.
+*/
+{
+  a_boolean did_not_fold;
+
+  /* Create the constant as an unsigned long and then change its type to
+     get any truncation error. */
+  set_unsigned_integer_constant(con, con_val,
+                                (an_integer_kind)ik_unsigned_long);
+  type_change_constant(con, integer_type(ikind),
+                       /*is_implicit_cast=*/TRUE,
+                       /*constant_context=*/TRUE,
+                       /*evaluated_context=*/TRUE,
+                       /*fold_constant_addr_exprs=*/TRUE,
+                       /*is_reinterpret_cast=*/FALSE,
+                       /*maintain_expression=*/FALSE,
+                       &did_not_fold, &error_position);
+}  /* set_unsigned_integer_constant_with_overflow_check */
+
+
+static void set_delta_constant(a_targ_ptrdiff_t delta,
+                               a_constant_ptr   delta_con)
+/*
+Set the constant entry delta_con to the constant integer value given by
+delta.  The value is an address offset.  Issue an error if the constant
+will not fit in an integer of kind TARG_DELTA_INT_KIND.
+*/
+{
+  set_integer_constant_with_overflow_check(delta_con, delta,
+                                           TARG_DELTA_INT_KIND);
+}  /* set_delta_constant */
+
+
+void lower_ptr_to_member_constant(a_constant_ptr constant)
+/*
+Do IL lowering of a pointer-to-member constant.
+*/
+{
+  a_routine_ptr    routine;
+  a_constant_ptr   constant_next = constant->next;
+  char             *constant_assoc_info = constant->source_corresp.assoc_info;
+  a_boolean        did_not_fold;
+  a_constant_ptr   delta_con, index_con, func_con;
+  a_targ_ptrdiff_t delta, index, offset;
+  a_memory_region_number
+                   region_to_switch_back_to = NULL_region_number;
+
+  /* A pointer-to-data-member becomes an integer; a pointer-to-member-function
+     becomes a ck_aggregate to initialize a struct.  Clearly, the places
+     that reference such a ck_aggregate constant must be changed if they
+     aren't static initializations. */
+  if (constant->variant.ptr_to_member.is_function_ptr) {
+    /* Pointer to member function. */
+    repr_for_ptr_to_member_function_constant(constant, &delta, &index,
+                                             &routine, &offset);
+    if (processing_file_scope_init_routine) {
+      /* Switch to the file scope.  Needed when lowering constants in a
+         file-scope initialization routine: the current memory region would
+         be the one for the generated routine, and the alloc_constant calls
+         below must allocate the constants in the file scope memory region. */
+      switch_to_file_scope_region(&region_to_switch_back_to);
+    }  /* if */
+    /* Make sure the struct type used to represent a pointer-to-member-function
+       is allocated. */
+    (void)make_mptr_type();
+    /* Allocate the constants for the initial values. */
+    /* The first field is the delta value, the offset of the class of the
+       routine relative to the class pointed to by the pointer-to-member. */
+    delta_con = alloc_constant((a_constant_repr_kind)ck_integer);
+    set_delta_constant(delta, delta_con);
+    /* The second field is
+         0 for a NULL pointer;
+         an index into the virtual function table (>0) is the function is
+           virtual;
+         -1 if the function is non-virtual.
+    */
+    index_con = alloc_constant((a_constant_repr_kind)ck_integer);
+    set_delta_constant(index, index_con);
+    /* The third field is
+         NULL for a null pointer;
+         the offset of the virtual function table pointer in the class of
+           the routine if the function is virtual;
+         a pointer to the function if the function is non-virtual.
+       Note that all three are cast to a generic pointer-to-function
+       type since they're initializing the first field of the union, which
+       has that type. */
+    func_con = alloc_constant((a_constant_repr_kind)ck_address);
+    if (routine != NULL) {
+      /* For a non-virtual function, a pointer to the routine. */
+      set_routine_address_constant(routine, func_con,
+                                   /*set_address_taken_flag=*/TRUE);
+      /* Make sure the routine type is lowered.  This call is necessary when
+         the type now is from a declaration of the function and later that
+         will be replaced by an equivalent but separate type from the
+         definition. */
+      lower_os_type(routine->type);
+    } else {
+      /* For a virtual function, the offset of the virtual function table
+         pointer in the class of the routine.  Also handles the NULL case. */
+      set_delta_constant(offset, func_con);
+    }  /* if */
+    /* Convert the pointer or offset to the generic pointer-to-function
+       type vptp.  is_implicit_cast must be FALSE to suppress a warning
+       on converting a non-zero integer to a pointer. */
+    type_change_constant(func_con, vptp_type,
+                         /*is_implicit_cast=*/FALSE,
+                         /*constant_context=*/TRUE,
+                         /*evaluated_context=*/TRUE,
+                         /*fold_constant_addr_exprs=*/TRUE,
+                         /*is_reinterpret_cast=*/FALSE,
+                         /*maintain_expression=*/FALSE,
+                         &did_not_fold, &error_position);
+    /* Change the original constant into a ck_aggregate constant. */
+    set_constant_kind(constant, (a_constant_repr_kind)ck_aggregate);
+    /* constant->type is left alone. */
+    constant->variant.aggregate.first_constant = delta_con;
+    delta_con->next = index_con;
+    index_con->next = func_con;
+    constant->variant.aggregate.last_constant = func_con;
+    switch_back_to_original_region(region_to_switch_back_to);
+  } else {
+    /* Pointer to data member. */
+    repr_for_ptr_to_data_member_constant(constant, &delta);
+    set_unsigned_integer_constant_with_overflow_check(
+                                        constant, (a_host_large_unsigned)delta,
+                                        targ_ptr_to_data_member_int_kind);
+  }  /* if */
+  constant->next = constant_next;
+  /* The assoc_info field will be used to point to an associated temporary
+     variable once one is created.  The variable may have already been created,
+     so save the pointer if it's there. */
+  constant->source_corresp.assoc_info = constant_assoc_info;
+}  /* lower_ptr_to_member_constant */
+
+
+static a_boolean check_for_troublesome_ptr_to_member_constant(
+                                                      a_constant_ptr constant,
+                                                      a_variable_ptr *temp_var)
+/*
+Return TRUE if constant is a pointer-to-member constant that has been
+or will be changed into a ck_aggregate for a struct during lowering
+(that's done for pointers to member functions).  If so, create a
+temporary variable and initialize it with the ck_aggregate constant.
+Return a pointer to the variable in *temp_var.  The variable is saved
+and reused.  This trick is necessary for cases where such a pointer
+to member constant is referenced from executable code, because a
+ck_aggregate can only be referenced in an initialization.  The caller
+will rewrite the reference to use the temporary variable instead of
+the constant.
+*/
+{
+  a_boolean      troublesome = FALSE;
+  a_variable_ptr assoc_var = NULL;
+
+  /* Note that the variable is allocated even if the constant is in
+     a different memory region and will not at this time be turned into
+     a ck_aggregate constant. */
+  if (constant->kind == (a_constant_repr_kind)ck_aggregate ||
+      (constant->kind == (a_constant_repr_kind)ck_ptr_to_member &&
+       constant->variant.ptr_to_member.is_function_ptr)) {
+    /* This is a troublesome pointer-to-member constant. */
+    troublesome = TRUE;
+    /* See if the variable has been allocated already.  If so, a pointer to
+       the variable will have been stored in the assoc_info field. */
+    if (constant->assoc_var_assigned) {
+      assoc_var = (a_variable_ptr)constant->source_corresp.assoc_info;
+    } else {
+      /* The variable must be allocated. */
+      (void)make_mptr_type();
+      if (in_file_scope((char *)constant)) {
+        /* The constant is in the file scope, so use a file-scope variable.
+           The constant is possibly shared, but we're going to rewrite
+           every use of it to reference the variable instead, so the constant
+           will end up being used only in the initialization of the
+           variable (and therefore unshared). */
+        assoc_var = make_file_scope_temporary(constant->type);
+        /* Make the constant the initial value of the variable. */
+        assoc_var->init_kind = (an_init_kind)initk_static;
+        assoc_var->initializer.constant = constant;
+        /* Make sure the variable gets lowered so that the constant will
+           be lowered too. */
+        if (!lowering_file_scope) mark_as_not_visited(assoc_var);
+      } else {
+        /* The constant is in the function scope, so use a function-local
+           static variable. */
+        assoc_var = make_unnamed_local_static_variable(constant->type,
+                                                   /*in_function_scope=*/TRUE);
+        /* To initialize a local static variable to an aggregate we use
+           a local-static-variable-init entry (to avoid memory region
+           problems). */
+        (void)make_local_static_variable_init(assoc_var, 
+                                              innermost_function_scope,
+                                              (an_init_kind)initk_static,
+                                              constant,
+                                              (a_dynamic_init_ptr)NULL);
+      }  /* if */
+      /* Save the pointer in the assoc_info field so the variable can be
+         reused. */
+      constant->source_corresp.assoc_info = (char *)assoc_var;
+      constant->assoc_var_assigned = TRUE;
+    }  /* if */
+  }  /* if */
+  *temp_var = assoc_var;
+  return troublesome;
+}  /* check_for_troublesome_ptr_to_member_constant */
+
+
+static void lower_constant_list(a_constant_ptr constant_list)
+/*
+Do IL lowering of the indicated list of constants and everything under it.
+*/
+{
+  a_constant_ptr constant;
+
+  for (constant = constant_list; constant != NULL; constant = constant->next) {
+    lower_constant(constant);
+  }  /* for */
+}  /* lower_constant_list */
+
+
+void lower_constant(a_constant_ptr constant)
+/*
+Do IL lowering of the indicated constant and everything under it.
+*/
+{
+  a_variable_ptr temp_var;
+  a_constant_ptr addressed_con;
+
+  if (!visited_yet(constant)) {
+    mark_as_visited(constant);
+    lower_source_correspondence(&constant->source_corresp);
+    if (constant->type != NULL) lower_os_type(constant->type);
+#if RECORD_CONSTANT_EXPRESSIONS_IN_IL
+    /* Leave constant->expr unlowered if it is present. */
+#endif /* RECORD_CONSTANT_EXPRESSIONS_IN_IL */
+    switch (constant->kind) {
+      case ck_integer:
+      case ck_string:
+      case ck_float:
+      case ck_designator:
+        /* No handling required. */
+        break;
+      case ck_address:
+        switch (constant->variant.address.kind) {
+          case abk_routine:
+          case abk_variable:
+          case abk_label:
+            /* Variables, routines, and labels will have appeared on
+               lists attached to some scope. */
+            break;
+          case abk_constant:
+            addressed_con = constant->variant.address.variant.constant;
+            lower_os_constant(addressed_con);
+            if (check_for_troublesome_ptr_to_member_constant(addressed_con,
+                                                             &temp_var)) {
+              /* This constant node is using the address of a pointer-to-
+                 member-function constant, which has or will become a
+                 struct represented by a ck_aggregate constant.  Since a
+                 ck_aggregate constant is not allowed here, use the address
+                 of a temporary variable initialized with the ck_aggregate
+                 constant. */
+              set_variable_address_constant(temp_var, constant,
+                                            /*set_address_taken_flag=*/TRUE);
+            }  /* if */
+            break;
+          case abk_uuidof:
+#if MICROSOFT_EXTENSIONS_ALLOWED
+            lower_uuidof(constant);
+#else /* !MICROSOFT_EXTENSIONS_ALLOWED */
+            unexpected_condition_str("lower_constant: abk_uuidof");
+#endif /* MICROSOFT_EXTENSIONS_ALLOWED */
+            break;
+#if CHECKING
+          default:
+            internal_error("lower_constant: bad address constant kind");
+#endif /* CHECKING */
+        }  /* switch */
+        break;
+      case ck_ptr_to_member:
+        lower_ptr_to_member_constant(constant);
+        break;
+      case ck_aggregate:
+        lower_constant_list(constant->variant.aggregate.first_constant);
+        break;
+#if GENERATE_EH_TABLES && !DO_FULL_PORTABLE_EH_LOWERING
+      case ck_stack_offset:
+        /* Shouldn't come up here. */
+#endif /* GENERATE_EH_TABLES && ... */
+      case ck_dynamic_init:
+        /* Shouldn't come up here.  See
+           lower_dynamic_init_aggregate_constant. */
+      default:
+        unexpected_condition_str("lower_constant: bad kind");
+    }  /* switch */
+  }  /* if */
+}  /* lower_constant */
+
+
+static void lower_os_constant(a_constant_ptr constant)
+/*
+A "possibly other scope" version of lower_constant; does nothing for
+constants in other scopes.
+*/
+{
+  if (crossing_into_file_scope(constant)) {
+    /* Don't follow a pointer from the function scope into the file scope;
+       record it as a potential orphan instead. */
+    possibly_add_orphaned_file_scope_il_entry((char *)constant, iek_constant);
+  } else {
+    lower_constant(constant);
+  }  /* if */
+}  /* lower_os_constant */
+
+
+a_variable_ptr make_var_for_virtual_function_table(a_type_ptr       class_type,
+                                                   a_base_class_ptr bcp,
+                                                   a_base_class_ptr ctor_bcp)
+/*
+Create the variable to contain the virtual function table for base class bcp
+when it appears in a complete object of type class_type.  If bcp is NULL,
+create the variable for the virtual function table for the class_type itself.
+If ctor_bcp is non-NULL, it is the base class for class_type as a subobject
+of some larger class type that is the actual complete object type (used
+in determining layout); class_type in that case is the type considered
+to be the complete object type for purposes of overriding (this is used
+during constructors and destructors).  The variable is an array of structs,
+each of which describes one virtual function.  At this point, the variable
+is created as an extern variable.  It might be changed later to add a
+definition.
+*/
+{
+  a_type_ptr     array_type;
+  a_variable_ptr vtbl_var;
+  char           *temp_name;
+
+#if ABI_CHANGES_FOR_RTTI
+  a_boolean      type_info_case = FALSE;
+  /* If the class is type_info, save the vtbl pointer for use by
+     the EH lowering routines, or use the variable created by the EH
+     routines. */
+  if (class_type == type_of_type_info && bcp == NULL) {
+    type_info_case = TRUE;
+    if (vtbl_for_type_info != NULL) {
+      /* The virtual function table was already allocated by EH lowering. */
+      vtbl_var = vtbl_for_type_info;
+      goto have_vtbl_var;
+    }  /* if */
+  }  /* if */
+#endif /* ABI_CHANGES_FOR_RTTI */
+  /* Make an array of virtual table entries.  The size is [] until the virtual
+     function table is defined, if it ever is in this compilation. */
+  /* Note that the array type must not be shared, because it is modified
+     later. */
+  array_type = alloc_type((a_type_kind)tk_array);
+  array_type->variant.array.variant.number_of_elements = 0;  /* i.e., [] */
+  array_type->variant.array.element_type = make_mptr_type();
+  set_type_size(array_type);
+  /* Make the variable. */
+  /* Develop the mangled name, which looks like
+       __vtbl__<mangled-base-class-name>__<mangled-class-name> or
+       __vtbl__<mangled-class-name>
+  */
+  temp_name = mangled_vtbl_name(class_type, bcp, ctor_bcp);
+  /* Note that the variable is made with extern storage class; it might
+     be changed to internal linkage later, but the name linkage in the
+     class at this time is not necessarily its final value, so we can't
+     know the right storage class yet.  extern is the right value for
+     cases where the definition is not put out, and if the definition
+     is put out (and it always is for internally-linked classes) the
+     storage class is adjusted at that point. */
+  vtbl_var = make_lowered_variable(temp_name, /*already_il_name=*/FALSE,
+                                   array_type, (a_storage_class)sc_extern);
+  /* make_lowered_variable creates a variable with referenced set TRUE, but the
+     variable is not necessarily going to be referenced, so clear the
+     flag. */
+  vtbl_var->source_corresp.referenced = FALSE;
+  vtbl_var->source_corresp.name_has_been_mangled = TRUE;
+#if ABI_CHANGES_FOR_RTTI
+  /* If this is the virtual function table for type_info, remember it for
+     the use of EH lowering. */
+  if (type_info_case) vtbl_for_type_info = vtbl_var;
+have_vtbl_var:;
+#endif /* ABI_CHANGES_FOR_RTTI */
+  /* Remember the variable in the class type supplement or the base class
+     entry so it can be found when constructor/destructor lowering is done. */
+  if (bcp == NULL) {
+    a_class_type_supplement_ptr ctsp =
+                             class_type->variant.class_struct_union.extra_info;
+    ctsp->virtual_function_table_var = vtbl_var;
+  } else if (ctor_bcp != NULL) {
+    /* This is a special virtual function table that gets recorded elsewhere,
+       not in the base class entry. */
+  } else {
+    bcp->virtual_function_table_var = vtbl_var;
+  }  /* if */
+  return vtbl_var;
+}  /* make_var_for_virtual_function_table */
+
+#if ABI_CHANGES_FOR_CONSTRUCTION_VTBLS
+
+#if DEBUG
+/*
+Count of entries allocated, for debugging purposes.
+*/
+static unsigned long
+		num_construction_vtbls_allocated;
+#endif /* DEBUG */
+
+
+static a_construction_vtbl_ptr alloc_construction_vtbl(void)
+/*
+Allocate an entry of type a_construction_vtbl, clear its fields to default
+values, and return a pointer to it.
+*/
+{
+  a_construction_vtbl_ptr cvp;
+
+  cvp = (a_construction_vtbl_ptr)alloc_fe(sizeof(a_construction_vtbl));
+#if DEBUG
+  num_construction_vtbls_allocated++;
+#endif /* DEBUG */
+  cvp->next = NULL;
+  cvp->base_class = NULL;
+  cvp->ctor_base_class = NULL;
+  cvp->virtual_function_table_var = NULL;
+
+  return cvp;
+}  /* alloc_construction_vtbl */
+
+
+static a_boolean base_class_has_override_on_virtual_step(a_base_class_ptr bcp)
+/*
+Return TRUE if the indicated base class has any virtual functions that are
+overridden in such a way that there is a virtual base class step between
+the class of the overridden function and the class of the overriding
+function.
+*/
+{
+  a_boolean has_override = FALSE;
+  an_overriding_virtual_function_ptr
+            overrides = bcp->overriding_virtual_functions;
+
+  if (overrides != NULL && any_virtual_steps_in_derivation(bcp)) {
+    if (bcp->is_virtual) {
+      /* The base class of the primary function is a virtual base class,
+         so by definition there is a virtual step between that and
+         the class of any overriding function. */
+      has_override = TRUE;
+    } else {
+      for (; overrides != NULL; overrides = overrides->next) {
+        /* See if there is a virtual step between the class of the
+           overridden function and the class of the primary function.
+           Since bcp is not virtual here (that case was handled
+           above), there is a single derivation under bcp.  Walk
+           that derivation path and see if we encounter the class of
+           the overriding function.  If not, the overriding function
+           class must appear in a virtual hop and therefore there
+           is a virtual step between the overriding and overridden
+           function classes. */
+        a_base_class_ptr overriding_bcp = overrides->base_class;
+        if (overriding_bcp == NULL) {
+          /* The overriding function is in the current class, so the
+             derivation has a virtual step. */
+          has_override = TRUE;
+          break;
+        } else {
+          a_derivation_step_ptr step;
+          for (step = bcp->derivation->path;
+               step != NULL;
+               step = step->next) {
+            if (step->base_class->type == overriding_bcp->type) {
+              /* We encountered the overriding class, so there is no
+                 virtual step. */
+              goto outer_loop;
+            }  /* if */
+          }  /* for */
+          /* We didn't encounter the overriding class, so there must
+             be a virtual step. */
+          has_override = TRUE;
+          break;
+outer_loop:;
+        }  /* if */
+      }  /* for */
+    }  /* if */
+  }  /* if */
+  if (!has_override) {
+    a_base_class_ptr sharing_bcp = bcp->type->variant.class_struct_union.
+                                  extra_info->virtual_function_info_base_class;
+
+    if (sharing_bcp != NULL) {
+      /* This base class shares a virtual function table pointer with one
+         of its base classes, so look at the override list for that base
+         class to see if any of the functions there are overridden across
+         virtual steps. */
+      /* The sharing_bcp may be an indirect base class, but go down to
+         it one step at a time. */
+      sharing_bcp = sharing_bcp->derivation->path->base_class;
+      sharing_bcp = corresponding_base_class(sharing_bcp, bcp->derived_class,
+                                             bcp);
+      if (base_class_has_override_on_virtual_step(sharing_bcp)) {
+        has_override = TRUE;
+      }  /* if */
+    }  /* if */
+  }  /* if */
+  return has_override;
+}  /*  base_class_has_override_on_virtual_step */
+
+
+static a_construction_vtbl_array_index make_construction_vtbls(
+                       a_type_ptr                      class_type,
+                       a_base_class_ptr                bcp,
+                       a_construction_vtbl_ptr         *construction_vtbls,
+                       a_construction_vtbl_ptr         *end_construction_vtbls,
+                       a_construction_vtbl_array_index *index)
+              
+/*
+If the given class needs special versions of virtual function tables for
+use in constructors and destructors, make the variables for them now.
+Such virtual function tables are needed when virtual functions are
+overridden in virtual base classes.  The tables are to be generated for
+use when constructing/destroying a subobject described by bcp if bcp
+is non-NULL, or a complete object of type class_type if bcp is NULL.
+Add any needed vtbl entries to the list bounded by *construction_vtbls and
+*end_construction_vtbls, and increment *index accordingly.  Return the
+index number of the first entry, or 0 if no entries were created.
+*/
+{
+  a_type_ptr                      vtbl_class;
+  a_construction_vtbl_array_index first_index = 0;
+
+  if (bcp != NULL) {
+    vtbl_class = bcp->type;
+    check_assertion(class_type == bcp->derived_class);
+  } else {
+    vtbl_class = class_type;
+  }  /* if */
+  if (vtbl_class->variant.class_struct_union.any_virtual_base_classes) {
+    a_class_type_supplement_ptr     ctsp;
+    a_base_class_ptr                sub_bcp;
+
+    ctsp = vtbl_class->variant.class_struct_union.extra_info;
+    /* Look for base classes for which special virtual function tables are
+       needed because of the base class itself (an array of virtual
+       function table instances needs to be passed to a constructor or
+       destructor for the base class). */
+    for (sub_bcp = ctsp->base_classes;
+         sub_bcp != NULL;
+         sub_bcp = sub_bcp->next) {
+      a_class_type_supplement_ptr sub_ctsp =
+                          sub_bcp->type->variant.class_struct_union.extra_info;
+      /* The base class should have been prelowered already, so that
+         construction_vtbls is set already. */
+      check_assertion(sub_ctsp->type_as_subobject != NULL);
+      /* Process only direct and virtual base classes, and process virtual
+         base classes only in the outermost class (the outermost constructor
+         calls the virtual base class constructor). */
+      if ((sub_bcp->is_virtual ? bcp == NULL : sub_bcp->direct) &&
+          sub_ctsp->construction_vtbls != NULL) {
+        a_base_class_ptr eff_bcp = sub_bcp;
+        if (bcp != NULL) {
+          /* Find the base class we want to process in the complete
+             object class type. */
+          a_base_class_ptr disambiguator = find_disambiguator(bcp, sub_bcp);
+          eff_bcp = corresponding_base_class(sub_bcp, class_type,
+                                             disambiguator);
+        }  /* if */
+        /* Virtual base classes are processed only in a complete object,
+           so the information for them is put in a separate small array
+           passed by the complete-object constructor to the base class
+           constructor, and not included in the overall array for the
+           class. */
+        if (sub_bcp->is_virtual) {
+          a_construction_vtbl_array_index local_index = 0;
+          a_construction_vtbl_ptr         local_construction_vtbls = NULL;
+          a_construction_vtbl_ptr         local_end_construction_vtbls = NULL;
+
+          (void)make_construction_vtbls(class_type,
+                                        eff_bcp,
+                                        &local_construction_vtbls,
+                                        &local_end_construction_vtbls,
+                                        &local_index);
+          sub_bcp->base_construction_vtbls = local_construction_vtbls;
+        } else {
+          /* Not a virtual base class.  Add the base class subarray to the
+             overall array being constructed for the class. */
+          sub_bcp->base_subarray_index_in_construction_vtbl_array =
+                               make_construction_vtbls(class_type,
+                                                       eff_bcp,
+                                                       construction_vtbls,
+                                                       end_construction_vtbls,
+                                                       index);
+          if (first_index == 0) {
+            first_index =
+                       sub_bcp->base_subarray_index_in_construction_vtbl_array;
+          }  /* if */
+        }  /* if */
+      }  /* if */
+    }  /* for */
+    /* Look for base classes that have functions that are overridden
+       in some class such that there is a virtual step between the base
+       class and the overriding class.  Those are the cases where the
+       offset between the classes of the overriding and overridden functions
+       can change if this class is embedded in a larger object.  Note that
+       virtual base classes cannot share a virtual function table pointer
+       with a derived class, so the virtual function pointer of class_type
+       itself is not an issue.  The functions in its virtual function table
+       have to be either declared in class_type or inherited from base
+       classes with which it shares a virtual function table pointer (i.e.,
+       non-virtual base classes), and those inherited functions will not
+       require special tables. */
+    for (sub_bcp = ctsp->base_classes;
+         sub_bcp != NULL;
+         sub_bcp = sub_bcp->next) {
+      if (sub_bcp->virtual_function_table_var != NULL) {
+        if (base_class_has_override_on_virtual_step(sub_bcp)) {
+          /* Needs a special virtual function table. */
+          a_variable_ptr          vtbl_var;
+          a_construction_vtbl_ptr cvp = alloc_construction_vtbl();
+          cvp->base_class = sub_bcp;
+          cvp->ctor_base_class = bcp;
+          /* Assign the next index number to this entry. */
+          ++(*index);
+          if (bcp == NULL) {
+            sub_bcp->index_in_construction_vtbl_array = *index;
+          }  /* if */
+          if (first_index == 0) first_index = *index;
+          if (bcp == NULL) {
+            /* This is the standard virtual function table for the base
+               class, which has already been created. */
+            vtbl_var = sub_bcp->virtual_function_table_var;
+            check_assertion(vtbl_var != NULL);
+          } else {
+            /* See if there's already an entry on the list for this
+               instance, and reuse it if so. */
+            a_construction_vtbl_ptr old_cvp;
+            for (old_cvp = *construction_vtbls;
+                 old_cvp != NULL;
+                 old_cvp = old_cvp->next) {
+              if (old_cvp->base_class == cvp->base_class &&
+                  old_cvp->ctor_base_class == cvp->ctor_base_class) {
+                vtbl_var = old_cvp->virtual_function_table_var;
+                goto have_vtbl_var;
+              }  /* if */
+            }  /* if */
+            vtbl_var =
+                    make_var_for_virtual_function_table(sub_bcp->derived_class,
+                                                        sub_bcp,
+                                                        bcp);
+have_vtbl_var:;
+          }  /* if */
+          cvp->virtual_function_table_var = vtbl_var;
+          /* Add the entry to the end of the list. */
+          if (*construction_vtbls == NULL) {
+            *construction_vtbls = cvp;
+          } else {
+            (*end_construction_vtbls)->next = cvp;
+          }  /* if */
+          *end_construction_vtbls = cvp;
+        }  /* if */
+      }  /* if */
+    }  /* for */
+  }  /* if */
+  return first_index;
+}  /* make_construction_vtbls */
+
+#endif /* ABI_CHANGES_FOR_CONSTRUCTION_VTBLS */
+
+#if !CFRONT_OBJECT_CODE_COMPATIBILITY || ABI_CHANGES_FOR_RTTI
+/*ARGSUSED*/  /* <-- Because class_type is not used in that case. */
+#endif /* !CFRONT_OBJECT_CODE_COMPATIBILITY || ... */
+static a_boolean base_class_needs_virtual_function_table(
+                                                   a_base_class_ptr bcp,
+                                                   a_type_ptr       class_type)
+/*
+Return TRUE if a virtual function table instance is needed for base class
+bcp when it occurs as part of a complete object of class class_type.
+FALSE means either the base class does not need a virtual function table
+(at all) or that it can share another one.
+*/
+{
+  a_boolean needed = FALSE;
+
+  if (bcp->type->variant.class_struct_union.any_virtual_functions) {
+    /* The base class declares virtual functions, so it needs a pointer
+       to a virtual function table.  However, we may not need an
+       instance of the function table specifically for bcp-in-class_type;
+       some other instance may do. */
+    if (bcp->shares_virtual_function_info) {
+      /* The base class shares its virtual function table with a more-derived
+          base class or with class_type itself, so it does not need its own
+          virtual function table instance. */
+      needed = FALSE;
+#if ABI_CHANGES_FOR_RTTI
+    } else if (generate_rtti_typeinfo) {
+      /* When RTTI information is generated, entry [0] of the virtual function
+         table identifies the type of the complete object, so a separate
+         instance is needed for each derived class even if the derived
+         class does not override any virtual functions. */
+      needed = TRUE;
+#endif /* ABI_CHANGES_FOR_RTTI */
+    } else if (bcp->overriding_virtual_functions != NULL) {
+      /* Some of the virtual functions in the base class are overridden
+         in class_type, so a separate virtual function table instance is
+         needed. */
+      needed = TRUE;
+#if CFRONT_OBJECT_CODE_COMPATIBILITY
+    } else if (class_type->variant.class_struct_union.any_virtual_functions) {
+      /* cfront puts outs virtual function tables whenever there is a virtual
+         function in the derived class, which is more often than is really
+         needed. */
+      needed = TRUE;
+#endif /* CFRONT_OBJECT_CODE_COMPATIBILITY */
+    } else {
+      /* In other cases, no separate instance is needed. */
+      needed = FALSE;
+    }  /* if */
+  }  /* if */
+  return needed;
+}  /* base_class_needs_virtual_function_table */
+
+
+static void make_vars_for_virtual_function_tables(a_type_ptr class_type)
+/*
+Generate the variables for the virtual function tables for the class type
+class_type if any are needed and if they have not already been generated.
+*/
+{
+  a_class_type_supplement_ptr ctsp;
+  a_base_class_ptr            bcp;
+
+  ctsp = class_type->variant.class_struct_union.extra_info;
+  if (ctsp != NULL) {
+    if (class_type->variant.class_struct_union.any_virtual_functions) {
+      /* The class has virtual functions, so it needs a virtual function table.
+         Generate it if it has not already been generated. */
+      if (ctsp->virtual_function_table_var == NULL) {
+        /* Generate the virtual function table variable for the class
+           itself. */
+        (void)make_var_for_virtual_function_table(class_type,
+                                                  (a_base_class_ptr)NULL,
+                                                  (a_base_class_ptr)NULL);
+      }  /* if */
+    }  /* if */
+    /* Generate the virtual function table for each base class when it
+       is contained within a complete object of the primary class. */
+    for (bcp = ctsp->base_classes; bcp != NULL; bcp = bcp->next) {
+      /* Only generate virtual function tables for base classes that
+         need them and only if the virtual function table has not yet
+         been generated. */
+      if (base_class_needs_virtual_function_table(bcp, class_type)) {
+        if (bcp->virtual_function_table_var == NULL) {
+          (void)make_var_for_virtual_function_table(class_type, bcp,
+                                                    (a_base_class_ptr)NULL);
+        }  /* if */
+      }  /* if */
+    }  /* for */
+#if ABI_CHANGES_FOR_CONSTRUCTION_VTBLS
+    { a_construction_vtbl_ptr         construction_vtbls = NULL;
+      a_construction_vtbl_ptr         end_construction_vtbls = NULL;
+      a_construction_vtbl_array_index index = 0;
+      /* The class may need special versions of virtual function tables
+         for use in constructor or destructors.  Make them if needed. */
+      (void)make_construction_vtbls(class_type,
+                                    (a_base_class_ptr)NULL,
+                                    &construction_vtbls,
+                                    &end_construction_vtbls,
+                                    &index);
+      ctsp->construction_vtbls = construction_vtbls;
+    }
+#endif /* ABI_CHANGES_FOR_CONSTRUCTION_VTBLS */
+  }  /* if */
+}  /* make_vars_for_virtual_function_tables */
+
+
+static a_routine_ptr vtbl_decider_function_for_class(a_type_ptr class_type)
+/*
+Return a pointer to the routine that is the decider function for generation
+of the definition of the virtual function table for the given class.
+The routine is the first non-inline non-pure virtual function of the
+class.  Return NULL if the class does not have such a function, or does not
+have one yet.
+*/
+{
+  a_routine_ptr routine;
+  a_scope_ptr   scope =
+                class_type->variant.class_struct_union.extra_info->assoc_scope;
+
+  if (scope == NULL) {
+    /* The class is declared but not defined. */
+    routine = NULL;
+  } else {
+    /* The class is defined.  Look at the member functions. */
+    for (routine = scope->routines;
+         routine != NULL;
+         routine = routine->next) {
+      if (routine->is_virtual && !routine->pure_virtual &&
+          /* A member function of a template class is not marked as
+             inline until it is fully instantiated, so we have to call
+             a function to see whether it is really inline. */
+          (routine->is_template_function ?
+                                  !rout_is_inline_template_function(routine) :
+                                  !routine->is_inline)) {
+        /* This is the first non-inline virtual non-pure member function in
+           the class.  If it is defined in this compilation, we should put
+           out the virtual function tables here. */
+        break;
+      }  /* if */
+    }  /* for */
+  }  /* if */
+  return routine;
+}  /* vtbl_decider_function_for_class */
+
+
+static a_boolean virtual_function_table_should_be_defined_here(
+                                                  a_type_ptr    class_type,
+                                                  a_boolean     *force_static,
+                                                  a_routine_ptr *first_virtual)
+/*
+Return TRUE if the virtual function tables for the class type class_type should
+be defined (i.e., initialized) in this compilation.  Note that this should not
+be called until the end of the file scope, as its value depends on whether
+or not some function in the class has been defined.  If the virtual function
+table should be forced to be local to this compilation, *force_static
+is returned TRUE.  *first_virtual is set to point to the first noninline
+virtual function of the class if that function was used in deciding whether
+or not to put out the definition; otherwise, it's set to NULL.
+*/
+{
+  a_boolean                   defined_here;
+  a_class_type_supplement_ptr ctsp;
+  a_scope_ptr                 scope;
+  a_routine_ptr               routine;
+
+  *force_static = FALSE;
+  *first_virtual = NULL;
+  ctsp = class_type->variant.class_struct_union.extra_info;
+#if CHECKING
+  if (ctsp == NULL) {
+    internal_error(
+                "virtual_function_table_should_be_defined_here: ctsp == NULL");
+  }  /* if */
+#endif /* CHECKING */
+  /* The virtual function tables for a class are defined in the compilation
+     that contains the definition of the lexically first non-inline, virtual,
+     non-pure member function of the class.  See ARM 10.8.1c and "New Virtual
+     Table Strategy" in the AT&T cfront 2.1 Release Notes. */
+  if (class_type->source_corresp.name_linkage !=
+                                 (a_name_linkage_kind)nlk_cplusplus_external) {
+    /* Not C++ external linkage, therefore any definition of the virtual
+       function table would have to be here, and static.  If the class is
+       not referenced at all, then no definition is needed. */
+    defined_here = class_type->source_corresp.referenced;
+    *force_static = TRUE;
+  } else {
+    scope = ctsp->assoc_scope;
+    if (scope == NULL) {
+      /* The class is declared but not defined. */
+      defined_here = FALSE;
+    } else {
+      /* The class is defined. */
+      /* If the decider function of the class is defined in this compilation,
+         we should put out the virtual function tables here. */
+      routine = vtbl_decider_function_for_class(class_type);
+      if (routine != NULL) {
+        *first_virtual = routine;
+        defined_here = (routine->assoc_scope != NULL_region_number);
+        /* If the routine is local because of the -tlocal instantiation
+           mode, make the vtable local too. */
+        if (routine->source_corresp.name_linkage ==
+                                           (a_name_linkage_kind)nlk_internal) {
+          check_assertion(instantiation_mode == tim_local);
+          *force_static = TRUE;
+        }  /* if */
+      } else {
+        /* There is no member function that meets the requirements, so we
+           cannot decide automatically on whether or not to define the
+           virtual function table.  See if a command-line option gives
+           guidance. */
+        if (virtual_function_table_definition == vfd_force) {
+          defined_here = TRUE;
+        } else if (virtual_function_table_definition == vfd_suppress) {
+          defined_here = FALSE;
+        } else {
+          /* No command-line option.  Put out the virtual function table, but
+             make it static, because each compilation with this same class
+             will contain an instance of the definition. */
+          defined_here = TRUE;
+          *force_static = TRUE;
+        }  /* if */
+      }  /* if */
+    }  /* if */
+  }  /* if */
+  if (*force_static && defined_here) {
+    /* If the definition is forced to be static, then it cannot be referenced
+       from anywhere else.  If there aren't any (real) references in this
+       compilation unit, then the definition isn't needed here either. */
+    /* The virtual function table variable is marked as referenced for
+       references to the virtual function table (which only occur in
+       constructor and destructor wrapper code), so if the referenced flag
+       is FALSE the virtual function table is not referenced at all. */
+    a_variable_ptr vtbl_var = ctsp->virtual_function_table_var;
+    if (vtbl_var == NULL) {
+      /* The class itself has no virtual function table, so look at the
+         base classes.  At least one of them must have one (otherwise, we
+         wouldn't be asking whether a virtual function table should be
+         defined).  Do the test on the first one found. */
+      a_base_class_ptr bcp;
+      for (bcp = ctsp->base_classes; bcp != NULL; bcp = bcp->next) {
+        vtbl_var = bcp->virtual_function_table_var;
+        if (vtbl_var != NULL) break;
+      }  /* for */
+    }  /* if */
+    check_assertion(vtbl_var != NULL);
+    if (!vtbl_var->source_corresp.referenced) {
+      defined_here = FALSE;
+    }  /* if */
+  }  /* if */
+  return defined_here;
+}  /* virtual_function_table_should_be_defined_here */
+
+
+a_boolean inline_virtual_function_definitions_needed(a_type_ptr class_type)
+/*
+Return TRUE if inline virtual definitions for the indicated class are needed
+in this translation unit because of some requirement imposed by IL lowering.
+Specifically, an otherwise unreferenced inline virtual function will be
+needed if the virtual function table for the class must be defined in this
+compilation, because a pointer to it must be put in the virtual function
+table.  This routine is called for issuing diagnostics on unreferenced
+user-declared inline virtual functions that are not defined in this
+translation unit.  This routine can be called only near the end of
+the processing of the function or file scope in which the class is defined.
+*/
+{
+  a_boolean     needed = FALSE, force_static;
+  a_routine_ptr first_virtual;
+  a_boolean     saved_il_lowering_underway;
+
+  if (il_lowering_needed()) {
+    saved_il_lowering_underway = il_lowering_underway;
+    il_lowering_underway = TRUE;
+    /* Force generation of the virtual function table variable (if any) for the
+       class. */
+    prelower_class_type(class_type);
+    /* The class should have virtual function table, since it has a
+       virtual destructor. */
+    check_assertion(class_type->variant.class_struct_union.extra_info->
+                                           virtual_function_table_var != NULL);
+    /* See if the virtual function table will be defined in this
+       compilation. */
+    if (virtual_function_table_should_be_defined_here(class_type,
+                                                      &force_static,
+                                                      &first_virtual)) {
+      /* The virtual function table will be defined in this translation unit,
+         so it will need to take the addresses of inline virtual functions. */
+      needed = TRUE;
+    }  /* if */
+    il_lowering_underway = saved_il_lowering_underway;
+  }  /* if */
+  return needed;
+}  /* inline_virtual_function_definitions_needed */
+
+#if ABI_COMPATIBILITY_VERSION < 238
+
+a_boolean external_typeinfo_will_be_defined_for_class(a_type_ptr class_type)
+/*
+Return TRUE if an external typeinfo variable will be defined for the
+indicated class in this translation unit because of some requirement
+imposed by IL lowering.  Note that this routine should only be called
+very late in the compilation.  This processing is used to fix a problem
+with generation of destructor pointers in typeinfo variables that is fixed
+in a different and better way in version 2.38.
+*/
+{
+  a_boolean     needed = FALSE, force_static;
+  a_routine_ptr first_virtual;
+  a_boolean     saved_il_lowering_underway;
+
+  if (il_lowering_needed()) {
+    saved_il_lowering_underway = il_lowering_underway;
+    il_lowering_underway = TRUE;
+    /* Force generation of the virtual function table variable (if any) for the
+       class. */
+    prelower_class_type(class_type);
+    /* See if the class has a virtual function table. */
+    if (class_type->variant.class_struct_union.extra_info->
+                                          virtual_function_table_var != NULL) {
+      /* See if the virtual function table will be defined in this
+         compilation. */
+      if (virtual_function_table_should_be_defined_here(class_type,
+                                                        &force_static,
+                                                        &first_virtual) &&
+          !force_static) {
+        /* The virtual function table will be defined in this translation unit
+           and will be external. */
+        needed = TRUE;
+      }  /* if */
+    }  /* if */
+    il_lowering_underway = saved_il_lowering_underway;
+  }  /* if */
+  return needed;
+}  /* external_typeinfo_will_be_defined_for_class */
+
+#endif /* ABI_COMPATIBILITY_VERSION < 238 */
+
+a_boolean virtual_functions_needed_due_to_definition_of(a_routine_ptr routine)
+/*
+Return TRUE if definitions of virtual functions of the class of which the
+indicated routine is a member are needed (somewhere in the program, but
+not necessarily in the current compilation).  The definition of the
+indicated routine has just been processed.
+*/
+{
+  a_boolean  needed = FALSE;
+  a_type_ptr class_type = routine->source_corresp.parent.class_type;
+
+  if (class_type->variant.class_struct_union.
+                             any_virtual_functions_including_in_base_classes) {
+    if (routine->special_kind == (a_special_function_kind)sfk_constructor ||
+        routine->special_kind == (a_special_function_kind)sfk_destructor) {
+      /* Constructor and destructor wrappers refer to the virtual function
+         table and therefore the virtual functions are needed. */
+      needed = TRUE;
+    } else if (vtbl_decider_function_for_class(class_type) == routine) {
+      /* This routine is the decider function for definition of the
+         virtual function table.  Since it's defined, the virtual function
+         table definition will be put out in this compilation and therefore
+         the virtual functions are needed. */
+      needed = TRUE;
+    }  /* if */
+  }  /* if */
+  return needed;
+}  /* virtual_functions_needed_due_to_definition_of */
+
+
+/*
+Pointer to routine entry for the runtime routine __pure_virtual_called,
+a pointer to which is placed in virtual function table slots for
+pure virtual functions.  NULL until allocated.
+*/
+static a_routine_ptr
+		pure_virtual_called_routine;
+
+
+#if !AUTOMATIC_TEMPLATE_INSTANTIATION
+/*ARGSUSED*/ /* <-- first_virtual is not used if no automatic instantiation. */
+#endif /* !AUTOMATIC_TEMPLATE_INSTANTIATION */
+static void add_vtbl_entry_init(a_targ_ptrdiff_t delta,
+                                a_routine_ptr    func_to_call,
+                                a_variable_ptr   typeinfo_var,
+                                a_constant_ptr   aggr_con)
+/*
+Create a ck_aggregate constant and dependent constants to initialize
+an entry of a virtual function table to (delta, 0, func_to_call), and add the
+constant to the end of the aggr_con list.  func_to_call may be NULL;
+in that case, a NULL pointer is put out for the function unless
+typeinfo_var is non-NULL, in which case a pointer to the indicated
+typeinfo variable is put into the function pointer field.
+*/
+{
+  a_constant_ptr entry_aggr, delta_con, i_con, func_con;
+
+  /* Allocate the subaggregate constant. */
+  entry_aggr = alloc_constant((a_constant_repr_kind)ck_aggregate);
+  entry_aggr->type = make_mptr_type();
+  /* Add the constant to the end of the primary aggregate list. */
+  if (aggr_con->variant.aggregate.first_constant == NULL) {
+    aggr_con->variant.aggregate.first_constant = entry_aggr;
+  } else {
+    aggr_con->variant.aggregate.last_constant->next = entry_aggr;
+  }  /* if */
+  aggr_con->variant.aggregate.last_constant = entry_aggr;
+  /* Allocate the constants for the initial values. */
+  delta_con = alloc_constant((a_constant_repr_kind)ck_integer);
+  set_delta_constant(delta, delta_con);
+  /* Make the pointer to the function to call.  The type of the pointer
+     is vptp_type, previously built. */
+  func_con = alloc_constant((a_constant_repr_kind)ck_address);
+  if (func_to_call == NULL) {
+    if (typeinfo_var != NULL) {
+      /* A pointer to a typeinfo variable is put into the function pointer
+         field.  This is used for the [0] entry in the table when the RTTI
+         ABI changes are enabled. */
+      /* This requires that it be possible to put a variable pointer into
+         a function pointer.  Sorry about that. */
+      set_variable_address_constant(typeinfo_var, func_con,
+                                    /*set_address_taken_flag=*/TRUE);
+      implicit_cast(func_con, vptp_type);
+    } else {
+      /* Put a NULL pointer in the table.  This is used for the
+         [0] entry in the table and the last entry in cfront mode. */
+      make_zero_of_proper_type(vptp_type, func_con);
+    }  /* if */
+  } else {
+    if (func_to_call->pure_virtual) {
+      /* A pure virtual function.  Put the address of runtime routine
+         __pure_virtual_called in the table. */
+      func_to_call = make_runtime_routine("__pure_virtual_called",
+                                          &pure_virtual_called_routine,
+                                          void_type());
+    }  /* if */
+    /* Put the pointer to the function into the table. */
+    set_routine_address_constant(func_to_call, func_con,
+                                 /*set_address_taken_flag=*/TRUE);
+    implicit_cast(func_con, vptp_type);
+    /* Mark the routine as referenced. */
+    func_to_call->source_corresp.referenced = TRUE;
+  }  /* if */
+  /* The "i" field is set to zero -- it's not used in virtual function
+     tables, only in pointers to member functions. */
+  i_con = alloc_constant((a_constant_repr_kind)ck_integer);
+  set_integer_constant(i_con, (a_host_large_integer)0,
+                       TARG_VIRTUAL_FUNCTION_INDEX_INT_KIND);
+  /* Put together the aggregate constant. */
+  entry_aggr->variant.aggregate.first_constant = delta_con;
+  delta_con->next = i_con;
+  i_con->next = func_con;
+  entry_aggr->variant.aggregate.last_constant = func_con;
+#if DEBUG
+  if (debug_level >= 4 || db_flag_is_set("vtbl")) {
+    db_constant(entry_aggr);
+    fprintf(f_debug, "\n");
+  }  /* if */
+#endif /* DEBUG */
+}  /* add_vtbl_entry_init */
+
+
+static a_routine_ptr find_virtual_function(
+                                  a_virtual_function_number   entry_number,
+                                  a_class_type_supplement_ptr ctsp,
+                                  a_routine_ptr               primary_function)
+/*
+Find the virtual function with the number entry_number in the class whose
+class type supplement is pointed to by ctsp, and return a  pointer to it.
+The function must be found.  Start searching at the point in the member
+functions list given by primary_function (and wrap the search around
+to the beginning of the list if necessary), or start at the beginning if
+primary_function is NULL.
+*/
+{
+#if CHECKING
+  int times_started_over = 0;
+#endif /* CHECKING */
+
+  for (;; primary_function = primary_function->next) {
+    if (primary_function == NULL) {
+#if CHECKING
+      /* Make sure we don't loop if no routine with this number exists. */
+      if (++times_started_over > 1) {
+        internal_error("find_virtual_function: cannot find routine");
+      }  /* if */
+#endif /* CHECKING */
+      /* Start at the beginning of the list. */
+      primary_function = ctsp->assoc_scope->routines;
+    }  /* if */
+    /* Exit the loop when we find the routine we want. */
+    if (primary_function->is_virtual &&
+        primary_function->virtual_function_number == entry_number) break;
+  }  /* for */
+  return primary_function;
+}  /* find_virtual_function */
+
+#if ABI_CHANGES_FOR_COVARIANT_VIRTUAL_FUNC_RETURN
+
+static a_routine_ptr make_covariant_return_type_entry_routine(
+                                             a_routine_ptr overriding_function,
+                                             a_routine_ptr overridden_function)
+/*
+Create or find a routine for an entry wrapper that handles covariant return
+types.  The routine is a version of overriding_function that can be used
+in place of overridden_function (i.e., it has the return type of the
+overridden function).
+*/
+{
+  a_routine_ptr    rout, entry_routine;
+  a_type_ptr       entry_rout_type, overriding_rout_type, overridden_rout_type;
+  a_param_type_ptr ptp, prev_ptp, src_ptp;
+
+  /* The entry routines are added after the overriding routine, so look there
+     to see if one has already been created. */
+  for (rout = overridden_function->next;
+       rout != NULL &&
+         rout->overriding_function_for_covariant_return_type != NULL;
+       rout = rout->next) {
+    if (rout->overridden_function_for_covariant_return_type ==
+                                                         overridden_function &&
+        rout->overriding_function_for_covariant_return_type ==
+                                                         overriding_function) {
+      /* Found an existing routine. */
+      entry_routine = rout;
+      goto end_of_routine;
+    }  /* if */
+  }  /* for */
+  /* Add a new routine, with the parameters of the overriding function
+     (including the right "this" parameter type), and the return type of the
+     overridden function. */
+  overriding_rout_type = overriding_function->type;
+  overriding_rout_type = skip_typerefs(overriding_rout_type);
+  check_assertion(!visited_yet(overriding_rout_type));
+  overridden_rout_type = overridden_function->type;
+  overridden_rout_type = skip_typerefs(overridden_rout_type);
+  entry_routine = alloc_routine();
+  mark_as_not_visited(entry_routine);
+  entry_routine->compiler_generated = TRUE;
+  /* Give the new routine the same linkage as the overriding routine. */
+  if (overriding_function->storage_class == (a_storage_class)sc_static
+#if LOWER_EXTERN_INLINE
+      || treat_as_extern_inline(overriding_function)
+#endif /* LOWER_EXTERN_INLINE */
+                                                    ) {
+    entry_routine->storage_class = (a_storage_class)sc_static;
+    entry_routine->source_corresp.name_linkage =
+                                             (a_name_linkage_kind)nlk_internal;
+  } else {
+    entry_routine->storage_class = (a_storage_class)sc_extern;
+    entry_routine->source_corresp.name_linkage =
+                                             (a_name_linkage_kind)nlk_external;
+  }  /* if */  
+#if ONE_INSTANTIATION_PER_OBJECT
+  /* Use the needed bit number from the overriding function.  This is needed
+     when instantiating inline functions. */
+  entry_routine->instantiation_needed_bit_number =
+                          overriding_function->instantiation_needed_bit_number;
+#endif /* ONE_INSTANTIATION_PER_OBJECT */
+  entry_routine->overriding_function_for_covariant_return_type =
+                                                           overriding_function;
+  entry_routine->overridden_function_for_covariant_return_type =
+                                                           overridden_function;
+  entry_routine->type = entry_rout_type = alloc_type((a_type_kind)tk_routine);
+  /* Force later lowering of the routine type (one reason: to get the
+     implicit "this" parameter processed). */
+  mark_as_not_visited(entry_rout_type);
+  entry_rout_type->variant.routine.return_type =
+                             overridden_rout_type->variant.routine.return_type;
+  *entry_rout_type->variant.routine.extra_info =
+                             *overriding_rout_type->variant.routine.extra_info;
+  entry_rout_type->variant.routine.extra_info->assoc_routine = NULL;
+  /* Copy the parameter list. */
+  entry_rout_type->variant.routine.extra_info->param_type_list = NULL;
+  src_ptp = overriding_rout_type->variant.routine.extra_info->param_type_list;
+  prev_ptp = NULL;
+  for (; src_ptp != NULL; src_ptp = src_ptp->next) {
+    ptp = alloc_param_type(src_ptp->type);
+    /* Force later lowering of the parameter (one reason: to add the
+       indirection on parameters passed via copy constructor). */
+    mark_as_not_visited(ptp); 
+    *ptp = *src_ptp;
+    if (prev_ptp == NULL) {
+      entry_rout_type->variant.routine.extra_info->param_type_list = ptp;
+    } else {
+      prev_ptp->next = ptp;
+    }  /* if */
+    prev_ptp = ptp;
+    ptp->next = NULL;
+  }  /* for */
+  /* Give the routine a mangled name. */
+  mangle_covariant_return_type_entry_name(entry_routine,
+                                          overriding_function,
+                                          overridden_function->
+                                             source_corresp.parent.class_type);
+  /* Insert the routine right after the overridden routine. */
+  entry_routine->next = overridden_function->next;
+  overridden_function->next = entry_routine;
+end_of_routine:
+  return entry_routine;
+}  /* make_covariant_return_type_entry_routine */
+
+#endif /* ABI_CHANGES_FOR_COVARIANT_VIRTUAL_FUNC_RETURN */
+
+static void fill_virtual_function_table(
+                                  a_constant_ptr            aggr_con,
+                                  a_type_ptr                class_type,
+                                  a_base_class_ptr          bcp,
+                                  a_base_class_ptr          ctor_bcp,
+                                  a_virtual_function_number *next_entry_number,
+                                  a_routine_ptr             first_virtual)
+/*
+aggr_con is the aggregate constant that initializes a virtual function table.
+Add to it the constants for the entries that define the virtual function
+table for base class bcp when it is contained within a whole object of
+type class_type.  If bcp is NULL, generate the virtual function table for
+class_type itself.  If ctor_bcp is non-NULL, it is the base class for
+class_type as a subobject of some larger class type that is the actual
+complete object type (used in determining layout); class_type in that
+case is the type considered to be the complete object type for purposes
+of overriding (this is used during constructors and destructors).  On
+exit, return in *next_entry_number the next entry number after the last
+one filled.  If first_virtual is non-NULL, it points to the virtual
+function that was used as the basis for a decision on whether or not to
+put out the virtual function table.
+*/
+{
+  an_overriding_virtual_function_ptr override_list;
+  a_type_ptr                         class_whose_vtbl_is_being_made;
+  a_class_type_supplement_ptr        ctsp;
+  a_routine_ptr                      primary_function;
+  a_virtual_function_number          entry_number, highest_entry_number;
+  a_targ_ptrdiff_t                   delta;
+  a_routine_ptr                      func_to_call;
+  a_base_class_ptr                   sharing_bcp, imm_bcp;
+
+  /* Determine the override list to use. */
+  if (bcp == NULL) {
+    /* No overrides; we're doing the primary list. */
+    override_list = NULL;
+    class_whose_vtbl_is_being_made = class_type;
+  } else {
+    /* Get the list of overriding functions, i.e., functions in the base
+       class that are overridden in the class_type. */
+    override_list = bcp->overriding_virtual_functions;
+    class_whose_vtbl_is_being_made = bcp->type;
+  }  /* if */
+  ctsp = class_whose_vtbl_is_being_made->variant.class_struct_union.extra_info;
+  /* Start generating entries at entry 1. */
+  entry_number = 1;
+  /* See if we are generating a virtual function table in a case where the
+     virtual function table is shared with a base class. */
+  sharing_bcp = ctsp->virtual_function_info_base_class;
+  if (sharing_bcp != NULL) {
+    /* The class_whose_vtbl_is_being_made shares a virtual function pointer
+       and (part of) a virtual function table with a base class. */
+#if CHECKING
+    if (sharing_bcp->offset != 0 ||
+        any_virtual_steps_in_derivation(sharing_bcp)) {
+      internal_error("fill_virtual_function_table: bad vtbl sharing");
+    }  /* if */
+#endif /* CHECKING */
+    /* Fill the part of the table that is shared with the immediate base
+       class that is on the path to the base class that contains the shared
+       pointer. */
+    imm_bcp = sharing_bcp->derivation->path->base_class;
+    if (bcp != NULL) {
+      /* When doing this processing for a base class, we have to find the
+         corresponding base class under class_type.  The base class we
+         have was extracted from class_whose_vtbl_is_being_made. */
+      imm_bcp = corresponding_base_class(imm_bcp, class_type, bcp);
+    }  /* if */
+    fill_virtual_function_table(aggr_con, class_type, imm_bcp, ctor_bcp,
+                                &entry_number, first_virtual);
+    /* Now continue to fill the rest of the table, the unshared part, which
+       contains the functions declared in class_type that do not appear
+       in the base classes with which the virtual function table is
+       shared. */
+    /* Skip the entries on the override list that apply to the shared part
+       of the table. */
+    while (override_list != NULL &&
+           override_list->primary_function->
+                                      virtual_function_number < entry_number) {
+      override_list = override_list->next;
+    }  /* while */
+  }  /* if */
+  /* Merge the list of virtual functions under class_whose_vtbl_is_being_made
+     and the overrides from the base class (if any) to create each entry of
+     the table. */
+  highest_entry_number = ctsp->highest_virtual_function_number;
+  primary_function = NULL;
+  for (; entry_number <= highest_entry_number; entry_number++) {
+    /* Find the virtual function with the number "entry_number". */
+    primary_function = find_virtual_function(entry_number,
+                                             ctsp, primary_function);
+    /* We have the routine entry.  See if there is an override entry on
+       the override list.  The entries on the override list are in sorted
+       order by number, so if the entry exists it will be first. */
+    if (override_list != NULL &&
+        override_list->primary_function == primary_function) {
+      /* The primary function is overridden by another function.
+         The delta (value to add to the "this" pointer) is
+         the offset of the class containing the function to call minus
+         the offset of the class whose vtbl we are building. */
+      a_base_class_ptr overriding_bcp = override_list->base_class;
+      a_base_class_ptr overridden_bcp = bcp;
+      if (ctor_bcp != NULL) {
+        /* The complete object type is different than the object type
+           being used to determine overloading.  This happens during
+           construction and destruction of subobjects, and is important
+           when virtual functions in virtual base classes are overridden,
+           because the offset between the class of the overridden function
+           and the class of the overriding function can be different in
+           the complete object than it is in a complete object of
+           the subobject type.  Determine the base classes for the
+           overridden and overriding classes in the complete object. */
+        a_base_class_ptr disambiguator;
+        if (overriding_bcp == NULL) {
+          overriding_bcp = ctor_bcp;
+        } else {
+          disambiguator = find_disambiguator(ctor_bcp, overriding_bcp);
+          overriding_bcp = corresponding_base_class(overriding_bcp,
+                                                    ctor_bcp->derived_class,
+                                                    disambiguator);
+        }  /* if */
+        if (overridden_bcp == NULL) {
+          overridden_bcp = ctor_bcp;
+        } else {
+          disambiguator = find_disambiguator(ctor_bcp, overridden_bcp);
+          overridden_bcp = corresponding_base_class(overridden_bcp,
+                                                    ctor_bcp->derived_class,
+                                                    disambiguator);
+        }  /* if */
+      }  /* if */
+      if (overriding_bcp == NULL) {
+        /* The function is defined in the most-derived class. */
+        delta = 0;
+      } else {
+        delta = overriding_bcp->offset;
+      }  /* if */
+      if (overridden_bcp != NULL) {
+        /* Subtract the offset of the class whose vtbl we are building. */
+        delta -= overridden_bcp->offset;
+      }  /* if */
+      func_to_call = override_list->overriding_function;
+#if ABI_CHANGES_FOR_COVARIANT_VIRTUAL_FUNC_RETURN
+      if (override_list->return_adjustment_base_class != NULL) {
+        /* This is an overriding function with a covariant return type.
+           If the return value requires an offset adjustment, call an
+           entry routine that is a wrapper for the overriding function
+           that adds the necessary cast. */
+        a_base_class_ptr rabcp = override_list->return_adjustment_base_class;
+        if (rabcp->offset != 0 || rabcp->is_virtual) {
+          func_to_call = make_covariant_return_type_entry_routine(
+                                             func_to_call,
+                                             override_list->primary_function);
+        }  /* if */
+      }  /* if */
+#endif /* ABI_CHANGES_FOR_COVARIANT_VIRTUAL_FUNC_RETURN */
+      override_list = override_list->next;
+    } else {
+      /* The primary function is not overridden.  Therefore the function
+         to call is in the same class as the vtbl and the delta is 0 (the
+         "this" pointer does not need adjustment). */
+      delta = 0;
+      func_to_call = primary_function;
+    }  /* if */
+    /* Create the initializing constants for this entry of the table. */
+    add_vtbl_entry_init(delta, func_to_call, (a_variable_ptr)NULL, 
+                        aggr_con);
+    /* The functions are usually in order by number so set up for the
+       next iteration in the common case. */
+    primary_function = primary_function->next;
+  }  /* for */
+  *next_entry_number = entry_number;
+}  /* fill_virtual_function_table */
+
+
+#if !ABI_CHANGES_FOR_CONSTRUCTION_VTBLS
+/*ARGSUSED*/ /* <-- ctor_bcp is not used in this mode. */
+#endif /* !ABI_CHANGES_FOR_CONSTRUCTION_VTBLS */
+static void define_one_virtual_function_table(
+                                          a_type_ptr       class_type,
+                                          a_base_class_ptr bcp,
+                                          a_base_class_ptr ctor_bcp,
+                                          a_variable_ptr   vtbl_var,
+                                          a_boolean        definition_needed,
+                                          a_boolean        force_static,
+                                          a_routine_ptr    first_virtual)
+/*
+Finish the job begun by make_var_for_virtual_function_table: finish making
+a virtual function table variable.  This routine handles things that could
+not be handled yet on the other call, like setting the size and storage
+class of the variable and generating the initial value for the variable
+(i.e., the virtual function table itself).  The virtual function table
+variable to be finished, vtbl_var, is the one for the base class
+indicated by bcp when it appears within a complete object of the class
+type class_type, or the one for class_type itself if bcp == NULL.  If
+ctor_bcp is non-NULL, it is the base class for class_type as a subobject
+of some larger class type that is the actual complete object type (used
+in determining layout); class_type in that case is the type considered
+to be the complete object type for purposes of overriding (this is used
+during constructors and destructors).  If definition_needed is FALSE,
+the virtual function table should not be defined in this compilation.
+If force_static is TRUE, the virtual function table is forced to be
+local to the current compilation even if the class is externally linked.
+If first_virtual is non-NULL, it points to the virtual function that was
+used as the basis for a decision on whether or not to put out the
+virtual function table.
+*/
+{
+  a_class_type_supplement_ptr ctsp;
+  a_constant_ptr              aggr_con;
+  a_virtual_function_number   next_entry_number;
+  a_memory_region_number      region_to_switch_back_to;
+
+  /* Find the appropriate virtual function table variable. */
+  if (bcp == NULL) {
+    /* We're doing the virtual function table for class_type itself. */
+    ctsp = class_type->variant.class_struct_union.extra_info;
+#if ABI_CHANGES_FOR_RTTI
+    /* If this is the virtual function table for type_info, which is shared
+       between the actual type_info (if declared) and user_type_info_type
+       (declared by IL lowering in case there is no type_info), make sure to
+       use the correct length (from the real type_info). */
+    if (vtbl_var == vtbl_for_type_info && type_of_type_info != NULL &&
+        class_type != type_of_type_info) {
+      ctsp->highest_virtual_function_number =
+                     type_of_type_info->variant.class_struct_union.extra_info->
+                                               highest_virtual_function_number;
+    }  /* if */
+#endif /* ABI_CHANGES_FOR_RTTI */
+  } else {
+    /* We're doing the virtual function table for bcp in class_type. */
+    ctsp = bcp->type->variant.class_struct_union.extra_info;
+  }  /* if */
+  /* Change the array size from [] to the proper size.  Note that the type
+     was created for this variable and is known not to be shared. */
+  /* The "+1" is to skip the [0] entry, which makes the code to access
+     the table a little cleaner.  It's also necessary for cfront
+     compatibility. */
+  vtbl_var->type->variant.array.variant.number_of_elements =
+                                     ctsp->highest_virtual_function_number + 1
+#if CFRONT_OBJECT_CODE_COMPATIBILITY
+  /* Add an extra zeroed entry at the end of the table for full cfront
+     compatibility (although we don't know why the entry is there). */
+                                     + 1
+#endif /* CFRONT_OBJECT_CODE_COMPATIBILITY */
+                                                                              ;
+  set_type_size(vtbl_var->type);
+  /* Set the linkage on the virtual function table variable. */
+  if (force_static) {
+    /* When told to by the flag force_static (e.g., for an internally-linked
+       class or one with no linkage), change the storage class to
+       static and the linkage to internal. */
+    vtbl_var->storage_class = (a_storage_class)sc_static;
+    vtbl_var->source_corresp.name_linkage = (a_name_linkage_kind)nlk_internal;
+  } else if (definition_needed) {
+    /* For an externally-linked class whose definition is needed, change the
+       variable to an external definition. */
+    vtbl_var->storage_class = (a_storage_class)sc_unspecified;
+    /* The variable can be referenced from another compilation unit. */
+    vtbl_var->source_corresp.referenced = TRUE;
+#if ONE_INSTANTIATION_PER_OBJECT
+    if (one_instantiation_per_object) {
+      /* If there is a decider function, put the virtual function table into
+         the same slice as the decider function. */
+      if (first_virtual != NULL) {
+        vtbl_var->instantiation_needed_bit_number =
+                                first_virtual->instantiation_needed_bit_number;
+      }  /* if */
+    }  /* if */
+#endif /* ONE_INSTANTIATION_PER_OBJECT */
+  }  /* if */
+  /* Do not put out the initial value if the class should not be defined
+     in this compilation. */
+  if (definition_needed) {
+#if DEBUG
+    if (debug_level >= 4 || db_flag_is_set("vtbl")) {
+      fprintf(f_debug, "\nDefining virtual function table for ");
+      if (bcp == NULL) {
+        db_abbreviated_type(class_type);
+        fprintf(f_debug, "\n");
+      } else {
+        db_base_class(bcp, /*show_offset=*/FALSE);
+      }  /* if */
+      if (ctor_bcp != NULL) {
+        fprintf(f_debug, "ctor_bcp: ");
+        db_base_class(ctor_bcp, /*show_offset=*/FALSE);
+      }  /* if */
+    }  /* if */
+#endif /* DEBUG */
+    switch_to_file_scope_region(&region_to_switch_back_to);
+    /* Start the initialization by creating a ck_aggregate constant and
+       making it the initial value of the variable. */
+    aggr_con = alloc_constant((a_constant_repr_kind)ck_aggregate);
+    aggr_con->type = vtbl_var->type;
+    vtbl_var->init_kind = (an_init_kind)initk_static;
+    vtbl_var->initializer.constant = aggr_con;
+    /* Put out the initialization for the [0] entry. */
+#if ABI_CHANGES_FOR_RTTI
+    if (generate_rtti_typeinfo) {
+      /* The [0] entry includes the offset of the class whose vtbl is being
+         made in the complete class, and a pointer to the typeinfo entry for
+         the class. */
+      a_targ_ptrdiff_t delta;
+      if (ctor_bcp == NULL) {
+        delta = (bcp != NULL) ? (a_targ_ptrdiff_t)bcp->offset :
+                                (a_targ_ptrdiff_t)0;
+      } else {
+        a_base_class_ptr disambiguator = find_disambiguator(ctor_bcp, bcp);
+        a_base_class_ptr eff_bcp = corresponding_base_class(
+                                                       bcp,
+                                                       ctor_bcp->derived_class,
+                                                       disambiguator);
+        delta = eff_bcp->offset - ctor_bcp->offset;
+      }
+      add_vtbl_entry_init(delta,
+                          (a_routine_ptr)NULL,
+                          make_typeinfo_var(class_type),
+                          aggr_con);
+    } else
+#endif /* ABI_CHANGES_FOR_RTTI */
+    /* Do not insert code here; this is the "else" of an "if". */
+    {
+      add_vtbl_entry_init((a_targ_ptrdiff_t)0, (a_routine_ptr)NULL,
+                          (a_variable_ptr)NULL, aggr_con);
+#if GENERATE_EH_TABLES
+      /* If exceptions are enabled, force generation of the typeinfo variable
+         for the type because it might be referenced from some other
+         compilation unit.  When RTTI information is generated, the virtual
+         function table always points to the typeinfo variable, so this
+         processing is not needed. */
+      if (exceptions_enabled && bcp == NULL) {
+        (void)make_typeinfo_var(class_type);
+      }  /* if */
+#endif /* GENERATE_EH_TABLES */
+    }  /* if */
+    /* Put out the body of the table. */
+    fill_virtual_function_table(aggr_con, class_type, bcp, ctor_bcp,
+                                &next_entry_number, first_virtual);
+#if CFRONT_OBJECT_CODE_COMPATIBILITY
+    /* Put out the initialization for an extra zeroed entry at the end, for
+       cfront compatibility. */
+    add_vtbl_entry_init((a_targ_ptrdiff_t)0, (a_routine_ptr)NULL,
+                        (a_variable_ptr)NULL, aggr_con);
+#endif /* CFRONT_OBJECT_CODE_COMPATIBILITY */
+    switch_back_to_original_region(region_to_switch_back_to);
+  }  /* if */
+}  /* define_one_virtual_function_table */
+
+#if ABI_CHANGES_FOR_CONSTRUCTION_VTBLS
+
+static void define_construction_vtbls(
+                                    a_construction_vtbl_ptr construction_vtbls,
+                                    a_boolean               definition_needed,
+                                    a_boolean               force_static,
+                                    a_routine_ptr           first_virtual)
+/*
+Generate the definitions of the virtual function tables described on
+the construction_vtbls list.  These are special versions of virtual function
+tables to be used during construction of subobjects.
+*/
+{
+  a_construction_vtbl_ptr cvp;
+ 
+  for (cvp = construction_vtbls; cvp != NULL; cvp = cvp->next) {
+    /* Do not define variables more than once. */
+    if (cvp->virtual_function_table_var->storage_class ==
+                                                  (a_storage_class)sc_extern) {
+      define_one_virtual_function_table(cvp->base_class->derived_class,
+                                        cvp->base_class,
+                                        cvp->ctor_base_class,
+                                        cvp->virtual_function_table_var,
+                                        definition_needed, force_static,
+                                        first_virtual);
+    }  /* if */
+  }  /* for */
+}  /* define_construction_vtbls */
+
+#endif /* ABI_CHANGES_FOR_CONSTRUCTION_VTBLS */
+
+
+static void define_virtual_function_tables(a_type_ptr class_type)
+/*
+Generate the definitions of the virtual function tables for the class type
+class_type if any are needed.
+*/
+{
+  a_class_type_supplement_ptr ctsp;
+  a_base_class_ptr            bcp;
+  a_boolean                   need_determined = FALSE;
+  a_boolean                   definition_needed, force_static;
+  a_routine_ptr               first_virtual;
+
+  /* Make sure the class type has been pre-lowered. */
+  prelower_class_type(class_type);
+  ctsp = class_type->variant.class_struct_union.extra_info;
+  if (ctsp != NULL) {
+    if (ctsp->virtual_function_table_var != NULL) {
+      /* The class has a virtual function table.  Generate the definition
+         if it is supposed to be generated in the present compilation. */
+      definition_needed = 
+                 virtual_function_table_should_be_defined_here(class_type,
+                                                               &force_static,
+                                                               &first_virtual);
+      need_determined = TRUE;
+      /* Generate the virtual function table for the class itself. */
+      define_one_virtual_function_table(class_type, (a_base_class_ptr)NULL,
+                                        (a_base_class_ptr)NULL,
+                                        ctsp->virtual_function_table_var,
+                                        definition_needed, force_static,
+                                        first_virtual);
+    }  /* if */
+    /* Generate the virtual function table for each base class when it
+       is contained within a complete object of the primary class. */
+    for (bcp = ctsp->base_classes; bcp != NULL; bcp = bcp->next) {
+      if (bcp->virtual_function_table_var != NULL) {
+        if (!need_determined) {
+          definition_needed = 
+                 virtual_function_table_should_be_defined_here(class_type,
+                                                               &force_static,
+                                                               &first_virtual);
+          need_determined = TRUE;
+        }  /* if */
+        define_one_virtual_function_table(class_type, bcp,
+                                          (a_base_class_ptr)NULL,
+                                          bcp->virtual_function_table_var,
+                                          definition_needed, force_static,
+                                          first_virtual);
+      }  /* if */
+    }  /* for */
+#if ABI_CHANGES_FOR_CONSTRUCTION_VTBLS
+    /* Define any special virtual function tables needed during subobject
+       construction and destruction. */
+    if (ctsp->construction_vtbls != NULL) {
+      check_assertion(need_determined);
+      define_construction_vtbls(ctsp->construction_vtbls, definition_needed,
+                                force_static, first_virtual);
+    }  /* if */
+    /* Virtual base classes have their own separate tables. */
+    for (bcp = ctsp->base_classes; bcp != NULL; bcp = bcp->next) {
+      if (bcp->base_construction_vtbls != NULL) {
+        check_assertion(need_determined);
+        define_construction_vtbls(bcp->base_construction_vtbls,
+                                  definition_needed,
+                                  force_static, first_virtual);
+      }  /* if */
+    }  /* for */
+#endif /* ABI_CHANGES_FOR_CONSTRUCTION_VTBLS */
+  }  /* if */
+}  /* define_virtual_function_tables */
+
+
+static void define_scope_virtual_function_tables(a_scope_ptr scope)
+/*
+Make all needed definitions of virtual function tables for all classes
+in the indicated scope.
+
+Note that the virtual function table variables were created during
+prelowering; this routine adds initial values to those variables if
+appropriate.  This routine is called at the beginning of lowering of
+each memory region, because it must be called (1) after all function
+definitions have been seen (because deciding on defining virtual function
+tables depends on knowing whether member functions of the class are
+defined in the present compilation) and (2) before members have been
+promoted out of classes (because that destroys the list of member
+functions, including virtual functions, needed in this process).
+*/
+{
+  a_type_ptr      type;
+  a_scope_ptr     class_scope, block_scope;
+  a_namespace_ptr nsp;
+
+  /* Visit all types to find all class types. */
+  for (type = scope->types; type != NULL; type = type->next) {
+    if (is_immediate_class_type(type)) {
+      define_virtual_function_tables(type);
+      class_scope = type->variant.class_struct_union.extra_info->assoc_scope;
+      if (class_scope != NULL) {
+        define_scope_virtual_function_tables(class_scope);
+      }  /* if */
+    }  /* if */
+  }  /* for */
+  /* Visit all namespaces. */
+  for (nsp = scope->namespaces; nsp != NULL; nsp = nsp->next) {
+    if (!nsp->is_namespace_alias) {
+      define_scope_virtual_function_tables(nsp->variant.assoc_scope);
+    }  /* if */
+  }  /* for */
+  /* Visit all block scopes. */
+  for (block_scope = scope->scopes;
+       block_scope != NULL;
+       block_scope = block_scope->next) {
+    define_scope_virtual_function_tables(block_scope);
+  }  /* for */
+}  /* define_scope_virtual_function_tables */
+
+#if CFRONT_OBJECT_CODE_COMPATIBILITY
+
+static a_boolean class_has_independently_allocated_virtual_base_classes(
+                                                         a_type_ptr class_type)
+/*
+Return TRUE if the class class_type has any virtual base classes that
+are allocated as part of a complete object of type class_type, as opposed
+to within base classes of class_type.  Such a class requires a
+type-as-subobject that is different from its normal type.
+*/
+{
+  a_boolean        has_indep_virt_base_classes = FALSE;
+  a_base_class_ptr bcp;
+
+  for (bcp = class_type->variant.class_struct_union.extra_info->base_classes;
+       bcp != NULL;
+       bcp = bcp->next) {
+    if (bcp->is_virtual) {
+      /* A virtual base class. */
+      if (bcp->data_section_base_class == NULL) {
+        /* A virtual base class that is not allocated within one of the
+           base classes. */
+        has_indep_virt_base_classes = TRUE;
+        break;
+      }  /* if */
+    }  /* if */
+  }  /* for */
+  return has_indep_virt_base_classes;
+}  /* class_has_independently_allocated_virtual_base_classes */
+
+#endif /* CFRONT_OBJECT_CODE_COMPATIBILITY */
+
+static void make_subobject_class_type(a_type_ptr class_type)
+/*
+Make a version of the indicated class type that is suitable for use when
+the class is used as a subobject.  Record the subobject type in the
+type_as_subobject field of the class type supplement.  If the original
+class has no virtual base classes, the subobject type will be the same
+type.  The original class type must have been lowered just to the point where
+the fields for the virtual base class space would be added; that allows
+this routine to do a relatively simple copy of the all the fields.
+*/
+{
+  a_field_ptr                 old_field, last_field;
+  a_type_ptr                  subobject_type;
+  a_class_type_supplement_ptr ctsp, subobject_ctsp;
+  a_scope_depth               scope_depth;
+
+  ctsp = class_type->variant.class_struct_union.extra_info;
+  if (!class_type->variant.class_struct_union.any_virtual_base_classes
+#if CFRONT_OBJECT_CODE_COMPATIBILITY
+      || !class_has_independently_allocated_virtual_base_classes(class_type)
+#endif /* CFRONT_OBJECT_CODE_COMPATIBILITY */
+                                                                      ) {
+    /* There are no virtual base classes, so the type to use as a subobject
+       is the same as the class type itself. */
+    subobject_type = class_type;
+  } else {
+    /* Make a copy of the class type for use as the subobject type. */
+    subobject_type = alloc_type((a_type_kind)tk_struct);
+    subobject_ctsp = subobject_type->variant.class_struct_union.extra_info;
+    /* Give the struct a name that is a prefix followed by the original name.
+       Also give it the same declaration position as the original type. */
+    mangle_subobject_class_name(class_type, subobject_type);
+    subobject_type->source_corresp.decl_position = 
+                                      class_type->source_corresp.decl_position;
+    subobject_type->source_corresp.parent =
+                                      class_type->source_corresp.parent;
+    subobject_type->source_corresp.is_class_member =
+                                    class_type->source_corresp.is_class_member;
+    /* Ideally, the referenced flag would not be set if the class type is
+       not referenced.  However, the class type might not be referenced now
+       (part-way through the compilation) and then be referenced later. */
+    subobject_type->source_corresp.referenced = TRUE;
+#if USER_CONTROL_OF_STRUCT_PACKING
+    /* The type-as-subobject gets the same alignment restriction as the
+       class type. */
+    subobject_type->variant.class_struct_union.max_member_alignment =
+                   class_type->variant.class_struct_union.max_member_alignment;
+#endif /* USER_CONTROL_OF_STRUCT_PACKING */
+    /* Put the struct type on the file-scope types list right after the
+       associated type.  This is done instead of calling add_to_types_list
+       because we want to get the type at the right place on the list.
+       If the class type is the last entry on some type list,
+       use add_to_types_list to get the last_type pointer updated. */
+    if (class_type->next == NULL) {
+      /* The class type is the last on a list.  Use add_to_types_list to add
+         the subobject type so that the last-pointer will be updated. */
+      if (class_type->source_corresp.is_class_member ||
+          class_type->source_corresp.parent.namespace_ptr != NULL ||
+          !class_type->source_corresp.is_local_to_function) {
+        /* For class and namespace members, and entities in the file scope,
+           add_to_types_list can figure out the right processing, and the
+           loop below fails if it runs into a namespace reactivation. */
+        add_to_types_list_full(subobject_type, NO_SCOPE_DEPTH,
+                               /*do_placeholder=*/FALSE);
+        goto added_to_list;
+      } else {
+        /* See if the list is one of the ones being tracked in the scope
+           stack.  This handles function-local types. */
+        for (scope_depth = depth_scope_stack;
+             scope_depth >= 0;
+             scope_depth--) {
+          if (class_type ==
+              assoc_pointers_block_of(&scope_stack[scope_depth])->last_type) {
+            /* Found the list.  Add the subobject type to its end. */
+            add_to_types_list_full(subobject_type, scope_depth,
+                                   /*do_placeholder=*/FALSE);
+            goto added_to_list;
+          }  /* if */
+        }  /* for */
+      }  /* if */
+    }  /* if */
+    /* The class type is not the last on a list we're tracking. */
+    subobject_type->next = class_type->next;
+    class_type->next = subobject_type;
+added_to_list:;
+    /* Copy the fields of the class to the subobject type.  This includes
+       fields added for things like the virtual function table pointer. */
+    last_field = NULL;
+    for (old_field = class_type->variant.class_struct_union.field_list;
+         old_field != NULL;
+         old_field = old_field->next) {
+#if MICROSOFT_EXTENSIONS_ALLOWED
+      if (old_field->get_property_name != NULL ||
+          old_field->put_property_name != NULL) {
+        /* Do not copy fields declared __declspec(property(...)), since
+           they will be removed. */
+        continue;
+      }  /* if */
+#endif /* MICROSOFT_EXTENSIONS_ALLOWED */
+      /* Copy a field. */
+      copy_field(old_field, subobject_type, &last_field);
+    }  /* for */
+    subobject_type->size = ctsp->size_without_virtual_base_classes;
+    subobject_type->alignment = ctsp->alignment_without_virtual_base_classes;
+    /* add_to_types_list is not called on purpose.  See above. */
+    subobject_type->variant.class_struct_union.any_virtual_functions =
+                  class_type->variant.class_struct_union.any_virtual_functions;
+    subobject_type->variant.class_struct_union.
+      any_virtual_functions_including_in_base_classes =
+                             class_type->variant.class_struct_union.
+                               any_virtual_functions_including_in_base_classes;
+    subobject_ctsp->virtual_function_info_offset =
+                                            ctsp->virtual_function_info_offset;
+    /* Preserve the information on sharing of virtual function table pointers.
+       This is not terribly clean, in that the base class pointed to is not
+       a base class of the type-as-subobject.  However, by the end of IL
+       lowering this field is no longer meaningful, so the value is strange
+       only during IL lowering. */
+    subobject_ctsp->virtual_function_info_base_class =
+                                        ctsp->virtual_function_info_base_class;
+    /* The subobject type has no virtual base classes and is therefore its
+       own type as subobject.  This prevents prelowering from being done on
+       the class type, and therefore prevents generation of virtual function
+       tables. */
+    subobject_ctsp->type_as_subobject = subobject_type;
+  }  /* if */
+  ctsp->type_as_subobject = subobject_type;
+}  /* make_subobject_class_type */
+
+
+void prelower_class_type(a_type_ptr class_type)
+/*
+Do processing that is required early in lowering for the indicated class
+type.  Such processing builds information that is necessary during the
+lowering process, but does not modify the class type.  Note that this
+routine assumes the class type is as complete as it will ever get.
+*/
+{
+  a_class_type_supplement_ptr ctsp;
+  a_base_class_ptr            bcp;
+  a_class_type_supplement_ptr base_ctsp;
+  a_type_ptr                  base_class_type;
+  a_source_position           saved_error_position;
+
+  ctsp = class_type->variant.class_struct_union.extra_info;
+  if (ctsp != NULL) {
+    /* See if prelowering has already been done. */
+    if (ctsp->type_as_subobject == NULL) {
+      saved_error_position = error_position;
+      error_position = class_type->source_corresp.decl_position;
+      /* If the class has a definition, the processing of the definition
+         should be complete. */
+      check_assertion_str(ctsp->assoc_scope == NULL || class_type->size != 0,
+                        "prelower_class_type: class definition not completed");
+      /* Make dummy fields to reserve space for the direct base classes,
+         and add them to the field list. */
+      for (bcp = ctsp->base_classes; bcp != NULL; bcp = bcp->next) {
+        /* Pre-lower base classes. */
+        prelower_class_type(bcp->type);
+        base_ctsp = bcp->type->variant.class_struct_union.extra_info;
+        base_class_type = base_ctsp->type_as_subobject;
+#if CFRONT_OBJECT_CODE_COMPATIBILITY
+        /* Decide whether to use the base class's type or its
+           type-as-subobject for this instance as a base class.  The
+           full type includes space for any virtual base classes; the
+           type-as-subobject does not.  This only comes up in cfront
+           compatibility mode (because cfront does not have a
+           type-as-subobject mechanism and can only use the complete
+           object type for base classes other than the first). */
+        if (bcp->complete_subobject) base_class_type = bcp->type;
+#endif /* CFRONT_OBJECT_CODE_COMPATIBILITY */
+        if (!bcp->is_virtual) {
+          /* Non-virtual base class. */
+          if (bcp->direct && !bcp->is_optimized_empty_base) {
+            /* For a direct non-virtual base class, put out space for an object
+               of the base class, except if it is an empty base that was not
+               allocated its own space (i.e., it shares its offset with
+               another subobject). */
+            add_base_class_dummy_field(bcp->type, "__b_",
+                                       base_class_type, bcp->offset,
+                                       class_type);
+          }  /* if */
+        } else {
+          /* Virtual base class.  See if a pointer to the base class is
+             required. */
+          /* Do not put out the pointer if it is shared with a base class. */
+          if (bcp->pointer_base_class == NULL) {
+            add_base_class_dummy_field(bcp->type, "__p_",
+                                       make_pointer_type(base_class_type),
+                                       bcp->pointer_offset, class_type);
+          }  /* if */
+        }  /* if */
+      }  /* for */
+      /* Make the virtual function table variables if they have not been made
+         already.  This must be done after prelowering of the base classes. */
+      make_vars_for_virtual_function_tables(class_type);
+      if (class_type->variant.class_struct_union.any_virtual_functions &&
+          ctsp->virtual_function_info_base_class == NULL) {
+        /* The class has virtual functions, so it needs a virtual function
+           table pointer.  Also, the pointer is not shared with a base
+           class.  Make a dummy field for a virtual function table pointer. */
+        add_dummy_field("__vptr", make_pointer_type(make_mptr_type()),
+                        ctsp->virtual_function_info_offset, class_type);
+      }  /* if */
+      /* Make a type for the class for use when the class is a subobject.
+         This will be the same as the class type if the class has no virtual
+         base classes. */
+      make_subobject_class_type(class_type);
+      /* If there are virtual base classes, make dummy fields to reserve space
+         for them and add those to the field list. */
+      if (class_type->variant.class_struct_union.any_virtual_base_classes) {
+        for (bcp = ctsp->base_classes; bcp != NULL; bcp = bcp->next) {
+          /* Ignore non-virtual base classes. */
+          if (bcp->is_virtual) {
+#if CFRONT_OBJECT_CODE_COMPATIBILITY
+            /* If the space for the virtual base class was allocated inside
+               some other base class, it need not be allocated here. */
+            if (bcp->data_section_base_class == NULL) {
+#endif /* CFRONT_OBJECT_CODE_COMPATIBILITY */
+              base_ctsp = bcp->type->variant.class_struct_union.extra_info;
+              base_class_type = base_ctsp->type_as_subobject;
+#if CFRONT_OBJECT_CODE_COMPATIBILITY
+              /* Decide whether to use the base class's type or its
+                 type-as-subobject for this instance as a base class.
+                 See comment above. */
+              if (bcp->complete_subobject) base_class_type = bcp->type;
+#endif /* CFRONT_OBJECT_CODE_COMPATIBILITY */
+              add_base_class_dummy_field(bcp->type, "__v_",
+                                         base_class_type, bcp->offset,
+                                         class_type);
+#if CFRONT_OBJECT_CODE_COMPATIBILITY
+            }  /* if */
+#endif /* CFRONT_OBJECT_CODE_COMPATIBILITY */
+          }  /* if */
+        }  /* for */
+      }  /* if */
+      /* Restore error_position as of entry to this routine. */
+      error_position = saved_error_position;
+    }  /* if */
+  }  /* if */
+}  /* prelower_class_type */
+
+
+static void lower_type_list(a_type_ptr type_list)
+/*
+Do IL lowering of the indicated list of types and everything under it.
+*/
+{
+  a_type_ptr type;
+
+  for (type = type_list; type != NULL; type = type->next) {
+    lower_type(type);
+  }  /* for */
+}  /* lower_type_list */
+
+
+static void lower_template_arg(a_template_arg_ptr template_arg)
+/*
+Do IL lowering of the indicated template argument and everything under it.
+*/
+{
+  switch (template_arg->kind) {
+    case tak_type:
+      lower_type(template_arg->variant.type);
+      break;
+    case tak_nontype:
+      lower_constant(template_arg->variant.constant);
+      break;
+    case tak_template:
+      /* Template template argument.  No lowering required. */
+      break;
+    default: unexpected_condition(); break;
+  }  /* switch */
+}  /* lower_template_arg */
+
+
+static void lower_template_arg_list(a_template_arg_ptr template_arg_list)
+/*
+Do IL lowering of the indicated list of template arguments and everything
+under it.
+*/
+{
+  a_template_arg_ptr template_arg;
+
+  for (template_arg = template_arg_list;
+       template_arg != NULL;
+       template_arg = template_arg->next) {
+    lower_template_arg(template_arg);
+  }  /* for */
+}  /* lower_template_arg_list */
+
+
+static void lower_class_struct_union_type(a_type_ptr class_type)
+/*
+Do IL lowering on the indicated class/struct/union type.
+*/
+{
+  a_class_type_supplement_ptr ctsp;
+  a_base_class_ptr            bcp;
+  a_source_position           saved_error_position;
+
+  saved_error_position = error_position;
+  prelower_class_type(class_type);
+  /* Lower the nonstatic data members. */
+  lower_field_list(class_type);
+  error_position = class_type->source_corresp.decl_position;
+  ctsp = class_type->variant.class_struct_union.extra_info;
+  if (ctsp != NULL) {
+    if (ctsp->assoc_scope != NULL) {
+      /* There is a definition for the class. */
+      /* Lower the base classes. */
+      for (bcp = ctsp->base_classes; bcp != NULL; bcp = bcp->next) {
+        lower_type(bcp->type);
+      }  /* for */
+      /* Lower the member functions, local types, etc.  Note that nothing
+         is promoted out of the class at this point; the promotions get done
+         at the end of lowering the memory region of which this is a class.
+         Note that in the case of a local class, the promotion may be done
+         at the end of lowering the function scope memory region, and this
+         routine is not called until later (when processing orphans for
+         the file scope).  In that case, the scope is already empty here
+         and the erstwhile members get lowered in their promoted positions. */
+      lower_scope(ctsp->assoc_scope);
+#if PROMOTE_LOCAL_ENTITIES_TO_FILE_SCOPE
+      /* If some local types of member functions were promoted into the
+         class on their way to the file scope, lower them now too. */
+      lower_type_list(ctsp->promoted_local_types);
+#endif /* PROMOTE_LOCAL_ENTITIES_TO_FILE_SCOPE */
+    }  /* if */
+    /* Lower the template argument list, if any. */
+    lower_template_arg_list(ctsp->template_arg_list);
+    /* Lower the type-as-subobject. */
+    lower_type(ctsp->type_as_subobject);
+  }  /* if */
+  if (class_type->kind == (a_type_kind)tk_class) {
+    class_type->kind = (a_type_kind)tk_struct;
+  }  /* if */
+  error_position = saved_error_position;
+}  /* lower_class_struct_union_type */
+
+
+static void lower_constructor_routine_type(a_type_ptr routine_type)
+/*
+Do IL lowering of a constructor routine type.  The lowering applicable to
+all routine types has already been done.  The routine body (if any) is
+not lowered at this time (see lower_constructor_code).
+*/
+{
+  a_type_ptr       class_type, subobject_type;
+  a_param_type_ptr first_param, added_param, prev_param;
+  a_base_class_ptr bcp;
+
+  routine_type = skip_typerefs(routine_type);
+  /* Get the "this" parameter entry.  The routine type has already been
+     lowered, so it's the first on the list. */
+  first_param = routine_type->variant.routine.extra_info->param_type_list;
+  /* Get the class type from the "this" parameter type. */
+  class_type = type_pointed_to(first_param->type);
+  class_type = skip_typerefs(class_type);
+  prelower_class_type(class_type);
+  /* Add a parameter for each virtual base class.  See the ARM, top of
+     p. 296.  add_constructor_params does the similar processing for param
+     variables. */
+  /* If you change this, see also unlowered_param_type_list,
+     add_constructor_params, ctor_needs_implied_arg_list,
+     make_ctor_implied_arg_list, var_for_copy_constructor_source,
+     and add_constructor_wrapper_code. */
+  if (class_type->variant.class_struct_union.any_virtual_base_classes) {
+    prev_param = first_param;
+    for (bcp = class_type->variant.class_struct_union.extra_info->base_classes;
+         bcp != NULL;
+         bcp = bcp->next) {
+      if (bcp->is_virtual) {
+        /* Use the type of the base class when used as a subobject. */
+        subobject_type = bcp->type->variant.class_struct_union.extra_info->
+                                                             type_as_subobject;
+        added_param = alloc_param_type(make_pointer_type(subobject_type));
+        /* Note that the original parameter entries have already been lowered,
+           so it is not necessary to clear il_lowering_flag to ensure that the
+           whole list will be visited. */
+        added_param->next = prev_param->next;
+        prev_param->next = added_param;
+        prev_param = added_param;
+      }  /* if */
+    }  /* for */
+  }  /* if */
+}  /* lower_constructor_routine_type */
+
+
+static void lower_destructor_routine_type(a_type_ptr routine_type)
+/*
+Do IL lowering of a destructor routine type.  The lowering applicable to
+all routine types has already been done.  The routine body (if any) is
+not lowered at this time (see lower_destructor_code).
+*/
+{
+  a_type_ptr       class_type;
+  a_param_type_ptr first_param, added_param;
+
+  routine_type = skip_typerefs(routine_type);
+  /* Get the "this" parameter entry.  The routine type has already been
+     lowered, so it's the first on the list. */
+  first_param = routine_type->variant.routine.extra_info->param_type_list;
+  /* Get the class type from the "this" parameter type. */
+  class_type = type_pointed_to(first_param->type);
+  class_type = skip_typerefs(class_type);
+  prelower_class_type(class_type);
+  /* Add an int parameter that will indicate whether or not we have a
+     complete object and whether or not the storage should be freed.
+     add_destructor_params does the similar processing for param variables. */
+  /* If you change this, see also unlowered_param_type_list,
+     add_destructor_params, dtor_needs_implied_arg_list,
+     make_dtor_implied_arg_list, and lower_destructor_code. */
+  added_param = alloc_param_type(integer_type((an_integer_kind)ik_int));
+  /* Note that the original parameter entries have already been lowered,
+     so it is not necessary to set il_lowering_flag to ensure that the
+     whole list will be visited. */
+  added_param->next = first_param->next;
+  first_param->next = added_param;
+}  /* lower_destructor_routine_type */
+
+
+static a_type_ptr type_of_cctor_param_after_adding_indirection(
+                                                          a_param_type_ptr ptp)
+/*
+ptp points to a parameter type entry for a parameter passed via a copy
+constructor.  Return the type of the parameter after the appropriate
+indirection is added.
+*/
+{
+  /* If the original type was qualified on the definition of
+     the function (and the qualifiers were removed because they
+     only mean something inside the function), put the
+     qualifiers back on the type under the pointer. */
+  a_type_ptr type = make_pointer_type(make_qualified_type(ptp->type,
+                                                          ptp->qualifiers));
+  return type;
+}  /* type_of_cctor_param_after_adding_indirection */
+
+
+void add_indirection_to_cctor_param_type(a_param_type_ptr ptp)
+/*
+ptp points to a parameter type entry for a parameter passed via a copy
+constructor.  Change it to add an indirection to the type.
+*/
+{
+  ptp->type = type_of_cctor_param_after_adding_indirection(ptp);
+  ptp->qualifiers = TQ_NONE;
+}  /* add_indirection_to_cctor_param_type */
+
+
+#if !NEW_CAN_BE_FOLDED_INTO_CTOR && !ASSIGNMENT_TO_THIS_ALLOWED
+/*ARGSUSED*/  /* <-- routine is not used in those cases. */
+#endif /* !NEW_CAN_BE_FOLDED_INTO_CTOR && !ASSIGNMENT_TO_THIS_ALLOWED */
+static a_boolean should_drop_const_on_this_param_variable(
+                                                         a_routine_ptr routine)
+/*
+Return TRUE if the top-level "const" on the "this" parameter variable of the
+indicated routine should be dropped.
+*/
+{
+  a_boolean drop_const = FALSE;
+
+  /* If an assignment to "this" will be done in this routine, because it
+     contains a user-written assignment to "this" or because it's a
+     constructor that will do the "new" allocation internally, drop the
+     top-level "const" on the "this" parameter variable type. */
+#if NEW_CAN_BE_FOLDED_INTO_CTOR
+  if (routine->special_kind == (a_special_function_kind)sfk_constructor) {
+    drop_const = TRUE;
+  }  /* if */
+#endif /* NEW_CAN_BE_FOLDED_INTO_CTOR */
+#if ASSIGNMENT_TO_THIS_ALLOWED
+  if (routine->assignment_to_this_done) drop_const = TRUE;
+#endif /* ASSIGNMENT_TO_THIS_ALLOWED */
+  return drop_const;
+}  /* should_drop_const_on_this_param_variable */
+
+
+static void lower_type(a_type_ptr type)
+/*
+Do IL lowering of the indicated type and everything under it.
+*/
+{
+  a_type_ptr ptr_return_type, new_type, type_next, member_type;
+  a_type_ptr copy_of_pm_type;
+
+  /* Note that within this routine "lower_os_type" need not be used.
+     The fact that we are lowering a type means we are lowering the
+     file scope and therefore no other type can be in a different
+     memory region. */
+  if (!visited_yet(type)) {
+    mark_as_visited(type);
+    lower_source_correspondence(&type->source_corresp);
+    /* The based types list is not lowered on purpose. */
+    switch (type->kind) {
+      case tk_void:
+      case tk_float:
+        /* No processing required. */
+        break;
+      case tk_integer:
+        if (type->variant.integer.enum_type) {
+          lower_constant_list(type->variant.integer.enum_info.constant_list);
+        } else if (type->variant.integer.enum_info.affiliated_type != NULL) {
+          lower_type(type->variant.integer.enum_info.affiliated_type);
+        }  /* if */
+        break;
+      case tk_pointer:
+        /* Note that references aren't turned into pointers, because back ends
+           shouldn't care.  lower_dynamic_cast counts on this; it tests for
+           a reference type after lowering. */
+        lower_type(type->variant.pointer.type);
+        break;
+      case tk_ptr_to_member:
+        lower_type(type->variant.ptr_to_member.class_of_which_a_member);
+        member_type = type->variant.ptr_to_member.type;
+        lower_type(member_type);
+        if (is_function_type(member_type)) {
+          /* Pointer to member function; gets replaced by a struct. */
+          new_type = make_mptr_type();
+        } else {
+          /* Pointer to data member; gets replaced by an integer. */
+          new_type = integer_type(targ_ptr_to_data_member_int_kind);
+        }  /* if */
+        /* Make a copy of the original pointer-to-member type.  Note that
+           this copy is for the use of IL lowering; it is not really part
+           of the IL tree. */
+        copy_of_pm_type = alloc_type(type->kind);
+        copy_type(type, copy_of_pm_type);
+        /* Change the type to a pure typeref to the new (lowered) type. */
+        type_next = type->next;
+        set_type_kind(type, (a_type_kind)tk_typeref);
+        type->next = type_next;
+        type->variant.typeref.type = new_type;
+        /* Point to a copy of the original pointer-to-member type.  This
+           preserves information otherwise destroyed: if, while lowering,
+           one comes across a pointer-to-member type that has already been
+           lowered, one needs to be able to get the original class and
+           member type. */
+        type->variant.typeref.orig_type = copy_of_pm_type;
+#if MAINTAIN_NEEDED_FLAGS
+        /* Set the "needed" flag appropriately.  Without this, the typeref
+           could be marked as needed and that might prevent processing of
+           the underlying type. */
+        /* The class definition needed flag is set on the new type if it
+           is a class (i.e., for the pointer to member function case).
+           Previous sweeps of the IL would have noted the need for a
+           complete type, but since the type was a pointer to member at
+           that time, no class definition needed flag would have been set. */
+        mark_as_needed_like((char *)new_type, iek_type,
+                            &type->source_corresp,
+                            /*set_class_defn_needed=*/
+                                            is_immediate_class_type(new_type));
+        if (il_entry_prefix_of(type).keep_in_il) {
+          mark_to_keep_in_il((char *)new_type, iek_type);
+          if (is_immediate_class_type(new_type)) {
+            set_class_keep_definition_in_il(new_type);
+          }  /* if */
+        }  /* if */
+#endif /* MAINTAIN_NEEDED_FLAGS */
+        break;
+      case tk_routine:
+        lower_type(type->variant.routine.return_type);
+        { a_routine_type_supplement_ptr rtsp =type->variant.routine.extra_info;
+          a_param_type_ptr ptp;
+          if (make_all_functions_unprototyped) {
+            /* Make all function types unprototyped.  Note that the
+               param_type_list is not cleared even if the function has no
+               body.  This can create a function type with prototyped == FALSE,
+               assoc_routine == NULL, and param_type_list != NULL, which is
+               not otherwise possible. */
+            rtsp->prototyped = FALSE;
+            /* We do not change old_style_params_scanned, because it's used in
+               another part of lowering to tell whether the interface used to
+               be old-style.  Back ends must watch out for that. */
+            /* We do not clear has_ellipsis on purpose.  The C-generating
+               back end depends on it in this case. */
+          }  /* if */
+          if (rtsp->value_returned_by_cctor) {
+            /* Add an extra parameter in which the return address will be
+               passed. */
+            ptr_return_type = 
+                          make_pointer_type(type->variant.routine.return_type);
+            ptp = alloc_param_type(ptr_return_type);
+            /* Force lowering in the loop that follows. */
+            mark_as_not_visited(ptp);
+            ptp->next = rtsp->param_type_list;
+            rtsp->param_type_list = ptp;
+            /* The return value type becomes "void". */
+            type->variant.routine.return_type = void_type();
+          }  /* if */
+          /* If there is an implicit "this" parameter, make an explicit
+             first parameter for it. */
+          if (rtsp->this_class != NULL) {
+            ptp = alloc_param_type(implicit_this_param_type_of(type));
+            /* Force lowering in the loop that follows. */
+            mark_as_not_visited(ptp);
+            /* The "this" parameter variable is const even though the
+               const doesn't appear on the interface (see
+               make_implicit_this_param_variable). */
+            if (rtsp->assoc_routine == NULL ||
+                !should_drop_const_on_this_param_variable(
+                                                        rtsp->assoc_routine)) {
+              ptp->qualifiers = TQ_CONST;
+            }  /* if */
+            ptp->next = rtsp->param_type_list;
+            rtsp->param_type_list = ptp;
+            /* Leave the this_class and qualifiers unchanged; it's helpful
+               to have them there to determine the "this" parameter type
+               whether or not the routine type has been lowered. */
+          }  /* if */
+          for (ptp = rtsp->param_type_list; ptp != NULL; ptp = ptp->next) {
+            /* Only process each param type entry if it has not been
+               previously visited. */
+            if (!visited_yet(ptp)) {
+              mark_as_visited(ptp);
+              lower_type(ptp->type);
+              /* If the parameter must be passed using a copy constructor,
+                 change its type to pointer-to-class. */
+              if (ptp->passed_via_copy_constructor) {
+                add_indirection_to_cctor_param_type(ptp);
+              } /* if */
+              /* Clear the default_arg_expr field to make the IL more
+                 like C IL.  Note this throws away the expression. */
+              if (keep_object_lifetime_info_in_lowered_il) {
+                an_expr_node_ptr expr = ptp->default_arg_expr;
+                if (expr != NULL) {
+                  /* If the expression has an object lifetime node at the
+                     top, eliminate it, because the expression is not
+                     staying in the IL tree. */
+                  eliminate_expr_object_lifetime(expr);
+                }  /* if */
+              }  /* if */
+              ptp->default_arg_expr = NULL;
+            }  /* if */
+          }  /* for */
+          if (rtsp->prototype_scope != NULL) {
+            lower_scope(rtsp->prototype_scope);
+          }  /* if */
+          /* Do special lowering for constructors and destructors. */
+          if (rtsp->assoc_routine_is_ctor) {
+            lower_constructor_routine_type(type);
+          } else if (rtsp->assoc_routine_is_dtor) {
+            lower_destructor_routine_type(type);
+          }  /* if */
+        }
+        break;
+      case tk_array:
+        lower_type(type->variant.array.element_type);
+        break;
+      case tk_class:
+      case tk_struct:
+      case tk_union:
+        lower_class_struct_union_type(type);
+        break;
+      case tk_typeref:
+        lower_type(type->variant.typeref.type);
+        break;
+      case tk_template_param:
+        /* These shouldn't really get out of the front end, but they do
+           sometimes get onto a based types list, so turn them into something
+           mostly harmless. */
+        set_type_kind(type, (a_type_kind)tk_error);
+        break;
+#if CHECKING
+      case tk_unknown:  /* Shouldn't make it out of front end. */
+      default:
+        internal_error("lower_type: bad kind");
+#endif /* CHECKING */
+    }  /* switch */
+  }  /* if */
+}  /* lower_type */
+
+
+void lower_os_type(a_type_ptr type)
+/*
+A "possibly other scope" version of lower_type; does nothing for
+types in other scopes.  Note that because all types are in the file
+scope, any reference to a type while lowering a function is a
+reference to another scope, and is recorded as a potential orphan
+to be processed later.
+*/
+{
+  if (!lowering_file_scope) {
+    possibly_add_orphaned_file_scope_il_entry((char *)(type),
+                                              (an_il_entry_kind)iek_type);
+  } else {
+    lower_type(type);
+  }  /* if */
+}  /* lower_os_type */
+
+
+static void lower_namespace(a_namespace_ptr nsp)
+/*
+Do IL lowering of the indicated namespace and everything under it.
+*/
+{
+  if (!nsp->is_namespace_alias) {
+    /* Lower the members of the namespace.  Note that nothing is promoted out
+       of the namespace at this time (see do_all_namespace_member_promotion).
+    */
+    lower_scope(nsp->variant.assoc_scope);
+  }  /* if */
+}  /* lower_namespace */
+
+
+static void lower_namespace_list(a_namespace_ptr namespace_list)
+/*
+Do IL lowering of the indicated list of namespaces and everything under it.
+*/
+{
+  a_namespace_ptr nsp;
+
+  for (nsp = namespace_list; nsp != NULL; nsp = nsp->next) {
+    lower_namespace(nsp);
+  }  /* for */
+}  /* lower_namespace_list */
+
+
+static void lower_variable_list(a_variable_ptr variable_list)
+/*
+Do IL lowering of the indicated list of variables and everything under it.
+*/
+{
+  a_variable_ptr variable;
+
+  for (variable = variable_list; variable != NULL; variable = variable->next) {
+    lower_variable(variable);
+  }  /* for */
+}  /* lower_variable_list */
+
+
+static void lower_initializer(an_init_kind       init_kind,
+                              an_initializer_ptr initializer)
+/*
+Lower an initializer, which might be in a variable or a
+local-variable-static-init entry.
+*/
+{
+  switch (init_kind) {
+    case initk_none:
+    case initk_zero:
+      break;
+    case initk_static:
+      lower_constant(initializer->constant);
+      break;
+    case initk_dynamic:
+      /* The dynamic init entry is either pointed to from a stmk_init
+         entry or appears on the file-scope dynamic inits list.  Handle
+         it when seen in one of those places. */
+      break;
+    case initk_function_local:
+      /* Initialization of a local static variable that is described
+         remotely by a local-static-variable-init.  Do nothing here;
+         the initialization is lowered from the function or block scope,
+         by scanning the local_static_variable_inits list.
+         That's necessary because the local static variable will be lowered
+         as part of the file scope, and the initialization (in the function
+         scope memory region) is gone by then. */
+      break;
+#if CHECKING
+    default:
+      internal_error("lower_initializer: bad kind");
+#endif /* CHECKING */
+  }  /* switch */
+}  /* lower_initializer */
+
+
+static void lower_variable(a_variable_ptr variable)
+/*
+Do IL lowering of the indicated variable and everything under it.
+*/
+{
+  if (!visited_yet(variable)) {
+    mark_as_visited(variable);
+    lower_source_correspondence(&variable->source_corresp);
+    lower_os_type(variable->type);
+    if (variable->address_taken &&
+        variable->storage_class == (a_storage_class)sc_register) {
+      /* In C++, one can take the address of a register variable.  In C,
+         one is not allowed to, so change "register" to "auto". */
+      variable->storage_class = (a_storage_class)sc_auto;
+    } else if (force_variable_definition_via_zeroing &&
+               variable->storage_class == (a_storage_class)sc_unspecified &&
+               variable->init_kind == (an_init_kind)initk_none &&
+               !variable->promoted_local_static) {
+      /* In C++, there are no tentative definitions.  Use initk_zero to
+         indicate that this variable is "really" defined. */
+      variable->init_kind = (an_init_kind)initk_zero;
+    } else if (variable->is_member_constant &&
+               variable->storage_class == (a_storage_class)sc_extern) {
+      /* A member constant (static data member initialized within the
+         class) should be considered uninitialized if no definition
+         appeared. */
+      variable->init_kind = (an_init_kind)initk_none;
+      variable->is_member_constant = FALSE;
+    }  /* if */
+    if (variable->source_corresp.name_linkage ==
+                                           (a_name_linkage_kind)nlk_internal &&
+        variable->source_corresp.name[0] == '_' &&  /* For speed. */
+        strcmp(variable->source_corresp.name, "__link") == 0) {
+      /* A user written variable with the name __link is marked as needed.
+         IL lowering defines such a variable to specify startup initialization
+         through the patch/munch process.  The processing here is to pass
+         through that variable if this front end is used to compile its
+         own output. */
+#if MAINTAIN_NEEDED_FLAGS
+#if ONE_INSTANTIATION_PER_OBJECT
+      if (one_instantiation_per_object) {
+        set_per_instantiation_needed_flag((char *)variable, iek_variable,
+                                    variable->instantiation_needed_bit_number);
+      }  /* if */
+#endif /* ONE_INSTANTIATION_PER_OBJECT */
+      mark_as_needed((char *)variable, iek_variable);
+#endif /* MAINTAIN_NEEDED_FLAGS */
+      variable->source_corresp.referenced = TRUE;
+    }  /* if */
+    if (var_is_return_value_variable(variable)) {
+      /* The variable is the return value optimization variable for the
+         function.  All references to it will be rewritten to refer instead
+         to the implicit parameter that gives the return-copy address.
+         Mark the variable as unreferenced.  Also turn off any initialization.
+         If there is initialization, the initialization will be put out as
+         an assignment when the stmk_init for this initialization is
+         processed. */
+      variable->source_corresp.referenced = FALSE;
+      variable->init_kind = (an_init_kind)initk_none;
+      variable->modified_within_try_block = FALSE;
+    }  /* if */
+    /* Lower the initializer if any. */
+    lower_initializer(variable->init_kind, &variable->initializer);
+  }  /* if */
+}  /* lower_variable */
+
+
+static void lower_local_static_variable_init_list(
+                                        a_local_static_variable_init_ptr lsvip)
+/*
+Lower a list of local static variable initialization descriptions.  These
+are used to represent (in the function scope memory region) initialization
+of local static variables (which are in the file scope memory region
+and therefore cannot point at the initialization in the function scope
+memory region).
+*/
+{
+  for (; lsvip != NULL; lsvip = lsvip->next) {
+    lower_initializer(lsvip->init_kind, &lsvip->initializer);
+  }  /* for */
+}  /* lower_local_static_variable_init_list */
+
+
+static void lower_field_list(a_type_ptr class_type)
+/*
+Do IL lowering of the fields of the indicated class and everything under them.
+*/
+{
+  a_field_ptr field;
+#if MICROSOFT_EXTENSIONS_ALLOWED
+  a_field_ptr prev_field = NULL;
+#endif /* MICROSOFT_EXTENSIONS_ALLOWED */
+
+  for (field = class_type->variant.class_struct_union.field_list;
+       field != NULL;
+       field = field->next) {
+#if MICROSOFT_EXTENSIONS_ALLOWED
+    /* Remove any fields declared __declspec(property(...)). */
+    if (field->get_property_name != NULL ||
+        field->put_property_name != NULL) {
+      if (prev_field == NULL) {
+        class_type->variant.class_struct_union.field_list = field->next;
+      } else {
+        prev_field->next = field->next;
+      }  /* if */
+      field->next = NULL;  /* Defensive programming. */
+      continue;
+    }  /* if */
+    prev_field = field;
+#endif /* MICROSOFT_EXTENSIONS_ALLOWED */
+    lower_field(field);
+  }  /* for */
+}  /* lower_field_list */
+
+
+static void lower_field(a_field_ptr field)
+/*
+Do IL lowering of the indicated field and everything under it.
+*/
+{
+  if (!visited_yet(field)) {
+    mark_as_visited(field);
+    lower_source_correspondence(&field->source_corresp);
+    lower_os_type(field->type);
+  }  /* if */
+}  /* lower_field */
+
+
+static void lower_routine_list(a_routine_ptr routine_list)
+/*
+Do IL lowering of the indicated list of routines and everything under it.
+*/
+{
+  a_routine_ptr routine;
+
+  for (routine = routine_list; routine != NULL; routine = routine->next) {
+    lower_routine(routine);
+  }  /* for */
+}  /* lower_routine_list */
+
+
+static void lower_routine(a_routine_ptr routine)
+/*
+Do IL lowering of the indicated routine and everything under it.  This does
+not include the function scope memory region, if any.
+*/
+{
+  if (!visited_yet(routine)) {
+    mark_as_visited(routine);
+    lower_source_correspondence(&routine->source_corresp);
+    /* "lower_os_type" not needed; the routine and the type must both be
+       in the file scope. */
+    lower_type(routine->type);
+    lower_template_arg_list(routine->template_arg_list);
+#if GENERATE_SOURCE_SEQUENCE_LISTS
+    {
+      /* The routine has a declared_type field.  Go through the parameter
+         types and remove default argument expressions. */
+      a_type_ptr decl_type = routine->declared_type;
+      /* Routines that are declared and not defined have a NULL
+         declared_type. */
+      if (decl_type != NULL) {
+        a_param_type_ptr ptp;
+        decl_type = skip_typerefs(decl_type);
+        for (ptp = decl_type->variant.routine.extra_info->param_type_list;
+             ptp != NULL;
+             ptp = ptp->next) {
+          an_expr_node_ptr def_arg_expr = ptp->default_arg_expr;
+          if (def_arg_expr != NULL) {
+            /* If the expression has an object lifetime node at top,
+               eliminate it, because the expression is not staying in the
+               IL tree. */
+            eliminate_expr_object_lifetime(def_arg_expr);
+            ptp->default_arg_expr = NULL;
+          }  /* if */
+        }  /* for */
+      }  /* if */
+    }
+#endif /* GENERATE_SOURCE_SEQUENCE_LISTS */
+#if LOWER_EXTERN_INLINE
+    if (treat_as_extern_inline(routine)) {
+      /* An extern inline routine.  Make it a normal static inline routine.
+         Other transformations (e.g., promoting local static variables
+         out as external variables) are done elsewhere. */
+      routine->storage_class = (a_storage_class)sc_static;
+      routine->source_corresp.name_linkage = (a_name_linkage_kind)nlk_internal;
+      routine->source_corresp.externalized = FALSE;
+#if ONE_INSTANTIATION_PER_OBJECT
+#if DUPLICATE_SPECIAL_STATICS_IN_INSTANTIATION_SLICES
+      if (one_instantiation_per_object) {
+        /* In one-instantiation-per-object mode, such lowered extern inline
+           routines can be duplicated in each slice. */
+        routine->source_corresp.duplicate_static_in_instantiation_slices= TRUE;
+      }  /* if */
+#endif /* DUPLICATE_SPECIAL_STATICS_IN_INSTANTIATION_SLICES */
+#endif /* ONE_INSTANTIATION_PER_OBJECT */
+    } /* if */
+#endif /* LOWER_EXTERN_INLINE */
+#if ABI_CHANGES_FOR_COVARIANT_VIRTUAL_FUNC_RETURN
+    { a_routine_ptr	overriding_function;
+      overriding_function = routine->
+                                 overriding_function_for_covariant_return_type;
+      if (overriding_function != NULL &&
+          !overriding_function->suppress_inline_body &&
+          overriding_function->assoc_scope != NULL_region_number) {
+        /* Add a definition for an entry/wrapper to handle covariant
+           return types, if the primary routine is defined. */
+        add_body_for_covariant_return_type_entry_routine(routine);
+      }  /* if */
+    }  /* if */
+#endif /* ABI_CHANGES_FOR_COVARIANT_VIRTUAL_FUNC_RETURN */
+  }  /* if */
+}  /* lower_routine */
+
+
+static void lower_label_list(a_label_ptr label_list)
+/*
+Do IL lowering of the indicated list of labels and everything under it.
+*/
+{
+  a_label_ptr label;
+
+  for (label = label_list; label != NULL; label = label->next) {
+    lower_label(label);
+  }  /* for */
+}  /* lower_label_list */
+
+
+static void lower_label(a_label_ptr label)
+/*
+Do IL lowering of the indicated label and everything under it.
+*/
+{
+  if (!visited_yet(label)) {
+    mark_as_visited(label);
+    lower_source_correspondence(&label->source_corresp);
+    /* label->variant.exec_stmt need not be processed since it will be
+       found in the normal code traversal. */
+  }  /* if */
+}  /* lower_label */
+
+
+static void lower_asm_entry_list(an_asm_entry_ptr asm_entry_list)
+/*
+Do IL lowering of the indicated list of asm entries and everything under it.
+*/
+{
+  an_asm_entry_ptr asm_entry;
+
+  for (asm_entry = asm_entry_list;
+       asm_entry != NULL;
+       asm_entry = asm_entry->next) {
+    lower_asm_entry(asm_entry);
+  }  /* for */
+}  /* lower_asm_entry_list */
+
+
+static void lower_asm_entry(an_asm_entry_ptr asm_entry)
+/*
+Do IL lowering of the indicated asm entry and everything under it.
+*/
+{
+  if (!visited_yet(asm_entry)) {
+    mark_as_visited(asm_entry);
+    lower_source_correspondence(&asm_entry->source_corresp);
+    lower_constant(asm_entry->asm_string);
+  }  /* if */
+}  /* lower_asm_entry */
+
+
+void lower_expr_list(an_expr_node_ptr expr_list,
+                     unsigned int     is_lvalue_mask,
+                     unsigned int     is_bool_controlling_expr_mask)
+/*
+Do IL lowering of the indicated list of expressions and everything under it.
+is_lvalue_mask is a bit mask indicating which elements of the list are
+lvalues (0x1 for first operand, 0x2 for second operand, etc.)
+is_bool_controlling_expr_mask is a similar bit mask indicating operands
+that are boolean controlling expressions.
+*/
+{
+  an_expr_node_ptr expr;
+
+  for (expr = expr_list; expr != NULL; expr = expr->next) {
+    /* Lower the expression on the list. */
+    if (is_bool_controlling_expr_mask & 1) {
+      lower_boolean_controlling_expr(expr, /*is_full_expr=*/FALSE);
+    } else {
+      lower_expr(expr, (a_boolean)(is_lvalue_mask & 1));
+    }  /* if */
+    /* Move to the next bit in the lvalue mask. */
+    is_lvalue_mask >>= 1;
+    /* Move to the next bit in the boolean-controlling-expression mask. */
+    is_bool_controlling_expr_mask >>= 1;
+  }  /* for */
+}  /* lower_expr_list */
+
+
+a_param_type_ptr unlowered_param_type_list(a_type_ptr routine_type)
+/*
+routine_type is a lowered or unlowered routine type.  Return the original
+unlowered parameter type list for the routine, i.e., if the type has been
+lowered, return the list after any implicit parameters added by lowering.
+*/
+{
+  a_param_type_ptr              param;
+  a_routine_type_supplement_ptr rtsp;
+
+  routine_type = skip_typerefs(routine_type);
+  rtsp = routine_type->variant.routine.extra_info;
+  param = rtsp->param_type_list;
+  /* Special processing is needed only if the type has already been lowered. */
+  if (visited_yet(routine_type)) {
+    /* The routine type has already been lowered, so advance past the
+       extra arguments added by lowering, if any. */
+    /* "this" parameter. */
+    if (rtsp->this_class != NULL) param = param->next;
+    if (rtsp->assoc_routine_is_ctor) {
+      /* For constructors, a parameter is added for each virtual base
+         class. */
+      /* Get the class type from the "this" parameter type. */
+      a_type_ptr class_type = rtsp->this_class;
+      if (class_type->variant.class_struct_union.any_virtual_base_classes) {
+        a_base_class_ptr bcp;
+        for (bcp = class_type->variant.class_struct_union.extra_info->
+                                                                  base_classes;
+             bcp != NULL;
+             bcp = bcp->next) {
+          if (bcp->is_virtual) param = param->next;
+        }  /* for */
+      }  /* if */
+    } else if (rtsp->assoc_routine_is_dtor) {
+      /* For destructors, a single parameter is always added. */
+      param = param->next;
+    }  /* if */
+    /* If the routine returns its value via a copy constructor, an extra
+       parameter is used to pass the address for the return value. */
+    if (rtsp->value_returned_by_cctor) param = param->next;
+  }  /* if */
+  return param;
+}  /* unlowered_param_type_list */
+
+
+void lower_arg_expr_list(an_expr_node_ptr expr_list,
+                         a_type_ptr       called_rout_type,
+                         a_param_type_ptr param)
+/*
+Do IL lowering of the indicated list of expressions and everything under it.
+The expressions are the argument list for a call.  The type of the routine
+being called is called_rout_type (the type may be lowered or not).  Note
+that if the routine requires control arguments like a "this" pointer, such
+arguments are *not* in expr_list.  If param is non-NULL, start at that
+parameter (this is used when the called routine is a copy constructor,
+to skip the input parameter).
+*/
+{
+  an_expr_node_ptr              expr;
+
+  called_rout_type = skip_typerefs(called_rout_type);
+  /* Get the first parameter type. */
+  if (param != NULL) {
+    /* The caller is telling us where to start in the list. */
+  } else {
+    /* Start with the first parameter. */
+    param = unlowered_param_type_list(called_rout_type);
+  }  /* if */
+  /* Track the current parameter type as we go through the list. */
+  for (expr = expr_list; expr != NULL; expr = expr->next) {
+    lower_expr(expr, /*is_lvalue=*/FALSE);
+    if (param != NULL) {
+      /* Prototyped parameter. */
+      if (param->passed_via_copy_constructor &&
+          param->qualifiers != TQ_NONE) {
+        /* Argument passed via a copy constructor to a cv-qualified parameter.
+           The argument is a pointer, but it doesn't have the right qualifiers.
+           "void f(const A)" becomes "void f(A)" because of a C++ language
+           rule (in most modes); that will be lowered to "void f(const A*)",
+           but the lowering hasn't been done yet.  The argument has type
+           "A*", and needs to be cast to "const A*". */
+        an_expr_node_ptr expr_copy = copy_node(expr);
+        change_to_cast(expr, expr_copy, 
+                       type_of_cctor_param_after_adding_indirection(param));
+      }  /* if */
+      if (make_all_functions_unprototyped) {
+        /* Do default argument promotions on any arguments that need it,
+           because they were generated for a call to a prototyped function, but
+           we're changing all functions to unprototyped (for cfront
+           compatibility). */
+        do_default_arg_promotions_on_node(expr);
+      }  /* if */
+      param = param->next;
+    } else {
+      /* Unprototyped parameter: ellipsis. */
+      /* Widen pointers-to-data-members that have been turned into integers
+         and are passed to an ellipsis. */
+      if (is_or_was_ptr_to_data_member_type(expr->type)) {
+        /* A pointer to data member -- widen if necessary. */
+        do_ptr_to_data_member_arg_promotion_on_node(expr);
+      }  /* if */
+    }  /* if */
+  }  /* for */
+}  /* lower_arg_expr_list */
+
+
+static void add_null_preservation_code(an_expr_node_ptr expr,
+                                       an_expr_node_ptr orig_source_node)
+/*
+Add the equivalent of
+   (orig_source_node != NULL) ? expr : NULL
+on top of expr.  The node pointed to by expr is overwritten, so the
+pointer to the overall expression remains the same.
+*/
+{
+  a_constant       null_constant;
+  an_expr_node_ptr null_constant_node1, null_constant_node2, compare_node;
+  an_expr_node_ptr source_node;
+
+  /* Make a copy of the expr node; it will be reused below as the
+     conditional operator node. */
+  source_node = copy_node(expr);
+  /* Make a NULL pointer constant of the right type. */
+  make_zero_of_proper_type(orig_source_node->type, &null_constant);
+  /* Make two expression nodes pointing to two NULL constants with
+     possibly different types. */
+  null_constant_node1 = alloc_node_for_constant(&null_constant);
+  null_constant.type = source_node->type;
+  null_constant_node2 = alloc_node_for_constant(&null_constant);
+  /* Make a node comparing the original source node against NULL. */
+  orig_source_node->next = null_constant_node1;
+  compare_node = make_operator_node((an_expr_operator_kind)eok_pne,
+                                    integer_type((an_integer_kind)ik_int),
+                                    orig_source_node);
+  /* Make a conditional operator node out of the original node. */
+  compare_node->next = source_node;
+  source_node->next = null_constant_node2;
+  set_node_operator(expr, (an_expr_operator_kind)eok_question,
+                    source_node->type, compare_node);
+}  /* add_null_preservation_code */
+
+
+static an_expr_node_ptr add_decr_code_to_pointer_node(
+                                                  an_expr_node_ptr source_node,
+                                                  a_targ_size_t    byte_offset)
+/*
+Generate expression nodes to subtract byte_offset from the pointer represented
+by source_node.  Return a pointer to the new expression.  The expression will
+have type "char *" and the caller is responsible for the cast back to the
+proper type if necessary.  If the offset is zero, return the original node.
+*/
+{
+  an_expr_node_ptr cast_to_char_star_node, offset_constant_node;
+
+  if (byte_offset != 0) {
+    /* Cast the original node to char * to avoid scaling problems. */
+    cast_to_char_star_node = add_cast_to_char_star(source_node);
+    /* Make the node for the constant. */
+    offset_constant_node = node_for_host_large_integer(
+                      (a_host_large_integer)byte_offset, targ_size_t_int_kind);
+    cast_to_char_star_node->next = offset_constant_node;
+    /* Make the node for the pointer subtraction. */
+    source_node = make_operator_node((an_expr_operator_kind)eok_psubtract,
+                                     cast_to_char_star_node->type,
+                                     cast_to_char_star_node);
+  }  /* if */
+  return source_node;
+}  /* add_decr_code_to_pointer_node */
+
+
+static void related_class_cast_step(
+                               an_expr_node_ptr node,
+                               a_boolean        is_lvalue,
+                               a_boolean        lower_source,
+                               a_boolean        any_nonzero_offset,
+                               a_type_ptr       virtual_step_class,
+                               an_expr_node_ptr *null_preservation_source_node,
+                               a_base_class_ptr *base_class_for_virtual_step,
+                               a_boolean        *complete_object,
+                               an_expr_node_ptr *result_node,
+                               a_targ_size_t    *derived_class_cast_offset)
+/*
+Do one step in the lowering of a base or derived class cast.  node points
+to the cast.  On return, *result_node has been set to the lowered form;
+however, for derived casts, the pointer subtraction must still be generated
+by the caller (*derived_class_cast_offset indicates the amount to subtract),
+and for base class casts, a final cast to the proper type may still be
+required (for cases where the base class type is not the same as its
+type-as-subobject).  If code to preserve NULL pointers is needed, it is
+started, and *null_preservation_source_node is set to the original node
+to be tested when the null-preservation code is completed.
+*null_preservation_source_node == NULL means that no NULL-preservation code
+is required.  is_lvalue is TRUE if the node is being used as an lvalue.
+lower_source is TRUE if the underlying source expression needs to be lowered.
+This routine descends recursively through a sequence of base-class or
+derived-class casts so that the entire sequence can be treated as one
+operation.  This allows optimization of the code to preserve NULL pointer
+values: we may be able to determine that it is not needed at all by
+examining the fundamental source node or the offsets in the base class
+casts (any_nonzero_offset is maintained going down to aid that determination).
+If we cannot suppress the NULL-preservation code, we can at least put it
+just once around the whole sequence instead of around each cast in the
+sequence.  The recursive technique also allows optimization of casts
+to virtual base classes.  When a virtual step is found while descending,
+virtual_step_class is set to the virtual base class type.  Then, when the
+bottom is reached, we can set *base_class_for_virtual_step to correspond
+to the hop from the bottommost type to the step of the virtual base class,
+and also set *complete_object to indicate whether or not the underlying
+object is a complete object (if so, the virtual step can be done without
+an indirection).  Then, on the ascent, we suppress the casting steps
+preceding the virtual step, and generate optimized code for the hop to
+the virtual step.  The recursive descent also has the advantage that it
+avoids the need to look up the base class entry for each step of the cast
+more than once.
+*/
+{
+  an_expr_operator_kind op;
+  a_boolean             derived, handle_virtual_at_this_level;
+  an_expr_node_ptr      source_node;
+  a_type_ptr            source_class, dest_class;
+  a_base_class_ptr      bcp, virt_bcp;
+  a_boolean             need_null_preservation_code;
+
+  *base_class_for_virtual_step = NULL;
+  *complete_object = FALSE;
+  op = node->variant.operation.kind;
+  derived = (op == (an_expr_operator_kind)eok_derived_class_cast);
+  /* Determine the source and destination class types and the relationship
+     between them. */
+  source_node = node->variant.operation.operands;
+#if CHECKING
+  if (!is_ptr_or_ref_type(source_node->type)) {
+    internal_error("related_class_cast_step: source not ptr");
+  }  /* if */
+  if (!is_ptr_or_ref_type(node->type)) {
+    internal_error("related_class_cast_step: dest not ptr");
+  }  /* if */
+#endif /* CHECKING */
+  source_class = type_pointed_to(source_node->type);
+  source_class = skip_typerefs(source_class);
+  dest_class = type_pointed_to(node->type);
+  dest_class = skip_typerefs(dest_class);
+#if CHECKING
+  if (!is_immediate_class_type(source_class)) {
+    internal_error("related_class_cast_step: source not class");
+  }  /* if */
+  if (!is_immediate_class_type(dest_class)) {
+    internal_error("related_class_cast_step: dest not class");
+  }  /* if */
+#endif /* CHECKING */
+  prelower_class_type(source_class);
+  prelower_class_type(dest_class);
+  /* Find the base class entry that relates the source_class to the
+     dest_class. */
+  if (!derived) {
+    bcp = find_direct_or_virtual_base_class_of(source_class, dest_class);
+  } else {
+    bcp = find_direct_or_virtual_base_class_of(dest_class, source_class);
+  }  /* if */
+  /* If this step is to a virtual base class, and no previous step was a
+     step to a virtual base class, pass the virtual base class type down
+     in the recursive processing to let the bottom-most call deal with
+     the virtual step.  One would think that, because the front end
+     standardizes derivations to/through a virtual base class as a single
+     initial leap to the virtual base class, there would never be another
+     (nonvirtual) cast below (in front of) a virtual step.  Such things
+     can occur, however, when two cast sequences abut.  By doing the
+     processing in this way, we can process the sequences as one sequence
+     and optimize the step to the virtual base class. */
+  handle_virtual_at_this_level = FALSE;
+  if (virtual_step_class != NULL) {
+    /* A previous step (higher up the tree, i.e., further in the sequence
+       of casts) was a step to a virtual base class, so we do not test here. */
+  } else if (bcp->is_virtual) {
+    /* No previous step was virtual and this one is, so remember it as we
+       continue down the tree. */
+    handle_virtual_at_this_level = TRUE;
+    virtual_step_class = bcp->type;
+  } else {
+    /* No previous step was virtual and this one is not either.  Remember if
+       the offset is non-zero (if all offsets are zero, we do not need
+       NULL-preservation code). */
+    if (bcp->offset != 0) any_nonzero_offset = TRUE;
+  }  /* if */
+  /* See if there is another cast below this one.  If so, make a recursive
+     call to get down to the bottom of the sequence of casts. */
+  if (is_operation_node(source_node) &&
+      source_node->variant.operation.kind == op) {
+    related_class_cast_step(source_node,
+                            is_lvalue,
+                            lower_source,
+                            any_nonzero_offset,
+                            virtual_step_class,
+                            null_preservation_source_node,
+                            base_class_for_virtual_step,
+                            complete_object,
+                            &source_node,
+                            derived_class_cast_offset);
+  } else {
+    /* The node below this one is not another cast, so we have reached the
+       bottom of the sequence of casts. */
+    /* Lower the source expression. */
+    if (lower_source) lower_expr(source_node, is_lvalue);
+    /* The offsets for derived class casts are summed on the way back up. */
+    *derived_class_cast_offset = 0;
+    if (virtual_step_class != NULL) {
+      /* There was a virtual step somewhere in the sequence of casts.
+         The overall cast can be viewed as an initial hop to the bottommost
+         virtual base class (this hop possibly corresponding to several cast
+         steps in the expression) followed by any remaining (non-virtual)
+         cast steps.  If we start with a complete object, the cast to the
+         virtual base class can be done without an indirection. */
+#if CHECKING
+      /* Cannot cast up from a virtual base class. */
+      if (derived) {
+        internal_error("related_class_cast_step: derived cast is virtual");
+      }  /* if */
+#endif /* CHECKING */
+      /* Find the base class entry that relates the source class
+         and the virtual base class.  We cannot use find_base_class_of
+         because we specifically want an entry with is_virtual TRUE --
+         there might be others if the base class appears as both a virtual
+         and a non-virtual base class. */
+      virt_bcp = find_virtual_base_class_of(source_class,
+                                            virtual_step_class);
+      /* virt_bcp is now the base class entry that gets us from the
+         original type (source_class) to the desired virtual base class
+         (virtual_step_class).  Pass it back up to the invocation that
+         will deal with the virtual step. */
+      *base_class_for_virtual_step = virt_bcp;
+      if (node_complete_object_type(source_node, /*call_case=*/FALSE) ==
+                                                                source_class) {
+        /* We have a complete object, so it is possible to go directly to the
+           virtual base class without using a pointer indirection. */
+        *complete_object = TRUE;
+        /* Keep track of whether or not the cast involves a non-zero offset. */
+        if (virt_bcp->offset != 0) any_nonzero_offset = TRUE;
+      }  /* if */
+    }  /* if */
+    /* See if we need code to preserve NULL values.  NULL is supposed to
+       pass through a derived class cast unaltered.  We can suppress the
+       special code if the expression being cast can be assumed to be
+       non-NULL or if the transformation is a do-nothing transformation
+       (the offset is zero). */
+    if (is_lvalue) {
+      /* The result of this cast is being used as an lvalue, so it must be
+         non-NULL. */
+      need_null_preservation_code = FALSE;
+    } else if (cannot_be_null(source_node)) {
+      /* The source address is known not to be NULL. */
+      need_null_preservation_code = FALSE;
+    } else if (virtual_step_class != NULL && !*complete_object) {
+      /* There is a virtual step in the casts and it cannot be optimized
+         as an offset within a complete object.  Therefore a pointer
+         indirection will be required in the sequence and the
+         NULL-preservation code is required. */
+      need_null_preservation_code = TRUE;
+    } else if (any_nonzero_offset) {
+      /* There is a nonzero offset in at least one of the casts, so the
+         sequence of casts modifies the address.  Therefore the NULL-
+         preservation code is required.  Note that if the first step
+         is an optimized virtual step, its offset and the offsets of all
+         the non-virtual steps following that are reflected in
+         any_nonzero_offset. */
+      need_null_preservation_code = TRUE;
+    } else {
+      /* The casts add up to an identity transformation, so the NULL-
+         preservation code is not needed. */
+      need_null_preservation_code = FALSE;
+    }  /* if */
+    *null_preservation_source_node = NULL;
+    if (need_null_preservation_code) {
+      /* Start the code to preserve a NULL value through the casts.
+         This involves making a reusable copy of the current source node
+         and passing it up to lower_related_class_cast which will
+         call add_null_preservation_code. */
+      *null_preservation_source_node = source_node;
+      source_node = make_reusable_copy(source_node, /*vars_can_change=*/FALSE);
+    }  /* if */
+  }  /* if */
+  /* Here, source_node points to the processed version of the operand
+     of node.  Now generate the code for this step in the cast sequence. */
+  /* Refetch the source class type in case what's been returned from lower
+     levels has the class type-as-subobject instead of the class type. */
+  source_class = type_pointed_to(source_node->type);
+  source_class = skip_typerefs(source_class);
+  if (derived) {
+    /* The offsets in a sequence of derived casts are added together.
+       lower_related_class_cast then puts out one pointer subtraction for
+       the total.  The addition here is guaranteed not to overflow because
+       it must be within one object. */
+    *derived_class_cast_offset += bcp->offset;
+  } else if (*base_class_for_virtual_step != NULL) {
+    /* There is a virtual base class step in the sequence of casts.
+       If the present level is the level of the applicable step,
+       process the cast now.  Otherwise, do nothing, because the
+       present step is elided by the virtual step optimization. */
+    if (!handle_virtual_at_this_level) {
+      /* Do nothing; the present cast is elided. */
+    } else {
+      /* Generate the code for the virtual base class cast.  There are two
+         subcases: when the source is known to be a complete object (in
+         which case no indirection is needed), and when it is not. */
+      source_node = make_vbase_class_lvalue(source_node,
+                                            *base_class_for_virtual_step,
+                                            *complete_object);
+      /* Now that we've dealt with the virtual hop, put things back to normal
+         for levels above this one. */
+      *base_class_for_virtual_step = NULL;
+    }  /* if */
+  } else {
+    /* Non-virtual step. */
+    source_node = make_base_class_lvalue(source_node, bcp,
+                                         /*complete_object=*/FALSE);
+  }  /* if */
+  *result_node = source_node;
+}  /* related_class_cast_step */
+
+
+static void lower_related_class_cast(an_expr_node_ptr node,
+                                     a_boolean        is_lvalue,
+                                     a_boolean        lower_source)
+/*
+Rewrite a cast from a class to a base class or from a base class to
+a derived class.  The result of the cast is being used as an lvalue if
+is_lvalue is TRUE.  The source expression under any base class casts
+needs to be lowered if lower_source is TRUE.
+*/
+{
+  an_expr_node_ptr null_preservation_source_node;
+  a_base_class_ptr base_class_for_virtual_step;
+  an_expr_node_ptr result_node;
+  a_targ_size_t    derived_class_cast_offset;
+  a_boolean        complete_object;
+  a_boolean        is_derived_cast = FALSE;
+
+  /* Use a recursive routine to pick up a sequence of base-class or
+     derived-class casts and generate the code for it.  Using a recursive
+     routine allows us to (a) find the whole sequence; (b) put
+     NULL-preservation code around the whole sequence (instead of around
+     each step); (c) optimize casts to virtual base classes of complete
+     objects; (d) only look up the base class entry corresponding to
+     each step once; and (e) add all the offsets for derived-class
+     casts into a single offset. */
+  related_class_cast_step(node,
+                          is_lvalue,
+                          lower_source,
+                          /*any_nonzero_offset=*/FALSE,
+                          /*virtual_step_class=*/(a_type_ptr)NULL,
+                          &null_preservation_source_node,
+                          &base_class_for_virtual_step,
+                          &complete_object,
+                          &result_node,
+                          &derived_class_cast_offset);
+  if (node->variant.operation.kind ==
+                               (an_expr_operator_kind)eok_derived_class_cast) {
+    /* A cast from a base class to a derived class.  The call above collected
+       the offsets and added them together.  The total is an amount to be
+       subtracted from the pointer to the base class to get a pointer to the
+       derived class.  Generate a pointer subtraction to actually adjust
+       the pointer.  The cast back from "char *" is yet to be done below. */
+    is_derived_cast = TRUE;
+    result_node = add_decr_code_to_pointer_node(result_node,
+                                                derived_class_cast_offset);
+  }  /* if */
+  /* Wrap the expression in NULL-preservation code if necessary. */
+  if (null_preservation_source_node != NULL) {
+    /* Add the equivalent of
+         (temp != NULL) ? expr : NULL
+       on top of the expression we have. */
+    add_null_preservation_code(result_node, null_preservation_source_node);
+  }  /* if */
+  /* The result of all the processing must overwrite the original node.
+     If a final cast is required (as for the derived-class cast case or
+     selection of a base class whose subobject type is different than
+     its normal type), change the original node into a cast.  Otherwise,
+     overwrite the original node with the result_node, and discard the
+     result_node. */
+  if (types_are_compatible(node->type, result_node->type)) {
+    /* No final cast is needed, so overwrite the original node with the
+       contents of the result_node.  The storage used for result_node is
+       just lost. */
+    overwrite_node(node, result_node);
+  } else {
+    /* A final cast is needed, so change the original node into the proper
+       cast. */
+    a_boolean saved_compiler_generated =
+                                    node->variant.operation.compiler_generated;
+    change_to_cast(node, result_node, node->type);
+    if (is_derived_cast) {
+      node->variant.operation.compiler_generated = saved_compiler_generated;
+    }  /* if */
+  }  /* if */
+}  /* lower_related_class_cast */
+
+
+static void compute_pm_cast_offset(an_expr_node_ptr node,
+                                   an_expr_node_ptr *underlying_node,
+                                   a_targ_ptrdiff_t *offset)
+/*
+Compute the offset to be used to perform a related class cast on a
+pointer to member.  node is an expression node for a pointer-to-member
+related class cast.  Find the bottom of the chain of similar casts
+under node and return a pointer to the non-cast node underlying that
+chain in *underlying_node.  Return the offset from that underlying node's
+class to the class of node in *offset.
+*/
+{
+  an_expr_node_ptr operand = node->variant.operation.operands;
+  a_base_class_ptr bcp;
+  a_type_ptr       source_class, dest_class;
+
+  /* See if the node under this one is a cast of the same kind.  If so,
+     it can be combined with this one. */
+  if (is_operation_node(operand) &&
+      node->variant.operation.kind == operand->variant.operation.kind) {
+    /* Use recursion to get to the bottom of the chain of similar
+       casts.  Determine the type underlying the chain and compute the
+       offset from there to here. */
+    compute_pm_cast_offset(operand, underlying_node, offset);
+  } else {
+    /* The node below this one is not another cast, so we have reached the
+       bottom of the sequence of casts. */
+    *underlying_node = operand;
+    /* Start accumulating the offset from here. */
+    *offset = 0;
+  }  /* if */
+  source_class = pm_class_type_possibly_lowered(operand->type);
+  dest_class = pm_class_type_possibly_lowered(node->type);
+  prelower_class_type(source_class);
+  prelower_class_type(dest_class);
+  if (node->variant.operation.kind ==
+                               (an_expr_operator_kind)eok_pm_base_class_cast) {
+    /* Casting from a derived class to a base class. */
+    bcp = find_direct_or_virtual_base_class_of(source_class, dest_class);
+    if (bcp->is_virtual) {
+      /* For a virtual base class skip, assume that we have a whole object
+         and compute the offset from there.  The C++ language should probably
+         prohibit casts like this, because they cannot be implemented with a
+         simple offset. */
+      source_class = pm_class_type_possibly_lowered((*underlying_node)->type);
+      bcp = find_virtual_base_class_of(source_class, dest_class);
+      *offset = -(a_targ_ptrdiff_t)(bcp->offset);
+    } else {
+      /* Non-virtual base class.  Subtract the offset from the running
+         total. */
+      *offset -= bcp->offset;
+    }  /* if */
+  } else {
+    /* Casting from a base class to a derived class. */
+    bcp = find_direct_or_virtual_base_class_of(dest_class, source_class);
+#if CHECKING
+    if (bcp->is_virtual) {
+      internal_error("compute_pm_cast_offset: derived class is virtual");
+    }  /* if */
+#endif /* CHECKING */
+    /* Add the offset to the running total. */
+    *offset += bcp->offset;
+  }  /* if */
+}  /* compute_pm_cast_offset */
+
+
+static void lower_pm_related_class_cast(an_expr_node_ptr node,
+                                        a_boolean        is_lvalue)
+/*
+Rewrite a cast from a pointer to a member of a class to a pointer to a member
+of a base or derived class of that class.  The result of the cast is being
+used as an lvalue if is_lvalue is TRUE.
+*/
+{
+  an_expr_node_ptr source_node, question_node, compare_node, plus_node;
+  an_expr_node_ptr offset_node, temp_node, select_i_node;
+  an_expr_node_ptr select_d_node, incr_node, assign_node, comma_node;
+  a_constant       offset_constant;
+  a_targ_ptrdiff_t offset;
+  a_variable_ptr   temp_var;
+  a_type_ptr       dest_type = node->type;
+  an_expr_operator_kind
+                   op;
+
+  /* Use recursion to find a chain of similar casts and compute the overall
+     class offset for the chain. */
+  compute_pm_cast_offset(node, &source_node, &offset);
+  /* Lower the underlying subtree. */
+  lower_expr(source_node, is_lvalue);
+  if (offset == 0) {
+    /* When the offset is zero no cast is needed.  Overwrite the original
+       node with the underlying node. */
+    overwrite_node(node, source_node);
+    node->type = dest_type;
+  } else {
+    /* The offset is non-zero, so some work is needed. */
+    if (is_or_was_ptr_to_member_function_type(dest_type)) {
+      /* Pointer to member function.  Change the node to
+           (temp = pmf, (temp.i != 0) ? temp.d += offset : 0, temp)
+      */
+      /* Make sure __mptr (the struct that represents lowered pointers to
+         member functions) has been created. */
+      (void)make_mptr_type();
+      /* Create the temporary. */
+      temp_var = make_local_temporary(source_node->type);
+      /* Make "temp.i != 0". */
+      temp_node = var_lvalue_expr(temp_var);
+      select_i_node = field_rvalue_selection_expr(temp_node, mptr_i_field);
+      select_i_node = integral_promote_node(select_i_node);
+      select_i_node->next = node_for_promoted_integer_constant(0L,
+                                         TARG_VIRTUAL_FUNCTION_INDEX_INT_KIND);
+      compare_node = make_operator_node((an_expr_operator_kind)eok_ine,
+                                        integer_type((an_integer_kind)ik_int),
+                                        select_i_node);
+      /* Make "temp.d += offset". */
+      temp_node = var_lvalue_expr(temp_var);
+      select_d_node = field_lvalue_selection_expr(temp_node, mptr_d_field);
+      /* Make a node for the offset constant. */
+      set_delta_constant(offset, &offset_constant);
+      promote_integer_constant(&offset_constant);
+      offset_node = alloc_node_for_constant(&offset_constant);
+      select_d_node->next = offset_node;
+      incr_node = make_operator_node((an_expr_operator_kind)eok_iadd_assign,
+                                     mptr_d_field->type, select_d_node);
+      /* Make "(temp.i != 0) ? temp.d += offset : 0". */
+      compare_node->next = incr_node;
+      incr_node->next = node_for_integer_constant(0L, TARG_DELTA_INT_KIND);
+      question_node = make_operator_node((an_expr_operator_kind)eok_question,
+                                         incr_node->type, compare_node);
+      /* Make "temp = pmf". */
+      assign_node = make_var_assignment_expr(temp_var,
+                                            (an_expr_operator_kind)eok_sassign,
+                                             source_node);
+      /* Make "(temp = pmf, (temp.i != 0) ? temp.d += offset : 0)". */
+      comma_node = make_comma_node(assign_node, question_node);
+      /* Overwrite the original node with a "," operator to make the
+         full expression. */
+      comma_node->next = var_rvalue_expr(temp_var);
+      /* Note the use of dest_type here to ensure that information on the
+         original pointer-to-member-function type is available in case
+         there is an eok_pm_call operation above this one. */
+      set_node_operator(node, (an_expr_operator_kind)eok_comma,
+                        dest_type, comma_node);
+    } else {
+      /* Pointer to data member.  Change the node to
+           (pdm != 0) ? pdm + offset : 0
+      */
+      a_type_ptr pm_type = source_node->type;
+      /* Make "pdm != 0". */
+      if (!targ_ptr_to_data_member_is_promoted_integral_type()) {
+        source_node = integral_promote_pm_node(source_node);
+      }  /* if */
+      source_node->next = node_for_promoted_integer_constant(0L,
+                                             targ_ptr_to_data_member_int_kind);
+      compare_node = make_operator_node((an_expr_operator_kind)eok_ine,
+                                        integer_type((an_integer_kind)ik_int),
+                                        source_node);
+      /* Make "pdm + offset". */
+      source_node = make_reusable_copy(source_node, /*vars_can_change=*/FALSE);
+      /* If the offset is negative, subtract it instead of adding. */
+      if (offset >= 0) {
+        op = (an_expr_operator_kind)eok_iadd;
+      } else {
+        op = (an_expr_operator_kind)eok_isubtract;
+        offset = -offset;
+      }  /* if */
+      /* Make a node for the offset constant. */
+      set_unsigned_integer_constant_with_overflow_check(
+                                             &offset_constant,
+                                             (a_host_large_unsigned)offset,
+                                             targ_ptr_to_data_member_int_kind);
+      if (!targ_ptr_to_data_member_is_promoted_integral_type()) {
+        promote_integer_constant(&offset_constant);
+      }  /* if */
+      offset_node = alloc_node_for_constant(&offset_constant);
+      source_node->next = offset_node;
+      plus_node = make_operator_node(op, source_node->type, source_node);
+      /* Cast back to the pointer to member type if it is an unpromoted
+         type. */
+      if (!targ_ptr_to_data_member_is_promoted_integral_type()) {
+        plus_node = add_cast(plus_node, pm_type);
+      }  /* if */
+      /* Make the "?" operation by overwriting the original node. */
+      compare_node->next = plus_node;
+      plus_node->next = node_for_integer_constant(0L,
+                                             targ_ptr_to_data_member_int_kind);
+      set_node_operator(node, (an_expr_operator_kind)eok_question,
+                        dest_type, compare_node);
+    }  /* if */
+  }  /* if */
+}  /* lower_pm_related_class_cast */
+
+#if ABI_CHANGES_FOR_RTTI
+
+/*
+Routine entries for the runtime routines __dynamic_cast and __dynamic_cast_ref,
+once created.  NULL until then.
+*/
+static a_routine_ptr
+		dynamic_cast_ref_routine,
+		dynamic_cast_routine;
+
+
+static void lower_dynamic_cast(an_expr_node_ptr expr)
+/*
+Lower an eok_dynamic_cast expression.  The subtree has already been lowered.
+*/
+{
+  an_expr_node_ptr src = expr->variant.operation.operands, src_copy;
+  an_expr_node_ptr orig_src_copy;
+  an_expr_node_ptr vptr_expr, null_constant_node, compare_node;
+  an_expr_node_ptr desired_type_node, static_type_node, call_node;
+  a_type_ptr       cast_type = expr->type, underlying_cast_type;
+  a_constant       constant;
+  a_boolean        reference_case;
+
+  /* Rewrite the dynamic cast as
+       (src != NULL) ? __dynamic_cast    (src, vptr, desired_type, orig_src,
+                                          static_type)
+                     : NULL or
+       (src != NULL) ? __dynamic_cast_ref(src, vptr, desired_type, orig_src,
+                                          static_type)
+                     : NULL
+     The second form is for a cast to a reference type.  src is the
+     expression being cast (or its address, in the reference case); vptr
+     is the virtual function pointer for the class (note that it's protected
+     by the null-pointer check); desired_type is a pointer to the
+     typeinfo for the desired class, or NULL for a dynamic cast to "void *";
+     orig_src is the original source pointer in the dynamic_cast (the "src"
+     expression might have been cast to a base class if the original class
+     has no virtual function pointer); static_type is a pointer to the
+     typeinfo for the class underlying the static type of the original
+     type of the source pointer. */
+  /* Make the src argument for the call. */
+  src_copy = make_reusable_copy(src, /*vars_can_change=*/FALSE);
+  /* Make the vptr argument (the virtual function table pointer). */
+  vptr_expr = make_reusable_copy(src, /*vars_can_change=*/FALSE);
+  /* src_copy is passed in so it can be cast to a base class if necessary. */
+  vptr_expr = make_any_vptr_rvalue(vptr_expr, &src_copy);
+  /* Cast the src argument to a base class (after any casts to base class
+     have been applied). */
+  src_copy = add_cast(src_copy, void_star_type());
+  /* Make the desired_type argument. */
+  /* Note that we can test for a reference type here only because lower_type
+     doesn't turn references into pointers. */
+  reference_case = is_reference_type(cast_type);
+  underlying_cast_type = f_skip_typerefs(type_pointed_to(cast_type));
+  if (!reference_case && is_void_type(underlying_cast_type)) {
+    /* Cast to void* -- pass a null pointer for desired_type. */
+    make_zero_of_proper_type(make_pointer_type(make_typeinfo_type()),
+                             &constant);
+  } else {
+    /* Get the typeinfo variable for the desired type. */
+    a_variable_ptr var = get_typeinfo_var(underlying_cast_type);
+    /* Pass its address as the desired_type argument. */
+    set_variable_address_constant(var, &constant,
+                                  /*set_address_taken_flag=*/TRUE);
+  }  /* if */
+  desired_type_node = alloc_node_for_constant(&constant);
+#if ABI_COMPATIBILITY_VERSION >= 241
+  /* Make the pointer to the original source. */
+  orig_src_copy = make_reusable_copy(src, /*vars_can_change=*/FALSE);
+  /* Make the static_type argument. */
+  set_variable_address_constant(get_typeinfo_var(
+                                  f_skip_typerefs(type_pointed_to(src->type))),
+                                &constant,
+                                /*set_address_taken_flag=*/TRUE);
+  static_type_node = alloc_node_for_constant(&constant);
+#endif /* ABI_COMPATIBILITY_VERSION >= 241 */
+  /* Link the arguments together. */
+  src_copy->next = vptr_expr;
+  vptr_expr->next = desired_type_node;
+#if ABI_COMPATIBILITY_VERSION >= 241
+  desired_type_node->next = orig_src_copy;
+  orig_src_copy->next = static_type_node;
+#endif /* ABI_COMPATIBILITY_VERSION >= 241 */
+  /* Generate the proper call. */
+  if (reference_case) {
+    call_node = make_runtime_rout_call("__dynamic_cast_ref",
+                                       &dynamic_cast_ref_routine,
+                                       void_star_type(),
+                                       src_copy);
+  } else {
+    call_node = make_runtime_rout_call("__dynamic_cast",
+                                       &dynamic_cast_routine,
+                                       void_star_type(),
+                                       src_copy);
+  }  /* if */
+  /* Add a cast to the right type (from the void* return of the runtime
+     routine). */
+  call_node = add_cast_if_necessary(call_node, expr->type);
+  /* Make (src != NULL). */
+  /* Make a NULL pointer constant of the right type. */
+  make_zero_of_proper_type(src->type, &constant);
+  null_constant_node = alloc_node_for_constant(&constant);
+  src->next = null_constant_node;
+  compare_node = make_operator_node((an_expr_operator_kind)eok_pne,
+                                    integer_type((an_integer_kind)ik_int),
+                                    src);
+  /* Make the NULL for the third operand of the "?". */
+  make_zero_of_proper_type(expr->type, &constant);
+  null_constant_node = alloc_node_for_constant(&constant);
+  /* Assemble "(src != NULL) ? __dynamic_cast(...) : NULL". */
+  compare_node->next = call_node;
+  call_node->next = null_constant_node;
+  /* Overwrite the original node with the "?" operator. */
+  set_expr_node_kind(expr, (an_expr_node_kind)enk_operation);
+  set_node_operator(expr, (an_expr_operator_kind)eok_question,
+                    expr->type, compare_node);
+}  /* lower_dynamic_cast */
+
+#endif /* ABI_CHANGES_FOR_RTTI */
+
+void transform_bool_cast(an_expr_node_ptr expr)
+/*
+Transform an eok_bool_cast operation into a comparison with zero.
+*/
+{
+  an_expr_node_ptr      operand = expr->variant.operation.operands;
+  an_expr_node_ptr      zero_node;
+  a_constant            zero_constant;
+  an_expr_operator_kind op;
+
+  /* A cast to bool in C++ or C99 is rewritten as a "!= 0" test in C99. */
+  operand = integral_promote_node(operand);
+  make_zero_of_proper_type(operand->type, &zero_constant);
+  zero_node = alloc_node_for_constant(&zero_constant);
+  operand->next = zero_node;
+  op = which_binary_operator(tok_ne, operand->type);
+  set_node_operator(expr, op, expr->type, operand);
+}  /* transform_bool_cast */
+
+
+static void lower_bool_cast(an_expr_node_ptr expr)
+/*
+Lower an eok_bool_cast node, which converts an operand to bool.
+*/
+{
+  /* The bulk of the work is done by transform_bool_cast. */
+  transform_bool_cast(expr);
+  /* Note that the result type may still be "bool" here; if so, a cast will
+     be inserted later.  The type will be "int" if adjust_bool_operation_types
+     has discovered this case can be optimized. */
+  if (expr->variant.operation.kind == (an_expr_operator_kind)eok_pmne) {
+    /* For the pointer-to-member case, the comparison must be lowered. */
+    an_expr_node_ptr  zero_node = expr->variant.operation.operands->next;
+    mark_as_not_visited(zero_node->variant.constant);
+    /* Note that zero_node is not lowered; that allows the subroutine to
+       generate better code. */
+    lower_pm_comparison(expr, /*operand1_lowered=*/TRUE);
+  }  /* if */
+}  /* lower_bool_cast */
+
+
+void lower_bool_incr_decr(an_expr_node_ptr expr)
+/*
+Rewrite an increment of a bool (eok_ipost_incr or eok_ipre_incr).
+Those operations set the lvalue to true instead of incrementing.
+For C99 mode, also handles decrement of a bool, which sets the
+lvalue to false.
+*/
+{
+  an_expr_node_ptr operand_node = expr->variant.operation.operands;
+  an_expr_node_ptr result_value_node;
+  a_constant       result_constant;
+  a_boolean        is_incr;
+
+  if (expr->variant.operation.kind == (an_expr_operator_kind)eok_ipre_incr ||
+      expr->variant.operation.kind == (an_expr_operator_kind)eok_ipost_incr) {
+    is_incr = TRUE;
+  } else {
+    check_assertion(
+      expr->variant.operation.kind == (an_expr_operator_kind)eok_ipre_decr ||
+      expr->variant.operation.kind == (an_expr_operator_kind)eok_ipost_decr);
+    is_incr = FALSE;
+  }  /* if */
+  /* Build a constant one, but make sure it has bool type to preserve
+     bool-correctness in the IL for back ends that care.  For decrement,
+     build a constant zero. */
+  set_integer_constant(&result_constant,
+                       is_incr ? (a_host_large_integer)1 :
+                                 (a_host_large_integer)0,
+                       targ_bool_int_kind);
+  result_constant.type = expr->type;
+  result_value_node = alloc_node_for_constant(&result_constant);
+  if (expr->variant.operation.kind == (an_expr_operator_kind)eok_ipre_incr ||
+      expr->result_is_not_used) {
+    /* Preincrement: ++x becomes (x = 1).  Also used for postincrement
+       when result is not used.  Predecrement becomes (x = 0). */
+    a_boolean returns_lvalue = expr->variant.operation.
+                                        returns_lvalue_instead_of_usual_rvalue;
+    operand_node->next = result_value_node;
+    set_node_operator(expr, (an_expr_operator_kind)eok_iassign,
+                      expr->type, operand_node);
+    expr->variant.operation.returns_lvalue_instead_of_usual_rvalue =
+                                                                returns_lvalue;
+  } else {
+    /* Postincrement: x++ becomes (temp = x, x = 1, temp).
+       Postdecrement: x-- becomes (temp = x, x = 0, temp). */
+    an_expr_node_ptr x_lvalue_copy =
+                          make_lvalue_reusable_copy(operand_node,
+                                                    /*vars_can_change=*/FALSE);
+    an_expr_node_ptr x_rvalue = add_indirection_to_node(operand_node);
+    an_expr_node_ptr x_rvalue_copy =
+                                  make_reusable_copy(x_rvalue,
+                                                     /*vars_can_change=*/TRUE);
+    an_expr_node_ptr assign_node, comma_node;
+    x_lvalue_copy->next = result_value_node;
+    assign_node = make_operator_node((an_expr_operator_kind)eok_iassign,
+                                     x_rvalue->type, x_lvalue_copy);
+    comma_node = make_comma_node(x_rvalue, assign_node);
+    comma_node->next = x_rvalue_copy;
+    set_node_operator(expr, (an_expr_operator_kind)eok_comma,
+                      x_rvalue_copy->type, comma_node);
+  }  /* if */
+}  /* lower_bool_incr_decr */                  
+
+
+#if !LOWER_LVALUE_RETURNING_OPERATIONS
+/*ARGSUSED*/ /* <-- is_lvalue is not used in that case. */
+#endif /* !LOWER_LVALUE_RETURNING_OPERATIONS */
+void lower_bool_compound_assignment(an_expr_node_ptr expr,
+                                    a_boolean        is_lvalue)
+/*
+Lower a compound assignment operator that assigns to a bool.  They are
+special in that the computed value must be reduced to 0/1 before the
+assignment.  expr is being used as an lvalue if is_lvalue is TRUE.
+*/
+{
+  an_expr_operator_kind op = expr->variant.operation.kind;
+  an_expr_node_ptr      op1 = expr->variant.operation.operands;
+  an_expr_node_ptr      op2 = op1->next;
+  an_expr_node_ptr      op1_for_operation, op_node, op2_node, ne_node;
+  a_variable_ptr        temp_var = NULL;
+  a_boolean             vars_can_change;
+  a_type_ptr            dest_type = rvalue_type(type_pointed_to(op1->type));
+  a_boolean             result_is_lvalue = expr->variant.operation.
+                                        returns_lvalue_instead_of_usual_rvalue;
+
+  /* The operator
+       x @= y      (for any appropriate operator @)
+     where x is bool, becomes
+       x = (x @ y) != 0;
+     x is, of course, evaluated only once.  If x is not simple, a
+     temporary and a comma expression are used to be sure of the order
+     of evaluation:
+       (temp = (x @ y) != 0, x = temp)
+  */
+  vars_can_change = node_has_side_effects(op2, (a_boolean *)NULL);
+  if (is_invariant_expr(op1, vars_can_change)) {
+    op1_for_operation = make_lvalue_reusable_copy(op1, vars_can_change);
+  } else {
+    /* Use a temporary to save the value of the expression. */
+    temp_var = make_local_temporary(integer_type((an_integer_kind)ik_int));
+    op1_for_operation = op1;
+    op1 = make_lvalue_reusable_copy(op1_for_operation, vars_can_change);
+  }  /* if */
+  op1_for_operation = add_indirection_to_node(op1_for_operation);
+  /* Determine the corresponding operator. */
+  switch (op) {
+    case eok_iadd_assign:
+      op = (an_expr_operator_kind)eok_iadd;
+      break;
+    case eok_isubtract_assign:
+      op = (an_expr_operator_kind)eok_isubtract;
+      break;
+    case eok_imultiply_assign:
+      op = (an_expr_operator_kind)eok_imultiply;
+      break;
+    case eok_idivide_assign:
+      op = (an_expr_operator_kind)eok_idivide;
+      break;
+    case eok_remainder_assign:
+      op = (an_expr_operator_kind)eok_remainder;
+      break;
+    case eok_shiftl_assign:
+      op = (an_expr_operator_kind)eok_shiftl;
+      break;
+    case eok_shiftr_assign:
+      op = (an_expr_operator_kind)eok_shiftr;
+      break;
+    case eok_and_assign:
+      op = (an_expr_operator_kind)eok_and;
+      break;
+    case eok_or_assign:
+      op = (an_expr_operator_kind)eok_or;
+      break;
+    case eok_xor_assign:
+      op = (an_expr_operator_kind)eok_xor;
+      break;
+    case eok_fadd_assign:
+      op = (an_expr_operator_kind)eok_fadd;
+      break;
+    case eok_fsubtract_assign:
+      op = (an_expr_operator_kind)eok_fsubtract;
+      break;
+    case eok_fmultiply_assign:
+      op = (an_expr_operator_kind)eok_fmultiply;
+      break;
+    case eok_fdivide_assign:
+      op = (an_expr_operator_kind)eok_fdivide;
+      break;
+    default:
+      unexpected_condition_str("lower_bool_compound_assignment: bad operator");
+  }  /* switch */
+  op1_for_operation->next = NULL;
+  op1_for_operation = add_cast_if_necessary(op1_for_operation, op2->type);
+  op1_for_operation->next = op2;
+  /* Make the (x @ y) operation. */
+  op_node = make_operator_node(op, op2->type, op1_for_operation);
+  /* Add a cast to bool and lower it. */
+  ne_node = make_operator_node((an_expr_operator_kind)eok_bool_cast,
+                               dest_type, op_node);
+  transform_bool_cast(ne_node);
+  ne_node->type = integer_type((an_integer_kind)ik_int);
+  if (temp_var == NULL) {
+    /* Change the original expression to an assignment:
+       x = (x @ y) != 0
+    */
+    ne_node = add_cast_if_necessary(ne_node, dest_type);
+    op1->next = ne_node;
+    set_node_operator(expr, (an_expr_operator_kind)eok_iassign,
+                      expr->type, op1);
+    expr->variant.operation.returns_lvalue_instead_of_usual_rvalue =
+                                                              result_is_lvalue;
+  } else {
+    /* Using a temporary. */
+    /* Add the comma expression and final assignment from the temporary,
+         (temp = (x @ y) != 0, x = temp)
+    */
+    op_node = var_lvalue_expr(temp_var);
+    op_node->next = ne_node;
+    op_node = make_operator_node((an_expr_operator_kind)eok_iassign,
+                                 ne_node->type, op_node);
+    op1->next = add_cast_if_necessary(var_rvalue_expr(temp_var), dest_type);
+    op2_node = make_operator_node((an_expr_operator_kind)eok_iassign,
+                                  expr->type, op1);
+    op2_node->variant.operation.returns_lvalue_instead_of_usual_rvalue =
+                                                              result_is_lvalue;
+#if LOWER_LVALUE_RETURNING_OPERATIONS
+    if (result_is_lvalue) {
+      lower_operations_returning_lvalue_instead_of_usual_rvalue(op2_node,
+                                                                is_lvalue);
+    }  /* if */
+#endif /* LOWER_LVALUE_RETURNING_OPERATIONS */
+    op_node = make_comma_node(op_node, op2_node);
+    op_node->variant.operation.returns_lvalue_instead_of_usual_rvalue =
+                                                              result_is_lvalue;
+    overwrite_node(expr, op_node);
+  }  /* if */
+}  /* lower_bool_compound_assignment */
+
+
+void eliminate_assignment_if_empty_class(an_expr_node_ptr expr)
+/*
+expr is an eok_sassign assignment.  Eliminate it if it copies an empty
+class, so that it will not disturb surrounding objects if the class
+happens to be a base class.  Keep any side effects.
+*/
+{
+  a_type_ptr class_type = expr->type;
+
+  if (expr->variant.operation.returns_lvalue_instead_of_usual_rvalue) {
+    /* The assignment returns an lvalue, so the expression type is a
+       pointer to the class type. */
+    class_type = type_pointed_to(class_type);
+  }  /* if */
+  class_type = skip_typerefs(class_type);
+  /* The is_immediate_class_type test avoids problems with unlowered
+     pointer-to-member-function assignments. */
+  if (is_immediate_class_type(class_type) &&
+      class_type->variant.class_struct_union.is_empty_class) {
+    /* An empty class.  Eliminate the assignment but keep the side effects
+       by rewriting it as a comma node. */
+    an_expr_node_ptr op1 = expr->variant.operation.operands;
+    an_expr_node_ptr op2 = op1->next;
+    /* Unless the assignment returns an lvalue, op1 needs an extra indirection
+       to produce an rvalue. */
+    if (!expr->variant.operation.returns_lvalue_instead_of_usual_rvalue) {
+      op1 = add_indirection_to_node(op1);
+    }  /* if */
+    /* If op2 has no side effects, just overwrite the original expression
+       with the (possibly adjusted) op1. */
+    if (!node_has_side_effects(op2, (a_boolean *)NULL)) {
+      overwrite_node(expr, op1);
+    } else {
+      /* Rewrite the expression as a comma node. */
+      /* Flip the operands so that the left-side operand is returned, for
+         the case where the assignment returns an lvalue. */
+      op2->next = op1;
+      op1->next = NULL;
+      set_node_operator(expr, (an_expr_operator_kind)eok_comma,
+                        expr->type, op2);
+    }  /* if */
+  }  /* if */
+}  /* eliminate_assignment_if_empty_class */
+
+
+static a_routine_ptr routine_from_node(an_expr_node_ptr node)
+/*
+node is an expression node that is the address of a specific routine.
+Extract and return a pointer to the routine entry.
+*/
+{
+  a_routine_ptr routine;
+
+#if CHECKING
+  if (node->kind != (an_expr_node_kind)enk_routine_address) {
+    internal_error("routine_from_node: func node not rout addr");
+  }  /* if */
+#endif /* CHECKING */
+  routine = node->variant.routine;
+  return routine;
+}  /* routine_from_node */
+
+
+static void add_implied_args_to_call(an_expr_node_ptr call_expr,
+                                     a_routine_ptr    rout)
+/*
+call_expr is an expression that calls the routine rout.  If the call
+requires implied arguments (e.g., for a constructor or destructor), add
+them.  The call has already been lowered.
+*/
+{
+  an_expr_node_ptr implied_arg_list, end_implied_arg_list;
+  an_expr_node_ptr func_addr_arg, this_arg;
+
+  implied_arg_list = NULL;
+  if (rout->special_kind == (a_special_function_kind)sfk_constructor) {
+    /* Constructor. */
+    make_ctor_implied_arg_list(rout, &implied_arg_list,
+                               &end_implied_arg_list);
+  } else if (rout->special_kind == (a_special_function_kind)sfk_destructor) {
+    /* Destructor. */
+    make_dtor_implied_arg_list(rout, /*have_complete_object=*/TRUE,
+                               &implied_arg_list);
+    end_implied_arg_list = implied_arg_list;
+  }  /* if */
+  if (implied_arg_list != NULL) {
+    /* The implied arguments go after the "this" argument. */
+    func_addr_arg = call_expr->variant.operation.operands;
+    this_arg = func_addr_arg->next;
+    end_implied_arg_list->next = this_arg->next;
+    this_arg->next = implied_arg_list;
+  }  /* if */
+}  /* add_implied_args_to_call */
+
+
+static an_expr_node_ptr make_vtbl_entry_node(an_expr_node_ptr func_node,
+                                             an_expr_node_ptr object_node)
+/*
+Create an expression that computes the address of the virtual table entry
+for the function whose address is given by func_node for the object whose
+address is given by object_node.  Return a pointer to the expression
+created.
+*/
+{
+  a_routine_ptr             routine_ptr;
+  an_expr_node_ptr          select_vptr_node, vptr_node, vtbl_entry_node;
+  an_expr_node_ptr          index_node;
+  a_constant_ptr            index_con;
+  a_virtual_function_number index;
+
+  /* Find the routine entry. */
+  routine_ptr = routine_from_node(func_node);
+  /* Make an expression tree for the value of the virtual function table
+     pointer. */
+  select_vptr_node = make_vptr_field_lvalue(object_node);
+  vptr_node = add_indirection_to_node(select_vptr_node);
+  /* Add the index for the function to the base address of the virtual
+     function to get the address of the applicable entry of the table. */
+  index = routine_ptr->virtual_function_number;
+  index_con = alloc_constant((a_constant_repr_kind)ck_integer);
+  set_integer_constant(index_con, (a_host_large_integer)index,
+                       (an_integer_kind)ik_int);
+  index_node = make_node_for_il_constant(index_con);
+  vtbl_entry_node = make_operator_node((an_expr_operator_kind)eok_padd,
+                                       vptr_node->type, vptr_node);
+  vptr_node->next = index_node;
+  return vtbl_entry_node;
+}  /* make_vtbl_entry_node */
+
+
+void lower_virtual_function_call(an_expr_node_ptr expr)
+/*
+Do IL Lowering of a virtual function call.  The operands of the expression
+have already been lowered.
+*/
+{
+  an_expr_node_ptr func_node, object_node, additional_args;
+  an_expr_node_ptr cast_node; /*lint !e578*/
+  an_expr_node_ptr func_select_node, d_value_node;
+  an_expr_node_ptr vtbl_entry_node, vtbl_temp_node;
+  an_expr_node_ptr assign_node, padd_node;
+  a_variable_ptr   vtbl_temp_var;
+
+  /* The original tree has an eok_virtual_call node with operands as follows:
+       (1) an enk_routine_address node for the virtual function.
+       (2) a node for the object pointer.
+       (3..n) optional additional arguments.
+     Or, in C notation,
+       eok_virtual_call(func, object, additional_args ...)
+  */
+  func_node = expr->variant.operation.operands;
+  object_node = func_node->next;
+  additional_args = object_node->next;
+  func_node->next = NULL;
+  object_node->next = NULL;
+  /* The rewritten form is as follows:
+       ((vtbl_temp = (object->__vptr)+index),
+        eok_call(vtbl_temp->f, object+vtbl_temp->d, additional_args ...))
+     index is the virtual function table index for the virtual function.
+     If "object" is not a reusable expression, the first occurrence of
+     "object" above is replaced by "(object_temp = object)", and the
+     second by "object_temp". */
+  /* Make a node for the address of the virtual table entry for the
+     function. */
+  vtbl_entry_node = make_vtbl_entry_node(func_node, object_node);
+  /* Make the vtbl_temp temporary and an lvalue for it, and assign the
+     virtual function table entry address to it. */
+  vtbl_temp_var = make_local_temporary(vtbl_entry_node->type);
+  assign_node = make_var_assignment_expr(vtbl_temp_var,
+                                         (an_expr_operator_kind)eok_passign,
+                                         vtbl_entry_node);
+  /* Make an expression that extracts the "f" (function pointer) from the
+     virtual table entry and casts it to the right function pointer type. */
+  vtbl_temp_node = var_rvalue_expr(vtbl_temp_var);
+  func_select_node = field_rvalue_selection_expr(vtbl_temp_node, mptr_f_field);
+  func_select_node = add_cast_if_necessary(func_select_node, func_node->type);
+  /* Make an expression that selects the "d" (delta) from the virtual
+     table entry and adds it to the object pointer. */
+  vtbl_temp_node = var_rvalue_expr(vtbl_temp_var);
+  d_value_node = field_rvalue_selection_expr(vtbl_temp_node, mptr_d_field);
+  /* Make a reusable copy of the object address. */
+  object_node = make_reusable_copy(object_node, /*vars_can_change=*/FALSE);
+  /* Cast the node to "char *" to suppress scaling on the pointer addition. */
+  cast_node = add_cast_to_char_star(object_node);
+  /* Add the object pointer and the delta value. */
+  padd_node = make_operator_node((an_expr_operator_kind)eok_padd,
+                                 cast_node->type, cast_node);
+  cast_node->next = d_value_node;
+  /* Cast the result back to the "this" parameter type. */
+  object_node = add_cast(padd_node, object_node->type);
+  /* Reuse the node that was originally the first operand of
+     the virtual call (i.e., the enk_routine_address node) as the new
+     eok_call node.  Attach the function selection node, the object node, and
+     the additional arguments to the call node as arguments. */
+  func_select_node->next = object_node;
+  object_node->next = additional_args;
+  change_node_to_operation(func_node, (an_expr_operator_kind)eok_call,
+                           expr->type, func_select_node);
+  /* Reuse the original eok_virtual_call node as a comma operator node and
+     attach the vtbl_temp assignment and the eok_call nodes under it as
+     operands. */
+  assign_node->next = func_node;
+  set_node_operator(expr, (an_expr_operator_kind)eok_comma, expr->type,
+                    assign_node);
+}  /* lower_virtual_function_call */
+
+
+static void lower_virtual_function_ptr(an_expr_node_ptr expr)
+/*
+Do IL Lowering of an eok_virtual_function_ptr node, which is used to
+get the address of a virtual function when a bound function is cast to
+a normal function pointer (an anachronism).  The operands of the expression
+have already been lowered.
+*/
+{
+  an_expr_node_ptr func_node, object_node;
+  an_expr_node_ptr func_select_node;
+  an_expr_node_ptr vtbl_entry_node;
+
+  /* The original tree has an eok_virtual_function_ptr node with operands
+     as follows:
+       (1) an enk_routine_address node for the virtual function.
+       (2) a node for the object pointer.
+  */
+  func_node = expr->variant.operation.operands;
+  object_node = func_node->next;
+  func_node->next = NULL;
+  /* The rewritten form is as follows:
+       (object->__vptr)+index)->f
+     index is the virtual function table index for the virtual function.
+  */
+  /* Make a node for the address of the virtual table entry for the
+     function, i.e., "(object->__vptr)+index". */
+  vtbl_entry_node = make_vtbl_entry_node(func_node, object_node);
+  /* Make an expression that extracts the "f" (function pointer) from the
+     virtual table entry, as an lvalue. */
+  func_select_node = field_lvalue_selection_expr(vtbl_entry_node,
+                                                 mptr_f_field);
+  /* Convert the original node into an indirection node that fetches the
+     value in the "f" field. */
+  set_node_operator(expr, (an_expr_operator_kind)eok_indirect, expr->type,
+                    func_select_node);
+}  /* lower_virtual_function_ptr */
+
+
+static void lower_pm_call(an_expr_node_ptr expr)
+/*
+Do IL lowering of a pointer-to-member function call.  The operands of
+the expression have already been lowered.
+*/
+{
+  an_expr_node_ptr pmf_node, object_node, additional_args, cast_object_node;
+  an_expr_node_ptr this_temp_node, select_d_node, padd_node, call_node;
+  an_expr_node_ptr this_temp_assign_node, vtbl_temp_assign_node;
+  an_expr_node_ptr select_i_node, compare_node, select_f_node;
+  an_expr_node_ptr select_f_for_cast_node, vtbl_addr_node;
+  an_expr_node_ptr cast_node; /*lint !e578*/
+  an_expr_node_ptr offset_node, vtbl_d_value, vtbl_f_value;
+  an_expr_node_ptr this_increment_node, comma_node, question_mark_node;
+  an_expr_node_ptr func_addr_node, func_temp_assign_node;
+  a_variable_ptr   this_temp_var, func_temp_var, vtbl_temp_var;
+  a_type_ptr       ptr_to_vtbl_entry_type, routine_type, object_type;
+  a_type_ptr       class_type, ptr_routine_type;
+
+  /* The original tree has an eok_pm_call node with operands as follows:
+       (1) a node giving the value (not address) of the pointer-to-member.
+       (2) a node for the object pointer.
+       (3..n) optional additional arguments.
+     Or, in C notation,
+       eok_pm_call(pmf, object, additional_args ...)
+  */
+  pmf_node = expr->variant.operation.operands;
+  routine_type = pm_member_type_possibly_lowered(pmf_node->type);
+  ptr_routine_type = make_pointer_type(routine_type);
+  class_type = pm_class_type_possibly_lowered(pmf_node->type);
+  object_node = pmf_node->next;
+  additional_args = object_node->next;
+  pmf_node->next = NULL;
+  object_node->next = NULL;
+  object_type = object_node->type;
+  /* The rewritten form is as follows:
+       ((this_temp = (object_type *)((char *)object + pmf.d)),
+                                       -- Adjust "this" pointer by delta
+                                          from pointer-to-member.
+        (func_temp = (function_type *) -- The computed function address
+                                          gets cast to the proper function
+                                          type.
+                 (pmf.i < 0) ?         -- Check virtual/non-virtual
+                                          pointer-to-member.
+                   pmf.f :             -- Function address for non-virtual
+                                          case.
+                                       -- Virtual function case:
+                   ((vtbl_temp =       -- Virtual function table entry address
+                                          is address of virtual function table
+                                          plus offset in table.
+                      *(__vtbl_entry **)((char *)this_temp + (short)(pmf.f)) +
+                                       -- Pointer to virtual function table is
+                                          found at offset pmf.f in the object.
+                      pmf.i),          -- Offset into table.
+                    this_temp = (object_type *)((char *)this_temp +
+                                                vtbl_temp->d),
+                                       -- Adjust "this" pointer to get pointer
+                                          to subobject expected by the virtual
+                                          function.
+                    vtbl_temp->f)),    -- Address of virtual function to call.
+         eok_call(func_temp,           -- Call the function.
+                  this_temp,           -- "this" pointer for call.
+                  additional_args ...))
+     If "pmf" is not a reusable expression, the first occurrence of
+     "pmf" above is replaced by "(pmf_temp = pmf)", and the rest by
+     "pmf_temp".  See ARM 8.1.2.c for some insight into the pointer-to-
+      member-function data structure. */
+  /* It used to be possible to generate an optimized code sequence if the
+     class and its base classes have no virtual functions.  However,
+     the C++ standards process made some changes to the definition of
+     pointers to members that precludes the optimization.  See the
+     paper WG21/N0644.  Now, the optimized code sequence is generated
+     only when a compatibility option is enabled.  The simpler code is:
+       ((this_temp = (object_type *)((char *)object + pmf.d)),
+        eok_call((function_type *)pmf.f,
+                 this_temp,
+                 additional_args ...))
+     This seems slightly more complicated than is needed, but it makes
+     sure that if a reusable copy of pmf is needed, the temp for it
+     is initialized before the call is begun.
+  */
+  /* Make sure __mptr (the struct that represents lowered pointers to member
+     functions) has been created. */
+  (void)make_mptr_type();
+  /* Make the temporary variable for the "this_temp". */
+  this_temp_var = make_local_temporary(object_type);
+  /* Make "(char *)object + pmf.d". */
+  select_d_node = node_to_select_field_from_rvalue(pmf_node, mptr_d_field);
+  cast_object_node = add_cast_to_char_star(object_node);
+  cast_object_node->next = select_d_node;
+  padd_node = make_operator_node((an_expr_operator_kind)eok_padd,
+                                 cast_object_node->type, cast_object_node);
+  /* Cast back to the object pointer type. */
+  cast_node = add_cast(padd_node, object_type);
+  /* Make "(this_temp = (object_type *)((char *)object + pmf.d)". */
+  this_temp_assign_node = make_var_assignment_expr(this_temp_var,
+                                            (an_expr_operator_kind)eok_passign,
+                                                   cast_node);
+  if (pointer_to_member_call_optimization_allowed &&
+      class_type->variant.class_struct_union.extra_info->assoc_scope != NULL &&
+      !class_type->variant.class_struct_union.
+                             any_virtual_functions_including_in_base_classes) {
+    /* No virtual functions, so use the simpler form. */
+    /* Make "pmf.f". */
+    pmf_node = make_reusable_copy(pmf_node, /*vars_can_change=*/FALSE);
+    select_f_node = node_to_select_field_from_rvalue(pmf_node, mptr_f_field);
+    /* Add the cast to the right pointer to routine type. */
+    func_addr_node = add_cast_if_necessary(select_f_node, ptr_routine_type);
+  } else {
+    /* Virtual functions, so use the more general form. */
+    /* Make "pmf.i < 0". */
+    pmf_node = make_reusable_copy(pmf_node, /*vars_can_change=*/FALSE);
+    select_i_node = node_to_select_field_from_rvalue(pmf_node, mptr_i_field);
+    select_i_node = integral_promote_node(select_i_node);
+    select_i_node->next = node_for_promoted_integer_constant(0L,
+                                         TARG_VIRTUAL_FUNCTION_INDEX_INT_KIND);
+    compare_node = make_operator_node((an_expr_operator_kind)eok_ilt,
+                                      integer_type((an_integer_kind)ik_int),
+                                      select_i_node);
+    /* Make "pmf.f". */
+    pmf_node = make_reusable_copy(pmf_node, /*vars_can_change=*/FALSE);
+    select_f_node = node_to_select_field_from_rvalue(pmf_node, mptr_f_field);
+    /* Make "*(__vtbl_entry **)((char *)this_temp + (short)(pmf.f))", which
+       is the address of the virtual function table. */
+    pmf_node = make_reusable_copy(pmf_node, /*vars_can_change=*/FALSE);
+    select_f_for_cast_node = node_to_select_field_from_rvalue(pmf_node,
+                                                              mptr_f_field);
+    /* We're using the "f" field of __mptr as an offset to the virtual table
+       pointer in the object, so it must be cast from pointer-to-function
+       to an integral type. */
+    cast_node = add_cast(select_f_for_cast_node,
+                         integer_type(TARG_DELTA_INT_KIND));
+    /* Add a cast to "char *" to avoid scaling on the pointer addition. */
+    this_temp_node = add_cast_to_char_star(var_rvalue_expr(this_temp_var));
+    this_temp_node->next = cast_node;
+    padd_node = make_operator_node((an_expr_operator_kind)eok_padd,
+                                   this_temp_node->type, this_temp_node);
+    /* We now have a pointer to the virtual table pointer in the object.
+       Cast it to a pointer to a pointer and indirect to get the value of 
+       the pointer to the virtual function table. */
+    ptr_to_vtbl_entry_type = make_pointer_type(make_mptr_type());
+    cast_node = add_cast(padd_node, make_pointer_type(ptr_to_vtbl_entry_type));
+    vtbl_addr_node = add_indirection_to_node(cast_node);
+    /* Make "pmf.i", the offset into the virtual function table. */
+    pmf_node = make_reusable_copy(pmf_node, /*vars_can_change=*/FALSE);
+    offset_node = node_to_select_field_from_rvalue(pmf_node, mptr_i_field);
+    /* Add the virtual function table address and the offset, giving the
+       address of the virtual function table entry, and store that in
+       "vtbl_temp". */
+    vtbl_addr_node->next = offset_node;
+    padd_node = make_operator_node((an_expr_operator_kind)eok_padd,
+                                   ptr_to_vtbl_entry_type, vtbl_addr_node);
+    /* Make the temporary variable for the "vtbl_temp". */
+    vtbl_temp_var = make_local_temporary(ptr_to_vtbl_entry_type);
+    vtbl_temp_assign_node = make_var_assignment_expr(vtbl_temp_var,
+                                            (an_expr_operator_kind)eok_passign,
+                                                     padd_node);
+    /* Make "this_temp = (object_type *)((char *)this_temp + vtbl_temp->d)",
+       which adjusts the "this" pointer to be passed to the virtual
+       function. */
+    vtbl_d_value = field_rvalue_selection_expr(var_rvalue_expr(vtbl_temp_var),
+                                               mptr_d_field);
+    this_temp_node = var_rvalue_expr(this_temp_var);
+    this_temp_node = add_cast_to_char_star(this_temp_node);
+    this_temp_node->next = vtbl_d_value;
+    padd_node = make_operator_node((an_expr_operator_kind)eok_padd,
+                                   this_temp_node->type,
+                                   this_temp_node);
+    cast_node = add_cast(padd_node, object_type);
+    this_increment_node = make_var_assignment_expr(this_temp_var,
+                                            (an_expr_operator_kind)eok_passign,
+                                                   cast_node);
+    /* Make "vtbl_temp->f", the address of the virtual function to call. */
+    vtbl_f_value = field_rvalue_selection_expr(var_rvalue_expr(vtbl_temp_var),
+                                               mptr_f_field);
+    /* Combine the three expressions that make up the virtual function
+       processing code. */
+    comma_node = make_comma_node(vtbl_temp_assign_node, this_increment_node);
+    comma_node = make_comma_node(comma_node, vtbl_f_value);
+    /* Assemble the "?:" operator. */
+    compare_node->next = select_f_node;
+    select_f_node->next = comma_node;
+    question_mark_node = make_operator_node(
+                                           (an_expr_operator_kind)eok_question,
+                                           make_vptp_type(), compare_node);
+    /* Cast the generic function pointer returned from the question mark
+       operator to the proper function type. */
+    func_addr_node = add_cast_if_necessary(question_mark_node,
+                                           ptr_routine_type);
+    /* Store it in func_temp. */
+    func_temp_var = make_local_temporary(ptr_routine_type);
+    func_temp_assign_node = make_var_assignment_expr(func_temp_var,
+                                            (an_expr_operator_kind)eok_passign,
+                                                     func_addr_node);
+    /* Combine the assignment to this_temp and the assignment to
+       func_temp into one expression using a comma operator. */
+    this_temp_assign_node = make_comma_node(this_temp_assign_node,
+                                            func_temp_assign_node);
+    /* Get the address of the function from func_temp for the call. */
+    func_addr_node = var_rvalue_expr(func_temp_var);
+  }  /* if */
+  /* Make the call operands: func_addr_node (giving the function pointer),
+     the this_temp (giving the object address), and any additional
+     arguments. */
+  this_temp_node = var_rvalue_expr(this_temp_var);
+  func_addr_node->next = this_temp_node;
+  this_temp_node->next = additional_args;
+  /* Assemble the call node. */
+  call_node = make_operator_node((an_expr_operator_kind)eok_call,
+                                 expr->type, func_addr_node);
+  /* Replace the original node by a comma node with the assignment to
+     this_temp (and perhaps also func_temp) and the call under it. */
+  this_temp_assign_node->next = call_node;
+  set_node_operator(expr, (an_expr_operator_kind)eok_comma,
+                    expr->type, this_temp_assign_node);
+}  /* lower_pm_call */
+
+
+#if !MINIMAL_INLINING
+/*ARGSUSED*/ /* <-- statement is not used in this case. */
+#endif /* !MINIMAL_INLINING */
+void lower_call(an_expr_node_ptr      expr,
+                an_init_pos_descr_ptr ipdp,
+                a_statement_ptr       statement)
+/*
+Lower a call (normal, virtual, or pointer-to-member).  expr points to the
+call node.  ipdp, if non-NULL, indicates an entity into which the
+call should return its value.  If statement is non-NULL, this call is
+the top node of the indicated statement (which is an expression statement).
+*/
+{
+  a_type_ptr                    rout_type;
+  a_routine_type_supplement_ptr rtsp;
+  an_expr_node_ptr              prev_arg_node, arg_node, temp_node, first_arg;
+  an_expr_operator_kind         op = expr->variant.operation.kind;
+
+  lower_os_type(expr->type);
+  first_arg = arg_node = expr->variant.operation.operands;
+  /* Extract the routine type. */
+  if (op == (an_expr_operator_kind)eok_pm_call) {
+    rout_type = pm_member_type_possibly_lowered(first_arg->type);
+  } else {
+    rout_type = type_pointed_to(first_arg->type);
+  }  /* if */
+  rout_type = skip_typerefs(rout_type);
+  /* Note that the routine type can be lowered or unlowered at this point.
+     Usually it will be unlowered. */
+  rtsp = rout_type->variant.routine.extra_info;
+  /* Lower the expression giving the address of the routine. */
+  lower_expr(arg_node, /*is_lvalue=*/FALSE);
+  prev_arg_node = arg_node;
+  arg_node = arg_node->next;
+  /* If the routine has a "this" parameter, lower it separately. */
+  if (rtsp->this_class != NULL) {
+    /* Treat the "this" parameter as an lvalue to avoid extra tests for NULL
+       on base class casts. */
+    lower_expr(arg_node, /*is_lvalue=*/TRUE);
+    prev_arg_node = arg_node;
+    arg_node = arg_node->next;
+  }  /* if */
+  /* If the routine returns its result to a temporary supplied by the caller,
+     add an argument for that temporary.  This only happens under a
+     dik_call_returning_class_via_cctor dynamic initialization entry. */
+  if (rtsp->value_returned_by_cctor) {
+#if CHECKING
+    if (ipdp == NULL) {
+      internal_error("lower_call: missing location for result");
+    }  /* if */
+#endif /* CHECKING */
+    temp_node = make_init_entity_node(ipdp, /*using_as_address=*/TRUE,
+                                      /*using_as_dest=*/TRUE);
+    temp_node->next = arg_node;
+    prev_arg_node->next = temp_node;
+    /* Change the result type of the call to "void". */
+    expr->type = void_type();
+  }  /* if */
+  /* Lower the rest of the arguments. */
+  lower_arg_expr_list(arg_node, rout_type, (a_param_type_ptr)NULL);
+  if (op == (an_expr_operator_kind)eok_virtual_call) {
+    /* Virtual function call. */
+    /* If the call is of a destructor, add the implied argument. */
+    add_implied_args_to_call(expr, routine_from_node(first_arg));
+    lower_virtual_function_call(expr);
+  } else if (op == (an_expr_operator_kind)eok_pm_call) {
+    /* Call of a function specified by a pointer-to-member. */
+    lower_pm_call(expr);
+  } else {
+    check_assertion(op == (an_expr_operator_kind)eok_call);
+    /* Normal call. */
+    if (first_arg->kind == (an_expr_node_kind)enk_routine_address) {
+      /* We know the specific routine being called. */
+      /* If the call is of a constructor or destructor, add the
+         implied arguments. */
+      add_implied_args_to_call(expr, routine_from_node(first_arg));
+    }  /* if */
+#if MINIMAL_INLINING
+    if (inlining_enabled) do_inlining_of_call(expr, statement);
+#endif /* MINIMAL_INLINING */
+  }  /* if */
+}  /* lower_call */
+
+
+static an_expr_node_ptr expr_for_pmf_component(
+                                              an_expr_node_ptr expr,
+                                              a_field_ptr      field,
+                                              a_boolean        need_copy,
+                                              a_boolean        vars_can_change)
+/*
+expr points to an expression for an rvalue of a pointer-to-member-function
+type.  It has been lowered unless it is a constant.  Generate an expression
+that is the value of the component of the pointer-to-member-function
+structure identified by field, and return a pointer to the expression.
+If the input expression is a constant, the generated expression is
+just the proper constant value of the proper component.  Otherwise,
+it is an rvalue field selection of the proper field.  need_copy is
+TRUE if make_reusable_copy needs to be called on expr in the nonconstant
+case.  If so, vars_can_change indicates whether the values of variables
+can have changed since the first reference.
+*/
+{
+  an_expr_node_ptr comp_expr;
+
+  if (!is_constant_node(expr)) {
+    /* The general case, not a constant.  Generate a field selection. */
+    if (need_copy) expr = make_reusable_copy(expr, vars_can_change);
+    comp_expr = node_to_select_field_from_rvalue(expr, field);
+    /* For the integral cases, do integral promotion if necessary.  This is
+       harmless for non-integral cases. */
+    comp_expr = integral_promote_node(comp_expr);
+  } else {
+    a_targ_ptrdiff_t delta, index, offset;
+    a_routine_ptr    routine;
+
+    /* Constant case.  Generate an expression for the proper constant
+       value of the proper component. */
+    repr_for_ptr_to_member_function_constant(expr->variant.constant,
+                                             &delta, &index,
+                                             &routine, &offset);
+    if (field == mptr_i_field) {
+      /* The "i" (index) field. */
+      comp_expr = node_for_promoted_integer_constant(
+                                         (long)index,
+                                         TARG_VIRTUAL_FUNCTION_INDEX_INT_KIND);
+    } else if (field == mptr_d_field) {
+      /* The "d" (delta) field. */
+      comp_expr = node_for_promoted_integer_constant(
+                                         (long)delta,
+                                         TARG_DELTA_INT_KIND);
+    } else {
+      /* The "f" (function) field has a value that is either the address of
+         a function or an offset.  The expression created has to be of
+         function-pointer type, however, so in the latter case cast the offset
+         to a function-pointer type. */
+      a_constant constant;
+
+      check_assertion(field == mptr_f_field);
+      if (routine == NULL) {
+        set_integer_constant(&constant, (a_host_large_integer)offset,
+                             TARG_DELTA_INT_KIND);
+      } else {
+        set_routine_address_constant(routine, &constant,
+                                     /*set_address_taken_flag=*/TRUE);
+      }  /* if */
+      /* Cast the constant to a generic function pointer type. */
+      implicit_cast(&constant, make_vptp_type());
+      /* Make an expression for the constant. */
+      comp_expr = alloc_node_for_constant(&constant);
+    }  /* if */
+  }  /* if */
+  return comp_expr;
+}  /* expr_for_pmf_component */
+
+
+static void lower_pm_comparison(an_expr_node_ptr expr,
+                                a_boolean        operand1_lowered)
+/*
+Lower comparison of two pointers to members.  The operands of the expression
+are usually unlowered.  When operand1_lowered is TRUE, however, the
+first operand (but not the second) has been lowered already.
+*/
+{
+  an_expr_node_ptr select1_node, select2_node, compare_i_node;
+  an_expr_node_ptr op1_node, op2_node, compare_i0_node, compare_d_node;
+  an_expr_node_ptr compare_f_node, and_node, or_node;
+  a_type_ptr       int_type;
+  a_boolean        ne_case = (expr->variant.operation.kind ==
+                                              (an_expr_operator_kind)eok_pmne);
+  a_boolean        vars_can_change;
+
+  op1_node = expr->variant.operation.operands;
+  op2_node = op1_node->next;
+  if (is_or_was_ptr_to_member_function_type(op1_node->type)) {
+    /* Pointer-to-member-function comparison.  Turns into
+         (op1.i == op2.i) && (op1.i == 0 || (op1.d == op2.d && op1.f == op2.f))
+       for the == case.  The != case is similar, transformed by DeMorgan's
+       law.  Note that op1 and op2 are rvalues. */
+    int_type = integer_type((an_integer_kind)ik_int);
+    /* Make sure the struct type used to represent a pointer-to-member-function
+       is allocated. */
+    (void)make_mptr_type();
+    /* Lower the operand nodes if they aren't constants.  If they are
+       constants, leave them alone and generate code that compares directly
+       against the components of the pointer-to-member structure. */
+    if (!is_constant_node(op1_node) && !operand1_lowered) {
+      lower_expr(op1_node, /*is_lvalue=*/FALSE);
+    }  /* if */
+    if (!is_constant_node(op2_node)) {
+      lower_expr(op2_node, /*is_lvalue=*/FALSE);
+    } else {
+      /* If op2_node is constant and op1_node is not, swap the operands to
+         make the tests for constants below easier. */
+      if (!is_constant_node(op1_node)) {
+        op1_node = op2_node;
+        op2_node = expr->variant.operation.operands;
+      }  /* if */
+    }  /* if */
+    /* Make op1.i and op2.i. */
+    select1_node = expr_for_pmf_component(op1_node, mptr_i_field,
+                                          /*need_copy=*/FALSE,
+                                          /*vars_can_change=*/FALSE);
+    select2_node = expr_for_pmf_component(op2_node, mptr_i_field,
+                                          /*need_copy=*/FALSE,
+                                          /*vars_can_change=*/FALSE);
+    select1_node->next = select2_node;
+    /* Make "op1.i == op2.i" (or "!=" for the ne_case). */
+    compare_i_node = make_operator_node(
+                          (an_expr_operator_kind)(ne_case ? eok_ine : eok_ieq),
+                          int_type, select1_node);
+    if (is_constant_node(select1_node) &&
+        is_false_constant(select1_node->variant.constant)) {
+      /* If op1.i is zero, the whole expression reduces to
+           0 == op2.i
+         (or != for the ne_case).  This is a test against a null
+         pointer to member constant.  Note that if op2.i was zero initially,
+         the operands were swapped. */
+      overwrite_node(expr, compare_i_node);
+    } else {
+      /* Not a comparison against null. */
+      vars_can_change = node_has_side_effects(op1_node, (a_boolean *)NULL) ||
+                        node_has_side_effects(op2_node, (a_boolean *)NULL);
+      select1_node = expr_for_pmf_component(op1_node, mptr_i_field,
+                                            /*need_copy=*/TRUE,
+                                            vars_can_change);
+      if (is_constant_node(select1_node)) {
+        /* op1.i is constant, but it's not zero (that case was handled
+           above).  So the "op1.i == 0 ||" part of the expression is
+           not needed. */
+        compare_i0_node = NULL;
+      } else {
+        /* Make "op1.i == 0" (or "!= 0" for the ne_case). */
+        select1_node->next = node_for_promoted_integer_constant(0L,
+                                         TARG_VIRTUAL_FUNCTION_INDEX_INT_KIND);
+        compare_i0_node = make_operator_node
+                        ((an_expr_operator_kind) (ne_case ? eok_ine : eok_ieq),
+                         int_type, select1_node);
+      }  /* if */
+      /* Make "op1.d == op2.d" (or "!=" for the ne_case). */
+      select1_node = expr_for_pmf_component(op1_node, mptr_d_field,
+                                            /*need_copy=*/TRUE,
+                                            vars_can_change);
+      select2_node = expr_for_pmf_component(op2_node, mptr_d_field,
+                                            /*need_copy=*/TRUE,
+                                            vars_can_change);
+      select1_node->next = select2_node;
+      compare_d_node = make_operator_node
+                        ((an_expr_operator_kind) (ne_case ? eok_ine : eok_ieq),
+                         int_type, select1_node);
+      /* Make "op1.f == op2.f" (or "!=" for the ne_case). */
+      select1_node = expr_for_pmf_component(op1_node, mptr_f_field,
+                                            /*need_copy=*/TRUE,
+                                            vars_can_change);
+      select2_node = expr_for_pmf_component(op2_node, mptr_f_field,
+                                            /*need_copy=*/TRUE,
+                                            vars_can_change);
+      select1_node->next = select2_node;
+      compare_f_node = make_operator_node
+                        ((an_expr_operator_kind) (ne_case ? eok_pne : eok_peq),
+                         int_type, select1_node);
+      /* Make "(op1.d == op2.d && op1.f == op2.f)" (or "||" for the
+         ne_case). */
+      compare_d_node->next = compare_f_node;
+      and_node = make_operator_node
+                       ((an_expr_operator_kind) (ne_case ? eok_lor : eok_land),
+                        int_type, compare_d_node);
+      /* Make "(op1.i == 0 || (op1.d == op2.d && op1.f == op2.f))" (or "&&"
+         for the ne_case). */
+      if (compare_i0_node == NULL) {
+        /* The "or" was optimized away -- see above. */
+        or_node = and_node;
+      } else {
+        compare_i0_node->next = and_node;
+        or_node = make_operator_node
+                       ((an_expr_operator_kind) (ne_case ? eok_land : eok_lor),
+                        int_type, compare_i0_node);
+      }  /* if */
+      /* Overwrite the original node with the "&&" operator to make the full
+         expression ("||" for the ne_case). */
+      compare_i_node->next = or_node;
+      set_node_operator(expr,
+                        (an_expr_operator_kind)(ne_case ? eok_lor : eok_land),
+                        or_node->type, compare_i_node);
+    }  /* if */
+  } else {
+    /* Pointer-to-data-member comparison: turns into integer comparison. */
+    if (!operand1_lowered) lower_expr(op1_node, /*is_lvalue=*/FALSE);
+    lower_expr(op2_node, /*is_lvalue=*/FALSE);
+    if (!targ_ptr_to_data_member_is_promoted_integral_type()) {
+      op1_node->next = NULL;
+      op1_node = integral_promote_pm_node(op1_node);
+      expr->variant.operation.operands = op1_node;
+      op2_node = integral_promote_pm_node(op2_node);
+      op1_node->next = op2_node;
+    }  /* if */
+    expr->variant.operation.kind = ne_case ? (an_expr_operator_kind)eok_ine :
+                                             (an_expr_operator_kind)eok_ieq;
+  }  /* if */
+}  /* lower_pm_comparison */
+
+
+static void lower_pm_field(an_expr_node_ptr expr)
+/*
+Lower a pointer-to-member selection of a data member.  The operands of
+the expression have already been lowered.
+*/
+{
+  an_expr_node_ptr pdm_node, one_node, minus_node, plus_node, object_node;
+  an_expr_node_ptr cast_node; /*lint !e578*/
+
+  /* p->*pdm is lowered to (member-type *)(((char *)p)+(pdm-1)).
+     pdm, the pointer to data member, has already been turned into an
+     integral type.  The "-1" reverses the increment done to reserve 0
+     as a NULL pointer to data member. */
+  object_node = expr->variant.operation.operands;
+  pdm_node = object_node->next;
+  object_node->next = NULL;
+  /* Cast the object pointer node to "char *" to avoid scaling on the
+     pointer addition. */
+  cast_node = add_cast_to_char_star(object_node);
+  /* Make the node for "pdm-1". */
+  if (!targ_ptr_to_data_member_is_promoted_integral_type()) {
+    pdm_node = integral_promote_pm_node(pdm_node);
+  }  /* if */
+  one_node = node_for_promoted_integer_constant(1L,
+                                             targ_ptr_to_data_member_int_kind);
+  pdm_node->next = one_node;
+  minus_node = make_operator_node((an_expr_operator_kind)eok_isubtract,
+                                  pdm_node->type, pdm_node);
+  /* Make the pointer addition node "((char *)p)+(pdm-1)". */
+  cast_node->next = minus_node;
+  plus_node = make_operator_node((an_expr_operator_kind)eok_padd,
+                                 cast_node->type, cast_node);
+  /* Change the original node into a cast of the pointer expression to a
+     pointer to the data member type.  The original expression type is
+     already the correct pointer type. */
+  change_to_cast(expr, plus_node, expr->type);
+}  /* lower_pm_field */
+
+#if LOWER_LVALUE_RETURNING_OPERATIONS
+
+#if !GNU_EXTENSIONS_ALLOWED
+/*ARGSUSED*/ /* <-- expr is not used in that case. */
+#endif /* !GNU_EXTENSIONS_ALLOWED */
+static a_boolean has_statement_expression(an_expr_node_ptr  expr)
+/*
+Return whether expr contains a statement expression (a GNU C extension).
+*/
+{
+  a_boolean         result = FALSE;
+
+#if GNU_EXTENSIONS_ALLOWED
+  if (gcc_mode) {
+    switch (expr->kind) {
+      case enk_error:
+      case enk_address_of_ellipsis:
+      case enk_constant:
+      case enk_variable:
+      case enk_variable_address:
+      case enk_routine_address:
+      case enk_field:
+#if DO_IL_LOWERING && ABI_CHANGES_FOR_COVARIANT_VIRTUAL_FUNC_RETURN
+      case enk_result_of_overriding_function:
+#endif /* DO_IL_LOWERING && ABI_CHANGES_FOR_COVARIANT_VIRTUAL_FUNC_RETURN */
+        /* No subexpressions. */
+        break;
+      case enk_operation:
+        /* Check if any subexpression has a statement expression. */
+        { an_expr_node_ptr  operand;
+          for (operand = expr->variant.operation.operands;
+               operand != NULL;
+               operand = operand->next) {
+            if (has_statement_expression(operand)) {
+              result = TRUE;
+              break;
+            }  /* if */
+          } /* for */
+        }
+        break;
+      case enk_temp_init:
+        { a_dynamic_init_ptr  dip = expr->variant.init.dynamic_init;
+          if (dip->kind == (a_dynamic_init_kind)dik_expression) {
+            /* This is the only relevant case in C mode. */
+            result = has_statement_expression(dip->variant.expression);
+          }  /* if */
+        }
+        break;
+      case enk_runtime_sizeof:
+        if (!expr->variant.runtime_sizeof.is_type) {
+          result = has_statement_expression(
+                                   expr->variant.runtime_sizeof.variant.expr);
+        }  /* if */
+        break;
+      case enk_statement:
+        result = TRUE;
+        break;
+      case enk_new_delete:
+      case enk_throw:
+      case enk_condition:
+      case enk_object_lifetime:
+      case enk_typeid:
+#if DO_IL_LOWERING && !DO_FULL_PORTABLE_EH_LOWERING
+      case enk_lowered_eh_construct:
+#endif /* DO_IL_LOWERING && !DO_FULL_PORTABLE_EH_LOWERING */
+        /* C++ only and there are no statement expressions in C++ mode. */
+      default:
+        unexpected_condition();
+    }  /* switch */
+  }  /* if */
+#endif /* GNU_EXTENSIONS_ALLOWED */
+  return result;
+}  /* has_statement_expression */
+
+
+void lower_operations_returning_lvalue_instead_of_usual_rvalue(
+                                                    an_expr_node_ptr expr,
+                                                    a_boolean        is_lvalue)
+/*
+Transform lvalue-returning assignments, prefix ++/-- operators, and "?" and
+"," operators to valid C.  If the expression passed in is not one of those
+it is left alone.  expr is being used as an lvalue if is_lvalue is TRUE.
+*/
+{
+  if (is_operation_node(expr)) {
+    an_expr_operator_kind op = expr->variant.operation.kind, child_op;
+    an_expr_node_ptr      child1 = expr->variant.operation.operands;
+    /* Look at the first operand of this operation to see if it is an
+       lvalue-returning "?" or ",". */
+    if (is_operation_node(child1) &&
+        child1->variant.operation.returns_lvalue_instead_of_usual_rvalue &&
+        ((child_op = child1->variant.operation.kind) ==
+                                         (an_expr_operator_kind)eok_question ||
+         child_op == (an_expr_operator_kind)eok_comma) &&
+        expr->variant.operation.kind != (an_expr_operator_kind)eok_comma) {
+      /* The first operand of expr is an lvalue-returning "?" or ",".
+         That is, expr is the node on top of a "?" or ",". */
+      an_expr_node_ptr child2 = child1->next;
+      /* "gchild" stands for "grandchild". */
+      an_expr_node_ptr gchild1 = child1->variant.operation.operands;
+      an_expr_node_ptr gchild2 = gchild1->next;
+      an_expr_node_ptr gchild3, newop1, newop2;
+      an_expr_node_ptr c2_init = NULL;
+      a_type_ptr       expr_type = expr->type;
+      if (child_op == (an_expr_operator_kind)eok_question) {
+        /* Lvalue "?" rewrite.  Change
+             ((g1 ? g2 : g3) = c2)
+                             S
+           to
+             (g1 ? (g2 = c2) : (g3 = c2))
+                 D     D           D
+           The operations marked "D" are lvalue operations iff the operation
+           marked "S" is an lvalue operation.  The operation indicated as
+           "=" can in fact be any operation (e.g., simple or complex
+           assignment, prefix ++/--, field selection, cast).  c2 isn't present
+           for unary operations. */
+        gchild3 = gchild2->next;
+        if (child2 != NULL && has_statement_expression(child2)) {
+          /* Statement expressions cannot be copied with copy_expr_tree.
+             Hence we evaluate such expressions into a temporary and copy
+             the reference to the temporary instead. */
+          c2_init = child2;
+          child2 = assign_expr_to_temp_and_make_expr_for_reuse(c2_init);
+        }  /* if */
+        /* Build (g2 = c2). */
+        newop1 = copy_node(expr);
+        /* newop1->result_is_not_used is FALSE, which is right, regardless
+           of whether the result of the "?" is used, because the "?" does
+           not have void type (it's an lvalue, so it has a pointer type). */
+        newop1->variant.operation.operands = gchild2;
+        gchild2->next = child2;
+        /* Build (g3 = c2) using a copy of c2. */
+        newop2 = copy_node(expr);
+        /* Likewise, newop2->result_is_not_used is properly FALSE. */
+        newop2->variant.operation.operands = gchild3;
+        gchild3->next = (child2 != NULL) ?
+                                 copy_expr_tree(child2, CE_NO_OPTIONS) :
+                                 NULL;
+        /* Replace the original top node with a "?" node. */
+        gchild1->next = newop1;
+        newop1->next = newop2;
+        overwrite_node(expr, child1);
+      } else {
+        /* Lvalue "," rewrite.  Change
+             ((g1 , g2) = c2)
+                        S
+           to
+             (g1 , (g2 = c2))
+                 D     D
+           The operations marked "D" are lvalue operations iff the operation
+           marked "S" is an lvalue operation.  The operation indicated as
+           "=" can in fact be any operation (e.g., simple or complex
+           assignment, prefix ++/--, field selection).  c2 isn't present
+           for unary operations. */
+        /* Build (g2 = c2). */
+        newop1 = copy_node(expr);
+        /* newop1->result_is_not_used is properly FALSE; see comment above. */
+        newop1->variant.operation.operands = gchild2;
+        gchild2->next = child2;
+        newop2 = NULL;
+        /* Replace the original top node with a "," node. */
+        gchild1->next = newop1;
+        overwrite_node(expr, child1);
+      }  /* if */
+      if (!is_lvalue) {
+        /* The "S" above was an rvalue.  Change the result node to an
+           rvalue. */
+        expr->variant.operation.returns_lvalue_instead_of_usual_rvalue = FALSE;
+        expr->type = newop1->type;
+      }  /* if */
+      /* If a temporary was introduced to hold the value of child2, insert
+         its initialization now. */
+      if (c2_init != NULL) {
+        an_insert_location  insert_loc;
+        set_expr_insert_location(expr, &insert_loc);
+        insert_expr(c2_init, &insert_loc);
+      }  /* if */
+      /* Do further rewriting on the operations just inserted. */
+      lower_operations_returning_lvalue_instead_of_usual_rvalue(newop1,
+                                                                is_lvalue);
+      if (newop2 != NULL) {
+        lower_operations_returning_lvalue_instead_of_usual_rvalue(newop2,
+                                                                  is_lvalue);
+      }  /* if */
+      /* Restore the original expression type.  This matters when the
+         operation above the "?" or "," is a cast. */
+      expr->type = expr_type;
+    } else if (expr->variant.operation.returns_lvalue_instead_of_usual_rvalue&&
+               (op != (an_expr_operator_kind)eok_question &&
+                op != (an_expr_operator_kind)eok_comma)) {
+      an_expr_node_ptr child2 = child1->next;
+      an_expr_node_ptr newop;
+      a_boolean        vars_can_change;
+      /* expr is an lvalue-returning operation that is not a "?" or ",".
+         Rewrite
+           x = y          really: &x = y
+         using an rvalue-returning operator as
+           ((x = y), x)   really: ((&x = y), &x)
+         The comma operator in the rewrite is lvalue-returning and will
+         be rewritten in its turn later.  If necessary, make a reusable copy
+         of x.  The same kind of rewrite is done for the prefix ++/-- case. */
+      /* Make a copy of the assignment node that is an rvalue
+         assignment.  The same process works for the prefix ++/-- case
+         because the second operand is not touched. */
+      newop = copy_node(expr);
+      /* Drop type qualifiers on the result type. */
+      newop->type = f_skip_typerefs(type_pointed_to(expr->type));
+      newop->variant.operation.returns_lvalue_instead_of_usual_rvalue = FALSE;
+      /* newop->result_is_not_used is cleared by copy_type, as it should be. */
+      /* For assignments, see if the source expression can have side
+         effects on the variables used in the destination expression. */
+      vars_can_change = FALSE;
+      if (child2 != NULL) {
+        vars_can_change = node_has_side_effects(child2, (a_boolean *)NULL);
+      }  /* if */
+      /* Attach a copy of the lvalue address to the assignment node, as the
+         second operand of the comma operator. */
+      newop->next = make_lvalue_reusable_copy(child1, vars_can_change);
+      /* newop->next->result_is_not_used is properly FALSE, since the
+         comma expression has non-void type (it's an lvalue, so it has
+         a pointer type). */
+      /* Change the original node to an lvalue-returning comma node. */
+      set_node_operator(expr, (an_expr_operator_kind)eok_comma,
+                        expr->type, newop);
+      expr->variant.operation.returns_lvalue_instead_of_usual_rvalue = TRUE;
+    }  /* if */
+  }  /* if */
+}  /* lower_operations_returning_lvalue_instead_of_usual_rvalue */
+
+#endif /* LOWER_LVALUE_RETURNING_OPERATIONS */
+
+static void wrap_throw(an_expr_node_ptr node,
+                       a_type_ptr       other_operand_type)
+/*
+node is a lowered throw expression under a "?" operator, and the other
+operand of the operation has type other_operand_type, which is a non-void
+type.  Wrap the throw in a comma expression to give it the same type as the
+other operand.
+*/
+{
+  a_boolean        nonscalar;
+  a_type_ptr       zero_type;
+  a_constant       null_constant;
+  an_expr_node_ptr node_copy, zero_node;
+
+  /* Make an operand that has the same type as the other operand.  If the
+     type is scalar, use a zero cast to that type.  Otherwise (e.g., if
+     it's a struct), indirect through a null pointer to the right kind. */
+  zero_type = other_operand_type;
+  nonscalar = !is_scalar_type(other_operand_type);
+  if (nonscalar) zero_type = make_pointer_type(other_operand_type);
+  make_zero_of_proper_type(zero_type, &null_constant);
+  zero_node = alloc_node_for_constant(&null_constant);
+  if (nonscalar) zero_node = add_indirection_to_node(zero_node);
+  /* Make a copy of the original throw node so the original node can be
+     overwritten by a comma node. */
+  node_copy = copy_node(node);
+  node_copy->next = zero_node;
+  /* Change the original node to a comma expression. */
+  change_node_to_operation(node, (an_expr_operator_kind)eok_comma,
+                           other_operand_type, node_copy);
+}  /* wrap_throw */
+
+
+static void rewrite_discarded_lvalue_as_rvalue(
+                                              an_expr_node_ptr expr,
+                                              a_boolean        can_change_type)
+/*
+expr points to an expression tree for an lvalue whose result is discarded.
+Rewrite it as an rvalue that has the same side effects.  can_change_type
+is TRUE if the type of the expression node can be changed (because the
+context doesn't care what the type is).
+*/
+{
+  a_type_ptr       expr_type = expr->type;
+  a_constant       zero_con;
+  an_expr_node_ptr zero_node;
+
+  /* In many cases, the expression for an lvalue could simply be treated
+     as the rvalue address of the lvalue without any rewriting.  However, that
+     doesn't work right for (a) bit field lvalues, and (b) register variables
+     (the address_taken flag was not set on those variables).  And such
+     things can appear under lvalue-returning "?" and "," operations.
+     So eliminate the entire expression if it has no side effects, and
+     otherwise go down through the tree and eliminate subtrees which
+     have no side effects, including the troublesome cases listed above. */
+  if (!node_has_side_effects(expr, (a_boolean *)NULL)) {
+    /* No side effects, so replace the expression tree with one that casts
+       zero to the right pointer type. */
+    make_zero_of_proper_type(expr_type, &zero_con);
+    zero_node = alloc_node_for_constant(&zero_con);
+    overwrite_node(expr, zero_node);
+  } else {
+    /* The expression has some side effect, so at least part of it has to
+       be preserved.  Cases not handled specially here are left alone,
+       using the general "lvalue = rvalue address" equivalence. */
+    if (is_operation_node(expr)) {
+      an_expr_operator_kind op = expr->variant.operation.kind;
+      an_expr_node_ptr      op1 = expr->variant.operation.operands;
+      if (op == (an_expr_operator_kind)eok_padd_subsc ||
+          op == (an_expr_operator_kind)eok_padd ||
+          op == (an_expr_operator_kind)eok_psubtract ||
+          op == (an_expr_operator_kind)eok_field ||
+          op == (an_expr_operator_kind)eok_pm_field ||
+          ((op == (an_expr_operator_kind)eok_cast ||
+            op == (an_expr_operator_kind)eok_base_class_cast) &&
+           expr->variant.operation.compiler_generated)) {
+        /* These operations pass through lvalueness.  Go to the first
+           operand and continue. */
+        rewrite_discarded_lvalue_as_rvalue(op1, /*can_change_type=*/FALSE);
+      } else if (op == (an_expr_operator_kind)eok_bit_field) {
+        /* Rewrite eok_bit_field (which returns an lvalue) as
+           eok_extract_bit_field (which returns an rvalue), which then
+           requires no further changes. */
+        expr->variant.operation.kind =
+                                  (an_expr_operator_kind)eok_extract_bit_field;
+        expr->type = rvalue_type(type_pointed_to(expr_type));
+      } else if (expr->variant.operation.
+                                      returns_lvalue_instead_of_usual_rvalue) {
+        /* An lvalue-returning operation. */
+        expr->variant.operation.returns_lvalue_instead_of_usual_rvalue = FALSE;
+        if (op == (an_expr_operator_kind)eok_question) {
+          /* "?" operator.  Process the second and third operands. */
+          rewrite_discarded_lvalue_as_rvalue(op1->next,
+                                             /*can_change_type=*/FALSE);
+          rewrite_discarded_lvalue_as_rvalue(op1->next->next,
+                                             /*can_change_type=*/FALSE);
+        } else if (op == (an_expr_operator_kind)eok_comma ||
+                   op == (an_expr_operator_kind)eok_points_to_static ||
+                   op == (an_expr_operator_kind)eok_lvalue_dot_static ||
+                   op == (an_expr_operator_kind)eok_rvalue_dot_static) {
+          /* "," operator.  Process the second operand. */
+          /* Same processing for static selection. */
+          rewrite_discarded_lvalue_as_rvalue(op1->next, can_change_type);
+          /* If the type of the operand was changed, propagate that into
+             the result type of the comma expression. */
+          if (can_change_type) expr->type = expr_type = op1->next->type;
+        } else {
+          /* An lvalue-returning assignment or the like.  Changing the
+             operation not to return an lvalue turns the expression into
+             an rvalue, which makes it acceptable as C code.  However, it
+             also changes the result type, which has to be accommodated. */
+          expr->type = rvalue_type(type_pointed_to(expr_type));
+          if (!can_change_type) {
+            /* The expression type has been changed, but that's not allowed, so
+               add a comma node and a null cast to the right type to get the
+               original type back. */
+            an_expr_node_ptr expr_copy = copy_node(expr);
+
+            make_zero_of_proper_type(expr_type, &zero_con);
+            zero_node = alloc_node_for_constant(&zero_con);
+            expr_copy->next = zero_node;
+            change_node_to_operation(expr, (an_expr_operator_kind)eok_comma,
+                                     expr_type, expr_copy);
+          }  /* if */
+        }  /* if */
+      }  /* if */
+    }  /* if */
+  }  /* if */
+}  /* rewrite_discarded_lvalue_as_rvalue */
+
+
+static void lower_runtime_sizeof(an_expr_node_ptr expr)
+/*
+Do lowering for an enk_runtime_sizeof, which can appear in C++
+when SIZEOF_TYPE_IS_UNKNOWN is defined.  Normally, it is generated only
+for VLAs.  The "lowering" is really just lowering the subtree and
+leaving the enk_runtime_sizeof itself in the IL.
+*/
+{
+  /* expr->type was lowered by lower_expr. */
+  if (expr->variant.runtime_sizeof.is_type) {
+    lower_os_type(expr->variant.runtime_sizeof.variant.type);
+  } else {
+    lower_expr(expr->variant.runtime_sizeof.variant.expr,
+               (a_boolean)expr->variant.runtime_sizeof.is_lvalue);
+  }  /* if */
+}  /* lower_runtime_sizeof */
+
+
+void set_lvalue_and_boolean_controlling_expr_masks(
+                             an_expr_node_ptr  expr,
+                             a_boolean         is_lvalue,
+                             unsigned int      *is_lvalue_mask,
+                             unsigned int      *is_bool_controlling_expr_mask)
+/*
+Given the expression node expr and whether it is used as an lvalue (is_lvalue)
+this routine sets bits in is_lvalue_mask and is_bool_controlling_expr_mask to
+indicate whether the corresponding operand is used as an lvalue and/or a
+controlling boolean expression.
+*/
+{
+  an_expr_operator_kind  op = expr->variant.operation.kind;
+
+  *is_lvalue_mask = 0;
+  *is_bool_controlling_expr_mask = 0;
+  if (op == (an_expr_operator_kind)eok_question) {
+    /* Question mark's second and third operands are lvalues if the
+       question mark itself is. */
+    if (is_lvalue) *is_lvalue_mask = 0x6;
+    /* The first operand is a boolean controlling expression. */
+    *is_bool_controlling_expr_mask = 1;
+  } else if (op == (an_expr_operator_kind)eok_land ||
+             op == (an_expr_operator_kind)eok_lor) {
+    /* "&&" and "||". */
+    *is_bool_controlling_expr_mask = 3;
+  } else if (op == (an_expr_operator_kind)eok_not) {
+    *is_bool_controlling_expr_mask = 1;
+  } else if (op == (an_expr_operator_kind)eok_comma) {
+    /* Comma's second operand is an lvalue if the comma itself is. */
+    if (is_lvalue) *is_lvalue_mask = 0x2;
+  } else if (op == (an_expr_operator_kind)eok_points_to_static ||
+             op == (an_expr_operator_kind)eok_lvalue_dot_static ||
+             op == (an_expr_operator_kind)eok_rvalue_dot_static) {
+    /* A static selection's second operand is an lvalue if the
+       selection itself is. */
+    if (is_lvalue) *is_lvalue_mask = 0x2;
+  } else if (op == (an_expr_operator_kind)eok_cast) {
+    /* The operand of a cast is considered an lvalue if the result
+       of the cast is used as the address of an lvalue. */
+    if (is_lvalue) *is_lvalue_mask = 0x1;
+  } else {
+    /* Other operators.  See if the first operand is an lvalue. */
+    if (operator_takes_lvalue_operand(op)) *is_lvalue_mask = 0x1;
+  }  /* if */
+}  /* set_lvalue_and_boolean_controlling_expr_masks */
+
+
+void lower_expr(an_expr_node_ptr expr,
+                a_boolean        is_lvalue)
+/*
+Do IL lowering of the indicated expression and everything under it.
+The expression is being used as an lvalue if is_lvalue is TRUE.
+*/
+{
+  an_expr_operator_kind op;
+  an_expr_node_ptr      operand_node, operand2, operand3, throw_operand;
+  a_variable_ptr        var, temp_var;
+  unsigned int          is_lvalue_mask, is_bool_controlling_expr_mask;
+
+  if (expr->void_expression_lvalue) {
+    /* A void expression that was left as an lvalue in C++.  Rewrite as
+       an rvalue. */
+    expr->void_expression_lvalue = FALSE;
+    rewrite_discarded_lvalue_as_rvalue(expr, /*can_change_type=*/TRUE);
+  }  /* if */
+  lower_os_type(expr->type);
+  if (expr->kind != (an_expr_node_kind)enk_field &&
+      is_qualified_type(expr->type)) {
+    /* Remove cv-qualifiers from the types of class rvalues.  In C++, such
+       rvalues retain their type qualifiers, but in C they do not. */
+    expr->type = make_unqualified_type(expr->type);
+  }  /* if */
+  switch (expr->kind) {
+    case enk_routine_address:
+    case enk_field:
+    case enk_address_of_ellipsis:
+      /* No processing required. */
+      break;
+    case enk_variable:
+    case enk_variable_address:
+      /* If the variable is a parameter that's passed by copy constructor,
+         an implicit indirection must be added. */
+      var = expr->variant.variable;
+      /* assoc_param_type is NULL on the "this" parameter variable and
+         the return value pointer variable. */
+      if (var->is_parameter && var->assoc_param_type != NULL &&
+          var->assoc_param_type->passed_via_copy_constructor) {
+        /* Add an indirection. */
+        if (expr->kind == (an_expr_node_kind)enk_variable_address) {
+          /* Address of variable becomes value of variable. */
+          expr->kind = (an_expr_node_kind)enk_variable;
+          /* The expression type is already as we want it; it was "wrong"
+             because the parameter type was changed in lowering, but the
+             indirection here cancels out the extra pointer-to on
+             the parameter type. */
+        } else {
+          /* Value of variable becomes value pointed to by variable.  Make
+             a copy of the enk_variable node and overwrite the original
+             node with an eok_indirect. */
+          an_expr_node_ptr var_value = copy_node(expr);
+          change_node_to_operation(expr, (an_expr_operator_kind)eok_indirect,
+                                   var_value->type, var_value);
+          /* Again, the type that was in the node is the one we want
+             because the pointer-to and indirection cancel out.
+             The type in the enk_variable node must be changed. */
+          var_value->type = make_pointer_type(var_value->type);
+        }  /* if */
+      } else if (var_is_return_value_variable(var)) {
+        /* The variable is the return value optimization variable for the
+           current function, so rewrite it as a reference to the implicit
+           parameter through which the return address is passed by the
+           caller. */
+        if (expr->kind == (an_expr_node_kind)enk_variable_address) {
+          /* Rewrite address-of-local-variable as value-of-pointer-
+             parameter. */
+          set_expr_node_kind(expr, (an_expr_node_kind)enk_variable);
+          expr->variant.variable = return_value_pointer_variable;
+        } else {
+          /* Rewrite value-of-local-variable as indirection through
+             return-value-parameter.  This comes up when the class has
+             a copy constructor but no assignment operator function. */
+          operand_node = var_rvalue_expr(return_value_pointer_variable);
+          change_node_to_operation(expr, (an_expr_operator_kind)eok_indirect,
+                                   expr->type, operand_node);
+        }  /* if */
+      }  /* if */
+      break;
+    case enk_operation:
+      operand_node = expr->variant.operation.operands;
+      op = expr->variant.operation.kind;
+      if (op == (an_expr_operator_kind)eok_base_class_cast ||
+          op == (an_expr_operator_kind)eok_derived_class_cast) {
+        /* Cast to base or derived class is rewritten.  This call also
+           lowers any subtree. */
+        lower_related_class_cast(expr, is_lvalue, /*lower_source=*/TRUE);
+      } else if (op == (an_expr_operator_kind)eok_pm_base_class_cast ||
+                 op == (an_expr_operator_kind)eok_pm_derived_class_cast) {
+        /* Cast of pointer-to-member to base or derived class is rewritten.
+           This call also lowers any subtree. */
+        lower_pm_related_class_cast(expr, is_lvalue);
+      } else if (op == (an_expr_operator_kind)eok_call ||
+                 op == (an_expr_operator_kind)eok_virtual_call ||
+                 op == (an_expr_operator_kind)eok_pm_call) {
+        /* Calls of various kinds. */
+        lower_call(expr, (an_init_pos_descr_ptr)NULL, (a_statement_ptr)NULL);
+      } else if (op == (an_expr_operator_kind)eok_pmeq ||
+                 op == (an_expr_operator_kind)eok_pmne) {
+        /* Lower pointer-to-member comparison before the operands have been
+           lowered, to allow an optimization on comparisons to constants. */
+        lower_pm_comparison(expr, /*operand1_lowered=*/FALSE);
+#if MICROSOFT_EXTENSIONS_ALLOWED
+      } else if (op == (an_expr_operator_kind)eok_assume &&
+                 node_has_side_effects(operand_node, (a_boolean *)NULL)) {
+        /* Turn __assume(expr) into (void)0 if expr has side effects to
+           avoid problems with destructible entities inside the expression. */
+        operand_node = node_for_integer_constant((long)0,
+                                                 (an_integer_kind)ik_int);
+        change_to_cast(expr, operand_node, expr->type);
+#endif /* MICROSOFT_EXTENSIONS_ALLOWED */
+      } else {
+        /* Determine which operands if any are lvalues, and whether or not
+           the operand has boolean-controlling-expression operands. */
+        set_lvalue_and_boolean_controlling_expr_masks(
+                                             expr, is_lvalue, &is_lvalue_mask,
+                                             &is_bool_controlling_expr_mask);
+        if (op == (an_expr_operator_kind)eok_question) {
+          /* Look for a "?" operator where one of the operands is a throw
+             expression and the other has a non-void type.  The throw
+             operation will be adjusted by putting a comma operation over
+             it to give that operand the right type. */
+          /* Note that we test now, before lowering, when it's easy to spot
+             a throw node, but we do the rewrite after lowering. */
+          throw_operand = NULL;
+          /* Rule out cases where both operands are throws or one is a throw
+             and the other one is void. */
+          if (!is_void_type(expr->type)) {
+            operand2 = operand_node->next;
+            operand3 = operand2->next;
+            if (operand2->kind == (an_expr_node_kind)enk_throw) {
+              /* operand2 is a throw and operand3 is not. */
+              throw_operand = operand2;
+            } else if (operand3->kind == (an_expr_node_kind)enk_throw) {
+              /* operand3 is a throw and operand2 is not. */
+              throw_operand = operand3;
+            }  /* if */
+          }  /* if */
+        }  /* if */
+        if (bool_is_keyword && op == (an_expr_operator_kind)eok_cast &&
+            is_bool_type(operand_node->type)) {
+          /* A cast can eliminate the need for an extra cast on a
+             bool-producing operation.  This has to be done before lowering
+             the operand expression because this sets up an optimization
+             done during lowering. */
+          a_boolean adjusted;
+          adjust_bool_operation_types(operand_node, &adjusted,
+                                      /*see_if_possible=*/FALSE);
+        }  /* if */
+        /* Lower the operands of the expression. */
+        lower_expr_list(operand_node, is_lvalue_mask,
+                        is_bool_controlling_expr_mask);
+        /* Do any special lowering required for this operator after the
+           operands have been lowered. */
+        switch (op) {
+          case eok_virtual_function_ptr:
+            /* Determine virtual function address. */
+            lower_virtual_function_ptr(expr);
+            break;
+          case eok_vacuous_destructor_call:
+          case eok_value_vacuous_destructor_call:
+            /* A call of a "destructor" for a class or simple type that does
+               not have one, e.g., p->int::~int().  Change the node into
+               a cast to void. */
+            change_to_cast(expr, operand_node, expr->type);
+            break;
+          case eok_cast:
+            /* A cast from one pointer-to-member type to another does nothing.
+               Note that pointer-to-data-member and pointer-to-member-function
+               cannot be intercast.  A cast between pointers to data members
+               cannot be recognized here (it's now an integral cast), but
+               that's harmless.  The pointer to member function case must
+               be rewritten, however, since it's now a cast of a struct
+               type. */
+            if (is_or_was_ptr_to_member_function_type(expr->type)) {
+              /* Preserve the result type because it tells us how to call
+                 the kind of routine we've selected. */
+              a_type_ptr type = expr->type;
+              overwrite_node(expr, operand_node);
+              expr->type = type;
+            }  /* if */
+            break;
+#if ABI_CHANGES_FOR_RTTI
+          case eok_dynamic_cast:
+            lower_dynamic_cast(expr);
+            break;
+#endif /* ABI_CHANGES_FOR_RTTI */
+          case eok_bool_cast:
+            lower_bool_cast(expr);
+            break;
+          case eok_ipost_incr:
+          case eok_ipre_incr:
+            if (bool_is_keyword) {
+              /* Incrementing a bool (which is deprecated) sets the bool to
+                 true. */
+              a_type_ptr operand_type = type_pointed_to(operand_node->type);
+              if (is_bool_type(operand_type)) {
+                lower_bool_incr_decr(expr);
+              }  /* if */
+            }  /* if */
+            break;
+          case eok_iadd_assign:
+          case eok_isubtract_assign:
+          case eok_imultiply_assign:
+          case eok_idivide_assign:
+          case eok_remainder_assign:
+          case eok_shiftl_assign:
+          case eok_shiftr_assign:
+          case eok_and_assign:
+          case eok_or_assign:
+          case eok_xor_assign:
+          case eok_fadd_assign:
+          case eok_fsubtract_assign:
+          case eok_fmultiply_assign:
+          case eok_fdivide_assign:
+            if (bool_is_keyword) {
+              /* Compound assignments to bool don't exist in C89, and
+                 must be lowered to get the value reduced to 0/1. */
+              a_type_ptr operand_type = type_pointed_to(operand_node->type);
+              if (is_bool_type(operand_type)) {
+                lower_bool_compound_assignment(expr, is_lvalue);
+              }  /* if */
+            }  /* if */
+            break;
+          case eok_pmassign:
+            /* Pointer-to-member assignment turns into integer assignment
+               for pointers to data members, struct assignment for pointers
+               to member functions. */
+            expr->variant.operation.kind =
+                 lowered_ptr_to_member_assignment_operator(operand_node->next->
+                                                                         type);
+            break;
+          case eok_sassign:
+            eliminate_assignment_if_empty_class(expr);
+            break;
+          case eok_pm_field:
+            /* Pointer-to-member selection of a data member. */
+            lower_pm_field(expr);
+            break;
+          case eok_field:
+          case eok_value_field:
+          case eok_bit_field:
+          case eok_value_bit_field:
+          case eok_extract_bit_field:
+            /* If a field selection refers to an anonymous union field,
+               adjust it to make the anonymous union reference(s) explicit. */
+            adjust_field_selection_for_anonymous_union_references(expr);
+            break;
+          case eok_points_to_static:
+          case eok_lvalue_dot_static:
+          case eok_rvalue_dot_static:
+            /* Static member selection. */
+            if (!node_has_side_effects(operand_node, (a_boolean *)NULL)) {
+              /* If the first operand has no side effects, just throw it
+                 away and replace the expression by the second operand. */
+              overwrite_node(expr, operand_node->next);
+            } else {
+              /* Change a static selection to a comma operator (evaluate first
+                 operand, discard, evaluate second operand, return). */
+              set_node_operator(expr, (an_expr_operator_kind)eok_comma,
+                                expr->type, operand_node);
+              expr->variant.operation.returns_lvalue_instead_of_usual_rvalue =
+                                                                         FALSE;
+            }  /* if */
+            break;
+          case eok_question:
+            /* If one operand is a throw and the other is non-void, wrap
+               the throw in a comma expression to give it the right type. */
+            if (throw_operand != NULL) wrap_throw(throw_operand, expr->type);
+            break;
+#if ASSIGNMENT_TO_THIS_ALLOWED
+          case eok_passign:
+            /* Check for assignment to "this" in a constructor. */
+            if (innermost_function_scope != NULL) {
+              a_routine_ptr curr_routine =
+                                 innermost_function_scope->variant.routine.ptr;
+              if (curr_routine->special_kind ==
+                                    (a_special_function_kind)sfk_constructor) {
+                a_variable_ptr this_param_var =
+                          innermost_function_scope->variant.routine.parameters;
+
+                if (operand_node->kind ==
+                                     (an_expr_node_kind)enk_variable_address &&
+                    operand_node->variant.variable == this_param_var) {
+                  /* This is an assignment to "this".  Add the wrapper code
+                     (to initialize base classes, etc.) following the
+                     assignment to "this".  Add a comma expression on top
+                     that produces the same value as the original assignment,
+                     in case the value of the assignment is used.  That is,
+                       this = expr
+                     becomes
+                       ((this = expr), this)
+                     which then becomes
+                       ((this = expr), (initialization, this))
+                  */
+                  an_expr_node_ptr   new_expr, orig_expr_copy;
+                  an_insert_location insert_location;
+
+                  if (expr->variant.operation.
+                                      returns_lvalue_instead_of_usual_rvalue) {
+                    /* The assignment returns an lvalue, i.e., the address
+                       of the "this" parameter. */
+                    new_expr = var_lvalue_expr(this_param_var);
+                    /* Add a cast to restore the const qualifier on the
+                       expression type.  The const on the "this" parameter
+                       variable type has been removed by IL lowering so that
+                       assignments can be done, but this expression -- built
+                       before the const was removed -- includes the const. */
+                    new_expr = add_cast_if_necessary(new_expr, expr->type);
+                  } else {
+                    /* The assignment returns an rvalue, i.e., the value
+                       of the "this" parameter. */
+                    new_expr = var_rvalue_expr(this_param_var);
+                  }  /* if */
+                  /* Change "this = expr" to "((this = expr), this)" by
+                     converting the original expression to a comma node.
+                     Make a copy of the original node so the original node can
+                     be overwritten. */
+                  orig_expr_copy = copy_node(expr);
+                  /* The copy is not an lvalue-returning operation. */
+                  orig_expr_copy->variant.operation.
+                                returns_lvalue_instead_of_usual_rvalue = FALSE;
+                  orig_expr_copy->type = this_param_var->type;
+                  orig_expr_copy->next = new_expr;
+                  change_node_to_operation(expr,
+                                           (an_expr_operator_kind)eok_comma,
+                                           expr->type, orig_expr_copy);
+                  set_expr_insert_location(new_expr, &insert_location);
+                  /* The insert location now specifies insertion before the
+                     final expression.  Add the wrapper code there. */
+                  add_constructor_wrapper_code(innermost_function_scope,
+                                               &insert_location);
+                }  /* if */
+              }  /* if */
+            }  /* if */
+            break;
+#endif /* ASSIGNMENT_TO_THIS_ALLOWED */
+          case eok_lvalue_from_struct_rvalue:
+            /* Not expected in C++. */
+            unexpected_condition_str(
+                                  "lower_expr: eok_lvalue_from_struct_rvalue");
+          default:
+            /* No action on most operators. */
+            break;
+        }  /* switch */
+        if (bool_is_keyword && is_operator_returning_bool(op)) {
+          /* Operators that return bool in C++ return int in C.  Unless
+             an optimization applies, a cast must be inserted to cast the
+             result (int) to the desired bool type.  The optimization
+             is detected by adjust_bool_operation_types and indicated
+             by setting the result type to int.  In that case no
+             transformation is needed. */
+          if (is_bool_type(expr->type)) {
+            an_expr_node_ptr expr_copy = copy_node(expr);
+            expr_copy->type = integer_type((an_integer_kind)ik_int);
+            change_to_cast(expr, expr_copy, expr->type);
+          }  /* if */
+        }  /* if */
+#if LOWER_LVALUE_RETURNING_OPERATIONS
+        /* Transform lvalue-returning assignments, prefix ++/--, and "?" and
+           "," operators into valid C. */
+        lower_operations_returning_lvalue_instead_of_usual_rvalue(expr,
+                                                                  is_lvalue);
+#endif /* LOWER_LVALUE_RETURNING_OPERATIONS */
+      }  /* if */
+      break;
+    case enk_constant:
+      lower_os_constant(expr->variant.constant);
+      if (check_for_troublesome_ptr_to_member_constant(expr->variant.constant,
+                                                       &temp_var)) {
+        /* This expression node is loading the value of a pointer-to-
+           member-function, which has or will become a struct represented by
+           a ck_aggregate constant.  Since a ck_aggregate constant is
+           not allowed here, use the value of a temporary variable
+           initialized with the ck_aggregate constant. */
+        set_expr_node_kind(expr, (an_expr_node_kind)enk_variable);
+        expr->variant.variable = temp_var;
+        /* Note that the type will already have been adjusted to the proper
+           struct type. */
+      }  /* if */
+      break;
+    case enk_temp_init:
+      lower_temp_init(expr);
+      break;
+    case enk_new_delete:
+      lower_new_delete(expr);
+      break;
+    case enk_throw:
+      lower_throw(expr);
+      break;
+#if ABI_CHANGES_FOR_RTTI
+    case enk_typeid:
+      lower_typeid(expr);
+      break;
+#endif /* ABI_CHANGES_FOR_RTTI */
+    case enk_runtime_sizeof:
+      /* enk_runtime_sizeof can appear when SIZEOF_TYPE_IS_UNKNOWN is
+         defined. */
+      lower_runtime_sizeof(expr);
+      break;
+    case enk_object_lifetime:
+      unexpected_condition_str("lower_expr: enk_object_lifetime not at top");
+    case enk_condition:
+      unexpected_condition_str("lower_expr: enk_condition not at top");
+#if !DO_FULL_PORTABLE_EH_LOWERING
+    /* Nodes generated by IL lowering for partial lowering of exception
+       handling features.  Not expected here. */
+    case enk_lowered_eh_construct:
+      unexpected_condition_str("lower_expr: enk_lowered_eh_construct");
+#endif /* !DO_FULL_PORTABLE_EH_LOWERING */
+#if ABI_CHANGES_FOR_COVARIANT_VIRTUAL_FUNC_RETURN
+    /* Node generated as part of the body of an entry function used
+       as a wrapper for a call of an overriding virtual function
+       with a covariant return type. */
+    case enk_result_of_overriding_function:
+      break;
+#endif /* ABI_CHANGES_FOR_COVARIANT_VIRTUAL_FUNC_RETURN */
+#if GNU_EXTENSIONS_ALLOWED
+    case enk_statement:  /* Used only in C mode. */
+#endif /* GNU_EXTENSIONS_ALLOWED */
+    default:
+      unexpected_condition_str("lower_expr: bad kind");
+  }  /* switch */
+}  /* lower_expr */
+
+
+void release_reusable_temporaries(void)
+/*
+Release any reusable temporaries in the current context.  This is used
+at the end of a full expression.
+*/
+{
+  /* NULL test is needed when this code is used to lower expressions
+     in aggregate initializers in Microsoft C mode. */
+  if (curr_context != NULL) {
+    a_temporary_list_entry_ptr tlep;
+    for (tlep = curr_context->local_temporaries;
+         tlep != NULL;
+         tlep = tlep->next) {
+      tlep->in_use = FALSE;
+    }  /* for */
+  }  /* if */
+}  /* release_reusable_temporaries */
+
+
+#if !MINIMAL_INLINING
+/*ARGSUSED*/  /* <-- statement is not used in that case. */
+#endif /* !MINIMAL_INLINING */
+void lower_full_expr(an_expr_node_ptr expr,
+                     a_boolean        is_lvalue,
+                     a_statement_ptr  statement)
+/*
+Lower a full expression, i.e., a top-level expression, one that is not
+inside another expression.  The expression is an lvalue if is_lvalue is TRUE.
+If the expression is the one in an expression statement, statement points
+to the statement; otherwise, it is NULL.
+*/
+{
+  a_context              context;
+  an_insert_location     insert_location, insert_location2;
+  an_expr_node_ptr       expr_to_lower = expr;
+  an_object_lifetime_ptr lifetime = NULL;
+
+  /* An enk_object_lifetime node can only appear at the top of a full
+     expression.  Process it if present.  Such a node defines
+     an object lifetime for the evaluation of the full expression. */
+  if (expr->kind == (an_expr_node_kind)enk_object_lifetime) {
+    expr_to_lower = expr->variant.object_lifetime.expr;
+    lifetime = expr->variant.object_lifetime.ptr;
+    push_context(&context, (a_scope_ptr)NULL, lifetime);
+    /* Begin the object lifetime.  Any code generated is saved off to the
+       side, attached to insert_location2. */
+    set_expr_creation_insert_location(&insert_location2);
+    begin_object_lifetime(lifetime, &insert_location2);
+    if (is_qualified_type(expr->type)) {
+      /* Remove cv-qualifiers from the types of class rvalues.  In C++, such
+         rvalues retain their type qualifiers, but in C they do not. */
+      expr->type = make_unqualified_type(expr->type);
+    }  /* if */
+  }  /* if */
+
+  /* Lower the subexpression. */
+#if MINIMAL_INLINING
+  if (inlining_enabled && statement != NULL && expr_to_lower == expr &&
+      is_operation_node(expr_to_lower) &&
+      expr_to_lower->variant.operation.kind ==
+                                             (an_expr_operator_kind)eok_call) {
+    /* Special-case a call as the top expression so inlining can be
+       done with statement insertions.  Don't do this if an enk_object_lifetime
+       appears (it could be done, but it's more complicated because of
+       statement versus expression insert locations). */
+    lower_call(expr_to_lower, (an_init_pos_descr_ptr)NULL, statement);
+  } else
+  /* Normal case, not call. */
+#endif /* MINIMAL_INLINING */
+  /* Do not insert code here; this is the "else" of an "if". */
+  {
+    lower_expr(expr_to_lower, is_lvalue);
+  }  /* if */
+
+  if (lifetime != NULL) {
+    /* More processing for the enk_object_lifetime case. */
+    if (any_cleanup_actions(lifetime)) {
+      /* Generate any cleanup actions for temporaries built within
+         the expression.  Note that this is a special "insert after"
+         mode, which can only be used in very limited circumstances,
+         e.g., at the top of an expression tree. */
+      set_after_expr_insert_location(expr_to_lower, &insert_location);
+      gen_cleanup_actions(lifetime, &insert_location);
+    }  /* if */
+    /* The insertions may have changed the type of the node, so copy the
+       type up to the enk_object_lifetime node. */
+    expr->type = expr_to_lower->type;
+    /* Insert any code generated by begin_object_lifetime (e.g.,
+       initialization of conditional flags). */
+    if (insert_location2.kind != ilk_expr_creation) {
+      /* There is code to insert.  It is inserted before the lowered
+         expression. */
+      set_expr_insert_location(expr_to_lower, &insert_location);
+      insert_expr(insert_location2.variant.expr, &insert_location);
+    }  /* if */
+    pop_context();
+    if (!keep_object_lifetime_info_in_lowered_il) {
+      /* Not keeping object lifetime information, so eliminate this node. */
+      unbind_object_lifetime(expr->variant.object_lifetime.ptr);
+      overwrite_node(expr, expr_to_lower);
+    }  /* if */
+  }  /* if */
+  /* Release any temporary variables that are no longer needed after the
+     end of the full expression. */
+  release_reusable_temporaries();
+}  /* lower_full_expr */
+
+
+static void adjust_bool_operation_types(an_expr_node_ptr expr,
+                                        a_boolean        *p_adjusted,
+                                        a_boolean        see_if_possible)
+/*
+The expression expr appears in a boolean controlling expression context.
+If it is an operation that returns bool (e.g., "!="), change the type of
+the operation to int.  If the operation is one that has an operand that
+is an operation returning bool, and this operation passes that boolean
+through, adjust the operand node as well (and so on down the expression
+tree).  If a type adjustment is made, return *p_adjusted TRUE.
+If see_if_possible is TRUE, set *p_adjusted appropriately but do
+not adjust any types.  This routine should be called only when
+bool_is_keyword is TRUE.  Note that this routine is called before the
+expression tree is lowered; setting an operation type to int indicates
+that lowering need not insert a cast to change the operation type from
+int to bool (an optimization).  This routine can handle a full expression
+with an enk_object_lifetime node on top.
+*/
+{
+  a_boolean adjusted = FALSE;
+
+  if (is_operation_node(expr)) {
+    an_expr_operator_kind op = expr->variant.operation.kind;
+    if (is_operator_returning_bool(op)) {
+      /* This operator returns a bool.  Rewrite it to return int. */
+      /* Note that one of the cases handled here is eok_bool_cast. */
+      if (!see_if_possible) expr->type = integer_type((an_integer_kind)ik_int);
+      adjusted = TRUE;
+    } else {
+      an_expr_node_ptr operand1 = expr->variant.operation.operands;
+      an_expr_node_ptr operand2 = operand1->next;
+      if (op == (an_expr_operator_kind)eok_comma) {
+        /* A comma node.  See if the second operand is a node that returns
+           a bool. */
+        adjust_bool_operation_types(operand2, &adjusted, see_if_possible);
+        if (adjusted && !see_if_possible) expr->type = operand2->type;
+      } else if (op == (an_expr_operator_kind)eok_question) {
+        /* A question node.  If both the second and third operands return
+           bool, both can be rewritten and the result of the question mark
+           operation can also. */
+        a_boolean        adjusted2, adjusted3;
+        an_expr_node_ptr operand3 = operand2->next;
+        /* Find out if both can be rewritten but do not rewrite yet. */
+        adjust_bool_operation_types(operand2, &adjusted2,
+                                    /*see_if_possible=*/TRUE);
+        adjust_bool_operation_types(operand3, &adjusted3,
+                                    /*see_if_possible=*/TRUE);
+        adjusted = adjusted2 && adjusted3;
+        if (adjusted && !see_if_possible) {
+          /* Both can be rewritten.  Rewrite them. */
+          adjust_bool_operation_types(operand2, &adjusted2,
+                                      /*see_if_possible=*/FALSE);
+          adjust_bool_operation_types(operand3, &adjusted3,
+                                      /*see_if_possible=*/FALSE);
+          expr->type = operand2->type;
+        }  /* if */
+      }  /* if */
+    }  /* if */
+  } else if (expr->kind == (an_expr_node_kind)enk_object_lifetime) {
+    an_expr_node_ptr operand = expr->variant.object_lifetime.expr;
+    adjust_bool_operation_types(operand, &adjusted, see_if_possible);
+    if (adjusted && !see_if_possible) {
+      expr->type = operand->type;
+    }  /* if */
+  }  /* if */
+  *p_adjusted = adjusted;
+}  /* adjust_bool_operation_types */
+
+
+static void lower_boolean_controlling_expr(an_expr_node_ptr expr,
+                                           a_boolean        is_full_expr)
+/*
+Lower a boolean controlling expression, e.g., the expression in an "if"
+statement.  The expression is not an lvalue.  The expression is a full
+expression (i.e., not an expression inside some other expression) if
+is_full_expr is TRUE.
+*/
+{
+  if (bool_is_keyword) {
+    /* When bool is enabled, adjust the result type of top-level
+       bool-returning operations to be int. */
+    a_boolean adjusted;
+    adjust_bool_operation_types(expr, &adjusted, /*see_if_possible=*/FALSE);
+  }  /* if */
+  if (is_full_expr) {
+    lower_full_expr(expr, /*is_lvalue=*/FALSE, (a_statement_ptr)NULL);
+  } else {
+    lower_expr(expr, /*is_lvalue=*/FALSE);
+  }  /* if */
+  /* This expression is supposed to have something on top that guarantees
+     a 0/1 value.  If the rewriting has disturbed that, add a "!= 0" test.
+     When bool is enabled, this transformation is necessary even if no
+     rewriting has occurred, for things like "if (bool_var) ...". */
+  if (expr->kind == (an_expr_node_kind)enk_object_lifetime) {
+    check_assertion_str(is_full_expr,
+         "lower_boolean_controlling_expr: enk_object_lifetime not at top (2)");
+    /* If an enk_object_lifetime node is (still) on top, look under that. */
+    expr = expr->variant.object_lifetime.expr;
+  }  /* if */
+  check_assertion(is_integral_or_enum_type(expr->type));
+  if (is_operation_node(expr) &&
+      is_operator_returning_bool(expr->variant.operation.kind)) {
+    /* The top of the expression is an operator that returns a boolean
+       value, so it's okay. */
+  } else if (is_constant_node(expr)) {
+    /* A constant here ought to be okay already. */
+    /* If the constant has bool type, make it int. */
+    if (bool_is_keyword) {
+      a_constant     constant;
+      a_constant_ptr conp;
+      set_integer_constant(&constant,
+                           (a_host_large_integer)
+                                    !is_false_constant(expr->variant.constant),
+                           (an_integer_kind)ik_int);
+      conp = alloc_shareable_constant(&constant);
+      expr->variant.constant = conp;
+      expr->type = constant.type;
+    }  /* if */
+  } else {
+    /* A variable (e.g., a generated temporary), an operator that is
+       not guaranteed to return a boolean value, or something else
+       that is not guaranteed to return 0/1.  Add a "!= 0". */
+    an_expr_node_ptr copy_expr = copy_node(expr);
+    a_constant       zero_constant;
+    an_expr_node_ptr zero_node;
+
+    copy_expr = integral_promote_node(copy_expr);
+    make_zero_of_proper_type(copy_expr->type, &zero_constant);
+    zero_node = alloc_node_for_constant(&zero_constant);
+    copy_expr->next = zero_node;
+    change_node_to_operation(expr,
+                             which_binary_operator(tok_ne, copy_expr->type),
+                             integer_type((an_integer_kind)ik_int),
+                             copy_expr);
+  }  /* if */
+}  /* lower_boolean_controlling_expr */
+
+
+static void add_conditional_flag(a_dynamic_init_ptr dip)
+/*
+Add a conditional flag to a dynamic initialization (pointed to by dip).
+This is needed, for example, inside a conditional operand of a "?", "&&",
+or "||" operation, to make the corresponding destruction dependent on
+whether the construction was done.
+*/
+{
+  a_destructible_entity_descr_ptr dedp = dip->destructible_entity_descr;
+  a_variable_ptr                  cond_var;
+
+  cond_var = make_lowered_temporary(integer_type((an_integer_kind)ik_int));
+  dedp->conditional_flag_var = cond_var;
+#if DO_FULL_PORTABLE_EH_LOWERING
+  if (exceptions_enabled) {
+    /* Pre-assign the object address table slot for the conditional variable,
+       because we're going to have to set that entry of the object address
+       table right away. */
+    dedp->conditional_flag_handle = object_addr_table_index();
+  }  /* if */
+#endif /* DO_FULL_PORTABLE_EH_LOWERING */
+}  /* add_conditional_flag */
+
+
+void initial_processing_on_destructible_initialization(
+                                           a_dynamic_init_ptr dip,
+                                           an_insert_location *insert_location)
+/*
+Do initial processing on a dynamic initialization entry that indicates
+destruction.  That includes allocating the destructible entity description
+entry and generating code to initialize any conditional flag.  Any generated
+code is inserted at *insert_location, and *insert_location is updated.
+If insert_location == NULL, no initialization code is generated.
+*/
+{
+  a_destructible_entity_descr_ptr dedp;
+
+  /* Allocate a destructible entity description entry pointed to by
+     the dynamic init entry. */
+  check_assertion_str(dip->destructible_entity_descr == NULL,
+  "initial_processing_on_destr...: destructible entity descr already present");
+  dip->destructible_entity_descr = dedp = alloc_destructible_entity_descr();
+  if (dip->is_freeing_of_storage_on_exception) {
+    a_routine_ptr delete_routine = dip->destructor;
+    if (dip->is_array_freeing ||
+        !is_default_operator_delete(delete_routine)) {
+      /* Freeing of arrays is handled by runtime routines, so the freeing
+         on exception is no longer visible at this level. */
+      /* Likewise for a placement delete.  In that case an internal "try"
+         block is inserted, with the "catch" a call of the placement delete
+         routine. */
+      remove_from_destruction_list(dip);
+      goto end_of_routine;
+    }  /* if */
+  }  /* if */
+  if (dip->inside_conditional_expression
+#if GENERATE_EH_TABLES
+      || (exceptions_enabled &&
+          (dip->is_freeing_of_storage_on_exception
+#if DO_UNORDERED_EH_PROCESSING
+           || dip->unordered
+#endif /* DO_UNORDERED_EH_PROCESSING */
+                            ))
+#endif /* GENERATE_EH_TABLES */
+                              ) {
+    /* This destruction requires a conditional flag that indicates that
+       the construction was done; add one and initialize it to zero.
+       This normally comes up for conditionally-executed parts of
+       expressions, but it's also used for the cleanup for a new-allocation,
+       which frees the storage if an exception is thrown before the storage
+       is initialized. */
+#if DO_UNORDERED_EH_PROCESSING
+    /* A conditional flag is used for the unordered case if we can't
+       predict the order in which certain initializations will be
+       done (because the C language leaves evaluation order weakly
+       defined; a real back end could figure out the actual evaluation
+       order and would not need the flags for this case). */
+#endif /* DO_UNORDERED_EH_PROCESSING */
+    /* Create and initialize a new conditional flag variable. */
+    add_conditional_flag(dip);
+    if (insert_location != NULL) {
+      init_conditional_flag_var(dedp, insert_location);
+    }  /* if */
+  }  /* if */
+end_of_routine:;
+}  /* initial_processing_on_destructible_initialization */
+
+
+void begin_object_lifetime(an_object_lifetime_ptr lifetime,
+                           an_insert_location     *insert_location)
+/*
+Do processing required at the beginning of the indicated object lifetime
+(a block, block-after-label, or expression temporary lifetime).
+If any code needs to be inserted, it is inserted at *insert_location,
+and *insert_location is updated.
+*/
+{
+  a_dynamic_init_ptr dip, dip_next;
+
+  for (dip = lifetime->destructions;
+       dip != NULL;
+       dip = dip_next) {
+    dip_next = dip->next_in_destruction_list;
+    initial_processing_on_destructible_initialization(dip, insert_location);
+  }  /* for */
+}  /* begin_object_lifetime */
+
+
+static an_object_lifetime_ptr label_successor_lifetime(
+                                          an_object_lifetime_ptr lifetime,
+                                          a_boolean              switch_clause)
+/*
+Given an olk_block or olk_block_after_label lifetime, return the successor
+lifetime at the next label, or NULL if there isn't one.  If switch_clause is
+TRUE, only consider successors at switch clauses.  If switch_clause is
+FALSE, only consider successors that aren't at switch clauses.
+*/
+{
+  for (;;) {
+    if (!lifetime->has_block_after_label_child_lifetime) {
+      /* This lifetime has no label successor, so we can save time and not
+         look for one. */
+      lifetime = NULL;
+      break;
+    } else {
+      /* Find the label successor lifetime (there must be one, because the flag
+         is set). */
+      for (lifetime = lifetime->child_lifetime;
+           lifetime->kind != (an_object_lifetime_kind)olk_block_after_label;
+           lifetime = lifetime->next) {}
+      /* See if this lifetime is for a switch clause or not, depending on
+         what we want. */
+      if ((lifetime->entity.kind == (a_byte_il_entry_kind)iek_switch_clause) ==
+          (switch_clause != 0)) {
+        /* This lifetime is one we want. */
+        break;
+      }  /* if */
+    }  /* if */
+  }  /* for */
+  return lifetime;
+}  /* label_successor_lifetime */
+
+
+static void start_label_region_of_lifetime(
+                                          an_object_lifetime_ptr lifetime,
+                                          a_boolean              switch_clause)
+/*
+Start a new label region in the current context (either the original
+olk_block lifetime or a successor olk_block_after_label lifetime).
+lifetime indicates the lifetime to begin.  switch_clause is TRUE if the
+lifetime begins at the start of a switch clause.
+*/
+{
+  an_object_lifetime_ptr next_lifetime;
+
+  curr_object_lifetime = curr_context->lifetime = lifetime;
+  curr_context->latest_initialization = NULL;
+  /* curr_context->curr_cleanup_state is not changed on purpose. */
+  if (!switch_clause) {
+    /* Set up the context field to watch for the appearance of the
+       statement that begins the next label lifetime.  The switch clause
+       case is handled in the caller. */
+    next_lifetime = label_successor_lifetime(lifetime,
+                                             /*switch_clause=*/FALSE);
+    curr_context->successor_lifetime_at_statement = next_lifetime;
+  }  /* if */
+}  /* start_label_region_of_lifetime */
+
+
+void begin_block_object_lifetime(an_object_lifetime_ptr lifetime,
+                                 an_insert_location_ptr insert_location)
+/*
+Do processing required at the beginning of an olk_block lifetime associated
+with a block.  This includes generating code for things like conditional flag
+initializations.  Such code is inserted at *insert_location.  Do nothing
+if lifetime is NULL.
+*/
+{
+  if (lifetime != NULL) {
+    check_assertion(lifetime->kind == (an_object_lifetime_kind)olk_block);
+    /* Visit all object lifetimes in this lifetime, and all destructions
+       within those lifetimes. */
+    begin_object_lifetime(lifetime, insert_location);
+    start_label_region_of_lifetime(lifetime, /*switch_clause=*/FALSE);
+  }  /* if */
+}  /* begin_block_object_lifetime */
+
+
+static void begin_block_label_object_lifetime(an_object_lifetime_ptr lifetime)
+/*
+Do processing required at the beginning of an olk_block_after_label lifetime
+associated with a label in a block.
+*/
+{
+  a_statement_ptr    stmt;
+  an_insert_location insert_location;
+
+  /* Get the statement pointer from the lifetime. */
+  check_assertion(lifetime->entity.kind==(a_byte_il_entry_kind)iek_statement);
+  stmt = (a_statement_ptr)(lifetime->entity.ptr);
+  set_insert_location(stmt, &insert_location);
+  /* Visit all object lifetimes in this lifetime, and all destructions
+     within those lifetimes. */
+  begin_object_lifetime(lifetime, &insert_location);
+  start_label_region_of_lifetime(lifetime, /*switch_clause=*/FALSE);
+}  /* begin_block_label_object_lifetime */
+
+
+static void begin_switch_clause_object_lifetime(
+                                               an_object_lifetime_ptr lifetime)
+/*
+Do processing required at the beginning of an olk_block_after_label lifetime
+associated with a switch clause.
+*/
+{
+  a_switch_clause_ptr switch_clause;
+  an_insert_location  insert_location;
+
+  /* Get the switch clause pointer from the lifetime. */
+  check_assertion(lifetime->entity.kind ==
+                                      (a_byte_il_entry_kind)iek_switch_clause);
+  switch_clause = (a_switch_clause_ptr)(lifetime->entity.ptr);
+  set_switch_clause_start_insert_location(switch_clause, &insert_location);
+  /* Visit all object lifetimes in this lifetime, and all destructions
+     within those lifetimes. */
+  begin_object_lifetime(lifetime, &insert_location);
+  start_label_region_of_lifetime(lifetime, /*switch_clause=*/TRUE);
+}  /* begin_switch_clause_object_lifetime */
+
+#if GENERATE_EH_TABLES
+
+static void adjust_region_table_to_remove_long_lifetime_temps(
+                                              a_boolean need_regions_for_temps)
+/*
+We've reached a label or switch clause in long-lifetime temporaries mode.
+We haven't yet started any object lifetime that begins at the label or
+switch clause.  Here, logically remove the temporaries from the cleanup
+region table so they will no longer be part of the cleanup chain.  Called
+only when exceptions are enabled.  If need_regions_for_temps is TRUE,
+we will be destroying the temporaries, so we need cleanup regions that
+will cover them while we destroy them.  Only called when exceptions
+are enabled.
+*/
+{
+  a_dynamic_init_ptr dip;
+  a_dynamic_init_ptr first_temp = NULL, last_temp = NULL;
+  a_dynamic_init_ptr first_nontemp = NULL, last_nontemp = NULL;
+
+  /* If there are cleanup regions for non-temporaries that are followed
+     by temporaries, the entries for the non-temporaries must be cloned
+     so we can set the current region to the clones and have the
+     destructions for the temporaries out of the list (to reflect the
+     fact that the temporaries no longer need to be cleaned up on a
+     throw).  If need_regions_for_temps is TRUE, we need to clone all
+     but the first of the temporaries too, so we can have a cleanup
+     region number while doing the temporary destructions.  The
+     temporaries get moved to the front of the cloned list.  In the
+     loop here, we split the region table entries into two lists
+     (one for temporaries, one for nontemporaries), and then rejoin
+     them with the temporaries first.  Note that the lists we're
+     working with here are those linked on the next_in_region_table
+     field, which indicates the next region table entry. */
+  check_assertion_str2(curr_object_lifetime != NULL &&
+                       curr_object_lifetime->destructions ==
+                                           curr_context->latest_initialization,
+                       "adjust_region_table_to_remove_long_lifetime_temps:",
+                       "bad current object lifetime");
+  for (dip = curr_context->latest_initialization;
+       dip != NULL;
+       dip = dip->destructible_entity_descr->next_in_region_table) {
+    if (dip->has_temporary_lifetime) {
+      /* An initialization for a temporary. */
+      if (first_temp == NULL) first_temp = dip;
+      if (last_temp != NULL) {
+        last_temp->destructible_entity_descr->next_in_region_table = dip;
+      }  /* if */
+      last_temp = dip;
+    } else {
+      /* An initialization for a nontemporary. */
+      if (first_nontemp == NULL) first_nontemp = dip;
+      if (last_nontemp != NULL) {
+        last_nontemp->destructible_entity_descr->next_in_region_table = dip;
+      }  /* if */
+      last_nontemp = dip;
+    }  /* if */
+  }  /* for */
+  if (first_temp != NULL) {
+    /* There were some temporaries in the lifetime. */
+    /* Put the list back together again, with the temporaries first. */
+    a_dynamic_init_ptr first_nontemp_after_temps =
+                    last_temp->destructible_entity_descr->next_in_region_table;
+    last_temp->destructible_entity_descr->next_in_region_table = first_nontemp;
+    if (last_nontemp != NULL) {
+      last_nontemp->destructible_entity_descr->next_in_region_table = NULL;
+    }  /* if */
+    if (first_nontemp_after_temps != first_nontemp) {
+      /* Some region table entries must be cloned. */
+      if (need_regions_for_temps) {
+        /* We need to clone the entries for the temporaries too, except
+           for the first temporary. */
+        dip = first_temp->destructible_entity_descr->next_in_region_table;
+      } else {
+        /* We need to clone just the nontemporaries. */
+        dip = first_nontemp;
+      }  /* if */
+      clone_region_table_entry_list(dip, first_nontemp_after_temps);
+      if (need_regions_for_temps) {
+        /* The entry for the first temporary need not be cloned, but its
+           cleanup_state_to_set_when_starting_destruction pointer needs to
+           be updated so we set the right region number when we do the
+           destruction. */
+        first_temp->destructible_entity_descr->
+                              cleanup_state_to_set_when_starting_destruction =
+                                                                           dip;
+      }  /* if */
+    }  /* if */
+    /* The current position is at the beginning of the regions for the
+       temporaries if we cloned regions for those because we will be
+       destroying them, otherwise at the first region for a nontemp. */
+    dip = need_regions_for_temps ? first_temp : first_nontemp;
+    curr_context->latest_initialization = dip;
+    curr_context->curr_cleanup_state = dip;
+    /* insert_code_to_indicate_cleanup_state is not called on purpose,
+       because no code need be generated to record the cleanup state. */
+  }  /* if */
+}  /* adjust_region_table_to_remove_long_lifetime_temps */
+
+#endif /* GENERATE_EH_TABLES */
+
+static void destroy_curr_lifetime_temporaries(
+                                       a_statement_ptr    *statement,
+                                       a_boolean          *any_temps_destroyed,
+                                       an_insert_location *insert_location)
+/*
+Destroy any temporaries that are active in the current object lifetime.
+If any destructions are done, *any_temps_destroyed is returned TRUE,
+*statement is turned into a block, statement is set to the new location
+of the original statement, the destructions are inserted at the beginning
+of the block, and *insert_location is returned set to allow insertion after
+the destructions and before the original statement.
+*/
+{
+  a_dynamic_init_ptr dip;
+
+  *any_temps_destroyed = FALSE;
+  for (dip = curr_context->latest_initialization;
+       dip != NULL;
+       dip = dip->next_in_destruction_list) {
+    if (dip->has_temporary_lifetime &&
+        !dip->is_freeing_of_storage_on_exception &&
+        !dip->destruction_is_for_partially_constructed_aggregate &&
+        !dip->is_guard_var_for_local_static_var_init) {
+      /* Found a destruction for a temporary.  */
+      /* If this is the first one, make an insert location by rewriting
+         the statement as a block. */
+      if (!*any_temps_destroyed) {
+        *any_temps_destroyed = TRUE;
+        turn_statement_into_block(*statement, insert_location, statement);
+      }  /* if */
+      /* Generate the cleanup action. */
+      gen_one_destruction(dip, insert_location);
+    }  /* if */
+  }  /* for */
+}  /* destroy_curr_lifetime_temporaries */
+
+
+static void destroy_long_lifetime_temporaries_before_statement(
+                                                    a_statement_ptr *statement)
+/*
+Destroy any long lifetime temporaries that are presently active.
+The destruction code is inserted preceding the indicated statement.
+If the statement is turned into a block, *statement will be updated
+on return to point to the new location of the original statement.
+Called only in long lifetime temporaries mode.
+*/
+{
+  a_boolean          any_temps_destroyed = FALSE;
+  a_boolean          need_to_destroy_temps;
+  an_insert_location insert_location;
+
+  /* We need to destroy the temporaries only if the statement is reachable
+     by flowing into it from the preceding code.  For statements other than
+     labels, assume the statement is reachable because we don't know. */
+  need_to_destroy_temps = FALSE;
+  if ((*statement)->kind != (a_statement_kind)stmk_label ||
+      (*statement)->variant.label.ptr->reachable_by_fall_through) {
+    need_to_destroy_temps = TRUE;
+  }  /* if */
+#if GENERATE_EH_TABLES
+  if (exceptions_enabled) {
+    /* If necessary, adjust the cleanup region table to reflect the
+       fact that the temporaries are no longer in the cleanup chain. */
+    adjust_region_table_to_remove_long_lifetime_temps(need_to_destroy_temps);
+  }  /* if */
+#endif /* GENERATE_EH_TABLES */
+  if (need_to_destroy_temps) {
+    /* Go through the list of destructions, find the ones for temporaries,
+       and generate destruction code. */
+    destroy_curr_lifetime_temporaries(statement, &any_temps_destroyed,
+                                      &insert_location);
+  }  /* if */
+  if (exceptions_enabled && any_temps_destroyed) {
+    /* Set the current cleanup state, but not if the current statement
+       is a label (because in that case it will be set in a moment
+       anyway). */
+    if ((*statement)->kind != (a_statement_kind)stmk_label) {
+      insert_code_to_indicate_cleanup_state(curr_context->curr_cleanup_state,
+                                            &insert_location,
+                                            /*unreachable=*/FALSE);
+    }  /* if */
+  }  /* if */
+}  /* destroy_long_lifetime_temporaries_before_statement */
+
+
+/*
+Return TRUE if the indicated statement is a do-nothing statement
+created by IL lowering (presumably, it was some other kind of statement
+and it was replaced by something else; see turn_statement_into_noop).
+*/
+#define is_noop_statement(statement)                                  \
+  ((statement)->kind == (a_statement_kind)stmk_block &&               \
+   (statement)->variant.block.statements == NULL &&                   \
+   seq_number_from_stmt_source_position((statement)->                 \
+                 variant.block.extra_info->final_position) == 0)
+
+
+void lower_statement_list(a_statement_ptr statement_list,
+                          a_statement_ptr *p_last_statement)
+/*
+Do IL lowering of the indicated list of statements and everything under it.
+Return a pointer to the last statement in *p_last_statement, or NULL if
+there are no statements on the list.
+*/
+{
+  a_statement_ptr        statement, statement_next, last_statement = NULL;
+  a_statement_ptr        eff_statement;
+  an_object_lifetime_ptr next_lifetime;
+  a_boolean              stmt_begins_label_lifetime;
+
+  for (statement = statement_list;
+       statement != NULL;
+       statement = statement_next) {
+    /* Save the "next" pointer now, so that any statements inserted by lowering
+       will not be lowered (in particular, lowering of stmk_init statements
+       inserts statements, and the expressions therein should not be lowered
+       again). */
+    statement_next = statement->next;
+    eff_statement = statement;
+    set_position_from_stmt_source_position(code_pos_for_lowering,
+                                           statement->position);
+    error_position = code_pos_for_lowering;
+    /* See if a new object lifetime begins at this statement because
+       it is or contains a label. */
+    stmt_begins_label_lifetime = FALSE;
+    next_lifetime = curr_context->successor_lifetime_at_statement;
+    if (next_lifetime != NULL &&
+        (a_statement_ptr)next_lifetime->entity.ptr == statement) {
+      /* A new object lifetime begins at this statement. */
+      stmt_begins_label_lifetime = TRUE;
+      if (long_lifetime_temps) {
+        /* Destroy any long lifetime temporaries.  If the statement is turned
+           into a block, eff_statement will be updated to point to the original
+           statement. */
+        destroy_long_lifetime_temporaries_before_statement(&eff_statement);
+      }  /* if */
+    }  /* if */
+    /* Lower a statement. */
+    lower_statement(eff_statement);
+    if (stmt_begins_label_lifetime) {
+      /* Start a new object lifetime because of a label. */
+      begin_block_label_object_lifetime(next_lifetime);
+    }  /* if */
+    /* Remove extra no-op statements (empty blocks) left in the statement
+       sequence by lowering of some statements (e.g., stmk_init).
+       Note that this is done in a way that doesn't change the address
+       of the first statement on the list.  In particular, that means
+       a block containing just a no-op statement cannot be changed. */
+    if (is_noop_statement(statement) && statement->next != statement_next) {
+      /* This is a no-op statement followed by a statement generated
+         by IL lowering, so we can copy the generated statement on top
+         of the no-op statement.  Note that in general we cannot move a
+         statement to a different address, since back ends may depend on
+         the address to establish identity, but in this case we can because
+         the generated statement is presumably part of the expansion of
+         the statement that's now a no-op. */
+      a_statement_ptr next_stmt = statement->next->next;
+      copy_statement(statement->next, statement);
+      statement->next = next_stmt;
+    }  /* if */
+    /* Keep track of the last statement (so far) in the statement list. */
+    last_statement = statement;
+    /* If there were statements inserted after the current statement, find
+       the last of those statements.  Those inserted statements have already
+       been lowered. */
+    while (last_statement->next != statement_next) {
+      last_statement = last_statement->next;
+      check_assertion_str(last_statement != NULL,
+                          "lower_statement_list: did not find statement_next");
+    }  /* while */
+  }  /* for */
+  *p_last_statement = last_statement;
+}  /* lower_statement_list */
+
+#if INDICATE_CLEANUP_STATE_IN_UNREACHABLE_CODE
+
+static void reset_cleanup_state_at_unreachable_point(a_statement_ptr statement)
+/*
+For the partially-lowered EH modes, we have to assume that the instruction
+used to indicate the current cleanup state may be used to create a table
+rather than being left as an executable instruction.  To accommodate that,
+we insert instructions to set the cleanup state at certain points that
+are unreachable code (i.e., following transfers of control and throws).
+An instruction to indicate the cleanup state is inserted following the
+indicated statement.
+*/
+{
+  if (exceptions_enabled) {
+    an_insert_location insert_location;
+    set_insert_location(statement, &insert_location);
+    insert_code_to_indicate_cleanup_state(curr_context->curr_cleanup_state,
+                                          &insert_location,
+                                          /*unreachable=*/TRUE);
+  }  /* if */
+}  /* reset_cleanup_state_at_unreachable_point */
+
+#endif /* INDICATE_CLEANUP_STATE_IN_UNREACHABLE_CODE */
+
+#if DO_FULL_PORTABLE_EH_LOWERING
+/*ARGSUSED*/  /* <-- "statement" is not used in that case. */
+#endif /* DO_FULL_PORTABLE_EH_LOWERING */
+static void reset_cleanup_state_at_transfer_of_control(
+                                               a_statement_ptr statement,
+                                               a_statement_ptr block_statement)
+/*
+"statement" points to a transfer of control statement (goto, return)
+that has just been lowered.  Adjust the current cleanup state after the
+transfer of control.  This is necessary because the cleanup state is
+updated as destructions are generated preceding the transfer of
+control, so it no longer indicates the most-constructed state.
+In addition, for partially-lowered EH configurations a statement
+must be inserted after the statement to re-establish that
+most-constructed state.  (Note that the statement is being inserted
+as unreachable code.  The assumption is that the instruction may be
+used to build a table, rather than being something executable.)
+block_statement points to the block statement of which statement is
+the last statement.
+*/
+{
+  /* Don't put out the adjustment at the end of a function.  It's
+     not necessary and it can be confusing to back ends when an epilogue
+     label for a destructor follows. */
+  if (curr_context->scope != innermost_function_scope ||
+      block_statement->next != NULL ||
+      innermost_function_scope->assoc_block->kind !=
+                                                (a_statement_kind)stmk_block ||
+      last_statement_in_block(innermost_function_scope->assoc_block) !=
+                                                             block_statement) {
+    set_curr_cleanup_state_to_latest_initialization();
+#if INDICATE_CLEANUP_STATE_IN_UNREACHABLE_CODE
+    reset_cleanup_state_at_unreachable_point(statement);
+#endif /* INDICATE_CLEANUP_STATE_IN_UNREACHABLE_CODE */
+  }  /* if */
+}  /* reset_cleanup_state_at_transfer_of_control */
+
+
+static void lower_switch_clause_list(
+                                    a_switch_clause_ptr    clause_list,
+                                    a_statement_ptr        between_clause_list,
+                                    an_object_lifetime_ptr switch_lifetime)
+/*
+Do IL lowering of the indicated switch clause list and everything under it.
+If the switch statement has an associated lifetime, switch_lifetime points to
+it; otherwise, switch_lifetime is NULL.  between_clause_list, if non-NULL,
+points to some segments on the body statement list that originally appeared
+between clauses of the switch.  They are processed at the proper points.
+*/
+{
+  a_switch_clause_ptr    clause;
+  a_statement_ptr        clause_statements, last_statement;
+  an_insert_location     insert_location;
+  an_object_lifetime_ptr lifetime;
+  a_boolean              advance_to_next_lifetime = FALSE;
+  a_dynamic_init_ptr     saved_curr_cleanup_state =
+                                              curr_context->curr_cleanup_state;
+
+  /* Find the first switch clause lifetime. */
+  if (switch_lifetime != NULL) {
+    lifetime = label_successor_lifetime(switch_lifetime,
+                                        /*switch_clause=*/TRUE);
+  } else {
+    lifetime = NULL;
+  }  /* if */
+  /* Loop through the switch clauses. */
+  for (clause = clause_list; clause != NULL; clause = clause->next) {
+    /* Lower the case label constants. */
+    /* They have their own source positions. */
+    lower_constant_list(clause->constant_list);
+    /* If the switch clause contains a statement, get a source position from
+       that and use it as the position for any code created. */
+    if (clause->statements != NULL) {
+      set_position_from_stmt_source_position(code_pos_for_lowering,
+                                             clause->statements->position);
+    } else {
+      set_position_from_stmt_source_position(code_pos_for_lowering,
+                                             clause->break_position);
+    }  /* if */
+    error_position = code_pos_for_lowering;
+    /* Get the statement list before any insertions done for the start
+       of an object lifetime. */
+    clause_statements = clause->statements;
+    /* At the start of each switch clause, the cleanup state is as it was
+       at the end of the switch expression. */
+    curr_context->curr_cleanup_state = saved_curr_cleanup_state;
+    /* See if this clause is associated with the next object lifetime
+       in sequence. */
+    if (lifetime != NULL &&
+        (a_switch_clause_ptr)lifetime->entity.ptr == clause) {
+      /* A different object lifetime begins at the beginning of this
+         clause. */
+#if GENERATE_EH_TABLES
+      if (exceptions_enabled && long_lifetime_temps) {
+        /* If necessary, adjust the cleanup region table to reflect the
+           fact that the temporaries are no longer in the cleanup chain. */
+        adjust_region_table_to_remove_long_lifetime_temps(
+                                             /*need_regions_for_temps=*/FALSE);
+      }  /* if */
+#endif /* GENERATE_EH_TABLES */
+      begin_switch_clause_object_lifetime(lifetime);
+      advance_to_next_lifetime = TRUE;
+    }  /* if */
+    lower_statement_list(clause_statements, &last_statement);
+    if (switch_lifetime != NULL) {
+      /* Generate any cleanup actions required at the end of the
+         clause.  Note that the implicit "break" is only used at the
+         top level within a switch; "break" statements from deeper
+         (e.g., inside nested blocks) will be rendered as gotos. */
+      if (clause->implied_break_at_end) {
+        /* There is an implicit "break" at the end of the clause. */
+        if (any_cleanup_actions(switch_lifetime)) {
+          if (last_statement == NULL) {
+            /* The clause is empty, so add a block statement and insert inside
+               it. */
+            clause->statements = alloc_statement((a_statement_kind)stmk_block);
+            set_block_start_insert_location(clause->statements,
+                                            &insert_location);
+          } else {
+            /* Insert after the last statement. */
+            set_insert_location(last_statement, &insert_location);
+          }  /* if */
+          gen_cleanup_actions(switch_lifetime, &insert_location);
+        }  /* if */
+      } else {
+        /* The end of the switch clause is unreachable because of a transfer
+           of control or a throw. */
+        /* For a transfer of control, the current cleanup state will have
+           been adjusted to the most-constructed state.  For a throw,
+           however, it will not have been, so adjust it now. */
+        if (curr_context->curr_cleanup_state != saved_curr_cleanup_state) {
+          curr_context->curr_cleanup_state = saved_curr_cleanup_state;
+#if INDICATE_CLEANUP_STATE_IN_UNREACHABLE_CODE
+          reset_cleanup_state_at_unreachable_point(last_statement);
+#endif /* INDICATE_CLEANUP_STATE_IN_UNREACHABLE_CODE */
+        }  /* if */
+      }  /* if */
+      if (advance_to_next_lifetime) {
+        while (between_clause_list != NULL) {
+          /* Check whether the statements at the front of the between-clause
+             list fall after this clause. */
+          a_statement_ptr prev_stmt;
+          a_statement_ptr stmt = between_clause_list;
+          check_assertion(stmt->kind == (a_statement_kind)stmk_label);
+          if (stmt->variant.label.lifetime != lifetime) break;
+          /* Yes, this label and code should be processed here. */
+          /* Process code up to the next label, leave the rest on the
+             list for later processing (possibly immediately). */
+          for (;;) {
+            prev_stmt = between_clause_list;
+            between_clause_list = between_clause_list->next;
+            if (between_clause_list == NULL) break;
+            if (between_clause_list->kind == (a_statement_kind)stmk_label) {
+              /* Break the current list before this next label. */
+              prev_stmt->next = NULL;
+              break;
+            }  /* if */
+          }  /* for */
+          lower_statement_list(stmt, &last_statement);
+          /* Reattach the segment processed to the whole statement list. */
+          prev_stmt->next = between_clause_list;
+        }  /* while */
+        lifetime = label_successor_lifetime(lifetime, /*switch_clause=*/TRUE);
+        advance_to_next_lifetime = FALSE;
+      }  /* if */
+    }  /* if */
+  }  /* for */
+  check_assertion_str(between_clause_list == NULL,
+           "lower_switch_clause_list: not all between-clause stmts processed");
+}  /* lower_switch_clause_list */
+
+
+static void find_label_between_switch_clauses(
+                                          a_statement_ptr statement_list,
+                                          a_statement_ptr *between_clause_list,
+                                          a_statement_ptr *prev_stmt)
+/*
+statement_list is the list of statements in the body statement of a switch
+clause.  Look for segments on that list that correspond to code that was
+between switch clauses in the source program.  Such segments begin with
+a label whose object lifetime places it inside the switch clauses.
+Set *between_clause_list to point to the first of such segments if
+one is found, or to NULL otherwise.  Set *prev_stmt to the statement
+preceding *between_clause_list, or to NULL if it is the first statement on
+the list or *between_clause_list is returned NULL.
+*/
+{
+  a_statement_ptr stmt;
+
+  *between_clause_list = NULL;
+  /* Look for labels on the statement list, and look at those to see whether
+     they indicate they are inside an object lifetime associated with
+     a switch clause. */
+  for (*prev_stmt = NULL, stmt = statement_list;
+       stmt != NULL;
+       *prev_stmt = stmt, stmt = stmt->next) {
+    if (stmt->kind == (a_statement_kind)stmk_label) {
+      an_object_lifetime_ptr lifetime = stmt->variant.label.lifetime;
+      if (lifetime != NULL) {
+        if (lifetime->kind == (an_object_lifetime_kind)olk_block_after_label &&
+            lifetime->entity.kind == (a_byte_il_entry_kind)iek_switch_clause) {
+          /* This label appears between switch clauses. */
+          *between_clause_list = stmt;
+          break;
+        }  /* if */
+      }  /* if */
+    }  /* if */
+  }  /* for */
+}  /* find_label_between_switch_clauses */
+
+
+void turn_statement_into_block(a_statement_ptr        statement,
+                               an_insert_location_ptr insert_location,
+                               a_statement_ptr        *orig_statement)
+/*
+Turn a statement into a block containing a copy of the statement, and
+set *insert_location so that statements can be inserted at the beginning
+of the block (i.e., in front of the original statement).  *orig_statement
+is set to point to the original statement in its new location.
+*/
+{
+  change_statement_into_block(statement, orig_statement);
+  /* Insert at the start of the added block. */
+  set_block_start_insert_location(statement, insert_location);
+}  /* turn_statement_into_block */
+
+
+void put_block_around_try_block(a_statement_ptr        statement,
+                                an_insert_location_ptr insert_location,
+                                a_statement_ptr        *orig_statement)
+/*
+Turn a try-block statement into a block containing a copy of the statement,
+and set *insert_location so that statements can be inserted at the beginning
+of the block (i.e., in front of the original statement).  *orig_statement
+is set to point to the original statement in its new location.  Copy the
+source position information from the original statement into the new
+block statement (this makes it easy to determine the opening brace
+position on a function whose top statement is a function-try-block once
+the try-block has been rewritten).
+*/
+{
+  a_statement_ptr        orig_stmt;
+  a_stmt_source_position final_position;
+
+  check_assertion(statement->kind == (a_statement_kind)stmk_try_block);
+  turn_statement_into_block(statement, insert_location, orig_statement);
+  orig_stmt = *orig_statement;
+  statement->position = orig_stmt->position;
+#if EXTRA_SOURCE_POSITIONS_IN_IL
+  final_position = orig_stmt->end_position;
+  statement->end_position = final_position;
+#else /* !EXTRA_SOURCE_POSITIONS_IN_IL */
+  /* Get the closing brace position on the final catch clause. */
+  { a_try_supplement_ptr tsp;
+    a_handler_ptr        handler;
+    tsp = orig_stmt->variant.try_block;
+    for (handler = tsp->handlers;
+         handler->next != NULL;
+         handler = handler->next) {}
+    final_position = handler->statement->variant.block.extra_info->
+                                                                final_position;
+  }
+#endif /* EXTRA_SOURCE_POSITIONS_IN_IL */
+  statement->variant.block.extra_info->final_position = final_position;
+}  /* put_block_around_try_block */
+
+
+static void turn_statement_into_block_transferring_pragma(
+                                        a_statement_ptr        statement,
+                                        an_insert_location_ptr insert_location,
+                                        a_statement_ptr        *orig_statement,
+                                        a_scope_ptr            scope)
+/*
+Turn a statement into a block containing a copy of the statement, and
+set *insert_location so that statements can be inserted at the beginning
+of the block (i.e., in front of the original statement).  *orig_statement
+is set to point to the original statement in its new location.  If the
+original statement has an associated pragma, move it to the copy.
+scope points to the scope immediately surrounding the original statement.
+*/
+{
+  turn_statement_into_block(statement, insert_location, orig_statement);
+  if (statement->has_associated_pragma) {
+    /* The original statement has an associated pragma (or list of pragmas).
+       Reattach it/them to the copy. */
+    a_pragma_ptr assoc_pragma, prev_assoc_pragma = NULL;
+    while ((assoc_pragma = find_assoc_pragma((char *)statement,
+                                             scope,
+                                             (a_type_ptr)NULL,
+                                             prev_assoc_pragma)) != NULL) {
+      /* Relink the pragma to the copy of the original statement. */
+      assoc_pragma->entity.ptr = (char *)*orig_statement;
+      prev_assoc_pragma = assoc_pragma;
+    }  /* while */
+    statement->has_associated_pragma = FALSE;
+    (*orig_statement)->has_associated_pragma = TRUE;
+  }  /* if */
+}  /* turn_statement_into_block_transferring_pragma */
+
+
+void turn_branch_into_block(a_statement_ptr        statement,
+                            an_insert_location_ptr insert_location,
+                            a_statement_ptr        *orig_statement)
+/*
+Turn a branch statement (goto or return) into a block, and set *insert_location
+so that statements can be inserted at the beginning of the block (i.e.,
+in front of the original branch statement).  *orig_statement is set to point
+to the original statement in its new location.
+*/
+{
+  turn_statement_into_block(statement, insert_location, orig_statement);
+  /* We know the original statement is a branch of some sort, so
+     the end of the block is not reachable. */
+  statement->variant.block.extra_info->end_of_block_reachable = FALSE;
+}  /* turn_branch_into_block */
+
+
+a_context_ptr context_for_lifetime(an_object_lifetime_ptr lifetime)
+/*
+Find and return a pointer to the context associated with the given object
+lifetime.  The lifetime must be present on the current context stack.
+*/
+{
+  a_context_ptr context;
+
+  for (context = curr_context;
+       context != NULL &&
+       (!context->new_lifetime || context->lifetime != lifetime);
+       context = context->parent) {}
+  check_assertion_str(context != NULL,
+                      "context_for_lifetime: lifetime not found");
+  return context;
+}  /* context_for_lifetime */
+
+
+static a_dynamic_init_ptr first_destruction_in_unordered_set(
+                                                   a_dynamic_init_ptr orig_dip)
+/*
+orig_dip points to a destruction that is a member of an unordered set.
+Find and return a pointer to the first member of the set (i.e., the first
+in order on the next_in_destruction_list field).
+*/
+{
+  a_dynamic_init_ptr dip, first_in_unordered_set = NULL;
+
+  for (dip = orig_dip->lifetime->destructions;
+       ;
+       dip = dip->next_in_destruction_list) {
+    check_assertion(dip != NULL);
+    if (dip->unordered) {
+      if (first_in_unordered_set == NULL) {
+        /* Remember the first in a set of unordered entries. */
+        first_in_unordered_set = dip;
+      }  /* if */
+    } else {
+      first_in_unordered_set = NULL;
+    }  /* if */
+    /* Stop on reaching the entry we are looking for. */
+    if (dip == orig_dip) break;
+  }  /* for */
+  return first_in_unordered_set;
+}  /* first_destruction_in_unordered_set */
+
+
+static void dump_pending_cleanup_state_setting(
+                                     a_boolean          *something_pending,
+                                     a_dynamic_init_ptr pending_cleanup_state,
+                                     an_insert_location *insert_location)
+/*
+If *something_pending is TRUE, pending_cleanup_state indicates a cleanup
+state which code should should have been emitted to establish.  The output
+was delayed in the hope that it could be eliminated if another
+cleanup-state-set came next.  That hasn't happened, so put out the
+code to indicate the cleanup state (inserting it at insert_location), and
+reset *something_pending to FALSE.
+*/
+{
+  if (*something_pending) {
+    curr_context->curr_cleanup_state = pending_cleanup_state;
+    insert_code_to_indicate_cleanup_state(pending_cleanup_state,
+                                          insert_location,
+                                          /*unreachable=*/FALSE);
+    *something_pending = FALSE;
+  }  /* if */
+}  /* dump_pending_cleanup_state_setting */
+
+
+static a_boolean gen_cleanup_actions_or_check_if_needed(
+                                        an_object_lifetime_ptr outer_lifetime,
+                                        an_insert_location_ptr insert_location,
+                                        a_boolean              check_only)
+/*
+Generate any cleanup actions required to exit from the current context
+(as indicated by curr_object_lifetime and curr_context) through
+outer_lifetime, inclusive.  Insert the code for the cleanup at
+*insert_location.  If any cleanup code was needed, return TRUE.
+If check_only is TRUE, just return that value; do not generate any
+code.
+*/
+{
+  a_boolean              any_cleanup_needed = FALSE, skip_temporaries = FALSE;
+  a_dynamic_init_ptr     dip = curr_context->latest_initialization;
+  an_object_lifetime_ptr lifetime = curr_object_lifetime;
+  a_boolean              prev_is_catch = FALSE, curr_is_catch;
+  a_dynamic_init_ptr     pending_cleanup_state = NULL;
+  a_boolean              state_set_pending = FALSE;
+
+  /* Do nothing at all if there are no lifetimes involved. */
+  if (outer_lifetime != NULL) {
+    /* If the current cleanup entry is part of an unordered set, start with the
+       first in the set. */
+    if (dip != NULL && dip->unordered) {
+      dip = first_destruction_in_unordered_set(dip); 
+    }  /* if */
+    /* Loop outward through the indicated scopes.  At each level, there may
+       be destructions from the current position back to the beginning
+       of the lifetime, and there may be cleanup actions associated with the
+       lifetime itself. */
+    for (;;) {
+      curr_is_catch = FALSE;
+      /* Generate destructions in this context. */
+      for (; dip != NULL; dip = dip->next_in_destruction_list) {
+        check_assertion_str(dip->destructible_entity_descr != NULL,
+                 "gen_cleanup_actions_...: missing destructible entity descr");
+        if (dip->has_temporary_lifetime && skip_temporaries) {
+          /* Skipping temporaries, so skip this destruction. */
+        } else if (dip->is_constructor_init ||
+                   dip->destruction_is_for_partially_constructed_aggregate) {
+          /* Also skip entries for constructor inits (in constructors and
+             destructors).  They apply for exception cleanup but not on
+             exit via branch.  Ditto for partial aggregate cleanup,
+             if an exception is thrown before the initialization is
+             completed. */
+          if (exceptions_enabled) {
+            /* When exceptions are enabled, the cleanup state does need to
+               be updated. */
+            pending_cleanup_state = dip->destructible_entity_descr->
+                                cleanup_state_to_set_when_starting_destruction;
+            state_set_pending = TRUE;
+          }  /* if */
+        } else if (dip->is_guard_var_for_local_static_var_init ||
+                   dip->is_freeing_of_storage_on_exception) {
+          /* Remove the cleanup entry that requests clearing the guard
+             variable for a local static variable initialization, or
+             that requests freeing of the storage allocated for a "new".
+             There is no actual cleanup action; the current cleanup state
+             is just updated. */
+          /* Note that these are present only when exceptions are
+             enabled. */
+          pending_cleanup_state = dip->destructible_entity_descr->
+                                cleanup_state_to_set_when_starting_destruction;
+          state_set_pending = TRUE;
+        } else if (dip->variable == NULL &&
+                   dip->destructible_entity_descr->init_pos_descr.variable ==
+                                               return_value_pointer_variable) {
+          /* This is the initialization of the parameter substituted for the
+             return value optimization variable.  The destruction doesn't get
+             done on exit from the routine (the caller does it). */
+        } else {
+          /* Normal case -- a destruction is needed. */
+          any_cleanup_needed = TRUE;
+          if (check_only) goto done;
+          dump_pending_cleanup_state_setting(&state_set_pending,
+                                             pending_cleanup_state,
+                                             insert_location);
+          gen_one_destruction(dip, insert_location);
+        }  /* if */
+      }  /* for */
+      /* Finished the list of destructions in this context. */
+      { a_scope_ptr            scope;
+        /* In some cases, the context itself requires cleanup. */
+        if (lifetime->kind == (an_object_lifetime_kind)olk_try_block) {
+          /* Exit from a "try" block. */
+          if (innermost_function_scope->variant.routine.ptr->special_kind ==
+                                     (a_special_function_kind)sfk_destructor &&
+              context_for_lifetime(lifetime)->is_function_try_block &&
+              !prev_is_catch) {
+            /* In the function-body of a function-try-block of a destructor,
+               a return does not leave the destructor directly.  It goes
+               to the member and base destruction code in the epilogue, which
+               is still inside the try block.  So do not pop the try block
+               here.  Note that an exit from a catch clause of a
+               function-try-block of a destructor does pop the try block. */
+          } else {
+            any_cleanup_needed = TRUE;
+            if (check_only) goto done;
+            dump_pending_cleanup_state_setting(&state_set_pending,
+                                               pending_cleanup_state,
+                                               insert_location);
+            cleanup_on_exit_from_try_block(context_for_lifetime(lifetime),
+                                    (a_try_supplement_ptr)lifetime->entity.ptr,
+                                           insert_location);
+          }  /* if */
+        } else if ((an_il_entry_kind)lifetime->entity.kind == iek_scope &&
+                   (scope = (a_scope_ptr)lifetime->entity.ptr,
+                    (scope->kind == (a_scope_kind)sck_block &&
+                     scope->variant.assoc_handler != NULL))) {
+          /* Exit from a "catch" clause. */
+          any_cleanup_needed = TRUE;
+          if (check_only) goto done;
+          dump_pending_cleanup_state_setting(&state_set_pending,
+                                             pending_cleanup_state,
+                                             insert_location);
+          cleanup_on_exit_from_catch(scope->variant.assoc_handler,
+                                     insert_location);
+          curr_is_catch = TRUE;
+        }  /* if */
+      }
+      /* Stop when the outer lifetime has been processed. */
+      if (lifetime == outer_lifetime) break;
+      /* Continuing into the parent. */
+      /* The lifetime indicates where to start in the destructions list
+         of the parent. */
+      dip = lifetime->parent_destruction_sublist;
+      skip_temporaries = FALSE;
+      if (lifetime->kind == (an_object_lifetime_kind)olk_block_after_label) {
+        /* We're going from an olk_block_after_label to a previous lifetime
+           in the same scope, so skip temporaries in the previous lifetime,
+           because temporaries will have been destroyed at the label. */
+        skip_temporaries = TRUE;
+      }  /* if */
+      lifetime = lifetime->parent_lifetime;
+      prev_is_catch = curr_is_catch;
+    }  /* for */
+    /* Output any pending code to set the cleanup state, unless we are
+       at the outermost level in a function in the fully-lowered mode
+       (in that case, the global variable will be reset to the value for
+       the caller in a moment anyway). */
+    if (state_set_pending
+#if DO_FULL_PORTABLE_EH_LOWERING
+        && !(lifetime->kind == (an_object_lifetime_kind)olk_block &&
+             lifetime->entity.ptr == (char *)innermost_function_scope)
+#endif /* DO_FULL_PORTABLE_EH_LOWERING */
+                         ) {
+      any_cleanup_needed = TRUE;
+      if (check_only) goto done;
+      dump_pending_cleanup_state_setting(&state_set_pending,
+                                         pending_cleanup_state,
+                                         insert_location);
+    }  /* if */
+  }  /* if */
+done:
+  return any_cleanup_needed;
+}  /* gen_cleanup_actions_or_check_if_needed */
+
+
+void gen_cleanup_actions(an_object_lifetime_ptr outer_lifetime,
+                         an_insert_location_ptr insert_location)
+/*
+Generate any cleanup actions required to exit from the current context
+(as indicated by curr_object_lifetime and curr_context) through
+outer_lifetime, inclusive.  Insert the code for the cleanup at
+*insert_location.
+*/
+{
+  (void)gen_cleanup_actions_or_check_if_needed(outer_lifetime, insert_location,
+                                               /*check_only=*/FALSE);
+}  /* gen_cleanup_actions */
+
+
+static a_boolean any_cleanup_actions(an_object_lifetime_ptr outer_lifetime)
+/*
+Return TRUE if any cleanup actions are required to exit from the current
+context (as indicated by curr_object_lifetime and curr_context) through
+outer_lifetime, inclusive.
+*/
+{
+  a_boolean any_cleanup_needed = gen_cleanup_actions_or_check_if_needed(
+                                                    outer_lifetime,
+                                                    (an_insert_location *)NULL,
+                                                    /*check_only=*/TRUE);
+  return any_cleanup_needed;
+}  /* any_cleanup_actions */
+
+
+static void gen_goto_cleanup_actions(a_statement_ptr statement)
+/*
+Generate any cleanup actions required preceding the indicated goto statement.
+*/
+{
+  an_object_lifetime_ptr common_lifetime = statement->variant.label.lifetime;
+
+  /* If not keeping lifetimes in the IL, clear the lifetime pointer. */
+  if (!keep_object_lifetime_info_in_lowered_il) {
+    statement->variant.label.lifetime = NULL;
+  }  /* if */
+  /* The goto statement has a pointer to an object lifetime that is the
+     innermost object lifetime that it has in common with the label.
+     Generate cleanup actions for all lifetimes from the current position
+     out to the indicated lifetime. */
+  /* Do nothing if there are no lifetimes involved. */
+  if (common_lifetime != NULL) {
+    an_object_lifetime_ptr outer_lifetime = curr_object_lifetime;
+#if CHECKING
+    if (curr_object_lifetime == NULL) {
+#if DEBUG
+      fprintf(f_debug, "common_lifetime:\n");
+      db_object_lifetime(common_lifetime);
+#endif /* DEBUG */
+      unexpected_condition_str2("gen_goto_cleanup_actions:",
+                       "curr_object_lifetime is NULL, common_lifetime is not");
+    }  /* if */
+#endif /* CHECKING */
+    if (outer_lifetime == common_lifetime) {
+      /* No lifetimes are being exited. */
+      if (long_lifetime_temps) {
+        /* Destroy any long lifetime temporaries.  This is needed for
+           user gotos, for gotos that implement a fallthrough in a switch,
+           but not for gotos to break and continue labels. */
+        a_boolean destroy_temps = TRUE;
+        if (has_name(statement->variant.label.ptr)) {
+          /* Destroy temporaries on a user goto.  This would be a goto
+             forward at the same level. */
+#if MICROSOFT_EXTENSIONS_ALLOWED
+        } else if (statement->variant.label.ptr->leave_label) {
+          /* Destroy temporaries on a __leave. */
+#endif /* MICROSOFT_EXTENSIONS_ALLOWED */
+        } else if (statement->variant.label.ptr->case_fallthrough_label) {
+          /* A switch clause fallthrough label. */
+          /* Don't destroy temporaries if the overall switch statement does
+             not have an associated lifetime, because temporaries from
+             outside the switch are allowed to survive over the switch in
+             that case, and we do not want to destroy them here. */
+          destroy_temps = FALSE;
+          if (curr_object_lifetime->kind ==
+                              (an_object_lifetime_kind)olk_block_after_label &&
+              curr_object_lifetime->entity.kind ==
+                                     (a_byte_il_entry_kind)iek_switch_clause) {
+            /* The current lifetime is associated with a switch clause.
+               Make sure it is the current switch clause, however. */
+            an_object_lifetime_ptr next_lifetime =
+                                          curr_object_lifetime->child_lifetime;
+            if (next_lifetime != NULL &&
+                next_lifetime->kind ==
+                              (an_object_lifetime_kind)olk_block_after_label) {
+              a_statement_ptr stmt;
+              /* Note that a "Duff's Device" case will not have a goto for
+                 a fallthrough (it's not needed), so it won't get here. */
+              check_assertion(next_lifetime->entity.kind ==
+                                      (a_byte_il_entry_kind)iek_switch_clause);
+              stmt =
+                  ((a_switch_clause_ptr)next_lifetime->entity.ptr)->statements;
+              if (stmt != NULL &&
+                  stmt->kind == (a_statement_kind)stmk_label &&
+                  stmt->variant.label.ptr == statement->variant.label.ptr) {
+                /* Yes, the goto is to the beginning of the next switch
+                   clause, and there's a lifetime associated with that
+                   next switch clause, so destroy temporaries now. */
+                destroy_temps = TRUE;
+              }  /* if */
+            }  /* if */
+          }  /* if */
+        } else {
+          /* Other compiler-generated gotos, e.g., for break or continue.
+             Don't destroy temporaries. */
+          destroy_temps = FALSE;
+        }  /* if */
+        if (destroy_temps) {
+          /* Destroy temporaries. */
+          a_boolean          any_temps_destroyed;
+          an_insert_location insert_location;
+          /* If the statement is turned into a block, statement will be
+             updated to point to the original statement. */
+          destroy_curr_lifetime_temporaries(&statement, &any_temps_destroyed,
+                                            &insert_location);
+        }  /* if */
+      }  /* if */
+    } else {
+      /* Some lifetimes are being exited. */
+      /* Find the last lifetime in the cleanup chain rising from the goto that
+         should be terminated, i.e., the one right before common_lifetime. */
+      while (outer_lifetime->parent_lifetime != common_lifetime) {
+        outer_lifetime = outer_lifetime->parent_lifetime;
+#if CHECKING
+        if (outer_lifetime == NULL) {
+#if DEBUG
+          fprintf(f_debug, "common_lifetime:\n");
+          db_object_lifetime(common_lifetime);
+          db_object_lifetime_stack();
+#endif /* DEBUG */
+          unexpected_condition_str2(
+                                "gen_goto_cleanup_actions: common lifetime",
+                                "not found in curr lifetime parents");
+        }  /* if */
+#endif /* CHECKING */
+      }  /* while */
+      /* See if any cleanup actions are required on leaving the indicated
+         lifetimes. */
+      if (any_cleanup_actions(outer_lifetime)) {
+        /* Some cleanup actions are needed.  Generate them. */
+        an_insert_location insert_location;
+        a_statement_ptr    orig_statement;
+        /* Turn the goto into a block so code can be inserted in front
+           of it. */
+        turn_branch_into_block(statement, &insert_location, &orig_statement);
+        gen_cleanup_actions(outer_lifetime, &insert_location);
+        reset_cleanup_state_at_transfer_of_control(orig_statement, statement);
+      }  /* if */
+    }  /* if */
+  }  /* if */
+}  /* gen_goto_cleanup_actions */
+
+
+static void push_scopeless_compound_stmt(a_statement_ptr stmt)
+/*
+We are entering the indicated statement (a compound statement without
+an associated scope).  Add an entry for it on the front of the list of
+such statements attached to the current entry on the context stack.
+*/
+{
+  a_scopeless_compound_stmt_ptr scsp;
+
+  /* Get an entry to put on the list. */
+  if (avail_scopeless_compound_stmts != NULL) {
+    /* Reuse a freed entry. */
+    scsp = avail_scopeless_compound_stmts;
+    avail_scopeless_compound_stmts = scsp->next;
+  } else {
+    /* Allocate a new entry. */
+    scsp = (a_scopeless_compound_stmt_ptr)
+                                   alloc_fe(sizeof(a_scopeless_compound_stmt));
+#if DEBUG
+    num_scopeless_compound_stmts_allocated++;
+#endif /* DEBUG */
+  }  /* if */
+  /* Add the entry to the front of the list. */
+  scsp->next = curr_context->scopeless_compound_stmts;
+  curr_context->scopeless_compound_stmts = scsp;
+  scsp->stmt = stmt;
+  /* Use a new local temporaries list while within this statement. */
+  scsp->saved_local_temporaries = curr_context->local_temporaries;
+  curr_context->local_temporaries = NULL;
+}  /* push_scopeless_compound_stmt */
+
+
+static void push_block_statement_context(
+                                  a_statement_ptr    block_statement,
+                                  a_context          *context,
+                                  a_boolean          *context_pushed,
+                                  a_boolean          *new_lifetime,
+                                  a_dynamic_init_ptr *saved_curr_cleanup_state)
+/*
+Push a context and start an object lifetime, if necessary, for the
+indicated block statement.  If a context is pushed, context (a local
+variable in the caller) is used as the stack entry and *context_pushed
+is returned TRUE.  *new_lifetime is returned TRUE if a new object lifetime
+is begun.  The value of curr_context->curr_cleanup_state is saved in
+*saved_curr_cleanup_state so it can be restored at the end of the block.
+*/
+{
+  a_block_ptr            block = block_statement->variant.block.extra_info;
+  a_scope_ptr            scope = block->assoc_scope;
+  an_object_lifetime_ptr lifetime = block->lifetime;
+
+  *context_pushed = FALSE;
+  *new_lifetime = FALSE;
+  *saved_curr_cleanup_state = curr_context->curr_cleanup_state;
+  if (scope != NULL || lifetime != NULL) {
+    push_context(context, scope, lifetime);
+    *context_pushed = TRUE;
+    *new_lifetime = curr_context->new_lifetime;
+    if (scope != NULL) lifetime = scope->lifetime;
+  } else if (block_statement == innermost_function_scope->assoc_block) {
+    /* For the topmost block in a function, assoc_scope is NULL, so
+       no push_context is done.  That's correct, because the caller has
+       done the push_context already.  A new lifetime may begin here,
+       however. */
+    scope = innermost_function_scope;
+    lifetime = scope->lifetime;
+    *new_lifetime = (lifetime != NULL);
+  } else {
+    /* Keep track of compound statements without scopes that we are inside of,
+       so they can be used to allocate temporaries. */
+    push_scopeless_compound_stmt(block_statement);
+  }  /* if */
+  if (*new_lifetime) {
+    /* A new lifetime was pushed. */
+    /* Do initial processing for the lifetime (e.g., generate conditional
+       flag variables). */
+    an_insert_location insert_location;
+    set_block_start_insert_location(block_statement, &insert_location);
+    begin_block_object_lifetime(lifetime, &insert_location);
+  }  /* if */
+}  /* push_block_statement_context */
+
+
+static void pop_scopeless_compound_stmt(void)
+/*
+We are leaving a compound statement with no associated scope.  Take its
+entry off the list of such statements attached to the current entry on
+the context stack.
+*/
+{
+  a_scopeless_compound_stmt_ptr scsp = curr_context->scopeless_compound_stmts;
+
+  check_assertion(scsp != NULL);
+  /* Reusable temporaries in this scope can no longer be reused. */
+  free_temporary_list_entry_list(curr_context->local_temporaries);
+  curr_context->local_temporaries = scsp->saved_local_temporaries;
+  /* Remove the entry from the context stack list. */
+  curr_context->scopeless_compound_stmts = scsp->next;
+  /* Put the entry on the available list for potential reuse. */
+  scsp->next = avail_scopeless_compound_stmts;
+  avail_scopeless_compound_stmts = scsp;
+}  /* pop_scopeless_compound_stmt */
+
+
+static void pop_block_statement_context(
+                                   a_statement_ptr    block_statement,
+                                   a_statement_ptr    last_statement,
+                                   a_boolean          context_pushed,
+                                   a_boolean          new_lifetime,
+                                   a_dynamic_init_ptr saved_curr_cleanup_state)
+/*
+Pop a context and end an object lifetime, if necessary, for the
+indicated block statement.  context_pushed indicates whether or
+not a context was pushed and therefore should be popped.  new_lifetime
+indicates whether or not an object lifetime was begun and therefore
+should be ended.  If an object lifetime is ended, generate any cleanup
+actions required at the end of the block.  last_statement points to the
+last statement within the block, or is NULL if there are no statements
+in the block or to ask this routine to find the last statement itself.
+Any cleanup code inserted is placed after the last statement.
+*saved_curr_cleanup_state contains the value that
+curr_context->curr_cleanup_state had at the start of the block.
+*/
+{
+  if (new_lifetime) {
+    a_block_ptr            block = block_statement->variant.block.extra_info;
+    a_scope_ptr            scope = block->assoc_scope;
+    an_object_lifetime_ptr lifetime = block->lifetime;
+    an_insert_location     insert_location;
+
+    /* An object lifetime must be ended.  If there were labels in the
+       block, this may end several object lifetimes.  (That's one reason
+       why we can't just use curr_context->lifetime here.)   Note also
+       that for the topmost block in a function, we end the lifetime
+       here but do not pop the context. */
+    /* If the block was originally empty but some statements were
+       added (e.g., to initialize the catch handler parameter), find the
+       last statement. */
+    if (last_statement == NULL &&
+        block_statement->variant.block.statements != NULL) {
+      last_statement = last_statement_in_block(block_statement);
+    }  /* if */
+    /* Determine the insert location for the end of the block. */
+    if (last_statement == NULL) {
+      /* The block is empty, so insert at its beginning. */
+      set_block_start_insert_location(block_statement, &insert_location);
+    } else {
+      /* Insert after the last statement. */
+      set_insert_location(last_statement, &insert_location);
+    }  /* if */
+    if (block_statement == innermost_function_scope->assoc_block) {
+      scope = innermost_function_scope;
+    }  /* if */
+    if (scope != NULL) lifetime = scope->lifetime;
+    /* Insert any cleanup actions after the last statement in the block
+       if the end of the block is reachable. */
+    if (block->end_of_block_reachable) {
+      gen_cleanup_actions(lifetime, &insert_location);
+    } else {
+      /* The end of the block is not reachable, because of a transfer of
+         control (goto, return) or a throw.  In the case of a transfer,
+         the current cleanup state will have been updated previously.
+         In the case of a throw, however, the current cleanup state may
+         need to be restored to what it was on entry to the block
+         (generating the cleanup actions would do that, but we aren't
+         generating them because the end of the block is not reachable). */
+      if (curr_context->curr_cleanup_state != saved_curr_cleanup_state) {
+        curr_context->curr_cleanup_state = saved_curr_cleanup_state;
+#if INDICATE_CLEANUP_STATE_IN_UNREACHABLE_CODE
+        reset_cleanup_state_at_unreachable_point(last_statement);
+#endif /* INDICATE_CLEANUP_STATE_IN_UNREACHABLE_CODE */
+      }  /* if */
+    }  /* if */
+  }  /* if */
+  if (context_pushed) {
+    /* Pop the context pushed by push_block_statement_context. */
+    pop_context();
+  } else if (block_statement == innermost_function_scope->assoc_block) {
+    /* This is the top-most block in a function. */
+  } else {
+    /* This is a compound statement with no associated scope (or at least
+       it didn't have one when it was pushed). */
+    pop_scopeless_compound_stmt();
+  }  /* if */
+}  /* pop_block_statement_context */
+
+
+static void lower_return_statement(a_statement_ptr statement)
+/*
+Lower an stmk_return statement.
+*/
+{
+  an_expr_node_ptr   return_expr = statement->expr;
+  a_statement_ptr    return_statement, assign_statement;
+  a_routine_ptr      routine = innermost_function_scope->variant.routine.ptr;
+  a_type_ptr         routine_type = skip_typerefs(routine->type);
+  a_boolean          make_block, any_cleanup_on_return;
+  a_dynamic_init_ptr dip;
+  a_variable_ptr     temp_var;
+  an_insert_location insert_location;
+  a_type_ptr         return_type;
+
+  if (return_expr != NULL) {
+    /* Lower the returned expression.  It's an lvalue if the routine returns
+       a reference type. */
+    return_type = routine_type->variant.routine.return_type;
+    lower_full_expr(return_expr, /*is_lvalue=*/is_reference_type(return_type),
+                    (a_statement_ptr)NULL);
+  }  /* if */
+  /* Keep track of whether or not we have already turned the return
+     statement into a block.  We haven't so far. */
+  return_statement = statement;
+  make_block = TRUE;
+  dip = statement->variant.return_dynamic_init;
+  statement->variant.return_dynamic_init = NULL;
+  /* If the routine returns its value via a copy constructor, generate
+     code for the dynamic initialization.  However, if return value
+     optimization applies, just skip the copy constructor call
+     altogether. */
+  if (dip != NULL) {
+    if (innermost_function_scope->variant.routine.
+                                               return_value_variable == NULL) {
+      /* This routine returns its value via a copy constructor.
+         The dynamic initialization entry indicates the operation to
+         be done. */
+      an_init_pos_descr ipd;
+      set_var_indirect_init_pos_descr(return_value_pointer_variable, &ipd);
+      /* Put the return statement under a block so we can insert in
+         front of it. */
+      turn_branch_into_block(statement, &insert_location, &return_statement);
+      make_block = FALSE;
+      lower_dynamic_init(dip, &ipd,
+                         (an_expr_node_ptr)NULL, (an_expr_node_ptr)NULL,
+                         (a_constructor_init_ptr)NULL, LDIO_FULL_EXPR,
+                         /*others_follow_in_aggr=*/FALSE,
+                         &insert_location, (a_boolean *)NULL,
+                         (a_constant **)NULL);
+    } else {
+      /* Return value optimization was done. */
+      if (dip->init_expr_lifetime != NULL) {
+        unbind_object_lifetime(dip->init_expr_lifetime);
+      }  /* if */
+    }  /* if */
+  }  /* if */
+  any_cleanup_on_return =
+                       any_cleanup_actions(innermost_function_scope->lifetime);
+  if (return_expr != NULL && is_void_type(return_type)) {
+    a_statement_ptr expr_stmt;
+    /* A void function returning a void expression.  Change
+         return expr;
+       into
+         {expr; return;}
+    */
+    /* Change the return statement so that it returns nothing. */
+    statement->expr = NULL;
+    /* Note that if we executed the similar code above we wouldn't
+       be executing the code here, because a return can have either
+       a dynamic init entry or an expression, but not both. */
+    check_assertion(make_block);
+    turn_branch_into_block(statement, &insert_location,
+                           &return_statement);
+    make_block = FALSE;
+    /* Insert the expression statement. */
+    expr_stmt = insert_expr_statement(return_expr, &insert_location);
+    set_stmt_pos_to_code_pos_for_lowering(expr_stmt);
+  } else if (any_cleanup_on_return ||
+             (exceptions_enabled &&
+              (innermost_function_scope->lifetime != NULL ||
+               routine_type->variant.routine.extra_info->
+                                           exception_specification != NULL))) {
+    /* Some code will have to be inserted on return, either for
+       cleanup or to pop the exception handling stack entry.  It has
+       to be inserted after the evaluation of the return expression,
+       if any, and before the return, so change
+         return expr;
+       into
+         {temp = expr; return temp;}
+                      ^--- to allow insertion of code here.
+       Don't rewrite constant expressions or the return expression
+       in a constructor (it's "return this;").
+    */
+    if (return_expr != NULL &&
+        !is_invariant_expr(return_expr, /*vars_can_change=*/TRUE) &&
+        routine->special_kind != (a_special_function_kind)sfk_constructor) {
+      /* There is a nonconstant return expression, so use a temporary.
+         Note that the return type cannot call for a copy constructor,
+         or the routine would be returning its value via an added
+         parameter. */
+      temp_var = make_lowered_temporary(return_expr->type);
+      /* Change the return statement to return the temporary's value. */
+      statement->expr = var_rvalue_expr(temp_var);
+      /* Put the return statement under a block so we can insert in
+         front of it. */
+      /* Note that if we executed the similar code above we wouldn't
+         be executing the code here, because a return can have either
+         a dynamic init entry or an expression, but not both. */
+      check_assertion(make_block);
+      turn_branch_into_block(statement, &insert_location,
+                             &return_statement);
+      make_block = FALSE;
+      /* Insert the "temp = return-expr;" statement. */
+      assign_statement = insert_var_assignment_statement(
+                                            temp_var,
+                                            (an_expr_operator_kind)eok_last,
+                                            return_expr, &insert_location);
+      set_stmt_pos_to_code_pos_for_lowering(assign_statement);
+    }  /* if */
+  }  /* if */
+  if (any_cleanup_on_return) {
+    /* Generate any cleanup actions required on exit from the routine. */
+    if (make_block) {
+      /* Turn the return into a block so that code can be inserted
+         in front of the return. */
+      turn_branch_into_block(statement, &insert_location, &return_statement);
+    }  /* if */
+    gen_cleanup_actions(innermost_function_scope->lifetime, &insert_location);
+    reset_cleanup_state_at_transfer_of_control(return_statement, statement);
+  }  /* if */
+  /* Maintain a list of all returns in the routine so that epilogue code
+     can be added for destructors and for exception handling. */
+  add_to_return_memo_list(return_statement);
+}  /* lower_return_statement */
+
+
+static void lower_if_dependent_statements(a_statement_ptr statement)
+/*
+Lower the dependent statements of the indicated "if" statement.
+*/
+{
+  lower_statement(statement->variant.if_stmt.then_statement);
+  lower_statement(statement->variant.if_stmt.else_statement);
+}  /* lower_if_dependent_statements */
+
+
+static void lower_switch_dependent_statement(a_statement_ptr statement)
+/*
+Lower the dependent statement of the indicated "switch" statement.
+*/
+{
+  a_statement_ptr body_statement =
+                                 statement->variant.switch_stmt.body_statement;
+  a_statement_ptr statement_list, last_statement;
+  a_statement_ptr between_clause_list = NULL, prev_stmt = NULL;
+  a_context       context;
+  a_boolean       context_pushed, new_lifetime;
+  a_dynamic_init_ptr
+                  saved_curr_cleanup_state, curr_cleanup_state_after_body;
+
+  /* If there is a body statement that is a block, push a context
+     around the processing of the switch clauses. */
+  if (body_statement != NULL &&
+      body_statement->kind == (a_statement_kind)stmk_block) {
+    /* The body statement is a block. */
+    /* Save the statement list pointer early in case code is inserted
+       to initialize conditional flags. */
+    statement_list = body_statement->variant.block.statements;
+    push_block_statement_context(body_statement, &context,
+                                 &context_pushed, &new_lifetime,
+                                 &saved_curr_cleanup_state);
+    if (new_lifetime) {
+      /* Look for labels in the body statement list that actually appeared
+         between switch clauses, and save them off to the side. */
+      find_label_between_switch_clauses(statement_list, &between_clause_list,
+                                        &prev_stmt);
+      if (between_clause_list != NULL) {
+        /* Take the segments that appeared between switch clauses off the
+           statement list temporarily. */
+        if (prev_stmt == NULL) {
+          statement_list = NULL;
+        } else {
+          prev_stmt->next = NULL;
+        }  /* if */
+      }  /* if */
+    }  /* if */
+    /* lower the statements in the body statement block. */
+    lower_statement_list(statement_list, &last_statement);
+    /* Put the between_clause_list back on the end of the statement_list if
+       it was taken off above. */
+    if (between_clause_list != NULL) {
+      if (prev_stmt == NULL) {
+        statement_list = between_clause_list;
+      } else {
+        prev_stmt->next = between_clause_list;
+      }  /* if */
+    }  /* if */
+    curr_cleanup_state_after_body = curr_context->curr_cleanup_state;
+    curr_context->curr_cleanup_state = saved_curr_cleanup_state;
+    lower_switch_clause_list(statement->variant.switch_stmt.clause_list,
+                             between_clause_list,
+                             new_lifetime ? curr_context->lifetime :
+                                            (an_object_lifetime_ptr)NULL);
+    curr_context->curr_cleanup_state = curr_cleanup_state_after_body;
+    pop_block_statement_context(body_statement, last_statement,
+                                context_pushed, new_lifetime,
+                                saved_curr_cleanup_state);
+  } else {
+    /* There is no body statement, or the body statement is something
+       other than a block statement. */
+    lower_statement(body_statement);
+    lower_switch_clause_list(statement->variant.switch_stmt.clause_list,
+                             (a_statement_ptr)NULL,
+                             (an_object_lifetime_ptr)NULL);
+  }  /* if */
+}  /* lower_switch_dependent_statement */
+
+
+static void lower_condition(a_statement_ptr statement)
+/*
+statement is a statement that has a controlling condition (i.e., it is an
+if, while, for, or switch).  Lower the condition expression (whether it
+is an enk_condition or a normal expression), and lower the dependent
+statement(s) of the statement.  For a "for" loop, also lower the increment
+expression, if any (the initialization expression has already been
+handled).
+*/
+{
+  an_expr_node_ptr expr = statement->expr;
+  a_statement_kind statement_kind = statement->kind;
+  a_boolean        is_switch_stmt =
+                             (statement_kind == (a_statement_kind)stmk_switch);
+
+  if (expr == NULL || expr->kind != (an_expr_node_kind)enk_condition) {
+    /* Normal expression.  Lower the expression and the dependent
+       statement(s). */
+    if (!is_switch_stmt) {
+      /* If, while, and for statements. */
+      /* "for" allows a null expression. */
+      if (expr != NULL) {
+        lower_boolean_controlling_expr(expr, /*is_full_expr=*/TRUE);
+      }  /* if */
+      /* Lower the dependent statement(s). */
+      if (statement_kind == (a_statement_kind)stmk_if) {
+        lower_if_dependent_statements(statement);
+      } else if (statement_kind == (a_statement_kind)stmk_while) {
+        lower_statement(statement->variant.loop_statement);
+      } else {
+        a_for_loop_ptr loop_info;
+        check_assertion(statement_kind == (a_statement_kind)stmk_for);
+        lower_statement(statement->variant.for_loop.statement);
+        loop_info = statement->variant.for_loop.extra_info;
+        if (loop_info->increment != NULL) {
+          lower_full_expr(loop_info->increment, /*is_lvalue=*/FALSE,
+                          (a_statement_ptr)NULL);
+        }  /* if */
+      }  /* if */
+    } else {
+      /* Switch statement. */
+      lower_full_expr(expr, /*is_lvalue=*/FALSE, (a_statement_ptr)NULL);
+      lower_switch_dependent_statement(statement);
+    }  /* if */
+  } else {
+    /* A condition declaration.  Non-loop cases like
+         if (A x = y) { ... }
+       are transformed into
+         {
+           A x = y;
+           if (x) { ... }
+         }
+       The test in the "if" actually uses the expression from the "expr"
+       field of the condition, which is the value of the declared variable
+       converted to a testable type if necessary.  Loop cases like
+         for (w; A x = y; z) { ... }    or  while (A x = y) { ... }
+       are transformed into
+         {                                  {
+           for (w;;) {                        while (1) {
+             A x = y;                           A x = y;
+             if (!x) {                          if (!x) {
+               destroy x if necessary;            destroy x if necessary;
+               goto break_label;                  goto break_label;
+             }                                  }
+             { ... } // Original statement      { ... } // Original statement
+             z;      // Increment code
+             destroy x if necessary;            destroy x if necessary;
+           }                                  }
+           break_label:;                      break_label:;
+         }                                  }
+       Again, the x in "!x" is the value of the declared variable converted
+       to a testable type if necessary.  If the break_label exists already,
+       it and the block around the for/while are not added. */
+    a_condition_supplement_ptr
+                       csp = expr->variant.condition;
+    a_scope_ptr        scope;
+    an_expr_node_ptr   value_expr;
+    an_insert_location insert_location;
+    an_insert_location break_label_insert_location;
+    a_statement_ptr    block_stmt, dep_statement;
+    a_context          context;
+    an_init_pos_descr  ipd;
+    a_label_ptr        break_label;
+    a_boolean          created_break_label = FALSE;
+    a_boolean          is_loop_stmt = 
+                             (statement_kind == (a_statement_kind)stmk_while ||
+                              statement_kind == (a_statement_kind)stmk_for);
+
+    /* Create a new block statement that will be associated with the
+       scope for the condition.  For loops, also create the break label. */
+    if (!is_loop_stmt) {
+      /* For the non-loop statements, the new block statement is made to
+         surround the condition statement. */
+      block_stmt = statement;
+      turn_statement_into_block(statement, &insert_location, &statement);
+    } else {
+      /* For the loop statements, the new block statement is made to
+         surround the dependent statement of the loop. */
+      if (statement_kind == (a_statement_kind)stmk_for) {
+        dep_statement = statement->variant.for_loop.statement;
+      } else {
+        check_assertion(statement_kind == (a_statement_kind)stmk_while);
+        dep_statement = statement->variant.loop_statement;
+      }  /* if */
+      block_stmt = dep_statement;
+      turn_statement_into_block_transferring_pragma(dep_statement,
+                                                    &insert_location,
+                                                    &dep_statement,
+                                                    csp->scope);
+      /* Create a break label for the loop.  If the loop has a break statement
+         already, use it instead of creating a new one. */
+      { a_statement_ptr next_statement = statement->next;
+        if (next_statement != NULL &&
+            next_statement->kind == (a_statement_kind)stmk_label &&
+            next_statement->variant.label.ptr->break_label) {
+          /* There is already a break label. */
+          break_label = next_statement->variant.label.ptr;
+        } else {
+          /* Create a break label.  This involves wrapping the loop statement
+             inside a block statement and putting the label inside the block,
+             following the loop.  Note that this must be done before the
+             context for the condition is pushed, since the surrounding
+             object lifetime must be recorded in the label. */
+          /* Note also that if exceptions are enabled, code to set the
+             cleanup state will be inserted following the label.  That's
+             done later in this routine. */
+          created_break_label = TRUE;
+          turn_statement_into_block(statement, &break_label_insert_location,
+                                    &statement);
+          set_insert_location(statement, &break_label_insert_location);
+          break_label = insert_temp_label(&break_label_insert_location);
+          break_label->break_label = TRUE;
+        }  /* if */
+      }
+      /* Here, break_label points to the break label, found or created. */
+    }  /* if */
+    /* Here, statement points to the statement containing the condition,
+       block_stmt points to the block added, and insert_location is set
+       to insert at the beginning of that block. */
+    /* Attach the condition scope and the block statement to one another. */
+    scope = csp->scope;
+    block_stmt->variant.block.extra_info->assoc_scope = scope;
+    /* Change the condition scope into a normal block scope. */
+    set_scope_kind(scope, (a_scope_kind)sck_block, (a_routine_ptr)NULL);
+    scope->assoc_block = block_stmt;
+    /* Activate the scope and object lifetime for the condition. */
+    push_context(&context, scope, (an_object_lifetime_ptr)NULL);
+    if (scope->lifetime != NULL) {
+      begin_object_lifetime(scope->lifetime, &insert_location);
+    }  /* if */
+    /* Generate code for the initialization, and insert it at the beginning
+       of the new block. */
+    set_var_init_pos_descr(csp->dynamic_init->variable, &ipd);
+    lower_dynamic_init(csp->dynamic_init, &ipd,
+                       (an_expr_node_ptr)NULL, (an_expr_node_ptr)NULL,
+                       (a_constructor_init_ptr)NULL, LDIO_FULL_EXPR,
+                       /*others_follow_in_aggr=*/FALSE,
+                       &insert_location, (a_boolean *)NULL,
+                       (a_constant **)NULL);
+    /* Lower the value expression. */
+    value_expr = csp->expr;
+    if (is_switch_stmt) {
+      lower_full_expr(value_expr, /*is_lvalue=*/FALSE, (a_statement_ptr)NULL);
+    } else {
+      lower_boolean_controlling_expr(value_expr, /*is_full_expr=*/TRUE);
+    }  /* if */
+    /* Here, the condition initialization has been lowered and placed at the
+       beginning of the created block statement.  insert_location gives the
+       insert position following that code.  The value expression for the
+       condition has also been lowered, though not inserted anywhere.  It is
+       pointed to by value_expr. */
+    if (!is_loop_stmt) {
+      /* Non-loop cases.  Put the value expression into the original
+         condition statement in place of the enk_condition node. */
+      statement->expr = value_expr;
+      /* Lower the dependent statement(s) of the condition. */
+      if (is_switch_stmt) {
+        lower_switch_dependent_statement(statement);
+      } else {
+        check_assertion(statement_kind == (a_statement_kind)stmk_if);
+        lower_if_dependent_statements(statement);
+      }  /* if */
+      /* Set the insert location to insert any required destruction code
+         following the condition statement. */
+      set_insert_location(statement, &insert_location);
+    } else {
+      /* Loop cases. */
+      /* Insert
+           if (!value_expr) goto break_label;
+      */
+      { a_statement_ptr goto_stmt, if_stmt;
+
+        goto_stmt = alloc_statement((a_statement_kind)stmk_goto);
+        goto_stmt->variant.label.ptr = break_label;
+        /* The common lifetime for the goto and label is the lifetime of the
+           label. */
+        goto_stmt->variant.label.lifetime =
+                        break_label->variant.exec_stmt->variant.label.lifetime;
+        if_stmt = alloc_statement((a_statement_kind)stmk_if);
+        /* The "if" statement tests the "not" of the value expression. */
+        if_stmt->expr = make_operator_node((an_expr_operator_kind)eok_not,
+                                           value_expr->type, value_expr);
+        /* The dependent statement of the "if" is the "goto break_label". */
+        if_stmt->variant.if_stmt.then_statement = goto_stmt;
+        /* Insert the "if" statement following the initialization code and
+           preceding the dependent statement of the loop. */
+        insert_statement(if_stmt, &insert_location);
+        /* If the condition variable requires destruction, put destruction
+           code in preceding the goto. */
+        gen_goto_cleanup_actions(goto_stmt);
+      }
+      /* Lower the dependent statement of the loop. */
+      lower_statement(dep_statement);
+      set_insert_location(dep_statement, &insert_location);
+      /* Adjust the expression of the loop statement. */
+      if (statement_kind == (a_statement_kind)stmk_for) {
+        a_for_loop_ptr loop_info = statement->variant.for_loop.extra_info;
+        /* The test expression is not needed. */
+        statement->expr = NULL;
+        /* Move the increment expression to a separate statement following
+           the dependent statement. */
+        if (loop_info->increment != NULL) {
+          a_statement_ptr incr_stmt =
+                                    insert_expr_statement(loop_info->increment,
+                                                          &insert_location);
+          lower_full_expr(loop_info->increment, /*is_lvalue=*/FALSE,
+                          incr_stmt);
+          loop_info->increment = NULL;
+        }  /* if */
+      } else {
+        check_assertion(statement->kind == (a_statement_kind)stmk_while);
+        /* A "while" statement.  The test expression is replaced by "1" to
+           make an infinite loop until break. */
+        statement->expr = node_for_integer_constant(1L,
+                                                    (an_integer_kind)ik_int);
+      }  /* if */
+      /* Note that insert_location is set to insert at the end of the loop. */
+    }  /* if */
+    /* Here, insert_location is set for insertion at the end of the block
+       inserted for the condition.  Generate the destruction for the
+       condition variable if necessary. */
+    if (scope->lifetime != NULL) {
+      gen_cleanup_actions(scope->lifetime, &insert_location);
+    }  /* if */
+    if (created_break_label && exceptions_enabled &&
+        innermost_function_scope->lifetime != NULL) {
+      /* If a break label was inserted, insert code to set the cleanup state
+         after it. */
+      insert_code_to_indicate_cleanup_state(curr_context->curr_cleanup_state,
+                                            &break_label_insert_location,
+                                            /*unreachable=*/FALSE);
+    }  /* if */
+    pop_context();
+  }  /* if */
+}  /* lower_condition */
+
+
+static void lower_for_statement(a_statement_ptr statement)
+/*
+Do IL lowering of the indicated "for" statement and everything under it.
+*/
+{
+  a_for_loop_ptr     extra_info = statement->variant.for_loop.extra_info;
+  a_statement_ptr    for_stmt = statement;
+  a_statement_ptr    init_stmt = extra_info->initialization;
+  a_scope_ptr        for_init_scope = extra_info->for_init_scope;
+  a_context          context;
+  an_insert_location insert_location;
+
+  if (for_init_scope != NULL) {
+    /* With the "new" version of the for-loop, the scope of the for-init
+       variable is its own block scope. */
+    a_statement_ptr block_stmt = for_stmt;
+    push_context(&context, for_init_scope, (an_object_lifetime_ptr)NULL);
+    /* Put a block statement around the for-loop and attach the scope
+       to that block. */
+    turn_statement_into_block(for_stmt, &insert_location, &for_stmt);
+    block_stmt->variant.block.extra_info->assoc_scope = for_init_scope;
+    extra_info->for_init_scope = NULL;
+    for_init_scope->assoc_block = block_stmt;
+    if (for_init_scope->lifetime != NULL) {
+      begin_object_lifetime(for_init_scope->lifetime, &insert_location);
+    }  /* if */
+  }  /* if */
+  if (init_stmt != NULL) {
+    /* There is an initialization statement. */
+    a_statement_ptr init_stmt_next;
+    lower_statement(init_stmt);
+    /* If the initialization was rewritten as a sequence of statements,
+       make it into a block, because the stmk_for can only point at a
+       single statement. */
+    init_stmt_next = init_stmt->next;
+    if (init_stmt_next != NULL) {
+      init_stmt->next = NULL;
+      turn_statement_into_block(init_stmt, &insert_location, &init_stmt);
+      init_stmt->next = init_stmt_next;
+    }  /* if */
+  }  /* if */
+  lower_condition(for_stmt);
+  if (for_init_scope != NULL) {
+    if (for_init_scope->lifetime != NULL) {
+      set_insert_location(for_stmt, &insert_location);
+      gen_cleanup_actions(for_init_scope->lifetime, &insert_location);
+    }  /* if */
+    /* Pop the context pushed for the for-init variable scope. */
+    pop_context();
+  }  /* if */
+}  /* lower_for_statement */
+
+
+void lower_statement(a_statement_ptr statement)
+/*
+Do IL lowering of the indicated statement and everything under it.
+*/
+{
+  a_context            context;
+  a_scope_ptr          scope;
+  an_insert_location   insert_location;
+  a_statement_ptr      statement_list;
+  a_statement_ptr      last_statement;
+  an_expr_node_ptr     stmt_expr;
+  a_source_position    saved_error_position, saved_code_pos;
+  a_block_ptr          block;
+  a_boolean            context_pushed, new_lifetime;
+  a_dynamic_init_ptr   saved_curr_cleanup_state;
+
+  if (statement != NULL) {
+    /* Track the source position. */
+    saved_code_pos = code_pos_for_lowering;
+    set_position_from_stmt_source_position(code_pos_for_lowering,
+                                           statement->position);
+    saved_error_position = error_position;
+    error_position = code_pos_for_lowering;
+    stmt_expr = statement->expr;
+    switch (statement->kind) {
+#if REPRESENT_EMPTY_STATEMENTS_IN_IL
+      case stmk_empty:
+#endif /* REPRESENT_EMPTY_STATEMENTS_IN_IL */
+      case stmk_asm:
+#if ASM_FUNCTION_ALLOWED
+      case stmk_asm_func_body:
+#endif /* ASM_FUNCTION_ALLOWED */
+        /* No processing required. */
+        break;
+      case stmk_expr:
+        lower_full_expr(stmt_expr, /*is_lvalue=*/FALSE, statement);
+        break;
+      case stmk_goto:
+        /* Generate any cleanup actions required on exit from any blocks
+           that the goto is inside of but the label is not. */
+        gen_goto_cleanup_actions(statement);
+        break;
+      case stmk_label:
+        set_curr_cleanup_state_to_latest_initialization();
+        if (exceptions_enabled &&
+            innermost_function_scope->lifetime != NULL) {
+          /* Exceptions are enabled and the current function has
+             destructible objects.  Insert code to set the cleanup state. */
+          set_insert_location(statement, &insert_location);
+          insert_code_to_indicate_cleanup_state(
+                                              curr_context->curr_cleanup_state,
+                                              &insert_location,
+                                              /*unreachable=*/FALSE);
+        }  /* if */
+        break;
+      case stmk_return:
+        lower_return_statement(statement);
+        break;
+      case stmk_if:
+      case stmk_while:
+        lower_condition(statement);
+        break;
+      case stmk_end_test_while:
+        /* Note that this is *not* a condition. */
+        lower_boolean_controlling_expr(stmt_expr, /*is_full_expr=*/TRUE);
+        lower_statement(statement->variant.loop_statement);
+        break;
+      case stmk_for:
+        lower_for_statement(statement);
+        break;
+      case stmk_block:
+        /* Save the statement list pointer early in case code is inserted
+           to initialize conditional flags or the catch handler parameter. */
+        statement_list = statement->variant.block.statements;
+        /* Push a context around the processing of the block if it has a scope
+           or an object lifetime. */
+        push_block_statement_context(statement, &context,
+                                     &context_pushed, &new_lifetime,
+                                     &saved_curr_cleanup_state);
+        block = statement->variant.block.extra_info;
+        scope = block->assoc_scope;
+        if (scope != NULL) {
+          if (scope->variant.assoc_handler != NULL) {
+            /* This statement is the dependent statement of a catch handler.
+               Generate code to start the catch clause. */
+            begin_catch_clause(scope->variant.assoc_handler);
+          }  /* if */
+        }  /* if */
+        lower_statement_list(statement_list, &last_statement);
+        /* Generate any cleanup actions and pop the context. */
+        pop_block_statement_context(statement, last_statement,
+                                    context_pushed, new_lifetime,
+                                    saved_curr_cleanup_state);
+        break;
+      case stmk_switch:
+        lower_condition(statement);
+        break;
+      case stmk_init:
+        lower_stmk_init(statement);
+        break;
+      case stmk_try_block:
+        lower_try_block(statement, /*is_function_try_block=*/FALSE,
+                        (a_statement_ptr)NULL,
+                        (a_destructor_wrapper_info_block_ptr)NULL);
+        break;
+#if MICROSOFT_EXTENSIONS_ALLOWED
+      case stmk_microsoft_try:
+        lower_statement(statement->variant.microsoft_try->guarded_statement);
+        if (statement->variant.microsoft_try->except_expr != NULL) {
+          lower_full_expr(statement->variant.microsoft_try->except_expr,
+                          /*is_lvalue=*/FALSE, (a_statement_ptr)NULL);
+        }  /* if */
+        lower_statement(statement->variant.microsoft_try->cleanup_statement);
+        break;
+#endif /* MICROSOFT_EXTENSIONS_ALLOWED */
+#if GENERATE_SOURCE_SEQUENCE_LISTS
+      case stmk_decl:
+        /* Statement that marks the location of declarations.  Ignored here. */
+        break;
+#endif /* GENERATE_SOURCE_SEQUENCE_LISTS */
+      case stmk_set_vla_size:        /* Not expected in C++. */
+      case stmk_vla_decl:            /* Not expected in C++. */
+      case stmk_vla_dealloc:         /* Not expected in C++. */
+      default:
+        unexpected_condition_str("lower_statement: bad kind");
+    }  /* switch */
+    error_position = saved_error_position;
+    code_pos_for_lowering = saved_code_pos;
+  }  /* if */
+}  /* lower_statement */
+
+
+static void promote_constants(a_scope_ptr scope)
+/*
+Promote the constants on the constants list of the indicated scope
+(a class or namespace scope) into the file scope.
+*/
+{
+  a_constant_ptr constant, next_constant;
+
+  /* Why is promotion into the file scope?  Because there are no constants
+     on the constants lists of function and block scopes otherwise, so
+     it seems unwise to put any there in this case.  Besides, the constants
+     we are promoting here are rare -- they're member constants of classes,
+     which are an extension (enum constants don't appear on the constant
+     list).  Note that since we are promoting constants out of a class or
+     namespace, all the constants will already be allocated in the file
+     scope memory region (fortunately). */
+  /* Promote the constants to the end of the file-scope constants list. */
+  for (constant = scope->constants;
+       constant != NULL;
+       constant = next_constant) {
+    next_constant = constant->next;
+#if DEBUG
+    if (debug_level >= 4) {
+      (void)fprintf(f_debug, "Promoting constant out of scope ");
+      db_scope(scope);
+      (void)fprintf(f_debug, ": ");
+      db_name(&constant->source_corresp);
+      (void)fprintf(f_debug, "\n");
+    }  /* if */
+#endif /* DEBUG */
+    add_to_constants_list(constant, /*at_file_scope=*/TRUE);
+  }  /* for */
+  /* Clear the list of promoted constants.  Since the scope is for a class
+     or namespace, we know it cannot be on the scope stack now, and therefore
+     we do not need to update a corresponding last pointer. */
+  scope->constants = NULL;
+}  /* promote_constants */
+
+
+static void promote_variables(a_scope_ptr scope)
+/*
+Promote the static variables on the variables list of the indicated scope
+(a class or namespace scope) into the file scope.
+*/
+{
+  a_variable_ptr variable, next_variable;
+
+  /* Why is promotion into the file scope?  Well, we are promoting static
+     data members here, and local classes cannot have static data members.
+     (Or namespace member variables, and namespaces cannot be local.)
+     That means the only cases that come up involve promoting static data
+     members out of file-scope classes or classes nested within them.
+     (Or namespaces in the file scope or nested within such namespaces.)
+     For those, the file scope is the right place to promote to. */
+  /* Promote the variables to the end of the file-scope variables list. */
+  for (variable = scope->variables;
+       variable != NULL;
+       variable = next_variable) {
+    next_variable = variable->next;
+#if DEBUG
+    if (debug_level >= 4) {
+      (void)fprintf(f_debug, "Promoting variable out of scope ");
+      db_scope(scope);
+      (void)fprintf(f_debug, ": ");
+      db_variable(variable);
+      (void)fprintf(f_debug, "\n");
+    }  /* if */
+#endif /* DEBUG */
+    add_to_variables_list(variable, DEPTH_OF_FILE_SCOPE);
+  }  /* for */
+  /* Clear the list of promoted variables.  Since the scope is for a class
+     or namespace, we know it cannot be on the scope stack now, and therefore
+     we do not need to update a corresponding last pointer. */
+  scope->variables = NULL;
+}  /* promote_variables */
+
+
+static void promote_routines(a_scope_ptr scope)
+/*
+Promote the routines on the routines list of the indicated scope (a class
+or namespace scope) into the file scope.
+*/
+{
+  a_routine_ptr routine, next_routine;
+
+  /* Why is promotion into the file scope?  Because routines are only
+     allowed in the file scope and in class/namespace scopes. */
+  for (routine = scope->routines; routine != NULL; routine = next_routine) {
+    next_routine = routine->next;
+#if DEBUG
+    if (debug_level >= 4) {
+      (void)fprintf(f_debug, "Promoting routine out of scope ");
+      db_scope(scope);
+      (void)fprintf(f_debug, ": ");
+      db_name(&routine->source_corresp);
+      (void)fprintf(f_debug, "\n");
+    }  /* if */
+#endif /* DEBUG */
+    add_to_routines_list(routine, DEPTH_OF_FILE_SCOPE);
+  }  /* for */
+  /* Clear the list of promoted routines.  Since the scope is for a class
+     or namespace, we know it cannot be on the scope stack now, and therefore
+     we do not need to update a corresponding last pointer. */
+  scope->routines = NULL;
+}  /* promote_routines */
+
+
+static void promote_asm_entries(a_scope_ptr scope)
+/*
+Promote the asm entries on the asm_entries list of the indicated scope
+(a namespace scope) into the file scope.
+*/
+{
+  an_asm_entry_ptr asm_entry, next_asm_entry;
+
+  for (asm_entry = scope->asm_entries;
+       asm_entry != NULL;
+       asm_entry = next_asm_entry) {
+    next_asm_entry = asm_entry->next;
+#if DEBUG
+    if (debug_level >= 4) {
+      (void)fprintf(f_debug, "Promoting asm entry out of scope ");
+      db_scope(scope);
+      (void)fprintf(f_debug, ": ");
+      db_name(&asm_entry->source_corresp);
+      (void)fprintf(f_debug, "\n");
+    }  /* if */
+#endif /* DEBUG */
+    add_to_asm_entries_list(asm_entry);
+    asm_entry->source_corresp.is_local_to_function = FALSE;
+  }  /* for */
+  /* Clear the list of asm entries.  Since the scope is for a namespace,
+     we know it cannot be on the scope stack now, and therefore we do not
+     need to update a corresponding last pointer. */
+  scope->asm_entries = NULL;
+}  /* promote_asm_entries */
+
+#if PROMOTE_LOCAL_ENTITIES_TO_FILE_SCOPE
+
+static void move_class_promoted_local_types(a_type_ptr class_type,
+                                            a_type_ptr *local_types,
+                                            a_type_ptr *end_local_types)
+/*
+If the class class_type has any types on its promoted_local_types list,
+add them to the end of the list bounded by local_types/end_local_types.
+The promoted_local_types list contains types promoted out of nested
+classes and member functions, held off to the side so they can be
+promoted to the right point in the types list when promotion is
+done for the parent class.
+*/
+{
+  a_class_type_supplement_ptr
+             ctsp = class_type->variant.class_struct_union.extra_info;
+  a_type_ptr first, last;
+
+  first = ctsp->promoted_local_types;
+  if (first != NULL) {
+    /* There are types on the promoted_local_types list.  Move them to the
+       end of the local_types/end_local_types list. */
+    check_assertion(local_types != NULL);
+    if (*local_types == NULL) {
+      *local_types = first;
+    } else {
+      (*end_local_types)->next = first;
+    }  /* if */
+    last = first;
+    while (last->next != NULL) last = last->next;
+    *end_local_types = last;
+    ctsp->promoted_local_types = NULL;
+  }  /* if */
+}  /* move_class_promoted_local_types */
+
+#endif /* PROMOTE_LOCAL_ENTITIES_TO_FILE_SCOPE */
+
+static void promote_type_list(a_type_ptr  type,
+                              a_scope_ptr promotion_scope,
+                              a_type_ptr  *insert_pointer,
+                              a_type_ptr  *local_types,
+                              a_type_ptr  *end_local_types)
+/*
+Promote the types on the indicated types list into the scope promotion_scope
+(the file scope, a function or block scope, or a namespace scope).
+*insert_pointer indicates the insertion position, and is updated after
+the insertion.  Types on the promoted_local_types list of any
+classes are moved onto the end of the list bounded by local_types/
+end_local_types for later processing.
+*/
+{
+  a_type_ptr next_type;
+
+  for (; type != NULL; type = next_type) {
+    next_type = type->next;
+    if (type->kind == (a_type_kind)tk_typeref &&
+        type->variant.typeref.is_placeholder_for_class_instantiation) {
+      /* This type is a placeholder typeref that indicates the point at
+         which a class instantiation appeared in the class.  For example:
+           template<class T> struct TMPL {};
+           struct A {
+             typedef int I;
+             TMPL<I> a;
+           };
+         The type for TMPL<I> was placed immediately into the file scope,
+         preceding A.  When I is promoted out of A, it must end up in
+         front of TMPL<I>.  That's accomplished by placing a placeholder
+         type on the types list of A to indicate the spot where TMPL<I>
+         appeared.  TMPL<I> is removed from the file-scope list when
+         encountered there in the promotion process, and then put back
+         at the right spot when the placeholder appears.  This can also
+         happen with templates defined in namespaces. */
+      type = type->variant.typeref.type;
+#if DEBUG
+      if (debug_level >= 4) {
+        (void)fprintf(f_debug, "Promoting class instantiation ");
+        db_type_name(type);
+        (void)fprintf(f_debug, "\n");
+      }  /* if */
+#endif /* DEBUG */
+      /* If the type-as-subobject for the type followed it on the file scope
+         list, it was also removed from the list, and left attached to
+         the primary type by the "next" pointer. */
+      if (type->next != NULL) {
+        /* The type-as-subobject is present, so arrange to have it be the
+           type processed the next time around the loop.  That will get
+           it placed back on the promotion_scope types list and get its
+           members promoted out. */
+        a_type_ptr type_as_subobject = type->next;
+#if CHECKING
+        /* Make sure the type and its type-as-subobject have already been
+           removed from the types list. */
+        { a_class_type_supplement_ptr ctsp =
+                                   type->variant.class_struct_union.extra_info;
+          if (type_as_subobject->next != NULL ||
+              ctsp == NULL ||
+              ctsp->type_as_subobject != type_as_subobject) {
+#if DEBUG
+            (void)fprintf(f_debug, "Class type: ");
+            db_abbreviated_type(type);
+            (void)fprintf(f_debug, "\n");
+#endif /* DEBUG */
+            unexpected_condition_str2(
+                              "promote_type_list: placeholder for class",
+                              "instantiation encountered before class itself");
+          }  /* if */
+        }
+#endif /* CHECKING */
+        type_as_subobject->next = next_type;
+        next_type = type_as_subobject;
+      }  /* if */
+      /* Go on to promote the class's members and put the instantiation type
+         on the promotion_scope type list. */
+    }  /* if */
+    /* If the type is a class, promote its members. */
+    if (is_immediate_class_type(type)) {
+      promote_class_members(type, promotion_scope, insert_pointer);
+    }  /* if */
+#if DEBUG
+    if (debug_level >= 4) {
+      (void)fprintf(f_debug, "Promoting type out of class: ");
+      db_type_name(type);
+      (void)fprintf(f_debug, "\n  promotion_scope = ");
+      db_scope(promotion_scope);
+      (void)fprintf(f_debug, "; *insert_pointer = ");
+      if (*insert_pointer == NULL) {
+        (void)fprintf(f_debug, "<null>");
+      } else {
+        db_type_name(*insert_pointer);
+      }  /* if */
+      (void)fprintf(f_debug, "\n");
+    }  /* if */
+#endif /* DEBUG */
+    if (*insert_pointer == NULL) {
+      type->next = promotion_scope->types;
+      promotion_scope->types = type;
+    } else {
+      type->next = (*insert_pointer)->next;
+      (*insert_pointer)->next = type;
+    }  /* if */
+    *insert_pointer = type;
+    if (type->referenced_by_namespace_placeholder_typeref) {
+      /* This type has an associated namespace placeholder typeref.  However,
+         we have a position for the type because it gets promoted along with
+         the enclosing class, so logically delete the namespace placeholder
+         typeref by clearing the flag in this type. */
+      type->referenced_by_namespace_placeholder_typeref = FALSE;
+    }  /* if */
+#if PROMOTE_LOCAL_ENTITIES_TO_FILE_SCOPE
+    if (is_immediate_class_type(type)) {
+      /* If some local types of member functions were promoted into the
+         class on their way to the file scope, add them to the local_types
+         list for later promotion.  They go out at the end of the scope. 
+         There will be types on this list for nested classes that are
+         defined outside of their parent classes, and for template classes
+         that were first instantiated inside another class. */
+      move_class_promoted_local_types(type, local_types, end_local_types);
+    }  /* if */
+#endif /* PROMOTE_LOCAL_ENTITIES_TO_FILE_SCOPE */
+  }  /* for */
+}  /* promote_type_list */
+
+
+static void promote_types(a_scope_ptr scope,
+                          a_scope_ptr promotion_scope,
+                          a_type_ptr  *insert_pointer)
+/*
+Promote the types on the types list of the indicated scope (a class scope)
+into the scope promotion_scope (the file scope, a function or block scope,
+or a namespace scope).  *insert_pointer indicates the insertion position,
+and is updated after the insertion.
+*/
+{
+  a_type_ptr type_list, local_types, end_local_types;
+
+  check_assertion(scope->kind == (a_scope_kind)sck_class_struct_union);
+  /* Promote the types to the end of the proper types list.  Also promote
+     members out of any classes encountered on the types list.  Loop if
+     necessary to process promoted local types. */
+  for (type_list = scope->types; type_list != NULL; type_list = local_types) {
+    local_types = NULL;
+    end_local_types = NULL;
+    promote_type_list(type_list, promotion_scope, insert_pointer,
+                      &local_types, &end_local_types);
+  }  /* for */
+  /* Clear the list of promoted types.  Since the scope is for a class,
+     we know it cannot be on the scope stack now, and therefore we do
+     not need to update a corresponding last pointer. */
+  scope->types = NULL;
+}  /* promote_types */
+
+
+static void promote_pragmas(a_scope_ptr scope)
+/*
+Promote any pragma entries on the pragmas list of the indicated scope into
+the file scope.
+*/
+{
+  a_pragma_ptr pragmas = scope->pragmas, last_fs_pragma;
+
+  if (pragmas != NULL) {
+    /* Put the pragma list on the end of the file-scope pragma list. */
+    if (depth_scope_stack >= DEPTH_OF_FILE_SCOPE) {
+      last_fs_pragma = assoc_pointers_block_of(
+                               &scope_stack[DEPTH_OF_FILE_SCOPE])->last_pragma;
+    } else {
+      last_fs_pragma = il_header.primary_scope->pragmas;
+      if (last_fs_pragma != NULL) {
+        for (;
+             last_fs_pragma->next != NULL;
+             last_fs_pragma = last_fs_pragma->next) {}
+      }  /* if */
+    }  /* if */
+    if (last_fs_pragma == NULL) {
+      il_header.primary_scope->pragmas = pragmas;
+    } else {
+      last_fs_pragma->next = pragmas;
+    }  /* if */
+    if (depth_scope_stack >= DEPTH_OF_FILE_SCOPE) {
+      /* Find the end of the pragma list and record that as the end of the
+         file scope pragmas list. */
+      for (last_fs_pragma = pragmas;
+           last_fs_pragma->next != NULL;
+           last_fs_pragma = last_fs_pragma->next) {}
+      assoc_pointers_block_of(&scope_stack[DEPTH_OF_FILE_SCOPE])->last_pragma =
+                                                                last_fs_pragma;
+    }  /* if */
+    scope->pragmas = NULL;
+  }  /* if */
+}  /* promote_pragmas */
+
+
+static void promote_class_members(a_type_ptr  class_type,
+                                  a_scope_ptr promotion_scope,
+                                  a_type_ptr  *insert_pointer)
+/*
+Promote the members of the class class_type out of the class.  Most
+members are promoted into the file scope.  Types are promoted into
+promotion_scope (the file scope, a function or block scope, or a
+namespace scope), at the position indicated by *insert_pointer, and
+*insert_pointer is updated.
+*/
+{
+  a_class_type_supplement_ptr ctsp;
+  a_scope_ptr                 scope;
+
+  ctsp = class_type->variant.class_struct_union.extra_info;
+  if (ctsp != NULL) {
+    scope = ctsp->assoc_scope;
+    /* If the class has constants, static data members, member functions,
+       or local types, promote them out of the class scope. */
+    if (scope != NULL) {
+#if DEBUG
+      if (debug_level >= 4) {
+        (void)fprintf(f_debug, "Promoting the members out of ");
+        db_scope(scope);
+        (void)fprintf(f_debug, "\n");
+      }  /* if */
+#endif /* DEBUG */
+      /* Constants, static data members, and member functions are promoted
+         to the file scope. */
+      promote_constants(scope);
+      promote_variables(scope);
+      promote_routines(scope);
+      /* Types are promoted to promotion_scope. */
+      promote_types(scope, promotion_scope, insert_pointer);
+      promote_pragmas(scope);
+      /* There are no asm declarations in class scopes. */
+    }  /* if */
+  }  /* if */
+}  /* promote_class_members */
+
+
+static void set_last_type_pointer_for_scope(a_scope_ptr scope,
+                                            a_type_ptr  type)
+/*
+If a last_type pointer is being maintained for the indicated scope,
+set it to point to the indicated type.
+*/
+{
+  a_scope_pointers_block *pointers_block = get_pointers_block_for_scope(scope);
+
+  if (pointers_block != NULL) pointers_block->last_type = type;
+}  /* set_last_type_pointer_for_scope */
+
+
+static void unlink_classes_with_placeholders_in_scope(a_scope_ptr scope)
+/*
+Go through the indicated scope (the file scope, a namespace scope, a function
+or block scope, or a class scope) and look for classes that have associated
+instantiation or outside-of-parent definition placeholders.  Unlink such
+classes from the type list.  They will be reinserted (logically) at the point
+of the placeholder.
+*/
+{
+  a_type_ptr      type, next_type, insert_pointer;
+  a_namespace_ptr nsp;
+  a_scope_ptr     block_scope;
+
+  /* See if there are any types to process. */
+  type = scope->types;
+  if (type != NULL) {
+    insert_pointer = NULL;
+    for (; type != NULL; type = next_type) {
+      a_boolean                   do_unlink = FALSE;
+      a_class_type_supplement_ptr ctsp = NULL;
+      next_type = type->next;
+      if (is_immediate_class_type(type)) {
+        ctsp = type->variant.class_struct_union.extra_info;
+        /* Look at the nested classes inside the class, if any. */
+        if (ctsp->assoc_scope != NULL) {
+          unlink_classes_with_placeholders_in_scope(ctsp->assoc_scope);
+        }  /* if */
+        if (type->variant.class_struct_union.
+                       referenced_by_class_instantiation_placeholder_typeref) {
+          /* This type is on the file scope types list or a namespace scope
+             types list but it was created while scanning a class definition.
+             There is a placeholder typeref within the class to indicate the
+             point at which the class should go, and that's where promotion
+             of class members should happen, so do nothing now except taking
+             the type out of the list. */
+          /* Note that for the case of a nested class of a class template
+             the class is on its parent class's type list. */
+#if DEBUG
+          if (debug_level >= 4) {
+            (void)fprintf(f_debug, "Taking instantiation out of list: ");
+            db_type_name(type);
+            (void)fprintf(f_debug, "\n");
+          }  /* if */
+#endif /* DEBUG */
+          check_assertion(scope->kind == (a_scope_kind)sck_file ||
+                          scope->kind == (a_scope_kind)sck_namespace ||
+                          scope->kind == (a_scope_kind)sck_class_struct_union);
+          do_unlink = TRUE;
+        } else if (type->variant.class_struct_union.
+                                      nested_class_defined_outside_of_parent) {
+          /* This is a nested class that is defined outside of its parent
+             class.  It will be moved to a file scope, namespace scope,
+             function scope, or block scope types list at the point of its
+             definition, later.  Here, just take it (and its
+             type-as-subobject) off the list. */
+#if DEBUG
+          if (debug_level >= 4) {
+            (void)fprintf(f_debug, "Taking nested class out of list: ");
+            db_type_name(type);
+            (void)fprintf(f_debug, "\n");
+          }  /* if */
+#endif /* DEBUG */
+          check_assertion(scope->kind == (a_scope_kind)sck_class_struct_union);
+          do_unlink = TRUE;
+        }  /* if */
+      }  /* if */
+      if (do_unlink) {
+        /* Remove a class type from its type list.  Remove the class's
+           type-as-subobject too, if it has one. */
+        if (next_type != NULL && ctsp->type_as_subobject == next_type) {
+          /* Yes, the next type is the corresponding type-as-subobject, so
+             remove it along with the primary type. */
+          a_type_ptr type_as_subobject = next_type;
+          next_type = type_as_subobject->next;
+          type_as_subobject->next = NULL;
+        } else {
+          /* The type-as-subobject is not there, so remove just the
+             primary type. */
+          type->next = NULL;
+        }  /* if */
+        /* Link around the removed type(s). */
+        if (insert_pointer == NULL) {
+          scope->types = next_type;
+        } else {
+          insert_pointer->next = next_type;
+        }  /* if */
+        /* Do not update insert_pointer. */
+      } else {
+        /* This type is not being removed (normal case), so update
+           insert_pointer. */
+        insert_pointer = type;
+      }  /* if */
+    }  /* for */
+    check_assertion(insert_pointer == NULL ||
+                    insert_pointer->next == NULL);
+    set_last_type_pointer_for_scope(scope, insert_pointer);
+  }  /* if */
+  /* Visit all namespaces. */
+  for (nsp = scope->namespaces; nsp != NULL; nsp = nsp->next) {
+    if (!nsp->is_namespace_alias) {
+      unlink_classes_with_placeholders_in_scope(nsp->variant.assoc_scope);
+    }  /* if */
+  }  /* for */
+  /* Visit all block scopes. */
+  for (block_scope = scope->scopes;
+       block_scope != NULL;
+       block_scope = block_scope->next) {
+    unlink_classes_with_placeholders_in_scope(block_scope);
+  }  /* for */
+}  /* unlink_classes_with_placeholders_in_scope */
+
+
+static void do_scope_class_member_promotion(a_scope_ptr scope)
+/*
+Do promotion of members of classes out of those classes in the indicated
+scope (the file scope, a function or block scope, or a namespace scope)
+and all subscopes.
+*/
+{
+  a_type_ptr      type, next_type, insert_pointer;
+  a_type_ptr      local_types, end_local_types;
+  a_scope_ptr     block_scope;
+  a_namespace_ptr nsp;
+
+#if DEBUG
+  if (debug_level >= 4) {
+    (void)fprintf(f_debug, "do_scope_class_member_promotion on ");
+    db_scope(scope);
+    (void)fprintf(f_debug, "\n");
+  }  /* if */
+#endif /* DEBUG */
+  if (scope->kind == (a_scope_kind)sck_file ||
+      scope->kind == (a_scope_kind)sck_function) {
+    /* At the beginning of this operation for the file scope, go through
+       all classes and namespaces and unlink classes that have associated
+       placeholders.  They will be linked back in (logically) at the point
+       of the placeholder.  Do this also for the top scope in a function-scope
+       memory region; there are no namespaces there, but there can still
+       be nested classes defined outside their parents. */
+    unlink_classes_with_placeholders_in_scope(scope);
+  }  /* if */
+  /* Visit all types to find all classes. */
+  /* Note that when processing a function or block scope we will be crossing
+     into the file scope here, but these types are truly local types
+     and are not used in the file scope, so it's okay to promote their
+     members now.  In fact, it's necessary -- we have to update the scope
+     types and variables pointers before they are recorded in the orphan
+     lists.  Note that in that case the class has not been lowered yet
+     when the members are promoted out of it, and that's as intended.
+     The members must be promoted out, but the lowering cannot be done yet
+     (because if you did the lowering, you wouldn't know where to stop
+     lowering, because you wouldn't know where the local types shade over
+     into normal file-scope types). */
+  /* See if there are any types to process. */
+  type = scope->types;
+  if (type != NULL) {
+    insert_pointer = NULL;
+    local_types = end_local_types = NULL;
+    for (; type != NULL; type = next_type) {
+      next_type = type->next;
+      /* If the type is a class, promote its members out of the class. */
+      if (is_immediate_class_type(type)) {
+        promote_class_members(type, scope, &insert_pointer);
+        insert_pointer = type;
+#if PROMOTE_LOCAL_ENTITIES_TO_FILE_SCOPE
+        /* If some local types of member functions were promoted into the
+           class on their way to the file scope, add them to the local_types
+           list for later promotion.  They go out at the end of the scope. 
+           There will only be types on this list for non-nested classes
+           (because the promoted types go to the outermost enclosing class). */
+        move_class_promoted_local_types(type, &local_types, &end_local_types);
+#endif /* PROMOTE_LOCAL_ENTITIES_TO_FILE_SCOPE */
+      } else if (type->kind == (a_type_kind)tk_typeref &&
+                 type->variant.typeref.is_placeholder_for_nested_class_def) {
+        /* This type is a typeref on a file scope, namespace scope, function
+           scope, or block scope types list, and indicates the point of
+           definition of a nested class that is defined outside of its class.
+           Move the class onto the current types list (it was removed from
+           its class types list earlier).  If the class has a
+           type-as-subobject, it is attached as the next type. */
+        a_type_ptr nested_type = type->variant.typeref.type;
+#if DEBUG
+        if (debug_level >= 4) {
+          (void)fprintf(f_debug, "Nested class ");
+          db_type_name(nested_type);
+          (void)fprintf(f_debug, " being moved to point of definition\n");
+        }  /* if */
+#endif /* DEBUG */
+        /* Promote the class, and its type-as-subobject if that is present. */
+        promote_type_list(nested_type, scope, &insert_pointer,
+                          &local_types, &end_local_types);
+        if (scope->kind == (a_scope_kind)sck_file ||
+            scope->kind == (a_scope_kind)sck_function ||
+            scope->kind == (a_scope_kind)sck_block) {
+          /* For a placeholder in the file scope types list, take the
+             placeholder off the list.  Ditto for a function or block scope. */
+          check_assertion(insert_pointer->next == type);
+          insert_pointer->next = type->next;
+        } else {
+          check_assertion(scope->kind == (a_scope_kind)sck_namespace);
+          /* For a placeholder in a namespace types list, leave the placeholder
+             on the list so it can be removed when the promotion to the file
+             scope is done (the file-scope placeholder points to the
+             placeholder here, so this placeholder has to stay on the list
+             for now so it can be found). */
+          insert_pointer = type;
+        }  /* if */
+      } else {
+        /* Not a class type or nested class definition placeholder.  Set
+           the insert location after the type. */
+        insert_pointer = type;
+      }  /* if */
+      /* At the end of the list, process any function-local types that
+         were encountered in the process.  We want them to follow all other
+         types. */
+      if (next_type == NULL && local_types != NULL) {
+        if (insert_pointer == NULL) {
+          scope->types = local_types;
+        } else {
+          check_assertion(insert_pointer->next == NULL);
+          insert_pointer->next = local_types;
+        }  /* if */
+        next_type = local_types;
+        local_types = end_local_types = NULL;
+      }  /* if */
+    }  /* for */
+    check_assertion(insert_pointer == NULL ||
+                    insert_pointer->next == NULL);
+    set_last_type_pointer_for_scope(scope, insert_pointer);
+  }  /* if */
+  /* Visit all namespaces. */
+  for (nsp = scope->namespaces; nsp != NULL; nsp = nsp->next) {
+    if (!nsp->is_namespace_alias) {
+      do_scope_class_member_promotion(nsp->variant.assoc_scope);
+    }  /* if */
+  }  /* for */
+  /* Visit all block scopes. */
+  for (block_scope = scope->scopes;
+       block_scope != NULL;
+       block_scope = block_scope->next) {
+    do_scope_class_member_promotion(block_scope);
+  }  /* for */
+}  /* do_scope_class_member_promotion */
+
+#if PROMOTE_LOCAL_ENTITIES_TO_FILE_SCOPE
+
+static a_boolean local_entities_should_be_promoted(a_scope_ptr scope)
+/*
+Return TRUE if the local entities of the indicated scope or any of its
+subscopes should be promoted to the file scope because they are referenced
+by things that will be in the file scope.
+*/
+{
+  a_boolean          promotion_needed = FALSE;
+  a_routine_ptr      rout;
+  a_variable_ptr     var;
+  a_dynamic_init_ptr dip;
+  a_type_ptr         type;
+  a_scope_ptr        class_scope, block_scope;
+
+  /* See if anything in this scope would force promotion of its types
+     or static variables to the file scope. */
+  if (scope->kind == (a_scope_kind)sck_function ||
+      scope->kind == (a_scope_kind)sck_block ||
+      scope->kind == (a_scope_kind)sck_condition) {
+    /* Function or block scope. */
+    /* Look for a local static variable with a destructor.  That might force
+       the variable to be at the file scope, because if the destruction is
+       complicated, a routine is generated to contain the destruction
+       code. */
+    for (var = scope->variables; var != NULL; var = var->next) {
+      an_init_kind       init_kind;
+      an_initializer_ptr initializer;
+      get_variable_initializer(var, scope, &init_kind, &initializer);
+      if (init_kind == (an_init_kind)initk_dynamic) {
+        dip = initializer->dynamic;
+        if (dip->destructor != NULL ||
+            dip->kind == (a_dynamic_init_kind)dik_nonconstant_aggregate) {
+          /* The initialization has a destructor, or it's an aggregate that
+             might have a ck_dynamic_init with a destructor somewhere in
+             it (it's not worth the effort to look). */
+          promotion_needed = TRUE;
+          break;
+        }  /* if */
+      }  /* if */
+    }  /* for */
+  } else {
+#if CHECKING
+    if (scope->kind != (a_scope_kind)sck_class_struct_union) {
+      internal_error("local_entities_should_be_promoted: bad scope kind");
+    }  /* if */
+#endif /* CHECKING */
+    /* Class scope. */
+    /* See if the class has defined member functions (just the existence
+       of member functions is not enough, since all classes have an
+       assignment operator function).  The member function definition
+       will have its own memory region, so anything from this function
+       that it references must be in the file scope. */
+    for (rout = scope->routines; rout != NULL; rout = rout->next) {
+      if (rout->assoc_scope != NULL_region_number) {
+        promotion_needed = TRUE;
+        break;
+      }  /* if */
+    }  /* for */
+  }  /* if */
+  if (!promotion_needed) {
+    /* If nothing in this scope forces promotion, look at any subscopes.
+       If something there requires promotion, the local entities of this
+       scope will also have to be promoted (because the promoted entities
+       might refer to the types etc. of the surrounding scopes). */
+    /* Visit all types to find all class types and their scopes. */
+    for (type = scope->types; type != NULL; type = type->next) {
+      if (is_immediate_class_type(type)) {
+        class_scope = type->variant.class_struct_union.extra_info->assoc_scope;
+        if (class_scope != NULL) {
+          if (local_entities_should_be_promoted(class_scope)) {
+            promotion_needed = TRUE;
+            break;
+          }  /* if */
+        }  /* if */
+      }  /* if */
+    }  /* for */
+#if CHECKING
+    /* The only namespace entries that should appear at this level are
+       namespace aliases. */
+    { a_namespace_ptr nsp;
+      for (nsp = scope->namespaces;
+           nsp != NULL;
+           nsp = nsp->next) {
+        check_assertion(nsp->is_namespace_alias);
+      }  /* for */
+    }
+#endif /* CHECKING */
+    /* Visit all block scopes. */
+    for (block_scope = scope->scopes;
+         block_scope != NULL;
+         block_scope = block_scope->next) {
+      if (local_entities_should_be_promoted(block_scope)) {
+        promotion_needed = TRUE;
+        break;
+      }  /* if */
+    }  /* for */
+  }  /* if */
+  return promotion_needed;
+}  /* local_entities_should_be_promoted */
+
+
+static void promote_types_out_of_function(a_scope_ptr   scope,
+                                          a_routine_ptr routine)
+/*
+Promote the types in the indicated scope (a function or block scope that
+is part of the indicated routine) to the file scope.  When promoting out
+of a member function, the local types are placed on a list associated
+with the outermost enclosing class, for later promotion out of the class
+(and into the file scope) along with the class members.
+*/
+{
+  a_type_ptr type, next_type;
+
+  /* See if there are types to promote. */
+  type = scope->types;
+  if (type != NULL) {
+    /* Promote local types to file scope.  When promoting out of a member
+       function, promote the types to the end of the promoted_local_types
+       list of the class. */
+    a_type_ptr last_class_type;
+    a_type_ptr routine_class = NULL;
+
+    if (routine->source_corresp.is_class_member &&
+        !routine->defined_outside_of_parent) {
+      routine_class = routine->source_corresp.parent.class_type;
+      /* Promoting out of a member function.  Get the promoted_local_types
+         list. */
+      /* If the class is a nested class, work out to the outermost
+         enclosing class.  This is important for ordering reasons, because
+         we want all these promoted local types to have access to all of
+         the types in all of the surrounding classes. */
+      while (routine_class->source_corresp.is_class_member &&
+             /* Stop at a nested class that's defined outside of its parent
+                class, because local types of that should be put out at the
+                point of the definition. */
+             !routine_class->variant.class_struct_union.
+                                      nested_class_defined_outside_of_parent) {
+        routine_class = routine_class->source_corresp.parent.class_type;
+      }  /* while */
+      last_class_type = routine_class->variant.class_struct_union.extra_info->
+                                                          promoted_local_types;
+      if (last_class_type != NULL) {
+        /* Find the end of the list. */
+        while (last_class_type->next != NULL) {
+          last_class_type = last_class_type->next;
+        }  /* while */
+      }  /* if */
+    }  /* if */
+    for (; type != NULL; type = next_type) {
+      next_type = type->next;
+#if DEBUG
+      if (debug_level >= 4) {
+        (void)fprintf(f_debug, "Promoting local type out of routine ");
+        db_name(&routine->source_corresp);
+        (void)fprintf(f_debug, ": ");
+        db_type_name(type);
+        (void)fprintf(f_debug, "\n");
+      }  /* if */
+#endif /* DEBUG */
+      /* Mangle the name if necessary (e.g., if it is part of a template
+         function). */
+      mangle_promoted_entity_name(&type->source_corresp, /*final=*/FALSE,
+                                  routine, scope);
+      /* The is_local_to_function flag in the type is not cleared yet.  That
+         happens at the end of lowering. */
+      if (routine_class == NULL) {
+        /* Not promoting from a member function: just add to the file-scope
+           types list. */
+        add_to_types_list(type, DEPTH_OF_FILE_SCOPE);
+      } else {
+        /* Promoting from a member function: add to the list associated with
+           the class. */
+        if (last_class_type == NULL) {
+          routine_class->variant.class_struct_union.extra_info->
+                                                   promoted_local_types = type;
+        } else {
+          last_class_type->next = type;
+        }  /* if */
+        last_class_type = type;
+        type->next = NULL;
+      }  /* if */
+      /* If the type is an enum, mangle the names of its constants. */
+      if (is_immediate_enum_type(type)) {
+        a_constant_ptr enum_con;
+#if DEBUG
+        if (debug_level >= 4) {
+          (void)fprintf(f_debug, "Enum constants promoted too\n");
+        }  /* if */
+#endif /* DEBUG */
+        for (enum_con = type->variant.integer.enum_info.constant_list;
+             enum_con != NULL;
+             enum_con = enum_con->next) {
+          mangle_promoted_entity_name(&enum_con->source_corresp,
+                                      /*final=*/TRUE, routine, scope);
+          enum_con->source_corresp.is_local_to_function = FALSE;
+        }  /* for */
+      }  /* if */
+    }  /* for */
+    /* Clear the types list now that all types have been promoted. */
+    scope->types = NULL;
+    set_last_type_pointer_for_scope(scope, (a_type_ptr)NULL);
+  }  /* if */
+}  /* promote_types_out_of_function */
+
+#endif /* PROMOTE_LOCAL_ENTITIES_TO_FILE_SCOPE */
+#if LOWER_EXTERN_INLINE
+
+static a_boolean is_or_will_be_extern_inline(a_routine_ptr routine)
+/*
+Return TRUE if the indicated function is or will be extern inline.
+It might become extern inline because it's potentially referenced
+from an exported template.  See externalize_statics_for_exported_templates.
+*/
+{
+  a_boolean is_extern_inline =
+              (treat_as_extern_inline(routine) ||
+               routine_should_be_externalized_for_exported_templates(routine));
+  return is_extern_inline;
+}  /* is_or_will_be_extern_inline */
+
+#endif /* LOWER_EXTERN_INLINE */
+
+#if !LOWER_EXTERN_INLINE
+/*ARGSUSED*/ /* <-- scope_with_block is only used with LOWER_EXTERN_INLINE. */
+#endif /* !LOWER_EXTERN_INLINE */
+static void promote_static_variables_out_of_function(
+                                                a_scope_ptr   scope,
+                                                a_scope_ptr   scope_with_block,
+                                                a_routine_ptr routine)
+/*
+Promote the static variables in the indicated scope (a function or block
+scope that is part of the indicated routine) to the file scope.
+scope_with_block gives the innermost scope that has an associated
+block -- scopes for "for" init blocks do not have one.
+*/
+{
+  a_variable_ptr variable;
+
+  /* See if there are local static variables to promote. */
+  if (scope->variables != NULL) {
+    while (scope->variables != NULL) {
+      /* Promote a local static variable to file scope. */
+      variable = scope->variables;
+#if DEBUG
+      if (debug_level >= 4) {
+        (void)fprintf(f_debug, "Promoting local variable out of routine ");
+        db_name(&routine->source_corresp);
+        (void)fprintf(f_debug, ": ");
+        db_variable(variable);
+        (void)fprintf(f_debug, "\n");
+      }  /* if */
+#endif /* DEBUG */
+      /* Remove the variable from the scope list. */
+      scope->variables = variable->next;
+      /* Mangle the name if necessary (e.g., if it is part of a template
+         function). */
+      mangle_promoted_entity_name(&variable->source_corresp, /*final=*/FALSE,
+                                  routine, scope);
+      variable->source_corresp.is_local_to_function = FALSE;
+#if LOWER_EXTERN_INLINE
+      if (is_or_will_be_extern_inline(routine)) {
+        /* An extern inline routine.  Make the promoted variable externally
+           visible.  This uses the relaxed ref/def model for externals. */
+        variable->storage_class = (a_storage_class)sc_unspecified;
+        variable->source_corresp.name_linkage =
+                                             (a_name_linkage_kind)nlk_external;
+      }  /* if */
+#endif /* LOWER_EXTERN_INLINE */
+      add_to_variables_list(variable, DEPTH_OF_FILE_SCOPE);
+      variable->promoted_local_static = TRUE;
+      /* If the variable has an associated local-static-variable-init
+         entry, transfer the initialization to the variable itself. */
+      if (variable->init_kind == (an_init_kind)initk_function_local) {
+        a_local_static_variable_init_ptr lsvip, prev_lsvip;
+
+        /* Find the local static initialization entry. */
+        for (prev_lsvip = NULL, lsvip = scope->local_static_variable_inits;
+             ;
+             prev_lsvip = lsvip, lsvip = lsvip->next) {
+          check_assertion_str2(lsvip != NULL,
+                               "promote_static_variables_out_of_function:",
+                               "local static init not found");
+          if (lsvip->variable == variable) break;
+        }  /* for */
+        /* Remove the local static initialization entry from the scope list,
+           and save it on the promoted_local_static_variable_inits list so it
+           can still be found (see lower_dynamic_init for one use). */
+        if (prev_lsvip == NULL) {
+          scope->local_static_variable_inits = lsvip->next;
+        } else {
+          prev_lsvip->next = lsvip->next;
+        }  /* if */
+        lsvip->next = promoted_local_static_variable_inits;
+        promoted_local_static_variable_inits = lsvip;
+        variable->promoted_local_static_init = TRUE;
+        /* Transfer the initialization information to the variable itself. */
+        variable->init_kind = lsvip->init_kind;
+        switch (lsvip->init_kind) {
+          case initk_none:
+          case initk_zero:
+            break;
+          case initk_static:
+            /* For a static initial value, copy the constant to file scope.
+               This might be expensive space-wise, since this might be
+               an aggregate, but there are no good alternatives. */
+            { a_memory_region_number region_to_switch_back_to =
+                                                            NULL_region_number;
+              switch_to_file_scope_region(&region_to_switch_back_to);
+              /* Make sure the copy is created with flags indicating it
+                 has not been lowered yet. */
+              initial_value_for_il_lowering_flag =
+                                           !initial_value_for_il_lowering_flag;
+              variable->initializer.constant =
+                           copy_unshared_constant(lsvip->initializer.constant);
+              initial_value_for_il_lowering_flag =
+                                           !initial_value_for_il_lowering_flag;
+              switch_back_to_original_region(region_to_switch_back_to);
+            }
+#if LOWER_EXTERN_INLINE
+            if (variable->storage_class == (a_storage_class)sc_unspecified) {
+              /* A static variable of an extern inline function initialized
+                 to a constant.  Rewrite the initialization as executable code
+                 because we want the variable to be a tentative definition
+                 (and therefore it cannot be statically initialized). */
+              lower_constant_init_of_static_in_extern_inline(variable,
+                                                             scope_with_block);
+            }  /* if */
+#endif /* LOWER_EXTERN_INLINE */
+            break;
+          case initk_dynamic:
+            /* This dynamic initialization will be rewritten when the
+               stmk_init is processed, so leave it alone for now.  The code
+               there will copy the remaining constant if necessary. */
+            variable->initializer.dynamic = lsvip->initializer.dynamic;
+            break;
+          default:
+            unexpected_condition_str(
+         "promote_static_variables_out_of_function: bad static var init_kind");
+        }  /* switch */
+#if LOWER_EXTERN_INLINE
+      } else if (variable->init_kind == (an_init_kind)initk_static &&
+                 variable->storage_class == (a_storage_class)sc_unspecified) {
+        /* A static variable of an extern inline function initialized
+           to a constant.  Rewrite the initialization as executable code
+           because we want the variable to be a tentative definition
+           (and therefore it cannot be statically initialized). */
+        lower_constant_init_of_static_in_extern_inline(variable,
+                                                       scope_with_block);
+#endif /* LOWER_EXTERN_INLINE */
+      }  /* if */
+    }  /* while */
+    /* Clear the scope stack pointer to the last static variable now that
+       the whole list has been cleared. */
+    { a_scope_depth depth = scope->depth_in_scope_stack;
+      if (depth != NO_SCOPE_DEPTH) {
+        assoc_pointers_block_of(&scope_stack[depth])->last_variable = NULL;
+      }  /* if */
+    }
+  }  /* if */
+}  /* promote_static_variables_out_of_function */
+
+
+#if !PROMOTE_LOCAL_ENTITIES_TO_FILE_SCOPE
+/*ARGSUSED*/ /* <-- promote_types is not used if local entities are
+                    not being promoted. */
+#endif /* !PROMOTE_LOCAL_ENTITIES_TO_FILE_SCOPE */
+static void r_promote_local_entities_to_file_scope(
+                                               a_scope_ptr   scope,
+                                               a_scope_ptr   scope_with_block,
+                                               a_routine_ptr routine,
+                                               a_boolean     do_type_promotion)
+/*
+Promote the local types and static variables of the indicated
+scope and its subscopes to the file scope.  The scope is a function or
+block scope and is (directly or indirectly) part of the indicated routine.
+scope_with_block gives the innermost scope that has an associated
+block -- scopes for "for" init blocks do not have one.
+*/
+{
+  a_scope_ptr block_scope;
+
+#if PROMOTE_LOCAL_ENTITIES_TO_FILE_SCOPE
+  if (do_type_promotion) {
+    /* Promote types from this scope. */
+    promote_types_out_of_function(scope, routine);
+  }  /* if */
+#else /* !PROMOTE_LOCAL_ENTITIES_TO_FILE_SCOPE */
+  check_assertion_str(!do_type_promotion,
+          "r_promote_local_entities_to_file_scope: do_type_promotion is TRUE");
+#endif /* PROMOTE_LOCAL_ENTITIES_TO_FILE_SCOPE */
+  /* Promote static variables from this scope. */
+  promote_static_variables_out_of_function(scope, scope_with_block, routine);
+  /* Note that any pragmas associated with promoted entities are already on
+     the file scope list, so they do not need to be moved. */
+#if CHECKING
+  /* The only namespace entries that should appear at this level are
+     namespace aliases. */
+  { a_namespace_ptr nsp;
+    for (nsp = scope->namespaces;
+         nsp != NULL;
+         nsp = nsp->next) {
+      check_assertion(nsp->is_namespace_alias);
+    }  /* for */
+  }
+#endif /* CHECKING */
+  /* Visit all block scopes and promote the local entities therein. */
+  for (block_scope = scope->scopes;
+       block_scope != NULL;
+       block_scope = block_scope->next) {
+    r_promote_local_entities_to_file_scope(block_scope,
+                                           (block_scope->assoc_block != NULL) ?
+                                             block_scope : scope_with_block,
+                                           routine,
+                                           do_type_promotion);
+  }  /* for */
+}  /* r_promote_local_entities_to_file_scope */
+
+
+void promote_local_entities_to_file_scope(a_scope_ptr scope)
+/*
+Promote the local types and static variables of the indicated
+(function) scope and its subscopes to the file scope if appropriate.
+Note that the entities being promoted have not been lowered yet;
+they will get lowered (as normal list members, not as orphans) as
+part of the lowering of the file scope memory region.
+*/
+{
+  a_routine_ptr routine = scope->variant.routine.ptr;
+  a_boolean     do_type_promotion = FALSE, do_static_promotion = FALSE;
+
+#if DEBUG
+  if (debug_level >= 4 || db_has_traced_name(routine, iek_routine)) {
+    (void)fprintf(f_debug, "Promoting local entities out of ");
+    db_scope(scope);
+    (void)fprintf(f_debug, "\n");
+  }  /* if */
+#endif /* DEBUG */
+#if PROMOTE_LOCAL_ENTITIES_TO_FILE_SCOPE
+  if (local_entities_should_be_promoted(scope)) {
+    /* Local entities need to be promoted because they're potentially
+       referenced from code outside the routine. */
+    do_type_promotion = do_static_promotion = TRUE;
+  }  /* if */
+#endif /* PROMOTE_LOCAL_ENTITIES_TO_FILE_SCOPE */
+#if LOWER_EXTERN_INLINE
+  if (is_or_will_be_extern_inline(routine)) {
+    /* Promote static variables out of an extern inline routine, making
+       them external so the same ones are accessed from all copies of the
+       function. */
+    do_static_promotion = TRUE;
+  }  /* if */
+#endif /* LOWER_EXTERN_INLINE */
+#if ABI_CHANGES_FOR_COVARIANT_VIRTUAL_FUNC_RETURN
+  if (routine->covariant_return_virtual_override ||
+      routine->overriding_function_for_covariant_return_type != NULL) {
+    /* For a covariant overriding virtual function and its wrapper routines,
+       promote the local statics in case the implementation technique is
+       to replicate the body of the primary function. */
+    do_static_promotion = TRUE;
+  }  /* if */
+#endif /* ABI_CHANGES_FOR_COVARIANT_VIRTUAL_FUNC_RETURN */
+  if (do_type_promotion || do_static_promotion) {
+    r_promote_local_entities_to_file_scope(scope, scope, routine,
+                                           do_type_promotion);
+  }  /* if */
+}  /* promote_local_entities_to_file_scope */
+
+
+static void do_namespace_member_promotion(a_namespace_ptr nsp)
+/*
+Promote the members out of the indicated namespace, except for types, which
+were promoted previously (see do_all_namespace_member_promotion).
+*/
+{
+  a_scope_ptr scope;
+
+  check_assertion(!nsp->is_namespace_alias);
+  scope = nsp->variant.assoc_scope;
+  /* Do namespaces nested within this one. */
+  do_scope_namespace_member_promotion(scope);
+  /* Promote the member constants out of the namespace. */
+  promote_constants(scope);
+  /* Promote the member variables of the namespace. */
+  promote_variables(scope);
+  /* Promote the member functions out of the namespace. */
+  promote_routines(scope);
+  /* Promote the asm declarations out of the namespace. */
+  promote_asm_entries(scope);
+  /* Promote the pragmas out of the namespace. */
+  promote_pragmas(scope);
+}  /* do_namespace_member_promotion */
+
+
+static void do_scope_namespace_member_promotion(a_scope_ptr scope)
+/*
+Promote all members out of all namespaces in the indicated scope (the
+file scope or a namespace scope), except for types, which were promoted
+previously (see do_all_namespace_member_promotion).
+*/
+{
+  a_namespace_ptr nsp;
+
+  /* Process namespaces within this scope. */
+  for (nsp = scope->namespaces;
+       nsp != NULL;
+       nsp = nsp->next) {
+    if (!nsp->is_namespace_alias) {
+      do_namespace_member_promotion(nsp);
+    }  /* if */
+  }  /* for */
+}  /* do_scope_namespace_member_promotion */
+
+
+static void do_all_namespace_member_promotion(void)
+/*
+Promote the members of all namespaces into the file scope.  This function is
+called at the end of lowering of the file scope, and after members of classes
+have been promoted out of those classes.
+*/
+{
+  a_type_ptr type, prev_type, type_next;
+
+  /* Scan through the file-scope types list.  Whenever a type entry that is
+     a placeholder for a namespace type is encountered, move the namespace
+     type to the file scope list in place of the placeholder.  Namespace
+     types without associated placeholders (e.g., types promoted out of
+     classes into the namespace) are moved to the file scope list ahead of
+     the next namespace type with a placeholder. */
+  prev_type = NULL;
+  for (type = il_header.primary_scope->types;
+       type != NULL;
+       type = type_next) {
+    type_next = type->next;
+    if (type->kind != (a_type_kind)tk_typeref ||
+        !type->variant.typeref.is_placeholder_for_namespace_type) {
+      /* A normal type (not a placeholder).  Keep track of the previous type
+         as an insert location. */
+      prev_type = type;
+    } else {
+      /* A placeholder typeref for a namespace type. */
+      a_type_ptr      namespace_type = type->variant.typeref.type;
+      a_type_ptr      temp_type, temp_type_next, stop_type;
+      a_namespace_ptr nsp;
+      a_scope_ptr     scope;
+#if DEBUG
+      if (debug_level >= 4) {
+        (void)fprintf(f_debug, "Promoting type out of namespace: ");
+        db_abbreviated_type(namespace_type);
+        (void)fprintf(f_debug, "\n");
+      }  /* if */
+#endif /* DEBUG */
+      if (!namespace_type->referenced_by_namespace_placeholder_typeref) {
+        /* The referenced flag has been turned off, which is a signal that
+           the placeholder is not needed any more, because the associated
+           type was moved (owing to a class instantiation placeholder) to
+           a class, and from there it was promoted out of the class at a
+           position related to the class's promoted position. */
+      } else {
+        check_assertion(!namespace_type->source_corresp.is_class_member);
+        nsp = namespace_type->source_corresp.parent.namespace_ptr;
+        check_assertion(nsp != NULL && !nsp->is_namespace_alias);
+        scope = nsp->variant.assoc_scope;
+        /* Move the namespace_type, and all types preceding it on the namespace
+           types list, into the file scope following prev_type.  Since the
+           types list of the namespace is updated on each of these promotions,
+           the types preceding the namespace_type should only be types without
+           associated placeholders. */
+        /* Determine the type on which to stop.  Usually it is
+           namespace_type, but there may be some other types following
+           that that should be copied. */
+        stop_type = namespace_type;
+        /* If the type is followed by its type-as-subobject, move that too. */
+        if (is_immediate_class_type(namespace_type) &&
+            namespace_type->next != NULL &&
+            namespace_type->variant.class_struct_union.extra_info->
+                                   type_as_subobject == namespace_type->next) {
+          stop_type = namespace_type->next;
+        }  /* if */
+        /* If there are no more types with placeholders following this one,
+           all the types following should be copied.  This comes up with
+           local types promoted out of the last class type in a namespace. */
+        for (temp_type = stop_type->next;
+             ;
+             temp_type = temp_type->next) {
+          if (temp_type == NULL) {
+            stop_type = NULL;
+            break;
+          } else if (temp_type->referenced_by_namespace_placeholder_typeref) {
+            break;
+          }  /* if */
+        }  /* for */
+        for (temp_type = scope->types;
+             /* Termination test in loop. */;
+             temp_type = temp_type_next) {
+
+#if CHECKING
+          if (temp_type == NULL) {
+#if DEBUG
+            (void)fputs("Type not found: ", f_debug);
+            db_abbreviated_type(namespace_type);
+            (void)fputc('\n', f_debug);
+            db_scope_type_list(scope, 2, /*do_subscopes=*/FALSE);
+#endif /* DEBUG */
+            unexpected_condition_str(
+                "do_all_namespace_member_promotion: namespace type not found");
+          }  /* if */
+#endif /* CHECKING */
+          /* Save the next pointer since it gets changed when the type is moved
+             to the file scope list. */
+          temp_type_next = temp_type->next;
+          /* Move temp_type to the file scope types list, following prev_type.
+             Don't move it (discard it instead) if it's a nested class
+             definition placeholder. */
+          if (temp_type->kind == (a_type_kind)tk_typeref &&
+              temp_type->variant.typeref.is_placeholder_for_nested_class_def) {
+            /* Discard this placeholder typeref. */
+          } else {
+            /* Move this type. */
+#if DEBUG
+            if (debug_level >= 4) {
+              if (temp_type != namespace_type) {
+                fputs("Moving intervening type to file-scope types list: ",
+                      f_debug);
+                db_abbreviated_type(temp_type);
+                fputc('\n', f_debug);
+              }  /* if */
+            }  /* if */
+#endif /* DEBUG */
+            if (prev_type == NULL) {
+              add_to_front_of_file_scope_types_list(temp_type);
+            } else {
+              temp_type->next = prev_type->next;
+              prev_type->next = temp_type;
+            }  /* if */
+            prev_type = temp_type;
+            scope->types = temp_type_next;
+          }  /* if */
+          /* Stop on reaching the type pointed to by the placeholder. */
+          if (temp_type == stop_type || temp_type_next == NULL) break;
+        }  /* for */
+      }  /* if */
+      /* Remove the placeholder type entry from the list.  It's just
+         discarded. */
+      if (prev_type == NULL) {
+        check_assertion(il_header.primary_scope->types == type);
+        il_header.primary_scope->types = type->next;
+      } else {
+        check_assertion(prev_type->next == type);
+        prev_type->next = type->next;
+      }  /* if */
+    }  /* if */
+  }  /* for */
+  /* Update the "last" pointer for the file-scope types list. */
+  check_assertion(prev_type == NULL || prev_type->next == NULL);
+  curr_translation_unit->file_scope_pointers_block.last_type = prev_type;
+  /* Promote all members other than types out of the namespaces. */
+  do_scope_namespace_member_promotion(il_header.primary_scope);
+}  /* do_all_namespace_member_promotion */
+
+
+static void lower_scope_list(a_scope_ptr scope_list)
+/*
+Do IL lowering of the indicated list of scopes and everything under it.
+(Well, actually, everything under it except statements, since they get
+handled at the function level.)
+*/
+{
+  a_scope_ptr scope;
+
+  for (scope = scope_list; scope != NULL; scope = scope->next) {
+    lower_scope(scope);
+    lower_scope_list(scope->scopes);
+  }  /* for */
+}  /* lower_scope_list */
+
+
+static void add_constructor_params(a_scope_ptr scope)
+/*
+Add any required implicit parameter variables to the indicated constructor
+scope.
+*/
+{
+  a_base_class_ptr       bcp;
+  a_variable_ptr         prev_param_var, vbase_param_var;
+  a_type_ptr             class_type, subobject_type;
+  a_class_type_supplement_ptr
+                         ctsp;
+  a_routine_ptr          ctor_routine = scope->variant.routine.ptr;
+
+  prev_param_var = scope->variant.routine.parameters;
+  class_type = ctor_routine->source_corresp.parent.class_type;
+  ctsp = class_type->variant.class_struct_union.extra_info;
+  if (class_type->variant.class_struct_union.any_virtual_base_classes) {
+    /* Loop through the virtual base classes of the current class. */
+    for (bcp = ctsp->base_classes; bcp != NULL; bcp = bcp->next) {
+      if (bcp->is_virtual) {
+        /* Add a parameter for the virtual base class.  These parameters are
+           added after the "this" parameter.  Each one points to the space
+           allocated for the associated virtual base class once the base class
+           has been constructed, or is NULL if the base class should be
+           constructed on this call.  lower_constructor_routine_type does the
+           similar processing for the param type list.  See ARM p. 296. */
+        /* Use the type of the virtual base class when used as a subobject. */
+        subobject_type = bcp->type->variant.class_struct_union.extra_info->
+                                                             type_as_subobject;
+        vbase_param_var =
+                make_lowered_param_variable(make_pointer_type(subobject_type));
+        vbase_param_var->next = prev_param_var->next;
+        prev_param_var->next = vbase_param_var;
+        prev_param_var = vbase_param_var;
+      }  /* if */
+    }  /* for */
+  }  /* if */
+}  /* add_constructor_params */
+
+
+static void add_destructor_params(a_scope_ptr scope)
+/*
+Add any required implicit parameter variables to the indicated destructor
+scope.
+*/
+{
+  a_variable_ptr this_param_var, complete_obj_param_var;
+
+  this_param_var = scope->variant.routine.parameters;
+  /* Add a parameter of type int after the "this" parameter.  The new
+     parameter has the 0x2 bit on if a complete object is being destroyed,
+     and the 0x1 bit on if the storage should be freed. */
+  /* lower_destructor_routine_type adds the parameter to the routine type
+     param_type_list. */
+  complete_obj_param_var =
+            make_lowered_param_variable(integer_type((an_integer_kind)ik_int));
+  complete_obj_param_var->next = this_param_var->next;
+  this_param_var->next = complete_obj_param_var;
+}  /* add_destructor_params */
+
+#if ABI_CHANGES_FOR_COVARIANT_VIRTUAL_FUNC_RETURN
+
+static void add_covariant_return_type_entry_routines(a_routine_ptr routine)
+/*
+routine is an overriding virtual function with a covariant return type.
+Generate declarations for the entry/wrapper functions used to call this routine
+when a base class return type is needed.  Definitions will be put out later.
+*/
+{
+  a_type_ptr       rout_class = routine->source_corresp.parent.class_type;
+  a_base_class_ptr bcp;
+
+  /* Look at each base class (both direct and indirect). */
+  for (bcp = rout_class->variant.class_struct_union.extra_info->base_classes;
+       bcp != NULL;
+       bcp = bcp->next) {
+    /* Look at each virtual function override in the base class. */
+    an_overriding_virtual_function_ptr ovf = bcp->overriding_virtual_functions;
+    for (; ovf != NULL; ovf = ovf->next) {
+      if (ovf->overriding_function == routine) {
+        /* This is an override for the function we care about. */
+        a_base_class_ptr adjustment_bcp = ovf->return_adjustment_base_class;
+        /* Ignore this entry if in this case the override is not covariant.
+           (It is covariant for the overrides in other base classes.) */
+        if (adjustment_bcp != NULL) {
+          if (adjustment_bcp->offset != 0 || adjustment_bcp->is_virtual) {
+            /* The adjustment offset is non-NULL, or the base class is
+               virtual, so an entry/wrapper routine is needed. */
+            (void)make_covariant_return_type_entry_routine(
+                                                        routine,
+                                                        ovf->primary_function);
+          }  /* if */
+        }  /* if */
+      }  /* if */
+    }  /* for */
+  }  /* for */
+}  /* add_covariant_return_type_entry_routines */
+
+#endif /* ABI_CHANGES_FOR_COVARIANT_VIRTUAL_FUNC_RETURN */
+
+static void lower_function_body(a_statement_ptr statement)
+/*
+Lower the body of a function.  The function is not a constructor or destructor.
+statement is the statement pointed to by assoc_block in the function scope.
+*/
+{
+  if (statement->kind == (a_statement_kind)stmk_try_block) {
+    /* A function try block.  Insert a block statement around the try
+       block so that the function will have an stmk_block statement
+       as the body.  That makes the function try block into a "normal"
+       try block. */
+    an_insert_location insert_location;
+    a_statement_ptr    orig_statement;
+    put_block_around_try_block(statement, &insert_location, &orig_statement);
+  }  /* if */
+  lower_statement(statement);
+}  /* lower_function_body */
+
+
+static void lower_scope(a_scope_ptr scope)
+/*
+Do IL lowering of the indicated scope and everything under it.
+*/
+{
+  a_context        context;
+  a_routine_ptr    routine;
+  a_type_ptr       routine_type, return_type;
+  a_variable_ptr   param_var, var;
+  a_routine_type_supplement_ptr
+                   rtsp;
+  a_scope_kind     scope_kind = scope->kind;
+  a_scope_ptr      saved_innermost_function_scope = innermost_function_scope;
+
+  db_enter(2, "lower_scope");
+  /* Add a context entry for the scope, but not for the file scope (the caller
+     has done that already). */
+  if (scope_kind != (a_scope_kind)sck_file) {
+    push_context(&context, scope, (an_object_lifetime_ptr)NULL);
+  }  /* if */
+  /* Mark the scope as lowered.  This is used by
+     check_for_done_with_memory_region to tell whether the code for a function
+     has been lowered yet. */
+  mark_as_visited(scope);
+  if (scope_kind == (a_scope_kind)sck_function) {
+    /* The scope is for a function. */
+    innermost_function_scope = scope;
+    routine = scope->variant.routine.ptr;
+#if DEBUG
+    if (debug_level >= 1) {
+      if (routine->source_corresp.name != NULL) {
+        fprintf(f_debug, "lower_scope: function \"%s\"\n",
+                         routine->source_corresp.name);
+      } /* if */
+    }  /* if */
+#endif /* DEBUG */
+    routine_type = routine->type;
+    routine_type = skip_typerefs(routine_type);
+    rtsp = routine_type->variant.routine.extra_info;
+    return_value_pointer_variable = NULL;
+    /* Rewrite the parameters if necessary. */
+    if (rtsp->value_returned_by_cctor) {
+      /* If there is an implicit parameter for the return value address,
+         add it as an explicit first parameter.  Note that the variable is
+         then lowered as part of the parameters below. */
+      /* The variable is saved in a global variable for use in processing
+         return statements. */
+      return_type = routine_type->variant.routine.return_type;
+      return_value_pointer_variable =
+                   make_lowered_param_variable(make_pointer_type(return_type));
+      return_value_pointer_variable->next = scope->variant.routine.parameters;
+      scope->variant.routine.parameters = return_value_pointer_variable;
+    }  /* if */
+    if (scope->variant.routine.this_param_variable != NULL) {
+      /* If there is an implicit "this" parameter, add it as an explicit
+         first parameter.  Note that the variable is then lowered as
+         part of the parameters below. */
+      param_var = scope->variant.routine.this_param_variable;
+      param_var->next = scope->variant.routine.parameters;
+      scope->variant.routine.parameters = param_var;
+      /* this_param_variable is not cleared.  It's harmless and it's
+         helpful to be able to check it when one does not know whether or
+         not it has been lowered. */
+      if (should_drop_const_on_this_param_variable(routine)) {
+        /* Drop the top-level "const" on the "this" parameter because it has
+           to be modifiable.  Do this in a way that preserves "restrict" if
+           that's present. */
+        param_var->type = implicit_this_param_type_of(routine_type);;
+      }  /* if */
+    }  /* if */
+    lower_variable_list(scope->variant.routine.parameters);
+    /* For any parameters that are passed by copy constructor, change the
+       parameter type to pointer-to-class. */
+    for (param_var = scope->variant.routine.parameters;
+         param_var != NULL;
+         param_var = param_var->next) {
+      /* assoc_param_type is NULL on the "this" parameter variable and
+         the return value pointer variable. */
+      if (param_var->assoc_param_type != NULL &&
+          param_var->assoc_param_type->passed_via_copy_constructor) {
+        param_var->type = make_pointer_type(param_var->type);
+      }  /* if */
+    }  /* for */
+  }  /* if */
+  lower_constant_list(scope->constants);
+  if (lowering_file_scope) {
+    /* Lower the file-scope lists or the lists for a class or namespace
+       scope. */
+    lower_type_list(scope->types);
+    lower_variable_list(scope->variables);
+    if (scope_kind == (a_scope_kind)sck_class_struct_union &&
+        allow_anachronisms) {
+      /* Change the storage class of static data members that have external
+         linkage to sc_unspecified to accommodate the anachronism that
+         does not require static data members to be defined somewhere. */
+      var = scope->variables;
+      if (var != NULL) {
+        if (var->source_corresp.parent.class_type->
+            variant.class_struct_union.extra_info->template_arg_list != NULL) {
+          /* Don't do this for static data members of template classes. */
+        } else {
+          for (; var != NULL; var = var->next) {
+            /* Don't do this for static data members with incomplete types. */
+            if (var->storage_class == (a_storage_class)sc_extern &&
+                !is_incomplete_type(var->type)) {
+              var->storage_class = (a_storage_class)sc_unspecified;
+              var->source_corresp.referenced = TRUE;
+            }  /* if */
+          }  /* for */
+        }  /* if */
+      }  /* if */
+    }  /* if */
+  } else {
+    /* Function or block scope. */
+    /* In function and block scopes, the types and variables lists point into
+       the file scope memory region, and are not lowered at this time.
+       They are lowered as part of lowering the file scope memory region. */
+    /* Note that an entry for this scope will be placed on the
+       il_header.scope_orphaned_list_headers list if either of those
+       pointers is non-NULL.  The entry is created after IL lowering
+       runs so that IL lowering can alter those local lists. */
+    /* If there is reason to promote the local types and static variables
+       to the file scope, do that now and clear the lists.  That makes the
+       promoted entities part of the file scope and no longer orphans.
+       For member functions, the local types get lowered, put onto a list
+       associated with the class, and promoted when the class members get
+       promoted out later. */
+    if (scope_kind == (a_scope_kind)sck_function) {
+      promote_local_entities_to_file_scope(scope);
+    }  /* if */
+  }  /* if */
+  lower_variable_list(scope->nonstatic_variables);
+  lower_local_static_variable_init_list(scope->local_static_variable_inits);
+  lower_label_list(scope->labels);
+  lower_routine_list(scope->routines);
+  lower_asm_entry_list(scope->asm_entries);
+  lower_namespace_list(scope->namespaces);
+  /* Remove using-declarations, because they prevent the removal of otherwise
+     unreferenced routines.  This can be done by just clearing the pointer
+     only because source sequence entries are not maintained when IL lowering
+     is done.  If a back end would like to see using-declarations for some
+     reason, this code can just be removed. */
+  scope->using_decls = NULL;
+#if GENERATE_SOURCE_SEQUENCE_LISTS
+  check_assertion_str2(source_sequence_entries_disallowed,
+                       "lower_scope: source sequence entries not allowed",
+                       "with IL lowering of using decls");
+#endif /* GENERATE_SOURCE_SEQUENCE_LISTS */
+  if (scope_kind == (a_scope_kind)sck_function) {
+    /* A function scope. */
+    /* Lower any block scopes within it.  Note that statements are not
+       lowered during this processing; they are handled in the lowering
+       of assoc_block below. */
+    lower_scope_list(scope->scopes);
+    if (routine->source_corresp.is_class_member) {
+      /* Member function.  Make sure that the class it is a member of has
+         been pre-lowered. */
+      prelower_class_type(routine->source_corresp.parent.class_type);
+      /* Add implicit parameters to constructors and destructors. */
+      if (routine->special_kind == (a_special_function_kind)sfk_constructor) {
+        add_constructor_params(scope);
+      } else if (routine->special_kind ==
+                                     (a_special_function_kind)sfk_destructor) {
+        add_destructor_params(scope);
+      }  /* if */
+    }  /* if */
+    /* Initialize for lowering a function. */
+    function_lower_init();
+    /* Lower the executable code. */
+    if (routine->special_kind == (a_special_function_kind)sfk_constructor) {
+      /* For a constructor, add wrapper code around the user code, and also
+         lower the user code. */
+      lower_constructor_code(scope);
+    } else if (routine->special_kind ==
+                                     (a_special_function_kind)sfk_destructor) {
+      /* For a destructor, add wrapper code around the user code, and also
+         lower the user code. */
+      lower_destructor_code(scope);
+    } else {
+      /* Normal case.  Lower the statements.  Note that this call (at the
+         function level) lowers all the statements in the function, even those
+         inside block scopes. */
+      lower_function_body(scope->assoc_block);
+    }  /* if */
+    /* Add prologue code for exceptions. */
+    if (exceptions_enabled
+#if ASM_FUNCTION_ALLOWED
+        && scope->assoc_block->kind != (a_statement_kind)stmk_asm_func_body
+#endif /* ASM_FUNCTION_ALLOWED */
+                          ) add_eh_function_prologue(scope);
+    /* If the routine is the main program, insert a call of _main at its
+       start.  This is done after inserting the exception handling function
+       prologue, if any, so that the call to _main is always first. */
+    if (routine == il_header.main_routine) {
+      a_routine_ptr      underscore_main = NULL;
+      an_insert_location insert_location;
+      (void)make_runtime_routine("_main", &underscore_main, void_type());
+      set_block_start_insert_location(scope->assoc_block, &insert_location);
+      make_call_statement(underscore_main, (an_expr_node_ptr)NULL,
+                          &insert_location);
+    }  /* if */
+    /* Free any return memos that were not used. */
+    free_return_memo_list(return_memo_list);
+    return_memo_list = NULL;
+    return_value_pointer_variable = NULL;
+#if MINIMAL_INLINING
+    if (inlining_enabled && routine->is_inline) {
+      /* For an inline routine, set the inlinable flag now that the body has
+         been processed. */
+      set_up_routine_for_inlining(scope);
+    }  /* if */
+#endif /* MINIMAL_INLINING */
+#if ABI_CHANGES_FOR_COVARIANT_VIRTUAL_FUNC_RETURN
+    if (scope->kind == (a_scope_kind)sck_function &&
+        scope->variant.routine.ptr->covariant_return_virtual_override) {
+      /* This routine is an overriding virtual function with a covariant
+         return type.  Generate declarations for the entry/wrapper functions
+         used to call this routine when a base class return type is
+         needed. */
+      add_covariant_return_type_entry_routines(scope->variant.routine.ptr);
+    }  /* if */
+#endif /* ABI_CHANGES_FOR_COVARIANT_VIRTUAL_FUNC_RETURN */
+  }  /* if */
+  if (scope_kind != (a_scope_kind)sck_file) pop_context();
+  innermost_function_scope = saved_innermost_function_scope;
+  db_exit();
+}  /* lower_scope */
+
+
+static void lower_orphaned_entries(void)
+/*
+Lower any "orphaned" entries in the file scope, entries that are pointed
+to only from a function scope, and are therefore in the file scope but
+not reachable from the normal file-scope IL tree.
+*/
+{
+  a_scope_orphaned_list_header_ptr solhp;
+  an_il_entry_kind                 kind;
+  char                             *entry_ptr;
+
+  /* First lower the list of orphaned types and variables from function
+     and block scopes. */
+  for (solhp = il_header.scope_orphaned_list_headers;
+       solhp != NULL;
+       solhp = solhp->next) {
+    lower_type_list(solhp->orphaned_types);
+    lower_variable_list(solhp->orphaned_variables);
+    /* The source sequence sublist list need not be visited. */
+  }  /* if */
+  /* Now visit all the orphaned entries recorded by the more general scheme. */
+  /* Look at each IL entry kind (e.g., types, constants). */
+  for (kind = (an_il_entry_kind)0;
+       (int)kind < (int)iek_last;
+       kind = (an_il_entry_kind)((int)kind + 1)) {
+    /* Visit each entry on the list of orphaned entries of that kind. */
+    for (entry_ptr = orphaned_file_scope_il_entries[(int)kind].first_entry;
+         entry_ptr != NULL; 
+         entry_ptr = fs_orphan_pointer_of(entry_ptr)) {
+      switch (kind) {
+        case iek_type:
+          lower_type((a_type_ptr)entry_ptr);
+          break;
+        case iek_constant:
+          lower_constant((a_constant_ptr)entry_ptr);
+          break;
+        case iek_variable:
+          lower_variable((a_variable_ptr)entry_ptr);
+          break;
+        default:
+          /* There may be other kinds of entries recorded by an IL walk,
+             but we don't care about them. */
+          goto next_kind;
+      }  /* switch */
+    }  /* for */
+next_kind:;
+  }  /* for */
+}  /* lower_orphaned_entries */
+
+
+#if !(NEW_CAN_BE_FOLDED_INTO_CTOR || DELETE_CAN_BE_FOLDED_INTO_DTOR)
+/*ARGSUSED*/
+#endif /* !(NEW_CAN_BE_FOLDED_INTO_CTOR || DELETE_CAN_BE_FOLDED_INTO_DTOR) */
+static void do_class_lowering_wrapup(a_scope_ptr scope)
+/*
+Do any wrapup processing on classes that has to wait until the very
+end of the lowering process for a memory region.  Note that this is done
+for each memory region.
+*/
+{
+#if NEW_CAN_BE_FOLDED_INTO_CTOR || DELETE_CAN_BE_FOLDED_INTO_DTOR 
+  a_type_ptr  type;
+  a_scope_ptr block_scope;
+
+  /* Visit all types to find all class types.  Note that this routine is
+     called at the end of lowering a memory region, so the IL is flattened
+     here; there are no nested classes and no namespaces. */
+  /* Note that when processing a function or block scope we will be crossing
+     into the file scope here, but these class types are truly local types
+     and are not used in the file scope, so it's okay to process them
+     now. */
+  for (type = scope->types; type != NULL; type = type->next) {
+    if (is_immediate_class_type(type)) {
+      /* Found a class type. */
+      /* Clear any pointers that we do not want going on to the back end.
+         In particular, clear any pointers that would introduce spurious
+         "needed" flag dependencies if left alone.  Note that this clearing
+         is done at the end of lowering of each function so that the fields
+         are cleared before the IL is walked to set the "needed" flag. */
+      a_class_type_supplement_ptr ctsp =
+                                   type->variant.class_struct_union.extra_info;
+#if NEW_CAN_BE_FOLDED_INTO_CTOR
+      ctsp->assoc_operator_new_routine = NULL;
+#endif /* NEW_CAN_BE_FOLDED_INTO_CTOR */
+#if DELETE_CAN_BE_FOLDED_INTO_DTOR
+      ctsp->assoc_operator_delete_routine = NULL;
+#endif /* DELETE_CAN_BE_FOLDED_INTO_DTOR */
+    }  /* if */
+  }  /* for */
+  /* Visit all block scopes. */
+  for (block_scope = scope->scopes;
+       block_scope != NULL;
+       block_scope = block_scope->next) {
+    do_class_lowering_wrapup(block_scope);
+  }  /* for */
+#endif /* NEW_CAN_BE_FOLDED_INTO_CTOR || DELETE_CAN_BE_FOLDED_INTO_DTOR */
+}  /* do_class_lowering_wrapup */
+
+
+static void clear_parent_info_on_constants(void)
+/*
+Clear class/namespace membership information from all file-scope constants.
+Also clear the is_local_to_function flag (that's needed for member constants
+that were promoted out of local classes).
+*/
+{
+  a_constant_ptr con;
+
+  for (con = il_header.primary_scope->constants;
+       con != NULL;
+       con = con->next) {
+    clear_parent(con);
+    con->source_corresp.is_local_to_function = FALSE;
+  }  /* for */
+}  /* clear_parent_info_on_constants */
+
+
+static void clear_parent_info_on_variables(void)
+/*
+Clear class/namespace membership information from all file-scope variables.
+Also clear the is_local_to_function flag (that's probably not needed, since
+there are no static data member variables in local classes, but for
+completeness ...).
+*/
+{
+  a_variable_ptr var;
+
+  for (var = il_header.primary_scope->variables;
+       var != NULL;
+       var = var->next) {
+    clear_parent(var);
+    var->source_corresp.is_local_to_function = FALSE;
+  }  /* for */
+}  /* clear_parent_info_on_variables */
+
+
+static void clear_parent_info_on_routines(void)
+/*
+Clear class/namespace membership information from all file-scope routines.
+Also clear the is_local_to_function flag (that's needed for member functions
+that were promoted out of local classes).  This is done late in file
+scope lowering so that class membership information remains in constructors
+and destructors for the use of IL lowering; that information is the easiest
+way to know the associated class for those.
+*/
+{
+  a_routine_ptr rout;
+
+  for (rout = il_header.primary_scope->routines;
+       rout != NULL;
+       rout = rout->next) {
+    clear_parent(rout);
+    rout->source_corresp.is_local_to_function = FALSE;
+  }  /* for */
+}  /* clear_parent_info_on_routines */
+
+
+static void clear_parent_info_on_type_list(a_type_ptr type_list,
+                                           a_boolean  function_local)
+/*
+Clear class/namespace membership information on the types in the indicated
+list.  If function_local is FALSE, also clear the is_local_to_function flag.
+*/
+{
+  a_type_ptr type;
+
+  for (type = type_list; type != NULL; type = type->next) {
+    clear_parent(type);
+    if (!function_local) type->source_corresp.is_local_to_function = FALSE;
+  }  /* for */
+}  /* clear_parent_info_on_type_list */
+
+
+static void clear_parent_info_on_types(void)
+/*
+Clear class/namespace membership information and the is_local_to_function
+flag (where appropriate) on all types (including orphans from function
+and block scopes).  This is done late in file scope lowering so that the
+information is around for the use of IL lowering, e.g., for promotion
+of types out of namespaces via placeholders.
+*/
+{
+  a_scope_orphaned_list_header_ptr solhp;
+
+  /* Note that this routine is called at the end of lowering a memory
+     region, so the IL is flattened here; there are no nested classes
+     and no namespaces. */
+  clear_parent_info_on_type_list(il_header.primary_scope->types,
+                                 /*function_local=*/FALSE);
+  /* Process local types by visiting the types on orphan lists. */
+  for (solhp = il_header.scope_orphaned_list_headers;
+       solhp != NULL;
+       solhp = solhp->next) {
+    clear_parent_info_on_type_list(solhp->orphaned_types,
+                                   /*function_local=*/TRUE);
+  }  /* for */
+}  /* clear_parent_info_on_types */
+
+
+void clear_parent_information(void)
+/*
+Clear class/namespace membership information and the is_local_to_function
+flag on entities promoted out of classes, namespaces, and functions.
+This must be done very late, because make_typeinfo_name calls the il_to_str
+routines on entities, and the parent information is used to generate
+class/namespace qualifiers.  Note that this is optional: if the back end
+would prefer to see the parent information, this processing can be removed
+(however, it would probably still be best to clear the is_local_to_function
+flag).
+*/
+{
+  /* Clear parent information in constants. */
+  clear_parent_info_on_constants();
+  /* Clear parent information in variables. */
+  clear_parent_info_on_variables();
+  /* Clear parent information in routines. */
+  clear_parent_info_on_routines();
+  /* Clear parent information on types. */
+  clear_parent_info_on_types();
+}  /* clear_parent_information */
+
+
+void externalize_source_correspondence(a_source_correspondence *scp,
+                                       a_boolean               is_variable)
+/*
+Change the source correspondence information for a static variable
+(is_variable TRUE) or routine (is_variable FALSE) to make it external with
+a generated name.  This is used for static entities that are referenced
+by instantiations, when the instantiations are placed in separate object
+files.  The static entity must be made external so the instantiation
+files can reference it.
+*/
+{
+  char     *name, *new_name;
+  sizeof_t name_len;
+
+  /* Generate a mangled name to keep this entity's name unique. */
+  name = externalized_mangled_name(scp, is_variable);
+  name_len = strlen(name);
+  new_name = alloc_lowered_name_string(name_len + 1);
+  (void)strcpy(new_name, name);
+  scp->name = new_name;
+  scp->name_linkage = (a_name_linkage_kind)nlk_external;
+  scp->externalized = TRUE;
+  /* Clear the same_name_as_external_entity_in_secondary_trans_unit flag
+     because it should be set only for entities without external linkage. */
+  scp->same_name_as_external_entity_in_secondary_trans_unit = FALSE;
+}  /* externalize_source_correspondence */
+
+#if ONE_INSTANTIATION_PER_OBJECT
+
+void make_statics_referenced_from_instantiations_external(void)
+/*
+When generating instantiations in separate object files, make any
+static variables or functions referenced from instantiations external.
+This must be called after IL lowering for the file scope, and after
+the needed-flag walk for the file scope.  Not done in secondary
+translation units (their statics are picked up after copying).
+*/
+{
+  a_routine_ptr  rout;
+  a_variable_ptr var;
+  a_scope_ptr    scope = il_header.primary_scope;
+
+  check_assertion(is_primary_translation_unit);
+  /* This processing is done in a separate routine, rather than in
+     lower_variable and lower_routine, because entities created by IL
+     lowering, e.g., typeinfo variables and virtual function tables,
+     (a) are created with the IL lowering flag set, and therefore do not
+     get lowered further, and (b) have storage classes that get changed
+     as lowering proceeds. */
+  for (rout = scope->routines;
+       rout != NULL;
+       rout = rout->next) {
+    if (rout->source_corresp.static_used_by_instantiation
+#if DUPLICATE_SPECIAL_STATICS_IN_INSTANTIATION_SLICES
+        && !rout->source_corresp.duplicate_static_in_instantiation_slices
+#endif /* DUPLICATE_SPECIAL_STATICS_IN_INSTANTIATION_SLICES */
+                                                                         ) {
+      if (rout->storage_class == (a_storage_class)sc_static) {
+        externalize_source_correspondence(&rout->source_corresp,
+                                          /*is_variable=*/FALSE);
+        rout->storage_class = (a_storage_class)sc_unspecified;
+#if MAINTAIN_NEEDED_FLAGS
+        mark_as_needed((char *)rout, (an_il_entry_kind)iek_routine);
+#endif /* MAINTAIN_NEEDED_FLAGS */
+      }  /* if */
+    }  /* if */
+  }  /* for */
+  for (var = scope->variables;
+       var != NULL;
+       var = var->next) {
+#if !USE_INIT_SECTION_IN_GENERATED_C
+    char *var_name = var->source_corresp.name;
+#endif /* !USE_INIT_SECTION_IN_GENERATED_C */
+#if !USE_INIT_SECTION_IN_GENERATED_C
+    if (var_name != NULL && var_name[0] == '_' &&
+        strcmp(var_name, "__link") == 0) {
+      /* Do not rename the __link variable.  It is specific to a particular
+         slice. */
+    } else
+#endif /* !USE_INIT_SECTION_IN_GENERATED_C */
+    /* Do not insert code here.  This is the "else" of an "if". */
+    if (var->source_corresp.static_used_by_instantiation
+#if DUPLICATE_SPECIAL_STATICS_IN_INSTANTIATION_SLICES
+        && !var->source_corresp.duplicate_static_in_instantiation_slices
+#endif /* DUPLICATE_SPECIAL_STATICS_IN_INSTANTIATION_SLICES */
+                                                                        ) {
+      if (var->storage_class == (a_storage_class)sc_static) {
+        externalize_source_correspondence(&var->source_corresp,
+                                          /*is_variable=*/TRUE);
+        var->storage_class = (a_storage_class)sc_unspecified;
+#if MAINTAIN_NEEDED_FLAGS
+        mark_as_needed((char *)var, (an_il_entry_kind)iek_variable);
+#endif /* MAINTAIN_NEEDED_FLAGS */
+      }  /* if */
+    }  /* if */
+  }  /* for */
+}  /* make_statics_referenced_from_instantiations_external */
+
+#endif /* ONE_INSTANTIATION_PER_OBJECT */
+
+void lower_il_memory_region(a_memory_region_number region_number)
+/*
+Rewrite the intermediate language in memory region region_number from
+C++ to C, so that a C back end can handle it without change.
+*/
+{
+  a_scope_ptr scope;
+  a_context   context;
+  /* Save/restore curr_object_lifetime in this routine. */
+  an_object_lifetime_ptr
+              saved_curr_object_lifetime = curr_object_lifetime;
+  a_scope_ptr saved_innermost_function_scope = innermost_function_scope;
+
+  db_enter(1, "lower_il_memory_region");
+  /* The lowering is only needed if the source language is C++, if the
+     lowering phase is to be run, and if there have been no errors. */
+  if (il_lowering_needed()) {
+    il_lowering_underway = TRUE;
+    curr_context = NULL;
+    innermost_function_scope = NULL;
+    curr_object_lifetime = il_header.primary_scope->lifetime;
+    promoted_local_static_variable_inits = NULL;
+    switch_il_region(region_number);
+    /* Mark entries created during this traversal as having already been
+       visited by IL lowering. */
+    initial_value_for_il_lowering_flag = !initial_value_for_il_lowering_flag;
+    if (region_number == file_scope_region_number) {
+      /* The file scope. */
+      lowering_file_scope = TRUE;
+      scope = il_header.primary_scope;
+    } else {
+      /* A function scope. */
+      lowering_file_scope = FALSE;
+      scope = il_header.region_scope_entry[region_number];
+    }  /* if */
+#if DEBUG
+    if (debug_level >= 1 ||
+        db_flag_is_set("dump_type_lists") ||
+        db_flag_is_set("dump_lifetimes")) {
+      fprintf(f_debug, "Lowering IL in memory region %lu\n",
+                       (unsigned long)region_number);
+      if (db_flag_is_set("dump_type_lists")) {
+        db_type_lists(scope, 0);
+      }  /* if */
+      if (db_flag_is_set("dump_lifetimes")) {
+        fprintf(f_debug, "Object lifetime for ");
+        db_scope(scope);
+        fprintf(f_debug, ":\n");
+        db_object_lifetime_tree(scope->lifetime);
+      }  /* if */
+    }  /* if */
+#endif /* DEBUG */
+    /* Put the file-scope context on the context stack.  This is also done
+       for function scope memory regions so there will be a file-scope
+       context above the function context. */
+    push_context(&context, il_header.primary_scope,
+                 (an_object_lifetime_ptr)NULL);
+    /* Create definitions for virtual function tables.  This must be done
+       early when virtual function information is still available. */
+    define_scope_virtual_function_tables(scope);
+    if (lowering_file_scope) {
+      /* Create any needed typeinfo variables.  This must be done after
+         virtual function table definition but before most lowering. */
+      generate_typeinfo_vars();
+    }  /* if */
+    /* Lower the scope and its subscopes in the same memory region. */
+    lower_scope(scope);
+    if (lowering_file_scope) {
+      /* Lower any orphaned types and other entries from the function and
+         block scopes.  They are allocated in the file scope memory region but
+         are not linked into the file scope memory region IL tree, so they have
+         to be found through a separate list. */
+      lower_orphaned_entries();
+    }  /* if */
+    /* Promote class members out of the classes. */
+    do_scope_class_member_promotion(scope);
+    if (lowering_file_scope) {
+      do_all_namespace_member_promotion();
+      /* Generate code to handle file-scope dynamic initializations and
+         the corresponding destructions.  This is done after scope class
+         member promotions so that the initialization routine is last. */
+      lower_file_scope_dynamic_inits();
+#if MINIMAL_INLINING
+      if (inlining_enabled) {
+        /* For any inline routines for which all calls were expanded inline,
+           mark the routines as being unreferenced. */
+        mark_inlined_routines_as_unreferenced();
+      }  /* if */
+#endif /* MINIMAL_INLINING */
+    }  /* if */
+    /* Do any processing on classes that has to wait until the very end. */
+    do_class_lowering_wrapup(scope);
+    /* Pop the file-scope context. */
+    pop_context();
+    initial_value_for_il_lowering_flag = !initial_value_for_il_lowering_flag;
+    curr_object_lifetime = saved_curr_object_lifetime;
+    innermost_function_scope = saved_innermost_function_scope;
+    il_lowering_underway = FALSE;
+#if DO_C99_IL_LOWERING
+  } else if (c99_il_lowering_needed()) {
+    lower_c99_il_memory_region(region_number);
+#endif /* DO_C99_IL_LOWERING */
+  }  /* if */
+  db_exit();
+}  /* lower_il_memory_region */
+
+
+static void visit_object_lifetime_tree(an_object_lifetime_ptr olp,
+                                       a_boolean              detach)
+/*
+Visit the indicated object lifetime and all its children to do end-of-lowering
+cleanup.  If detach is TRUE, detach all the object lifetimes from the IL tree
+so they're not reachable.  Do nothing if olp is NULL.
+*/
+{
+  an_object_lifetime_ptr child_olp;
+  a_dynamic_init_ptr     dip, dip_next;
+
+  if (olp != NULL) {
+    /* Visit all children. */
+    for (child_olp = olp->child_lifetime;
+         child_olp != NULL;
+         child_olp = child_olp->next) {
+      visit_object_lifetime_tree(child_olp, detach);
+    }  /* if */
+    /* Visit the dynamic init entries on the destructions list of
+       the lifetime. */
+    for (dip = olp->destructions; dip != NULL; dip = dip_next) {
+      dip_next = dip->next_in_destruction_list;
+      check_assertion_str2(dip->lifetime == olp,
+                           "visit_object_lifetime_tree:",
+                           "bad lifetime pointer in dynamic init");
+      /* Disassociate the dynamic init entry from the lifetime. */
+      if (detach) remove_from_destruction_list(dip);
+      /* Free any attached entity description.  The pointer would
+         normally be expected to be non-NULL, but if a subtree is
+         detached and then visited again later, the pointer will be
+         NULL the second time. */
+      if (dip->destructible_entity_descr != NULL) {
+        free_destructible_entity_descr(dip->destructible_entity_descr);
+        dip->destructible_entity_descr = NULL;
+      }  /* if */
+    }  /* for */
+    if (detach) {
+      /* Unbind this object lifetime from its attached entity. */
+      /* Label lifetimes don't have two-way binding with an entity. */
+      if (olp->kind != (an_object_lifetime_kind)olk_block_after_label) {
+        /* Watch out for lifetimes that have already been unbound (e.g., those
+           associated with enk_object_lifetime nodes). */
+        if (olp->entity.kind != (a_byte_il_entry_kind)iek_none) {
+          unbind_object_lifetime(olp);
+        }  /* if */
+      }  /* if */
+    }  /* if */
+  }  /* if */
+}  /* visit_object_lifetime_tree */
+
+
+void eliminate_expr_object_lifetime(an_expr_node_ptr expr)
+/*
+If the given expression has an enk_object_lifetime node at the top,
+eliminate the object lifetime and all its children.  "Eliminate"
+means to detach them from the IL tree so they're not reachable.
+*/
+{
+  if (expr->kind == (an_expr_node_kind)enk_object_lifetime) {
+    visit_object_lifetime_tree(expr->variant.object_lifetime.ptr,
+                               /*detach=*/TRUE);
+  }  /* if */
+}  /* eliminate_expr_object_lifetime */
+
+
+void clean_up_all_object_lifetimes(a_scope_ptr scope)
+/*
+Visit all object lifetime entries attached to the indicated scope and
+its subtree to do end-of-lowering cleanup.  If we're not supposed to
+pass object lifetime information to the back end, detach all the object
+lifetime information from the IL tree.  This is done late so that the
+object lifetimes are available during the entire lowering process.
+The scope is the top scope in a memory region.
+*/
+{
+  a_boolean detach = !keep_object_lifetime_info_in_lowered_il;
+
+  visit_object_lifetime_tree(scope->lifetime, detach);
+  if (scope->kind == (a_scope_kind)sck_function) {
+    visit_object_lifetime_tree(
+                         scope->variant.routine.lifetime_of_local_static_vars,
+                         detach);
+    if (detach) {
+      /* Clear the object lifetime pointers in all stmk_label statements.
+         They are cleared late (rather than when the label is encountered)
+         because they are needed each time the label is referenced. */
+      a_label_ptr lab;
+      for (lab = scope->labels; lab != NULL; lab = lab->next) {
+        a_statement_ptr lab_stmt = lab->variant.exec_stmt;
+        lab_stmt->variant.label.lifetime = NULL;
+      }  /* for */
+    }  /* if */
+  } else {
+    /* File scope. */
+#if ORPHAN_PROCESSING_NEEDED
+    if (detach) {
+      /* Clear the orphan list for object lifetimes. */
+      char                      *entry_ptr, *next_entry_ptr;
+      an_orphaned_il_entry_list *orphan_header =
+                     &orphaned_file_scope_il_entries[(int)iek_object_lifetime];
+      for (entry_ptr = orphan_header->first_entry;
+           entry_ptr != NULL; 
+           entry_ptr = next_entry_ptr) {
+        next_entry_ptr = fs_orphan_pointer_of(entry_ptr);
+        fs_orphan_pointer_of(entry_ptr) = NULL;
+      }  /* for */
+      orphan_header->first_entry = NULL;
+      orphan_header->last_entry = NULL;
+    }  /* if */
+#endif /* ORPHAN_PROCESSING_NEEDED */
+  }  /* if */
+}  /* clean_up_all_object_lifetimes */
+
+
+#if DEBUG
+unsigned long show_lowering_space_used(void)
+/*
+Display and return the amount of space used for various IL lowering tables.
+*/
+{
+  unsigned long num, size, total, grand_total = 0;
+
+  db_space_used_header("IL lowering table use:");
+
+  db_space_used("Name strings", allocated_name_string_length, char);
+  db_space_used_lost("init pos modifier", avail_init_pos_modifiers,
+                     num_init_pos_modifiers_allocated, an_init_pos_modifier);
+  db_space_used_lost("destr. entity descrs", avail_destructible_entity_descrs,
+                     num_destructible_entity_descrs_allocated,
+                     a_destructible_entity_descr);
+  db_space_used_lost("return memos", avail_return_memos,
+                     num_return_memos_allocated, a_return_memo);
+  db_space_used_lost("temp list entries", avail_temporary_list_entries,
+                     num_temporary_list_entries_allocated,
+                     a_temporary_list_entry);
+  db_space_used_lost("scopeless comp stmts", avail_scopeless_compound_stmts,
+                     num_scopeless_compound_stmts_allocated,
+                     a_scopeless_compound_stmt);
+  db_space_used_lost("compressible string pos", avail_compressible_string_pos,
+                     num_compressible_string_pos_allocated,
+                     a_compressible_string_pos);
+#if ABI_CHANGES_FOR_CONSTRUCTION_VTBLS
+  db_space_used("construction vtbls", num_construction_vtbls_allocated,
+                 a_construction_vtbl);
+#endif /* ABI_CHANGES_FOR_CONSTRUCTION_VTBLS */
+#if MINIMAL_INLINING
+  if (inlining_enabled) {
+    db_space_used_lost("variable remappings",
+                       avail_variable_remappings_for_inlining,
+                       num_variable_remappings_for_inlining,
+                       a_variable_remapping_for_inlining);
+  }  /* if */
+#endif /* MINIMAL_INLINING */
+
+  db_space_used_total();
+
+  return grand_total;
+}  /* show_lowering_space_used */
+#endif /* DEBUG */
+
+
+void function_lower_init(void)
+/*
+Do initialization at the beginning of lowering a function.
+*/
+{
+  /* Clear the list of return statements found in the routine.  This list
+     is built so that epilogue code can be added at each return. */
+  return_memo_list = NULL;
+  /* Initialize for exception handling lowering. */
+  eh_function_lower_init();
+}  /* function_lower_init */
+
+
+void il_lower_one_time_init(void)
+/*
+Do one-time initialization of variables related to IL lowering.
+*/
+{
+  /* Save variables from lower_il.h and lower_il.c that are needed for
+     precompiled headers */
+  if (precompiled_header_processing_required) {
+    static a_pch_saved_variable saved_vars[] = {
+      pch_saved_var_array_elem(avail_init_pos_modifiers),
+      pch_saved_var_array_elem(avail_destructible_entity_descrs),
+      pch_saved_var_array_elem(avail_return_memos),
+      pch_saved_var_array_elem(avail_temporary_list_entries),
+      pch_saved_var_array_elem(avail_scopeless_compound_stmts),
+      pch_saved_var_array_elem(pure_virtual_called_routine),
+      pch_saved_var_array_elem(vptp_type),
+      pch_saved_var_array_elem(mptr_type),
+      pch_saved_var_array_elem(mptr_d_field),
+      pch_saved_var_array_elem(mptr_i_field),
+      pch_saved_var_array_elem(mptr_f_field),
+#if ABI_CHANGES_FOR_RTTI
+      pch_saved_var_array_elem(dynamic_cast_ref_routine),
+      pch_saved_var_array_elem(dynamic_cast_routine),
+#endif /* ABI_CHANGES_FOR_RTTI */
+#if DEBUG
+      pch_saved_var_array_elem(num_temporary_list_entries_allocated),
+      pch_saved_var_array_elem(num_scopeless_compound_stmts_allocated),
+      pch_saved_var_array_elem(num_init_pos_modifiers_allocated),
+      pch_saved_var_array_elem(num_destructible_entity_descrs_allocated),
+      pch_saved_var_array_elem(allocated_name_string_length),
+      pch_saved_var_array_elem(num_return_memos_allocated),
+#if ABI_CHANGES_FOR_CONSTRUCTION_VTBLS
+      pch_saved_var_array_elem(num_construction_vtbls_allocated),
+#endif /* ABI_CHANGES_FOR_CONSTRUCTION_VTBLS */
+#endif /* DEBUG */
+      pch_saved_var_array_terminating_elem()
+    };
+    register_pch_saved_variables(saved_vars);
+  }  /* if */
+  /* Register variables that must be saved and restored when switching
+     between translation units. */
+  register_trans_unit_variable(pure_virtual_called_routine);
+  register_trans_unit_variable(vptp_type);
+  register_trans_unit_variable(mptr_type);
+  register_trans_unit_variable(mptr_d_field);
+  register_trans_unit_variable(mptr_i_field);
+  register_trans_unit_variable(mptr_f_field);
+#if ABI_CHANGES_FOR_RTTI
+  register_trans_unit_variable(dynamic_cast_ref_routine);
+  register_trans_unit_variable(dynamic_cast_routine);
+#endif /* ABI_CHANGES_FOR_RTTI */
+  il_lowering_underway = FALSE;
+  init_lower_one_time_init();
+  eh_lower_one_time_init();
+#if MINIMAL_INLINING
+  /* Do inline.c initialization. */
+  if (inlining_enabled) inline_one_time_init();
+#endif /* MINIMAL_INLINING */
+#if ABI_CHANGES_FOR_RTTI
+  check_assertion_str2(!rtti_enabled || generate_rtti_typeinfo,
+                       "Configuration problem: RTTI information must be",
+                       "generated when RTTI is enabled");
+#endif /* ABI_CHANGES_FOR_RTTI */
+}  /* il_lower_one_time_init */
+
+
+void il_lower_trans_unit_init(void)
+/*
+Initialize static variables related to IL lowering that must be initialized
+for each translation unit.
+*/
+{
+  lowering_file_scope = FALSE;
+  curr_context = NULL;
+  return_value_pointer_variable = NULL;
+  pure_virtual_called_routine = NULL;
+  vptp_type = NULL;
+  mptr_type = NULL;
+  mptr_d_field = NULL;
+  mptr_i_field = NULL;
+  mptr_f_field = NULL;
+#if ABI_CHANGES_FOR_RTTI
+  dynamic_cast_ref_routine = NULL;
+  dynamic_cast_routine = NULL;
+#endif /* ABI_CHANGES_FOR_RTTI */
+  init_lower_trans_unit_init();
+  eh_lower_trans_unit_init();
+}  /* il_lower_trans_unit_init */
+
+
+void il_lower_init(void)
+/*
+Initialize static variables related to IL lowering that must be initialized
+for each compilation.
+*/
+{
+  /* Object lifetime information is only kept if it will be needed by the
+     back end.  It's only needed if exception handling is enabled. */
+#if KEEP_OBJECT_LIFETIME_INFO_IN_LOWERED_IL_WHEN_EH_ENABLED
+  keep_object_lifetime_info_in_lowered_il = exceptions_enabled;
+#else /* ! KEEP_OBJECT_LIFETIME_INFO_IN_LOWERED_IL_WHEN_EH_ENABLED */
+  keep_object_lifetime_info_in_lowered_il = FALSE;
+#endif /* KEEP_OBJECT_LIFETIME_INFO_IN_LOWERED_IL_WHEN_EH_ENABLED */
+#if CHECKING && ASSIGNMENT_TO_THIS_ALLOWED
+  /* lower_dynamic_init can't handle preserving an object lifetime
+     for a constructor init in an assignment to "this".  Assignment to
+     "this" is disabled when exception handling is enabled.  Don't allow
+     the combination that can't be handled. */
+  if (!exceptions_enabled && keep_object_lifetime_info_in_lowered_il) {
+    unexpected_condition_str2("ASSIGNMENT_TO_THIS_ALLOWED must be disabled",
+                              "to keep object lifetimes when EH is disabled");
+  }  /* if */
+#endif /* CHECKING && ASSIGNMENT_TO_THIS_ALLOWED */
+  avail_init_pos_modifiers = NULL;
+  avail_destructible_entity_descrs = NULL;
+#if DEBUG
+  num_temporary_list_entries_allocated = 0;
+  num_scopeless_compound_stmts_allocated = 0;
+  num_init_pos_modifiers_allocated = 0;
+  num_destructible_entity_descrs_allocated = 0;
+#if ABI_CHANGES_FOR_CONSTRUCTION_VTBLS
+  num_construction_vtbls_allocated = 0;
+#endif /* ABI_CHANGES_FOR_CONSTRUCTION_VTBLS */
+#endif /* DEBUG */
+  code_pos_for_lowering = null_source_position;
+  avail_return_memos = NULL;
+  avail_temporary_list_entries = NULL;
+  avail_scopeless_compound_stmts = NULL;
+#if DEBUG
+  allocated_name_string_length  = 0;
+  num_return_memos_allocated    = 0;
+#endif /* DEBUG */
+  /* Determine targ_ptr_to_data_member_int_kind from
+     targ_sizeof_ptr_to_data_member.  That is, find the integer kind to be
+     used for pointers to data members.  An unsigned type is always used.
+     Note that cfront uses "int *". */
+  targ_ptr_to_data_member_int_kind =
+               int_kind_for_size_and_alignment(targ_sizeof_ptr_to_data_member,
+                                               targ_alignof_ptr_to_data_member,
+                                               /*is_signed=*/FALSE);
+  /* name_lower_init is called from fe_init.c because name mangling can
+     be used separately from the rest of IL lowering. */
+  /* Do lower_init.c initialization. */
+  init_lower_init();
+  /* Do lower_eh.c initialization. */
+  eh_lower_init();
+#if MINIMAL_INLINING
+  /* Do inline.c initialization. */
+  if (inlining_enabled) inline_init();
+#endif /* MINIMAL_INLINING */
+}  /* il_lower_init */
+
+#endif /* DO_IL_LOWERING */
+#endif /* NEED_NAME_MANGLING */
+
+/******************************************************************************
+*                                                             \  ___  /       *
+*                                                               /   \         *
+* Edison Design Group C++/C Front End                        - | \^/ | -      *
+*                                                               \   /         *
+* Proprietary information of Edison Design Group Inc.         /  | |  \       *
+* Copyright 1988-2002 Edison Design Group Inc.                   [_]          *
+*                                                                             *
+******************************************************************************/

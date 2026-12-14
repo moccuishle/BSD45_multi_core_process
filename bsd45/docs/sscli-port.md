@@ -1,5 +1,97 @@
 # SSCLI 2.0 移植到 BSD45（在客机内编译）
 
+> **今日技术路线（2026-12-15 定稿，本文件最重要的一节）**
+>
+> 一句话：**C++ 前端用 EDG 3.0（2002 tag），在 QEMU 的 BSD45 客机内用客机自带
+> 的 gcc 2.3.3 直接编译**；`gcc 2.95.3` 自举**放弃**；`cfront 3.0.3` **出局**
+> （它的源码是 C++，客机编不了，见下文更正）。
+>
+> 三次改线的顺序，以及每次的依据：
+
+| # | 路线 | 结果 | 依据 |
+|---|---|---|---|
+| 1 | 客机内自举 gcc 2.95.3 拿 `cc1plus` | **放弃**（2026-12-15） | 1999 年的 autoconf 2.13 + `fixinc` + `libstdc++`，4.4BSD 上坑多，3–6 小时机时，且等价问题已有一条更短的路 |
+| 2 | cfront 3.0.3 预翻译 C 源码，客机 gcc 直编 | **出局**（2026-12-15 更正） | `rootfs_overlay/usr/C++ 3.0.3/source/src` 实测是 **C++ 源码**：225 处 `class X`、20 处 `operator new`、2607 行 `//` 注释。用 gcc 2.3.3 编不了，"预翻译 C"这个前提本身是错的 |
+| 3 | **EDG 3.0（2002 tag）客机内编译** | **主线，进行中** | 源码是纯 C89，59/59 文件严格 C89 零错误；自带 C 生成后端，把 C++ 翻成 C 再交回 gcc 2.3.3 |
+
+关于第 2 条要特别说明：仓库里那棵树**保留**（1322 个文件已入库，作为历史参考与
+cfront 运行时研究素材），但它**不再是任何阶段的依赖**。cfront 3.0.3 支持模板 /
+多继承 / 默认参数是真的，可是"客机能编出 cfront"是假的 —— 它自己需要 C++ 编译器。
+
+### 为什么 EDG 3.0 能行，2026 年开源的最新版不行
+
+同一家公司、同一份代码，隔了 24 年，方言完全相反：
+
+| | EDG 3.0（2002-05-09，commit `cafd8bd`） | EDG 最新版（2026-09-30 开源） |
+|---|---|---|
+| `src/*.c` | 59 个，277,587 行，15.4 MB | 75 个，81.7 MB |
+| `namespace`（剥注释后） | **0** | 75 / 75 文件 |
+| `class` / `template<` | **0** / **0** | 0 / 40 |
+| `try` / `catch` / `throw` | **0** | 有 |
+| `typeid` / `dynamic_cast` / `static_cast` 家族 | **0** | 有 |
+| `bool` / `inline` / `new` / `::` | **0** | 有 |
+| 构建要求 | 任意 C89 编译器 | g++ >= 5.2.0（C++14） |
+
+统计方法：先剥掉注释与字符串再匹配。原始文本里 `delete` 有 219 次命中，全部在
+注释里（"deletes the temporary file"）；`//` 出现在 26 个文件，代码里为 0。
+
+### 硬证据：严格 C89 语法检查 59 / 59 通过
+
+宿主 gcc 16.2.0 只当"替身检查器"，`-std=c89 -pedantic-errors`（任何 C99 特性一律
+判 error），逐文件 `-fsyntax-only`：
+
+```
+files=59  bad=0  errors=0
+gcc -std=c89 -pedantic-errors -DEDG_WIN32=0 -fsyntax-only -I. <file>.c
+```
+
+`-DEDG_WIN32=0` 只因为宿主是 MinGW：`basics.h` 从 `_WIN32` 推 `EDG_WIN32`，而
+`__GNUC__` 同时为真就撞上"MSVC 与 GCC 不能同时是生成目标"的 `#error`。客机上
+`EDG_WIN32` 天然为 0，不会触发。
+
+### 为 BSD45 改了什么（全部在 `rootfs_overlay/usr/edg30/src/defines.h`）
+
+| 改动 | 原因 |
+|---|---|
+| `TYPE_FOR_AN_INTEGER_VALUE` `unsigned long long` → `unsigned long`（signed 同理，`MAX_/MIN_` 与 `%lld` → `%ld`） | C89 与 gcc 2.3.3 都没有 `long long`，4.4BSD/i386 也没有 64 位整型 |
+| `LONG_LONG_ALLOWED` 1 → 0 | 后端吐出的 C 要直接交给 gcc 2.3.3 |
+| `TARG_JMP_BUF_NUM_ELEMENTS` 39 → 10 | `libc/include/setjmp.h` 里 i386 的 `_JBLEN` |
+| 删掉 `IGNORE_CARRIAGE_RETURN_IN_SOURCE` | `host_envir.h` 已定义，重复定义在 `-Werror` 下是硬错误 |
+
+刻意不动：gcc 的位域分配模型（`TARG_BIT_FIELD_CONTAINER_SIZE -1`）、
+`C_GEN_BE_GENERATES_ANSI_C 1`、`TARG_ALIGNOF_DOUBLE 4`、`TARG_SIZEOF_LONG_DOUBLE 12`
+—— 这些正是让生成的 C 与客机 gcc 布局一致的前提。
+
+### 代码位置与入口
+
+| 东西 | 位置 |
+|---|---|
+| EDG 3.0 全树（src + include_c++ + include_c99 + lib_src + util，210 文件 16.1 MB） | `rootfs_overlay/usr/edg30/` |
+| BSD45 配置 | `rootfs_overlay/usr/edg30/src/defines.h`（原版留 `defines_internal.h.orig`） |
+| 客机内构建脚本 | `rootfs_overlay/usr/edg30/build_edg.sh`（59 个文件名全写死，一条 `gcc -c`） |
+| 阶段 B 的 PAL 移植树与 makefile | `build/pal-c89/`、`tools/sscli-port/makefile.bsd45` |
+
+### 判据（下一阶段，还没做）
+
+客机内 `/bin/sh build_edg.sh` 之后：`cfe` 链接成功 → 编一个用 namespace + 异常的
+`.cpp` → 吐出 C → 把那份 C 交给 gcc 2.3.3 编成 `a.out` 并跑起来。这一步通了，
+"客机内 C++98 闭环"才算成立。
+
+### 全部链接（本节判断的依据，含用户提供的）
+
+| 用途 | 链接 |
+|---|---|
+| 2002 tag（本次主线） | <https://github.com/edgcpp/compiler/tree/3.0> |
+| tag 列表页（方言普查用） | <https://github.com/edgcpp/compiler/tags> |
+| 源码仓库 | <https://github.com/edgcpp/compiler> |
+| 最新版构建要求（对比证据） | <https://github.com/edgcpp/compiler/blob/main/BUILD.md> |
+| README（含 C 后端说明） | <https://github.com/edgcpp/compiler/blob/main/README.md> |
+| 项目主页 / 过渡说明 | <https://edgcpp.org/> 、<https://edgcpp.org/announcement/> |
+| C++ Alliance 接收说明 | <https://cppalliance.org/newsmedia/video-gallery/saving-four-decades-of-c-compiler-engineering/> |
+| 社区 "TinyCC → EDG → GCC" 自举链讨论 | <https://logs.guix.gnu.org/bootstrappable/2026-10-01.log> |
+| 旧 C++/cfront 源码（用户提供） | <https://softwarepreservation.computerhistory.org> |
+
+
 目标：把 `shared-source-cli-2.0`（微软 SSCLI/Rotor 2.0）移植到 BSD45。
 硬约束：**编译发生在 QEMU 客机内**，不在 Windows 宿主交叉编译；客机工具链是
 `rootfs_overlay/usr/bin` 那套 gcc 2.3.3；客机没有 make，用自实现的

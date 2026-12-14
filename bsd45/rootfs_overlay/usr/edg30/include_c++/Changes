@@ -1,0 +1,263 @@
+Version 3.0, May 8, 2002
+
+11/1/01  exception and stdexcept headers updated
+
+The exception and stdexcept headers did not match the specification
+in the standard.  In particular, the exception class was defined in
+stdexcept instead of exception.  The headers we provide are not complete
+(because we don't, in general, supply library components) but to the
+extent that we do provide them, they now conform to the standard.
+
+-------------------------------------------------------------------------------
+Version 2.45, December 26, 2000
+
+10/6/00  C++ header files renamed
+
+Formerly, the C++ headers used the .h suffix.  The front end would
+implicitly add the .h so that, for example, an include of <typeinfo>
+would result in the inclusion of typeinfo.h.  The implicit addition of
+a .h to file names with no suffix created problems when some other
+file with the .h name was found in the include search path before the
+desired file.
+
+To resolve this, the files have been renamed with a new suffix that is
+unlikely to be used on other header files (.stdh).  The corresponding
+change has been made in the front end so that .stdh will be used when
+looking for include files that have no suffix, and .h is no longer
+used.
+
+In addition, new header files with a .h suffix have been supplied for
+compatibility purposes so that programs that still use names such as
+new.h will continue to work.  The .h versions simply include the
+version without specifying a suffix.
+
+10/6/00  Prototype C headers removed
+
+Formerly, the include directory contained both the C++ headers needed
+to work with the EDG C++ runtime library (e.g., typeinfo) and
+prototype versions of the C library header files (e.g., stdio.h).
+While the C++ headers were required when using our runtime library,
+the C headers, in general, must not be used because they are
+incompatible with the target system's C library.  The include
+directory now contains only the C++ headers.
+
+-------------------------------------------------------------------------------
+Version 2.44, August 1, 2000
+
+No changes.
+
+-------------------------------------------------------------------------------
+Version 2.43, December 8, 1999
+
+No changes.
+
+-------------------------------------------------------------------------------
+Version 2.42, August 12, 1999
+
+5/5/99   Placement delete functions missing exception specifications
+
+The placement delete and placement array delete operators in new.h
+were missing exception specifications.  Now fixed.
+
+5/3/99   Implicitly declared delete functions missing from new.h
+
+The new.h header file was missing the implicitly declared delete
+and array delete routines.  Now fixed.
+-------------------------------------------------------------------------------
+Version 2.41, March 5, 1999
+
+No changes.
+
+-------------------------------------------------------------------------------
+Version 2.40, December 8, 1998
+
+No changes.
+
+-------------------------------------------------------------------------------
+Version 2.39, August 10, 1998
+
+No changes.
+
+-------------------------------------------------------------------------------
+Version 2.38, January 13, 1998
+
+No changes.
+
+-------------------------------------------------------------------------------
+Version 2.37, October 18, 1997
+
+No changes.
+
+-------------------------------------------------------------------------------
+Version 2.36, June 17, 1997
+
+No changes.
+
+-------------------------------------------------------------------------------
+Version 2.35, February 28, 1997
+
+No changes.
+
+-------------------------------------------------------------------------------
+Version 2.34, December 18, 1996
+
+11/19/96 Placement delete conditionally compiled
+
+The placement delete declarations in new.h are now guarded by an #ifdef
+of __PLACEMENT_DELETE, which is defined by the front end when placement
+delete is enabled.
+
+10/15/96 Placement delete enabled
+
+The placement delete declarations in new.h have been enabled.  They were
+added in version 2.31, but were disabled because the front end did not
+yet support placement delete or overloaded delete operators.
+
+-------------------------------------------------------------------------------
+Version 2.33, Octover 2, 1996
+
+9/25/96 uncaught_exception has been added to exception.h
+
+The routine std::uncaught_exception that is specified by the Working
+Paper has been added to exception.h.
+
+9/19/96 Exception specifications are now provided for operator new
+
+Exception specifications, as specified by the WP, are now provided on
+the declarations of operator new and placement operator new in the
+new.h header file.
+
+8/13/96 signal.h update for C vs. C++ routine linkage language changes
+
+signal.h has been updated to make sure that the function types declared/used
+have C linkage instead of C++ linkage.  This is important now that C and
+C++ linkage are incompatible according to the Working Paper.
+
+7/22/96 Use standard name for the new handler type
+
+In new.h, __new_handler was changed to new_handler as specified in the
+working paper.
+
+-------------------------------------------------------------------------------
+Version 2.32, June 28, 1996
+
+5/6/96  Revised nothrow new implementation
+
+X3J16/WG21 changed std::nothrow from a type to an object because the
+disambiguation rules made the use of the type difficult.  For example,
+
+	new (std::nothrow()) T;
+
+was interpreted as allocating an object whose type was "function taking
+no argument and returning a std::nothrow", instead of the desired
+interpretation of passing an std::nothrow object to the new routine.
+
+We now define std::nothrow as an object of type std::nothrow_t.
+
+-------------------------------------------------------------------------------
+Version 2.31, January 19, 1996
+
+1/10/96  Added iso646.h header file
+
+The iso646.h header has been added.  It defines macros for the alternative
+spellings (e.g., bitand, bitor) for certain operators as specified in
+Normative Addendum 1 of the ISO C standard.
+
+12/28/95 Added placement array new and delete and nothrow new routines
+
+The placement version of array new and delete have been added to new.h, as
+have the nothrow versions of new and array new.  The placement delete
+routines, although present, have been disabled because the front end
+does not yet support overloaded operator delete routines, nor calling
+the placement delete routines in the EH mechanism.
+
+12/1/95  Remove include of iostream.h from assert.h
+
+The assert.h include file was changed to use stdio.h instead of iostream.h.
+This change was made to reduce the number of header files that are pulled
+in by assert.h.  Strictly speaking, assert.h should not include anything
+else.  A "real" library will need to do assert.h differently.
+
+-------------------------------------------------------------------------------
+Version 2.30, October 10, 1995
+
+9/1/95   Changes for namespaces
+
+typeinfo.h, stdexcept.h, new.h, and exception.h have been changed to
+put standard types in namespace std, but only if the front-end flag
+RUNTIME_USES_NAMESPACES is set to TRUE.
+
+When the runtime uses namespaces, the front end will define a
+preprocessing flag (named __EDG_IMPLICIT_USING_STD by default) that
+will be TRUE if the --using_std option was specified when the front
+end was invoked.  The runtime tests this flag and does a "using
+namespace std" directive when it is set.
+-----------------------------------------------------------------------------
+Version 2.29, May 24, 1995
+
+5/4/95   C++ standard header files: typeinfo.h, exception.h, stdexcept.h
+
+typeinfo.h and stdexcept.h have been added.  exception.h has been
+modified to reflect changes in the working paper.  The runtime library
+source depends on the class definitions specified in these files.
+Changes to these files will probably require corresponding changes
+in the runtime library and vice-versa.
+
+-----------------------------------------------------------------------------
+Version 2.28, March 2, 1995
+
+2/27/95  errno.h: extern on errno
+
+-----------------------------------------------------------------------------
+Version 2.27, December 22, 1994
+
+12/4/94  stdarg.h: va_end redefined not to be empty
+
+11/21/94 stddef.h: ptrdiff_t redefined as int (instead of long).
+
+-----------------------------------------------------------------------------
+Version 2.25, August 19, 1994
+
+8/12/94  exception.h added
+
+-----------------------------------------------------------------------------
+Version 2.22, February 26, 1994
+
+1/27/94  toupper/tolower made inline in C++
+
+The toupper and tolower macros in <ctype.h> have been made inline functions
+in C++.  In C, the temporaries used by the macros have been changed back
+to external (to avoid warnings about unused static variables when compiling
+preprocessed output).
+
+------------------------------------------------------------------------------
+Version 2.21, December 21, 1993
+
+11/18/93 struct __iobuf renamed _iobuf in <stdio.h>
+
+11/16/93 toupper/tolower temps made static
+
+The temporary variables used by toupper and tolower to avoid evaluating
+the argument twice have been made static to avoid problems with the change
+that makes declarations that are tentative definitions in C be true
+definitions in C++.
+
+11/15/93 Size of setjmp buffer
+
+The setjmp buffer in setjmp.h has been changed to match the size of the
+buffer used by SunOS 4.1.2.
+------------------------------------------------------------------------------
+Version 2.20, November 4, 1993
+
+11/04/93 Exit function has C++ linkage
+
+The exit function has been changed to have C++ linkage.  A version of
+exit is now supplied with the C++ runtime to support exception handling.
+------------------------------------------------------------------------------
+Version 2.09, September 15, 1992
+
+9/13/92  stdarg.h updated for sparc architecture.
+------------------------------------------------------------------------------
+Version 2.05, April 30, 1992
+
+first official release.

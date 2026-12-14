@@ -1,0 +1,927 @@
+/******************************************************************************
+*                                                             \  ___  /       *
+*                                                               /   \         *
+* Edison Design Group C++/C Front End                        - | \^/ | -      *
+*                                                               \   /         *
+* Proprietary information of Edison Design Group Inc.         /  | |  \       *
+* Copyright 1988-2002 Edison Design Group Inc.                   [_]          *
+*                                                                             *
+******************************************************************************/
+/*
+
+lower_il.h -- Declarations related to lower_il.c (having to do with
+              lowering C++ intermediate language to C intermediate language).
+
+*/
+
+/* Avoid including these declarations more than once: */
+#ifndef LOWER_IL_H
+#define LOWER_IL_H 1
+
+/* Only include this code if it is needed.  A few routines are needed
+   if name mangling is needed, even if IL lowering is not. */
+/* NEED_NAME_MANGLING is always TRUE if DO_IL_LOWERING is TRUE. */
+#if NEED_NAME_MANGLING
+
+#ifndef IL_H
+#include "il.h"
+#endif /* ifndef IL_DEF_H */
+
+
+extern void repr_for_ptr_to_data_member_constant(a_constant_ptr   constant, 
+                                                 a_targ_ptrdiff_t *delta);
+
+extern void repr_for_ptr_to_member_function_constant(a_constant_ptr   constant,
+                                                     a_targ_ptrdiff_t *delta,
+                                                     a_targ_ptrdiff_t *index,
+                                                     a_routine_ptr    *func,
+                                                     a_targ_ptrdiff_t *offset);
+
+extern char *alloc_lowered_name_string(sizeof_t size);
+
+#if DO_IL_LOWERING
+
+EXTERN a_boolean
+		il_lowering_underway;
+			/* TRUE while IL lowering is actually being done. */
+EXTERN a_boolean
+		lowering_file_scope;
+			/* TRUE if lowering the file scope's IL, FALSE if
+			   lowering a routine scope's IL. */
+EXTERN a_boolean
+		keep_object_lifetime_info_in_lowered_il;
+			/* TRUE if object lifetime information should be
+			   preserved by the lowering process (so a back end
+			   can use it, e.g., for exception handling). */
+
+
+/*
+Access the il_lowering_flag in an IL entry.
+*/
+#define il_lowering_flag_of(entry_ptr)                                \
+  (il_entry_prefix_of(entry_ptr).il_lowering_flag)
+
+/*
+Macro that tests whether or not a given entry has been visited yet.
+*/
+#define visited_yet(entry_ptr) (il_lowering_flag_of(entry_ptr))
+
+/*
+Set the flag to indicate that an entry has been visited.
+*/
+#define mark_as_visited(entry_ptr) (il_lowering_flag_of(entry_ptr) = TRUE)
+
+/*
+Set the flag to indicate that an entry has not been visited.  Used
+when a just-allocated entry requires lowering.
+*/
+#define mark_as_not_visited(entry_ptr) (il_lowering_flag_of(entry_ptr) = FALSE)
+
+
+EXTERN an_integer_kind
+		targ_ptr_to_data_member_int_kind;
+			/* The integer kind to use for pointers to data
+			   members. */
+
+#if GENERATE_EH_TABLES
+typedef unsigned long a_handle_number;
+			/* Number in the region table that identifies an
+			   entry in the object address table or in the array
+			   table. */
+#endif /* GENERATE_EH_TABLES */
+
+/*
+Types used to describe a position within an initialization:
+*/
+typedef struct an_init_pos_modifier *an_init_pos_modifier_ptr;
+typedef struct an_init_pos_modifier {
+  /* Modifier for an_init_pos_descr.  Usually allocated on the stack, but
+     allocated on the heap when saved as part of a cleanup action entry. */
+  an_init_pos_modifier_ptr
+		next;
+			/* Pointer to the similar entry at the next
+			   level out. */
+  a_type_ptr	type;
+			/* Type of entity being initialized at this level.
+			   This is the type after the modification at this
+			   level. */
+  a_targ_size_t	curr_elem;
+			/* If the entity is an array, this is the number of
+			   the element currently being initialized.  Ignored
+			   unless curr_field == NULL and curr_base == NULL. */
+  a_field_ptr	curr_field;
+			/* If the entity is a struct or union, this points
+			   to the field currently being initialized.  NULL
+			   otherwise. */
+  a_base_class_ptr
+		curr_base;
+			/* If the entity is a base class, this points to the
+			   base class entry.  NULL otherwise. */
+} an_init_pos_modifier;
+
+EXTERN an_init_pos_modifier_ptr
+		avail_init_pos_modifiers;
+			/* List of initialization position modifier entries
+			   that have been freed and are available for reuse. */
+
+typedef struct an_init_pos_descr *an_init_pos_descr_ptr;
+typedef struct an_init_pos_descr {
+  /* An initialization position description.  Starts with a variable (the
+     variable itself or what it points to).  That base address may be
+     modified by a modifiers list. */
+  a_variable_ptr
+		variable;
+			/* The base variable. */
+#if !DO_FULL_PORTABLE_EH_LOWERING
+  a_byte_boolean
+		thrown_object_address;
+			/* TRUE if the entity is the runtime location to which
+			   a thrown object should be copied.  Note that
+			   variable will be NULL in that case. */
+#endif /* !DO_FULL_PORTABLE_EH_LOWERING */
+  a_byte_boolean
+		indirect_through_variable;
+			/* If TRUE, variable is a pointer and its value gives
+			   the base address. */
+  a_byte_boolean
+		array_element_sequence;
+			/* TRUE if the entity is a sequence of array elements
+			   initialized as one unit (i.e., under a
+			   ck_init_repeat). */
+  a_byte_boolean
+		base_class_subobject;
+			/* TRUE if the entity is a base class of an object,
+			   and therefore not a complete object. */
+  a_type_ptr	base_type;
+			/* Base entity type. */
+  an_init_pos_modifier_ptr
+		modifiers;
+			/* Optional list of modifiers of the base variable,
+			   NULL if none.  In order from innermost to outermost
+			   modifier. */
+  a_targ_ptrdiff_t
+		array_element_count;
+			/* If array_element_sequence is TRUE, the count of
+			   elements in the array, or -1 for an unknown-length
+			   array (new/delete only).  Zero otherwise. */
+} an_init_pos_descr;
+
+typedef struct a_destructible_entity_descr *a_destructible_entity_descr_ptr;
+typedef struct a_destructible_entity_descr {
+  /* Description of an entity that requires destructor.  Dynamically
+     allocated and pointed to from a_dynamic_init.  Contains the information
+     IL lowering needs in addition to the dynamic init entry to destroy
+     an entity. */
+  a_destructible_entity_descr_ptr
+		next;	/* Pointer to next entry when on an available list. */
+  an_init_pos_descr
+		init_pos_descr;
+			/* Location of the entity. */
+  a_dynamic_init_ptr
+		cleanup_state_to_set_when_starting_destruction;
+			/* When destroying this entity when exceptions are
+			   enabled, this is the cleanup state to establish
+			   as current when beginning the destruction.  It's
+			   the next destruction to process after this
+			   entity is destroyed. */
+#if DO_UNORDERED_EH_PROCESSING
+			/* In the presence of unordered initializations in the
+			   IL, this indicates the first entry in a set of
+			   unordered destructions, and in that way differs from
+			   next_in_region_table. */
+#endif /* DO_UNORDERED_EH_PROCESSING */
+  a_variable_ptr
+		conditional_flag_var;
+			/* If non-NULL, points to a variable that is the
+			   conditional flag variable that is set to non-zero
+			   to indicate that the initialization has been
+			   done. */
+#if DO_FULL_PORTABLE_EH_LOWERING
+  a_handle_number
+		conditional_flag_handle;
+			/* If conditional_flag_var is non-NULL, this is
+			   the object table index number for the conditional
+			   flag variable. */
+#endif /* DO_FULL_PORTABLE_EH_LOWERING */
+#if GENERATE_EH_TABLES
+  a_cleanup_region_number
+		region_number;
+			/* When exceptions are enabled, this is the
+			   destructible object region number, i.e., the index
+			   into the region table.  This is the region number
+			   to establish as the current region number once the
+			   construction of the entity has been finished.
+			   Usually, this is set when the region table entry
+			   is created, but for constructor-inits in a
+			   destructor it is preassigned. */
+#if DO_UNORDERED_EH_PROCESSING
+			/* Note that if the initialization/destruction is part
+			   of an unordered set, this number will be the number
+			   of the first member of the set. */
+#endif /* DO_UNORDERED_EH_PROCESSING */
+  a_constant_ptr
+		region_table_entry;
+			/* When exceptions are enabled, this points to the
+			   aggregate constant that defines the region table
+			   entry for the destruction of this entity. */
+  a_dynamic_init_ptr
+		next_in_region_table;
+			/* When exceptions are enabled, this points to the
+			   initialization that follows this one in destruction
+			   order.  Usually, this is the same as the
+			   next_in_destruction_list pointer in the dynamic
+			   initialization itself, but different when region
+			   table entries are cloned (e.g., because of long
+			   lifetime temporaries).  Also, this is not always
+			   the same as the value in the "next" field in the
+			   constant pointed to by region_table_entry.
+			   For one thing, this does not leave a lifetime,
+			   whereas the previous entry in the region table
+			   might be from a previous lifetime.  Another way
+			   of describing this field: it links an
+			   initialization to the one processed most recently
+			   before it.  In the presence of unordered
+			   initializations in the IL, lowering traversal
+			   order (reflected by this pointer) might be
+			   slightly different than the front end order
+			   (reflected by the dynamic init
+			   next_in_destruction_list pointer). */
+#endif /* GENERATE_EH_TABLES */
+  a_byte_boolean
+		initialization_done;
+			/* Set to TRUE once the initialization of this entity
+			   has been completed. */
+} a_destructible_entity_descr;
+
+EXTERN a_destructible_entity_descr_ptr
+		avail_destructible_entity_descrs;
+			/* List of destructible entity descriptions that
+			   have been freed and are available for reuse. */
+
+
+#if DEBUG
+/*
+Count of entries allocated, for debugging purposes.
+*/
+EXTERN unsigned long
+		num_init_pos_modifiers_allocated,
+		num_destructible_entity_descrs_allocated;
+#endif /* DEBUG */
+
+
+/*
+Structure put on a list to remember the locations of all return statements
+in the current routine, so they can be rewritten to execute epilogue code.
+*/
+typedef struct a_return_memo *a_return_memo_ptr;
+typedef struct a_return_memo {
+  a_return_memo_ptr
+		next;	/* Next entry on the list, or NULL if this is the
+			   last. */
+  a_statement_ptr
+		stmt;
+			/* Pointer to a return statement. */
+} a_return_memo;
+
+
+/*
+Entry used to describe an insert location within a statement or expression
+tree.
+*/
+typedef enum an_insert_location_kind {
+  /* Kind of insert location: */
+  ilk_after_statement,	/* Insert after a statement. */
+  ilk_block_start,	/* Insert at the start of a block. */
+  ilk_switch_clause_start,
+			/* Insert at the start of a switch clause. */
+  ilk_statement_creation,
+			/* Create a new statement (first insert provides the
+			   statement). */
+  ilk_before_expr,	/* Insert before an expression. */
+  ilk_after_expr,	/* Insert after an expression. */
+  ilk_expr_creation	/* Create a new expression (first insert provides the
+			   expression). */
+} an_insert_location_kind;
+
+/* Test for the insertion kinds for insertions within expressions. */
+#define is_expr_insert_location_kind(kind)                            \
+ ((kind) == ilk_before_expr || (kind) == ilk_after_expr ||            \
+  (kind) == ilk_expr_creation)
+#define is_expr_insert_location(insert_location)                      \
+  is_expr_insert_location_kind((insert_location)->kind)
+
+typedef struct an_insert_location *an_insert_location_ptr;
+typedef struct an_insert_location {
+  an_insert_location_kind
+		kind;	/* Kind of insert location: after expression,
+			   after statements, etc. */
+  union {
+    /* When kind == ilk_after_statement or kind == ilk_block_start: */
+    a_statement_ptr
+		stmt;	/* The statement to insert after, or the block to
+			   insert at the start of.  In the ilk_after_statement
+			   case, the statement must be part of a statement
+			   sequence, not, for example, the dependent statement
+			   of an "if". */
+    /* When kind == ilk_switch_clause_start: */
+    a_switch_clause_ptr
+		switch_clause;
+			/* The switch clause to insert at the start of. */
+    /* When kind == ilk_before_expr or kind == ilk_after_expr: */
+    an_expr_node_ptr
+		expr;	/* The expression to insert before or after. */
+  } variant;
+} an_insert_location;
+
+/*
+Entry used to keep track of a list of local temporary variables that are
+reusable.
+*/
+typedef struct a_temporary_list_entry *a_temporary_list_entry_ptr;
+typedef struct a_temporary_list_entry {
+  a_temporary_list_entry_ptr
+		next;
+			/* The next entry on the list, or NULL if this is the
+			   last entry. */
+  a_variable_ptr
+		var;	/* A temporary variable. */
+  a_byte_boolean
+		in_use;	/* TRUE if the temporary is currently in use and is
+			   not reusable at the moment. */
+} a_temporary_list_entry;
+
+
+/*
+Entry used to make a list of the compound statements with no associated
+scope nested within the current context on the context stack.
+*/
+typedef struct a_scopeless_compound_stmt *a_scopeless_compound_stmt_ptr;
+typedef struct a_scopeless_compound_stmt {
+  a_scopeless_compound_stmt_ptr
+		next;	/* Next entry on the list, i.e., next scope out,
+			   or NULL if this is the last entry. */
+  a_statement_ptr
+		stmt;	/* The compound statement. */
+  a_temporary_list_entry_ptr
+		saved_local_temporaries;
+			/* List of local temporary variables that are
+			   potentially reusable, saved from the current
+			   context stack value when this entry was pushed,
+			   for later restoration. */
+} a_scopeless_compound_stmt;
+
+
+/*
+Entry used to keep track of the context during the lowering operation.
+A linked list of these runs from the current point back through the stack
+to the outermost invocations, giving a history of the IL parents of
+the IL object currently being considered.
+*/
+typedef struct a_context *a_context_ptr;
+typedef struct a_context {
+  a_context_ptr parent;	/* Parent context. */
+  a_scope_ptr	scope;	/* Scope associated with this context. */
+  an_object_lifetime_ptr
+		lifetime;
+			/* Object lifetime associated with this context.
+			   If the context doesn't define a lifetime, the
+			   lifetime is inherited from the parent.  NULL
+			   only if there are no lifetimes at all, all
+			   the way up. */
+  a_byte_boolean
+		new_lifetime;
+			/* TRUE if this context entry defines a new object
+			   lifetime (i.e., it has a lifetime and the lifetime
+			   is not inherited from the parent context). */
+  a_byte_boolean
+		is_function_try_block;
+			/* TRUE if this context is associated with a
+			   function-try-block. */
+  an_object_lifetime_ptr
+		successor_lifetime_at_statement;
+			/* If the object lifetime has a successor that begins
+			   at a label, this is the lifetime.  This helps us
+			   watch for the appearance of the associated
+			   statement, since there is no explicit indication
+			   in the statement that it begins another
+			   lifetime. */
+  a_dynamic_init_ptr
+		latest_initialization;
+			/* The current position in the destructions list
+			   of the lifetime, i.e., the latest encountered
+			   dynamic initialization requiring destruction.
+			   Note that this is not updated when destructions
+			   are generated (e.g., at the end of a block or
+			   on a goto or return), so it stays indicating
+			   the "most-constructed" state.  That's different
+			   than curr_cleanup_state, which is updated on
+			   destructions. */
+  a_dynamic_init_ptr
+		curr_cleanup_state;
+			/* Current cleanup position.  That is, a pointer to
+			   the dynamic initialization entry for the first
+			   destruction to be done if one wishes to exit from
+			   the current location in the program.  Further
+			   cleanups are attached to the first entry.  Differs
+			   from latest_initialization in that this field gets
+			   updated as destructions are generated when cleaning
+			   up on exit from a lifetime.  Also spans object
+			   lifetimes. */
+  an_object_lifetime_ptr
+		saved_curr_object_lifetime;
+			/* Used to save/restore the global variable
+			   curr_object_lifetime over push_context/
+			   pop_context. */
+#if GENERATE_EH_TABLES
+#if DO_FULL_PORTABLE_EH_LOWERING
+  a_variable_ptr
+		try_frame;
+			/* For a context associated with a "try" block, this
+			   points to the variable for the stack frame for the
+			   try. */
+#endif /* DO_FULL_PORTABLE_EH_LOWERING */
+#endif /* GENERATE_EH_TABLES */
+  a_temporary_list_entry_ptr
+		local_temporaries;
+			/* List of local temporary variables that are
+			   potentially reusable. */
+  a_scopeless_compound_stmt_ptr
+		scopeless_compound_stmts;
+			/* List of compound statements without scopes that
+			   we are currently inside of, in order from
+			   innermost to outermost.  Stops at the scope
+			   or lifetime associated with this context stack
+			   entry. */
+} a_context;
+
+EXTERN a_context_ptr
+		curr_context;
+			/* Current (bottom) end of the context chain. */
+
+EXTERN a_return_memo_ptr
+		return_memo_list;
+			/* List of return statements found in the current
+			   routine, maintained so that epilogue code can be
+			   added. */
+
+EXTERN a_variable_ptr
+		return_value_pointer_variable;
+			/* While processing a routine that returns its
+			   value via a copy constructor, this points to
+			   the parameter variable for the implicit parameter
+			   through which the caller sends the address
+			   at which the result will be stored; NULL
+			   otherwise. */
+
+/*
+Return TRUE if the indicated variable is the return value optimization
+variable for the current function.
+*/
+#define var_is_return_value_variable(var)                             \
+  (innermost_function_scope != NULL &&                                \
+   innermost_function_scope->variant.routine.return_value_variable == (var))
+
+EXTERN a_local_static_variable_init_ptr
+                promoted_local_static_variable_inits;
+			/* List of initialization entries for local static
+			   variables promoted out of the current routine. */
+
+EXTERN a_source_position
+		code_pos_for_lowering;
+			/* The source position associated with executable code
+			   currently being lowered. */
+
+/*
+Put the current code_pos_for_lowering into a statement, if the statement
+pointer is non-NULL.
+*/
+#define set_stmt_pos_to_code_pos_for_lowering(stmt)                   \
+{ if ((stmt) != NULL) {                                               \
+    set_stmt_source_position((stmt)->position, code_pos_for_lowering);\
+  }  /* if */                                                         \
+}  /* set_stmt_pos_to_code_pos_for_lowering */
+
+#if ABI_CHANGES_FOR_CONSTRUCTION_VTBLS
+
+/*
+Description of a virtual function table instance to be used during
+construction or destruction of a class that has overridden virtual
+functions in virtual base classes.  In such cases, a virtual function
+table instance is needed for a base class (call it A) for use while
+executing the constructor/destructor for a derived class (call it B)
+where the complete object type is actually some further-derived class
+(call it C).  We call this the virtual function table instance for
+"A in B in C".  The set of overriding functions is determined by B
+(i.e., no overriding functions in derived classes of B are considered),
+but the layout -- and therefore the delta value in the virtual function
+table entry -- is determined by C.
+
+A list of these represents an array of virtual function table instance
+addresses.
+*/
+/* a_construction_vtbl_ptr is declared in il_def.h */
+typedef struct a_construction_vtbl {
+  a_construction_vtbl_ptr
+		next;	/* Next entry on the list in array element order,
+			   or NULL for the last element. */
+  a_base_class_ptr
+		base_class;
+			/* The base class used to determine overriding, e.g.,
+			   base class A in B in the above description. */
+  a_base_class_ptr
+		ctor_base_class;
+			/* The base class describing the subobject considered
+			   to be the complete object for purposes of overriding
+			   relative to the class that really is the complete
+			   object, e.g., base class B in C in the above
+			   description.  NULL if the two are the same (in
+			   which case the virtual function table instance is
+			   a standard one where overriding and layout are
+			   determined relative to the same class). */
+  a_variable_ptr
+		virtual_function_table_var;
+			/* The variable for this instance of the virtual
+			   function table. */
+} a_construction_vtbl;
+
+#endif /* ABI_CHANGES_FOR_CONSTRUCTION_VTBLS */
+
+/*
+Data structure used to pass information between lower_destructor_code,
+gen_dtor_member_and_base_destructions, and
+insert_dtor_member_and_base_destructions.
+*/
+typedef struct a_destructor_wrapper_info_block
+		*a_destructor_wrapper_info_block_ptr;
+typedef struct a_destructor_wrapper_info_block {
+  a_dynamic_init_ptr
+		first_epilogue_destruction;
+			/* First destruction to be done in the epilogue.
+			   Set by gen_dtor_member_and_base_destructions. */
+  a_variable_ptr
+		destruction_vtbls_var;
+			/* Pointer to a variable that is an array of virtual
+			   function table addresses to be used during
+			   destruction, if needed.  NULL otherwise. */
+} a_destructor_wrapper_info_block;
+
+extern a_boolean il_lowering_needed(void);
+
+extern void pop_context(void);
+
+extern void push_context(a_context              *context,
+                         a_scope_ptr            scope,
+                         an_object_lifetime_ptr lifetime);
+
+extern void set_insert_location(a_statement_ptr    stmt,
+                                an_insert_location *insert_location);
+
+extern void set_block_start_insert_location(
+                                          a_statement_ptr    stmt,
+                                          an_insert_location *insert_location);
+extern void set_statement_creation_insert_location(
+                                          an_insert_location *insert_location);
+
+extern void set_expr_insert_location(an_expr_node_ptr   node,
+                                     an_insert_location *insert_location);
+
+extern void set_expr_creation_insert_location(
+                                          an_insert_location *insert_location);
+
+extern void finish_class_type(a_type_ptr class_type);
+
+extern void add_to_front_of_file_scope_types_list(a_type_ptr type);
+
+extern a_type_ptr make_mptr_type(void);
+
+extern a_type_ptr underlying_type(a_type_ptr type);
+
+extern a_boolean is_or_was_ptr_to_data_member_type(a_type_ptr type);
+
+extern a_boolean is_or_was_ptr_to_member_function_type(a_type_ptr type);
+
+extern an_expr_node_ptr au_field_lvalue_selection_expr(an_expr_node_ptr node,
+                                                       a_field_ptr      field);
+
+extern an_expr_node_ptr make_base_class_lvalue(
+                                             an_expr_node_ptr node,
+                                             a_base_class_ptr bcp,
+                                             a_boolean        complete_object);
+
+extern an_expr_node_ptr make_base_class_lvalue_from_var(
+                                             a_variable_ptr   var,
+                                             a_base_class_ptr bcp,
+                                             a_boolean        complete_object);
+
+extern void change_to_cast(an_expr_node_ptr node,
+                           an_expr_node_ptr operand_node,
+                           a_type_ptr       new_type);
+
+#if DO_FULL_PORTABLE_EH_LOWERING || ABI_CHANGES_FOR_CONSTRUCTION_VTBLS
+extern an_expr_node_ptr array_var_lvalue_expr(a_variable_ptr var);
+#endif /* DO_FULL_PORTABLE_EH_LOWERING || ABI_CHANGES_FOR_CONSTRUCTION_VTBLS */
+
+extern an_expr_node_ptr make_node_for_il_constant(a_constant_ptr constant);
+
+extern an_expr_node_ptr make_vbptr_field_lvalue(an_expr_node_ptr node,
+                                                a_base_class_ptr bcp);
+
+extern an_expr_node_ptr make_vbptr_field_lvalue_from_var(a_variable_ptr   var,
+                                                         a_base_class_ptr bcp);
+
+extern an_expr_node_ptr make_vptr_field_lvalue(an_expr_node_ptr node);
+
+#if ABI_CHANGES_FOR_RTTI
+extern an_expr_node_ptr make_any_vptr_rvalue(an_expr_node_ptr expr,
+                                             an_expr_node_ptr *other_expr);
+#endif /* ABI_CHANGES_FOR_RTTI */
+
+extern an_expr_node_ptr make_vptr_field_lvalue_from_var(a_variable_ptr var);
+
+extern an_expr_node_ptr make_vbase_class_lvalue_from_var(
+                                             a_variable_ptr   var,
+                                             a_base_class_ptr bcp,
+                                             a_boolean        complete_object);
+
+extern an_expr_node_ptr assign_expr_to_temp_and_make_expr_for_reuse(
+                                                        an_expr_node_ptr expr);
+
+extern an_expr_node_ptr make_reusable_copy(an_expr_node_ptr expr,
+                                           a_boolean        vars_can_change);
+
+extern an_expr_node_ptr make_lvalue_reusable_copy(
+                                             an_expr_node_ptr expr,
+                                             a_boolean        vars_can_change);
+
+extern void insert_expr(an_expr_node_ptr       inserted_expr,
+                        an_insert_location_ptr insert_location);
+
+extern void mark_stmk_inits_as_following_exec_statement(
+                                                    a_statement_ptr statement);
+
+extern void insert_statement(a_statement_ptr        statement,
+                             an_insert_location_ptr insert_location);
+
+extern a_statement_ptr insert_expr_statement(
+                                       an_expr_node_ptr       node,
+                                       an_insert_location_ptr insert_location);
+
+extern a_statement_ptr insert_expr_statement_set_pos(
+                                       an_expr_node_ptr       node,
+                                       an_insert_location_ptr insert_location);
+
+extern an_expr_node_ptr make_var_assignment_expr(
+                                          a_variable_ptr         lvalue_var,
+                                          an_expr_operator_kind  op,
+                                          an_expr_node_ptr       rvalue_expr);
+
+extern a_statement_ptr insert_assignment_statement(
+                                       an_expr_node_ptr       lvalue_expr,
+                                       an_expr_operator_kind  op,
+                                       an_expr_node_ptr       rvalue_expr,
+                                       an_insert_location_ptr insert_location);
+
+extern a_statement_ptr insert_var_assignment_statement(
+                                       a_variable_ptr         lvalue_var,
+                                       an_expr_operator_kind  op,
+                                       an_expr_node_ptr       rvalue_expr,
+                                       an_insert_location_ptr insert_location);
+
+#if REWRITE_UCN_ESCAPE_CHAR_IN_LOWERING
+extern void rewrite_ucns_in_name(a_source_correspondence *source_corresp);
+#endif /* REWRITE_UCN_ESCAPE_CHAR_IN_LOWERING */
+
+extern a_statement_ptr last_statement_in_block(
+                                              a_statement_ptr block_statement);
+
+extern a_variable_ptr make_unnamed_local_static_variable(
+                                                 a_type_ptr type,
+                                                 a_boolean  in_function_scope);
+
+extern a_variable_ptr make_lowered_variable(char            *var_name,
+                                            a_boolean       already_il_name,
+                                            a_type_ptr      var_type,
+                                            a_storage_class var_storage_class);
+
+extern a_variable_ptr make_lowered_param_variable(a_type_ptr type);
+
+#if TEMPLATE_STATIC_DATA_MEMBER_INIT_GUARD_CODE || LOWER_EXTERN_INLINE
+extern a_variable_ptr make_global_var_with_prefixed_name(
+                                      char                    *prefix,
+                                      an_integer_kind         ikind,
+                                      a_source_correspondence *source_corresp);
+#endif /* TEMPLATE_STATIC_DATA_MEMBER_INIT_GUARD_CODE || LOWER_EXTERN_INLINE */
+
+#if AUTOMATIC_TEMPLATE_INSTANTIATION
+extern void make_instantiation_info_var(
+                                    char                    *prefix,
+                                    a_source_correspondence *source_corresp);
+#endif /* AUTOMATIC_TEMPLATE_INSTANTIATION */
+
+extern void add_temporary_to_scope(a_variable_ptr temp,
+                                   a_scope_ptr    scope);
+
+extern a_variable_ptr make_temporary(a_type_ptr  temp_type,
+                                     a_boolean   force_static);
+
+extern a_variable_ptr make_temporary_in_scope(a_type_ptr  temp_type,
+                                              a_scope_ptr scope,
+                                              a_boolean   force_static);
+
+extern a_variable_ptr make_lowered_temporary(a_type_ptr temp_type);
+
+extern a_variable_ptr make_file_scope_temporary(a_type_ptr temp_type);
+
+extern a_variable_ptr find_reusable_temporary(
+                                          a_type_ptr                 temp_type,
+                                          a_temporary_list_entry_ptr *ptlep);
+
+extern void add_to_reusable_temporaries_list(a_variable_ptr temp_var);
+
+extern a_variable_ptr make_local_temporary(a_type_ptr temp_type);
+
+extern void make_lowered_field(char          *field_name,
+                               a_type_ptr    field_type,
+                               a_type_ptr    struct_type,
+                               a_field_ptr   *last_field);
+
+extern a_type_ptr void_star_type(void);
+
+extern a_type_ptr char_star_type(void);
+
+extern a_type_ptr make_vptp_type(void);
+
+extern void overwrite_node(an_expr_node_ptr node,
+                           an_expr_node_ptr source_node);
+
+extern void set_integer_constant_with_overflow_check(
+                                           a_constant_ptr	con,
+                                           a_host_large_integer	con_val,
+                                           an_integer_kind	ikind);
+
+extern void set_unsigned_integer_constant_with_overflow_check(
+                                          a_constant_ptr	con,
+                                          a_host_large_unsigned	con_val,
+                                          an_integer_kind	ikind);
+
+extern a_variable_ptr make_var_for_virtual_function_table(
+                                                   a_type_ptr       class_type,
+                                                   a_base_class_ptr bcp,
+                                                   a_base_class_ptr ctor_bcp);
+
+extern a_boolean inline_virtual_function_definitions_needed(
+                                                        a_type_ptr class_type);
+
+#if ABI_COMPATIBILITY_VERSION < 238
+extern a_boolean external_typeinfo_will_be_defined_for_class(
+                                                        a_type_ptr class_type);
+#endif /* ABI_COMPATIBILITY_VERSION < 238 */
+
+extern a_boolean virtual_functions_needed_due_to_definition_of(
+                                                        a_routine_ptr routine);
+
+extern void add_to_return_memo_list(a_statement_ptr return_stmt);
+
+extern void free_return_memo_list(a_return_memo_ptr rmp);
+
+extern a_dynamic_init_ptr normalize_cleanup_state_for_outer_lifetimes(
+                                             a_dynamic_init_ptr cleanup_state);
+
+extern void set_curr_cleanup_state_to_latest_initialization(void);
+
+extern void turn_statement_into_block(a_statement_ptr        statement,
+                                      an_insert_location_ptr insert_location,
+                                      a_statement_ptr        *orig_statement);
+
+extern void put_block_around_try_block(a_statement_ptr        statement,
+                                       an_insert_location_ptr insert_location,
+                                       a_statement_ptr        *orig_statement);
+
+extern void turn_branch_into_block(a_statement_ptr        statement,
+                                   an_insert_location_ptr insert_location,
+                                   a_statement_ptr        *orig_statement);
+
+extern a_context_ptr context_for_lifetime(an_object_lifetime_ptr lifetime);
+
+extern void gen_cleanup_actions(an_object_lifetime_ptr outer_lifetime,
+                                an_insert_location_ptr insert_location);
+
+extern void prelower_class_type(a_type_ptr class_type);
+
+extern void lower_ptr_to_member_constant(a_constant_ptr constant);
+
+extern void lower_constant(a_constant_ptr constant);
+
+extern void add_indirection_to_cctor_param_type(a_param_type_ptr ptp);
+
+extern void lower_os_type(a_type_ptr type);
+
+#if LOWER_LVALUE_RETURNING_OPERATIONS
+extern void lower_operations_returning_lvalue_instead_of_usual_rvalue(
+                                                   an_expr_node_ptr expr,
+                                                   a_boolean        is_lvalue);
+#endif /* LOWER_LVALUE_RETURNING_OPERATIONS */
+
+extern void set_lvalue_and_boolean_controlling_expr_masks(
+                             an_expr_node_ptr  expr,
+                             a_boolean         is_lvalue,
+                             unsigned int      *is_lvalue_mask,
+                             unsigned int      *is_bool_controlling_expr_mask);
+
+extern void lower_expr_list(an_expr_node_ptr expr_list,
+                            unsigned int     is_lvalue_mask,
+                            unsigned int     is_bool_controlling_expr_mask);
+
+extern void lower_expr(an_expr_node_ptr expr,
+                       a_boolean        is_lvalue);
+
+extern void release_reusable_temporaries(void);
+
+extern void lower_full_expr(an_expr_node_ptr expr,
+                            a_boolean        is_lvalue,
+                            a_statement_ptr  statement);
+
+extern a_param_type_ptr unlowered_param_type_list(a_type_ptr routine_type);
+
+extern void lower_arg_expr_list(an_expr_node_ptr expr_list,
+                                a_type_ptr       called_rout_type,
+                                a_param_type_ptr param);
+
+extern an_expr_operator_kind lowered_assignment_operator(a_type_ptr type);
+
+extern void transform_bool_cast(an_expr_node_ptr expr);
+
+extern void lower_bool_incr_decr(an_expr_node_ptr expr);
+
+extern void lower_bool_compound_assignment(an_expr_node_ptr expr,
+                                           a_boolean        is_lvalue);
+
+extern void eliminate_assignment_if_empty_class(an_expr_node_ptr expr);
+
+extern void lower_virtual_function_call(an_expr_node_ptr expr);
+
+extern void lower_call(an_expr_node_ptr      expr,
+                       an_init_pos_descr_ptr ipdp,
+                       a_statement_ptr       statement);
+
+extern void initial_processing_on_destructible_initialization(
+                                          a_dynamic_init_ptr dip,
+                                          an_insert_location *insert_location);
+
+extern void begin_object_lifetime(
+                              an_object_lifetime_ptr lifetime,
+                              an_insert_location     *insert_location);
+
+extern void begin_block_object_lifetime(
+                                       an_object_lifetime_ptr lifetime,
+                                       an_insert_location_ptr insert_location);
+
+extern void lower_statement_list(a_statement_ptr statement_list,
+                                 a_statement_ptr *last_statement);
+
+extern void lower_statement(a_statement_ptr statement);
+
+extern void promote_local_entities_to_file_scope(a_scope_ptr scope);
+
+extern void externalize_source_correspondence(
+                                       a_source_correspondence *scp,
+                                       a_boolean               is_variable);
+
+#if ONE_INSTANTIATION_PER_OBJECT
+extern void make_statics_referenced_from_instantiations_external(void);
+#endif /* ONE_INSTANTIATION_PER_OBJECT */
+
+extern void lower_il_memory_region(a_memory_region_number region_number);
+
+extern void eliminate_expr_object_lifetime(an_expr_node_ptr expr);
+
+extern void clean_up_all_object_lifetimes(a_scope_ptr scope);
+
+#if DEBUG
+extern unsigned long show_lowering_space_used(void);
+#endif /* DEBUG */
+
+extern void function_lower_init(void);
+
+extern void il_lower_one_time_init(void);
+
+extern void il_lower_trans_unit_init(void);
+
+extern void il_lower_init(void);
+
+extern void clear_parent_information(void);
+
+#endif /* DO_IL_LOWERING */
+#endif /* NEED_NAME_MANGLING */
+
+#endif /* ifndef LOWER_IL_H */
+
+/******************************************************************************
+*                                                             \  ___  /       *
+*                                                               /   \         *
+* Edison Design Group C++/C Front End                        - | \^/ | -      *
+*                                                               \   /         *
+* Proprietary information of Edison Design Group Inc.         /  | |  \       *
+* Copyright 1988-2002 Edison Design Group Inc.                   [_]          *
+*                                                                             *
+******************************************************************************/

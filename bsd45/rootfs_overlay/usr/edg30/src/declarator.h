@@ -1,0 +1,315 @@
+/******************************************************************************
+*                                                             \  ___  /       *
+*                                                               /   \         *
+* Edison Design Group C++/C Front End                        - | \^/ | -      *
+*                                                               \   /         *
+* Proprietary information of Edison Design Group Inc.         /  | |  \       *
+* Copyright 1988-1996 Edison Design Group Inc.                   [_]          *
+*                                                                             *
+******************************************************************************/
+/*
+
+decl_spec.h -- Declarations related to decl_spec.c (having to with
+               scanning of declaration specifiers).
+
+*/
+
+/* Avoid including these declarations more than once: */
+#ifndef DECLARATOR_H
+#define DECLARATOR_H 1
+
+#ifndef DECLS_H
+#include "decls.h"
+#endif /* ifndef DECLS_H */
+
+/*
+Macro that is TRUE if the current token is the start of a Microsoft
+calling convention.
+*/
+#if MICROSOFT_EXTENSIONS_ALLOWED
+#define is_microsoft_calling_convention()                             \
+  (microsoft_mode &&                                                  \
+   (curr_token == tok_cdecl ||                                        \
+    curr_token == tok_fastcall ||                                     \
+    curr_token == tok_stdcall))
+#else /* MICROSOFT_EXTENSIONS_ALLOWED */
+/* When Microsoft keywords are not allowed simply return FALSE. */
+#define is_microsoft_calling_convention() FALSE
+#endif /* MICROSOFT_EXTENSIONS_ALLOWED */
+
+/*
+Macro that is TRUE if the current token is "near" or "far".
+*/
+#if NEAR_AND_FAR_ALLOWED
+#define is_near_or_far() (curr_token == tok_near || curr_token == tok_far)
+#else /* !NEAR_AND_FAR_ALLOWED */
+#define is_near_or_far() FALSE
+#endif /* NEAR_AND_FAR_ALLOWED */
+
+/*
+Macro to test whether the current token is "near" or "far".  Includes an "||"
+at the beginning.
+*/
+#if NEAR_AND_FAR_ALLOWED
+#define or_is_near_or_far() || is_near_or_far()
+#else /* !NEAR_AND_FAR_ALLOWED */
+#define or_is_near_or_far() /* Nothing */
+#endif /* NEAR_AND_FAR_ALLOWED */
+
+
+/*
+Macro to test whether the current token is one of the extension keywords
+that can appear in a declarator in Microsoft mode.  Includes an "||"
+at the beginning.
+*/
+#if MICROSOFT_EXTENSIONS_ALLOWED
+#define or_is_microsoft_declarator_keyword() ||                       \
+  (is_microsoft_calling_convention() || curr_token == tok_based)
+#else /* !MICROSOFT_EXTENSIONS_ALLOWED */
+#define or_is_microsoft_declarator_keyword() /* Nothing */
+#endif /* MICROSOFT_EXTENSIONS_ALLOWED */
+
+/*
+Macro that is TRUE if the current token is the start of a declarator
+(3.5.4 -- real, not abstract).
+*/
+#define is_declarator_start()                                        \
+  (curr_token == tok_identifier ?                                    \
+     (C_mode() || !identifier_is_template_id()) :                    \
+     (curr_token == tok_star || curr_token == tok_lparen             \
+      or_is_microsoft_declarator_keyword() or_is_near_or_far() ||    \
+      (C_dialect == C_dialect_cplusplus &&                           \
+       (curr_token == tok_ampersand || curr_token == tok_operator))))
+
+
+/*
+Macro that is TRUE if the current identifier token is the start of a
+pointer-to-member declarator (class-name :: *).  is_decl_qualified_name_start
+calls is_generalized_identifier_start, which sets curr_token to
+tok_ptr_to_member and returns FALSE if a pointer to member is found.
+*/
+#define is_ptr_to_member_declarator_start()				\
+  (!is_decl_qualified_name_start() && curr_token == tok_ptr_to_member)
+
+/*
+Macro that is TRUE if the current token is the start of an abstract
+declarator (3.5.5).
+*/
+#define is_abstract_declarator_start()                                \
+  (curr_token == tok_star || curr_token == tok_lbracket ||            \
+   curr_token == tok_lparen                                           \
+   or_is_microsoft_declarator_keyword() or_is_near_or_far() ||        \
+   (C_dialect == C_dialect_cplusplus &&                               \
+    (is_ptr_to_member_declarator_start() ||                           \
+     curr_token == tok_ampersand)))
+
+/*
+Macro that is TRUE if the current token is the start of either an
+abstract or real declarator.
+*/
+#define is_abstract_or_real_declarator_start()                        \
+  (is_declarator_start() || curr_token == tok_lbracket                \
+   or_is_microsoft_declarator_keyword() or_is_near_or_far() ||        \
+   (C_dialect == C_dialect_cplusplus &&                               \
+    is_ptr_to_member_declarator_start()))
+
+/* Constants defining bits in the input bit vector used in calls to
+   declarator. */
+#define DI_NO_INPUT_FLAGS ((a_decl_flag_set)0x0)
+			/*lint -esym(755,DI_NO_INPUT_FLAGS)*/
+#define DI_REAL_DECLARATOR_ALLOWED ((a_decl_flag_set)0x1)
+			/* If this bit is set the entity may be scanned as an
+			   declarator (rather than an abstract declarator). */
+#define DI_ABSTRACT_DECLARATOR_ALLOWED ((a_decl_flag_set)0x2)
+			/* If this bit is set the entity may be scanned as an
+			   abstract declarator. */
+#define DI_QUALIFIED_NAME_ALLOWED ((a_decl_flag_set)0x4)
+			/* If this bit is set it a qualified name is not
+			   in the declarator (e.g., for a formal parameter or
+			   a typedef declaration). */
+#define DI_PARENTHESIZED_INITIALIZER_ALLOWED ((a_decl_flag_set)0x8)
+			/* If this bit is set a declarator may be followed
+			   by an initializer using the "(expr-list)"
+			   notation (ARM 8.4). */
+#define DI_NONSTATIC_MEMBER ((a_decl_flag_set)0x10)
+			/* If this bit is set the declarator is for a class
+			   member declared within a class definition without
+			   a "static" type specifier.  If the name turns out
+			   to be a function name, it will thus be that of
+			   a nonstatic member function.  This is of importance
+			   to function_declarator in creating the implicit
+			   this param type entry for such functions. */
+#define DI_IS_CONSTRUCTOR ((a_decl_flag_set)0x20)
+			/* If this bit is set decl_specifiers has determined
+			   that the declaration is that of a constructor. */
+#define DI_DIMENSION_EXPRESSION_ALLOWED ((a_decl_flag_set)0x40)
+			/* If this bit is set the first dimension of an array
+			   declarator may be a nonconstant expression. */
+#define DI_IS_TEMPLATE_DECLARATION ((a_decl_flag_set)0x80)
+			/* If this bit is set declarator is called for a
+			   declaration of a template function or a template
+			   static data member. */
+#define DI_IS_TYPEDEF_DECLARATION ((a_decl_flag_set)0x100)
+			/* If this bit is set a storage class of "typedef" has
+			   been encountered. */
+#define DI_OPERATOR_NAME_ALLOWED ((a_decl_flag_set)0x200)
+			/* If this bit is set an operator name (e.g.,
+			   "operator+" or "operator int") is allowed as the
+			   declarator identifier. */
+#define DI_IS_FRIEND_DECL ((a_decl_flag_set)0x400)
+			/* If this bit is set the declarator is part of a
+			   friend declaration. */
+#define DI_IS_PARAMETER_DECL ((a_decl_flag_set)0x800)
+			/* If this bit is set the declarator is part of a
+			   function parameter declaration. */
+#define DI_IS_SPECIALIZATION ((a_decl_flag_set)0x1000)
+			/* If this bit is set the declarator appears in a
+			   template specialization.  When
+			   DI_IS_TEMPLATE_DECLARATION is also set, the
+			   specialization declares a template that is a
+			   specialization of the original template; otherwise,
+			   it is a full specialization. */
+#define DI_IS_EXPLICIT_INSTANTIATION ((a_decl_flag_set)0x2000)
+			/* If this bit is set the declaration is that of a
+			   C++ explicit template instantiation directive. */
+#define DI_VLA_ALLOWED ((a_decl_flag_set)0x4000)
+			/* If this bit is set a VLA type is allowed. */
+#define DI_VLA_ASTERISK_ALLOWED ((a_decl_flag_set)0x8000)
+			/* If this bit is set "[*]" is allowed to specify
+			   a VLA of unknown size in a function prototype. */
+#define DI_NO_TYPE_SPECIFIERS ((a_decl_flag_set)0x10000)
+			/* If this bit is set no type specifiers appeared
+			   among the declaration specifiers. */
+#define DI_IS_TEMPLATE_PARAM_DECL ((a_decl_flag_set)0x20000)
+			/* If this bit is set the declaration is that of a
+			   template parameter. */
+#define DI_IS_MICROSOFT_PROPERTY ((a_decl_flag_set)0x40000)
+			/* If this bit is set the declaration is that of a
+			   property field (Microsoft mode only). */
+#define DI_LAST DI_IS_MICROSOFT_PROPERTY
+			/* Last bit in the bit vector that is in use. */
+			/*lint -esym(755,DI_LAST)*/
+/* Constants defining bits in the output bit vector used in calls to
+   declarator. */
+#define DO_NO_OUTPUT_FLAGS ((a_decl_flag_set)0x0)
+#define DO_PARENTHESIZED_INITIALIZER ((a_decl_flag_set)0x1)
+			/* If this bit was set the declarator appears to be
+			   followed by a parenthesized initializer. */
+#define DO_REAL_DECLARATOR_SCANNED ((a_decl_flag_set)0x2)
+			/* If this bit was set a name was scanned, indicating
+			   a real, not abstract, declarator. */
+#define DO_CFRONT_MEMBER_FUNCTION_TYPEDEF ((a_decl_flag_set)0x4)
+			/* If this bit was set a nonstandard member-function
+			   typedef declaration was seen; these are recognized
+			   in cfront-compatibility mode only. */
+#define DO_SCOPE_DEACTIVATION_REQUIRED ((a_decl_flag_set)0x8)
+			/* If this bit was set a class scope was reactivated
+			   or a namespace extension scope was pushed to handle
+			   (respectively) a class or namespace member
+			   declaration.  This flag lets the caller know that
+			   the scope needs to be popped. */
+#define DO_IS_CONSTRUCTOR ((a_decl_flag_set)0x10)
+			/* This bit is set if a constructor declarator was
+			   scanned.  It will certainly be set if the input
+			   flag corresponding to DI_IS_CONSTRUCTOR was set,
+			   but even when that is not the case -- presumably
+			   because the declarator was parenthesized -- this
+			   bit may become set.  When handling nested
+			   declarators, this flag may be set for
+			   nonconstructors in cases that are not legal in
+			   strict mode; e.g., "struct X { int (*X)(); };". */
+#define DO_IS_DESTRUCTOR ((a_decl_flag_set)0x20)
+			/* This bit is set if a destructor declarator was
+			   scanned.  It will certainly be set if the input
+			   flag corresponding to DI_IS_DESTRUCTOR was set,
+			   but even when that is not the case -- presumably
+			   because the declarator was parenthesized -- this
+			   bit may become set. */
+#define DO_LAST DO_IS_DESTRUCTOR
+			/* Last bit in the bit vector that is in use. */
+			/*lint -esym(755,DO_LAST)*/
+
+/*
+Structure used to represent the information about a calling convention
+specifier.
+*/
+typedef struct a_call_conv_descr *a_call_conv_descr_ptr;
+typedef struct a_call_conv_descr {
+  a_calling_convention
+		call_conv;
+			/* The calling convention specified. */
+  a_source_position
+		position;
+			/* The source position of the calling convention
+			   specifier. */
+} a_call_conv_descr;
+
+/*
+Clear a calling convention description.
+*/
+#define clear_call_conv_descr(call_conv_descr)                        \
+  ((call_conv_descr)->call_conv = (a_calling_convention)cc_default)
+
+
+extern
+void declarator(a_decl_flag_set             input_flags,
+                a_decl_flag_set             *output_flags,
+                a_type_ptr                  specifiers_type,
+                a_type_ptr                  member_parent_type,
+                a_symbol_locator            *locator,
+                a_type_ptr                  *p_complete_type,
+                a_source_sequence_entry_ptr *declarator_ssep,
+                a_func_info_block           *func_info,
+                a_decl_pos_block_ptr        decl_pos_block,
+		an_attribute_ptr            *attributes);
+
+extern
+a_type_ptr pointer_declarator(
+                      a_type_ptr            specifiers_type,
+                      a_boolean   	    reference_allowed,
+                      a_call_conv_descr_ptr left_calling_convention,
+                      a_call_conv_descr_ptr unbound_calling_convention,
+                      a_type_qualifier_set  *left_qualifiers,
+                      a_type_qualifier_set  *unbound_qualifiers,
+                      a_decl_pos_block_ptr  decl_pos_block,
+		      an_attribute_ptr      *attributes);
+
+extern
+void array_declarator(a_type_ptr            *new_type_ptr,
+                      a_boolean             nonconstant_dimension_allowed,
+                      a_boolean             vla_allowed,
+                      a_boolean             vla_asterisk_allowed,
+                      a_boolean             top_level_field_decl,
+                      a_boolean             top_level_param_decl,
+                      a_decl_pos_block_ptr  decl_pos_block);
+
+extern a_boolean restrict_qualifier_is_allowed(a_type_ptr         type,
+                                               a_source_position  *error_pos);
+
+extern a_boolean is_cfront_member_function_typedef(a_type_ptr   type_ptr,
+                                                   a_type_ptr   *rout_type,
+                                                   a_type_ptr   *class_type,
+                                                   a_symbol_ptr *sym);
+
+#if GENERATE_SOURCE_SEQUENCE_LISTS
+extern a_type_ptr form_declared_type(a_type_ptr             type_ptr,
+                                     a_func_info_block_ptr  func_info);
+#endif /* GENERATE_SOURCE_SEQUENCE_LISTS */
+
+
+extern void add_to_derived_type_list(a_type_ptr new_type_ptr,
+                                     a_type_ptr *derived_type,
+                                     a_type_ptr *bottom_derived_type,
+                                     a_boolean  microsoft_property);
+
+#endif /* DECLARATOR_H */
+
+/******************************************************************************
+*                                                             \  ___  /       *
+*                                                               /   \         *
+* Edison Design Group C++/C Front End                        - | \^/ | -      *
+*                                                               \   /         *
+* Proprietary information of Edison Design Group Inc.         /  | |  \       *
+* Copyright 1988-1996 Edison Design Group Inc.                   [_]          *
+*                                                                             *
+******************************************************************************/

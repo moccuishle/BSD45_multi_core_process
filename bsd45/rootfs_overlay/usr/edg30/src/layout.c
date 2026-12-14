@@ -1,0 +1,2961 @@
+/******************************************************************************
+*                                                             \  ___  /       *
+*                                                               /   \         *
+* Edison Design Group C++/C Front End                        - | \^/ | -      *
+*                                                               \   /         *
+* Proprietary information of Edison Design Group Inc.         /  | |  \       *
+* Copyright 1988-1992 Edison Design Group Inc.                   [_]          *
+*                                                                             *
+******************************************************************************/
+/*
+
+layout.c -- Managing the layout of class objects, based on user
+            declarations and implementation conventions.
+
+General comments on class layout
+
+I.  Unions
+
+  The offset of each nonstatic data member of a union is zero bytes from
+  the starting address of the union object.  Its size is large enough to
+  contain the largest member, and its alignment is that of the member with
+  the greatest alignment requirement.  Unions cannot have base classes so
+  no space is reserved for them (nor for pointers to data sections of
+  virtual base classes).  Unions cannot have virtual functions, so no
+  space is reserved for a "virtual function info" field.
+
+II.  Classes and structs
+
+A.  C vs. C++
+
+  C structs are a special case of C++ structs.  They are classes without
+  base classes and virtual functions, so space is required for fields
+  only.  Fields are put out in strict declaration order and aligned based
+  on data type.  The alignment requirement for the struct as a whole is that
+  of the member with the greatest alignment requirement.
+
+  C++ classes (in the generic sense) that are not unions have more
+  complicated layouts.  The language definition provides few requirements
+  on how a class is laid out, so there are potential incompatibilities
+  between different language processors in (1) the order and locations of
+  nonstatic data members, base class data sections, and pointers to
+  virtual base classes, and (2) the representation of virtual function
+  information.
+
+B.  Layout options
+
+  The EDG C++ front end provides several options in laying out a class,
+  including compatibility with the layout of AT&T's cfront and a "normal"
+  option that uses memory more efficiently than cfront's layout.  There is
+  also an option that controls whether fields are put out in strict
+  declaration order or grouped by accessibility.  The front end can be
+  configured as required by setting CFRONT_OBJECT_CODE_COMPATIBILITY and
+  TARG_FIELD_ALLOC_SEQUENCE_EQUALS_DECL_SEQUENCE, both of which are
+  defined in targ_def.h.
+
+  The normal layout is as follows:
+
+    1. Nonvirtual direct base class data sections, in declaration order.
+       (Such base class data sections are referred to as "incomplete
+       subobjects" because the space reserved for them does not include
+       space for their own virtual base classes.  All virtual base classes,
+       direct and indirect, appear at the end of layout.)  If the empty base
+       class optimization is enabled (targ_optimize_empty_base_class_layout),
+       then empty bases are allocated in a separate pass after the nonempty
+       bases (see set_offsets_for_empty_nonvirtual_base_classes).
+
+    2. Nonstatic data members, in declaration order.
+
+    3. The virtual function information "block"; in a typical
+       implementation this will be space reserved for a pointer to a
+       virtual function table. (An optimization allows the sharing of
+       virtual function tables between a derived class and a nonvirtual
+       base class, in which case this pointer will be omitted.)
+
+    4. Pointers to direct and some indirect virtual base class subobjects.
+       (A pointer-sharing optimization results in the omission of pointers
+       to indirect virtual base classes in most cases.)
+
+    5. The data sections for all direct and indirect virtual base classes.
+       These appear as incomplete subobjects, in an order based on
+       declaration order (namely, the order of their appearance on the base
+       classes list, which is the same as the order of their construction:
+       depth-first left-to-right traversal of the directed acyclic graph of
+       the base classes).
+
+  When TARG_FIELD_ALLOC_SEQUENCE_EQUALS_DECL_SEQUENCE is FALSE, only item
+  2 of the normal layout is modified.  The order of nonstatic data
+  members becomes:  all public members, in declaration order; then, all
+  protected members, in declaration order; and lastly, all private members,
+  in declaration order.  (This option is provided based on a suggestion
+  in the commentary section of ARM 11.1.)
+
+  When CFRONT_OBJECT_CODE_COMPATIBILITY is TRUE, items 1, 4, and 5 of the
+  normal layout are affected.
+
+    1. Nonvirtual direct base classes, in declaration order.  The first is
+       an incomplete subobject; any others are complete -- i.e., space is
+       reserved for their virtual base classes.  (This may result in wasted
+       space, since a virtual base class may appear in association with
+       more than one nonvirtual direct base class.)
+
+    2. Nonstatic data members, in declaration order.
+
+    3. Virtual function table pointer, unless omitted because the table is
+       shared with the first nonvirtual direct base class.
+
+    4. Pointers to direct and some indirect virtual base class subobjects.
+       (The pointer-sharing optimization is the same as that for the
+       normal layout.)  The order in which the pointers are put out cannot
+       be summarized easily, since it appears to be an accidental artifact
+       of the algorithm and internal data structures employed by cfront.
+
+    5. All virtual base classes (generally direct but sometimes indirect)
+       that are not embedded in some other subobject, in an order that
+       again is an artifact of cfront's implementation.  These virtual
+       base class data sections are put out as complete subobjects.
+
+  In general, there are two advantages of the normal layout over the
+  cfront-compatible layout.  First, and most importantly, it may result in
+  smaller objects, since virtual base classes data sections are guaranteed
+  to be put out only once.  Second, the order in which virtual base class
+  pointers and virtual base class data sections appear in the layout is
+  predictable, not an accident of the implementation.
+
+  For detailed information about cfront layout compatibility issues please
+  refer to the functions involved, including set_data_section_base_class
+  in class_decl.c.
+*/
+
+
+/* Header files common to all files. */
+#include "fe_common.h"
+
+#ifdef PCH_PRAGMA_GUARD
+/* Mark the end of the sequence of headers subject to precompiled header
+   processing. */
+#pragma hdrstop
+#endif /* ifdef PCH_PRAGMA_GUARD */
+
+/* Additional header files. */
+#include "layout.h"
+#if DEBUG
+/* For db_base_class: */
+#include "class_decl.h"
+#endif /* DEBUG */
+#if USER_CONTROL_OF_STRUCT_PACKING
+#include "pch.h"
+#include "pragma.h"
+#endif /*USER_CONTROL_OF_STRUCT_PACKING */
+
+
+/* Data structure to track some information about the layout of a class
+   as it is being constructed. */
+typedef struct a_layout_block *a_layout_block_ptr;
+typedef struct a_layout_block {
+  a_type_ptr	class_type;
+			/* Pointer to the class type whose layout is being
+			   defined. */
+  a_targ_size_t	byte_offset;
+			/* Byte offset (relative to the start of the class
+			   object) for the *next* field to be entered. */
+  an_unnormalized_bit_offset
+		bit_offset;
+			/* Bit offset relative to byte_offset for the *next*
+			   bit field to be entered. */
+  a_targ_alignment
+		alignment;
+			/* The alignment for the class object as a whole,
+			   never less than the alignment required for any
+			   field or subobject of that class. */
+  a_byte_boolean
+		any_overflow;
+			/* Set to TRUE when the layout exceeds the maximum
+			   size allowed for a class object. */
+  a_type_ptr
+		curr_container_type;
+			/* Used only when targ_microsoft_bit_field_allocation
+			   is TRUE, the type of the current bit field
+			   container. */
+  an_unnormalized_bit_offset
+		curr_container_avail_bits;
+			/* Used only when targ_microsoft_bit_field_allocation
+			   is TRUE and when curr_container_type is non-NULL,
+			   the number of bits in the current container that
+			   remain unused. */
+} a_layout_block;
+
+
+static void clear_layout_block(a_layout_block_ptr  lob,
+                               a_type_ptr          class_type)
+/*
+Clear the block used to contain information while working out class layout.
+*/
+{
+  lob->class_type = class_type;
+  lob->byte_offset = 0;
+  lob->bit_offset = 0;
+  lob->alignment = targ_minimum_struct_alignment;
+  lob->any_overflow = FALSE;
+  lob->curr_container_type = NULL;
+  lob->curr_container_avail_bits = 0;
+}  /* clear_layout_block */
+
+
+static a_boolean compatible_ms_bit_field_container_types(a_type_ptr  tp1,
+                                                         a_type_ptr  tp2)
+/*
+Return TRUE if tp1 and tp2 are compatible container types, according to the
+conventions of Microsoft's bit-field allocation scheme.
+*/
+{
+  a_boolean  compat;
+
+  /* It is assumed that typerefs have already been stripped off. */
+  check_assertion(tp1->kind != (a_type_kind)tk_typeref &&
+                  tp2->kind != (a_type_kind)tk_typeref);
+  /* Check that both are integral types, in case of errors. */
+  if (!is_integral_or_enum_type(tp1) || !is_integral_or_enum_type(tp2)) {
+    compat = FALSE;
+  } else {
+    /* Whether or not the integral types are identical, container-type
+       compatibility only requires that the sizes be the same. */
+    compat = (tp1->size == tp2->size);
+  }  /* if */
+  return compat;
+}  /* compatible_ms_bit_field_container_types */
+
+
+#if USER_CONTROL_OF_STRUCT_PACKING
+
+/* An entry on the pack alignment stack.  a_pack_alignment_stack_entry_ptr
+   is already defined in layout.h. */
+typedef struct a_pack_alignment_stack_entry {
+  a_pack_alignment_stack_entry_ptr
+		next;
+			/* Next entry on the stack.  NULL for the entry at
+			   the bottom of the stack. */
+  char		*name;
+			/* The identifying name of this stack entry -- used
+			   for "targeted" popping.  May be NULL. */
+  a_targ_alignment
+		alignment;
+			/* The alignment associated with this stack entry.
+			   May be zero, to indicate that the global default
+			   should be used. */
+} a_pack_alignment_stack_entry;
+
+
+static a_targ_alignment
+		curr_max_member_alignment;
+			/* Current pack alignment, as specified by the most
+			   recent #pragma pack directive.  If it is zero, use
+			   the default pack alignment, as specified on the
+			   command line. */
+
+static a_pack_alignment_stack_entry_ptr
+		pack_alignment_stack;
+			/* Pointer to the top of the stack of pack alignment
+			   values produced by #pragma pack directives. */
+
+static a_pack_alignment_stack_entry_ptr
+		avail_pack_alignment_stack_entries;
+			/* List of pack alignment stack entries freed and
+			   available for reuse. */
+
+
+void reset_pack_alignment_state(a_targ_alignment            alignment,
+                                a_pack_alignment_state_ptr  state)
+/*
+Called in C++ when entering a (non-prototype) class template instantiation
+or a function definition.  The default pack alignment is reset to the
+indicated alignment and the pack alignment stack is temporarily suspended
+(i.e., its pointer is cleared).
+*/
+{
+  a_scope_stack_entry_ptr  ssep = &scope_stack[depth_scope_stack];
+
+  state->saved_max_member_alignment = curr_max_member_alignment;
+  state->saved_pack_alignment_stack = pack_alignment_stack;
+  if (ssep->kind == (a_scope_kind)sck_class_struct_union &&
+      ssep->in_prototype_instantiation) {
+  } else {
+    curr_max_member_alignment = alignment;
+    pack_alignment_stack = NULL;
+  }  /* if */
+}  /* save_pack_alignment_state */
+
+
+void restore_pack_alignment_state(a_pack_alignment_state_ptr  state)
+/*
+Called to C++ to restore the default pack alignment and pack alignment
+stack when exiting a class template instantiation or function definition.
+*/
+{
+  curr_max_member_alignment = state->saved_max_member_alignment;
+  if (pack_alignment_stack != NULL) {
+    /* Issue a diagnostic? */
+  }  /* if */
+  pack_alignment_stack = state->saved_pack_alignment_stack;
+}  /* restore_pack_alignment_state */
+
+
+static void push_pack_alignment(char              *name,
+                                a_targ_alignment  alignment)
+/*
+Push an entry onto the top of the pack alignment stack, initializing it with
+the specified name (which may be a NULL pointer) and alignment (which may be
+zero).
+*/
+{
+  a_pack_alignment_stack_entry_ptr  pasep;
+
+  if (avail_pack_alignment_stack_entries != NULL) {
+    pasep = avail_pack_alignment_stack_entries;
+    avail_pack_alignment_stack_entries = pasep->next;
+  } else {
+    pasep = (a_pack_alignment_stack_entry_ptr)alloc_fe(
+                                   sizeof(a_pack_alignment_stack_entry));
+  }  /* if */
+  pasep->name = name;
+  pasep->alignment = alignment;
+  pasep->next = pack_alignment_stack;
+  pack_alignment_stack = pasep;
+}  /* push_pack_alignment */
+
+
+static void pop_pack_alignment(void)
+/*
+Pop the top entry from the pack alignment stack and return it to the available
+list.
+*/
+{
+  a_pack_alignment_stack_entry_ptr  pasep = pack_alignment_stack;
+
+  pack_alignment_stack = pasep->next;
+  pasep->next = avail_pack_alignment_stack_entries;
+  avail_pack_alignment_stack_entries = pasep;
+}  /* if */
+
+
+static a_pack_alignment_stack_entry_ptr find_pack_alignment_stack_entry(
+                                                                  char  *name)
+/*
+Search the pack alignment stack for an entry that matches "name" and if it's
+found return a pointer to it.  Return NULL if it's not found.
+*/
+{
+  a_pack_alignment_stack_entry_ptr  pasep = pack_alignment_stack;
+
+  if (name != NULL) {
+    for (; pasep != NULL; pasep = pasep->next) {
+      if (pasep != NULL && pasep->name != NULL &&
+          strcmp(name, pasep->name) == 0) break;
+    }  /* for */
+  }  /* if */
+  return pasep;
+}  /* find_pack_alignment_stack_entry */
+
+
+a_boolean check_pack_alignment_value(a_host_large_integer value,
+                                     a_targ_alignment     *alignment)
+/*
+Check to be sure value is a valid "pack alignment" -- that it is a power of
+2 within the range of the minimum and maximum allowed.
+*/
+{
+  a_boolean  err = FALSE;
+
+  if (value >= targ_minimum_pack_alignment &&
+      value <= targ_maximum_pack_alignment &&
+      (value & (value-1)) == 0) {
+    *alignment = (a_targ_alignment)value;
+  } else {
+    err = TRUE;
+  }  /* if */
+  return !err;
+}  /* check_pack_alignment_value */
+
+
+void pack_pragma(a_pending_pragma_ptr ppp)
+/*
+Scan and process a cached #pragma pack directive, which is used to control
+the alignment of nonstatic data members (and thereby the layout of structs).
+The syntax is:
+
+   #pragma pack(n)
+   #pragma pack()
+
+where n is a "pack alignment", the maximum alignment that may be assigned to
+any nonstatic data member (even if it is less than the normal alignment for
+the member's type).  If n is omitted, the pack alignment effectively reverts
+to the default value, if any, that was specified on the command line.  The
+current value is stored in curr_max_member_alignment and is copied into the
+type entry for a class, struct, or union when layout processing commences.
+
+The "enhanced syntax" is also supported:
+
+   #pragma pack(push {, name} {, n})
+   #pragma pack(pop  {, name} {, n})
+
+"push" mean to push curr_max_member_alignment onto the pack alignment stack.
+A name may be provided to identify the entry for a targeted pop.  When n is
+specified, that becomes the new curr_max_member_alignment; otherwise the old
+one is retained.  "pop" with a name means to remove all entries on the pack
+alignment stack down to and including the named entry; without a name, only
+the top entry is removed.  curr_max_member_alignment is then set either to n
+if n is supplied or to the value associated with the last entry popped.
+*/
+{
+  a_boolean            err = FALSE;
+  a_boolean            is_push = FALSE, is_pop = FALSE;
+  a_host_large_integer val;
+  an_error_severity    severity;
+  a_boolean            updated = FALSE;
+
+  db_enter(3, "pack_pragma");
+  /* Save the stop token state, push a pragma scope, etc. */
+  begin_rescan_of_pragma_tokens(ppp);
+  add_stop_token(tok_rparen);
+  /* Check for a left parenthesis. */
+  if (microsoft_mode && curr_token != tok_lparen) {
+    /* Microsoft mode issues a warning. */
+    warning(ec_exp_lparen);
+  } else {
+    (void)required_token(tok_lparen, ec_exp_lparen);
+  }  /* if */
+  if (curr_token == tok_identifier) {
+    /* Issue warnings in Microsoft mode for incorrect "push" and "pop"
+       uses, errors otherwise. */
+#if MICROSOFT_EXTENSIONS_ALLOWED
+    severity = microsoft_mode ? es_warning : es_error;
+#else /* !MICROSOFT_EXTENSIONS_ALLOWED */
+    severity = es_error;
+#endif /* MICROSOFT_EXTENSIONS_ALLOWED */
+    /* Scan the tokens of the "enhanced syntax", except for the integer
+       constant if any.  First check for "push" and "pop". */
+    if (locator_for_curr_id.symbol_header->identifier_length == 4 &&
+        strncmp(locator_for_curr_id.symbol_header->identifier,
+                "push", size_t_arg(4)) == 0) {
+      is_push = TRUE;
+      /* Advance past "push". */
+      (void)get_token();
+    } else if (locator_for_curr_id.symbol_header->identifier_length == 3 &&
+               strncmp(locator_for_curr_id.symbol_header->identifier,
+                       "pop", size_t_arg(3)) == 0) {
+      is_pop = TRUE;
+      if (pack_alignment_stack == NULL) {
+        /* In Microsoft mode we issue a warning on specifying "pop" when the
+           stack is empty.  In default mode it's an error. */
+        diagnostic(severity, ec_empty_pack_alignment_stack);
+        curr_max_member_alignment = 0;
+      }  /* if */
+      /* Advance past "pop". */
+      (void)get_token();
+    }  /* if */
+    if (is_push || is_pop) {
+      /* Do special processing for managing the pack alignment stack. */
+      char                              *name = NULL;
+      a_pack_alignment_stack_entry_ptr  pasep = NULL;
+
+      /* Next should be either the closing parenthesis or a comma. */
+      if (curr_token != tok_rparen) {
+        /* Advance past the comma.  It should be followed by either an
+           identifier or an integer constant. */
+        (void)required_token(tok_comma, ec_exp_comma);
+        if (curr_token == tok_identifier) {
+          name = locator_for_curr_id.symbol_header->identifier;
+          if (is_pop && pack_alignment_stack != NULL) {
+            /* Be sure the name specified is on the stack.  If it's not,
+               issue a diagnostic and leave the stack intact. */
+            pasep = find_pack_alignment_stack_entry(name);
+            if (pasep == NULL) {
+              /* In Microsoft mode we issue a warning on specifying "pop" for
+                 a name that's not on the stack.  In default mode it's an
+                 error. */
+              pos_st_diagnostic(severity, ec_not_found_on_pack_alignment_stack,
+                                &pos_curr_token, name);
+            } else {
+              /* If the entry was found, pop off all the intervening entries
+                 now.  The last one is popped off later. */
+              while (pasep != pack_alignment_stack) pop_pack_alignment();
+            }  /* if */
+          }  /* if */
+          /* Advance past the name. */
+          (void)get_token();
+          /* Next should be either the closing parenthesis or a comma. */
+          if (curr_token != tok_rparen) {
+            /* Advance past the comma -- the next token should be the integer
+               constant. */
+            (void)required_token(tok_comma, ec_exp_comma);
+          }  /* if */
+        }  /* if */
+      }  /* if */
+      /* Final processing for "push" and "pop". */
+      if (is_push) {
+        /* Push the entry onto the stack, saving the current pack alignment
+           before it's overwritten by a new value. */
+        push_pack_alignment(name, curr_max_member_alignment);
+        updated = TRUE;
+      } else {
+        if (pack_alignment_stack != NULL) {
+          if (name != NULL && pasep == NULL && severity == es_error) {
+            /* An error was issued.  Leave the stack intact.  Note -- this
+               is not what Microsoft does after the warning; they pop one
+               entry off the stack, as though "#pragma pack(pop, xxx)" were
+               identical to "#pragma pack(pop)" when "xxx" is not found.
+               This is not done by default because it creates error
+               recovery problems. */
+          } else {
+            /* Pull out the saved pack alignment value before popping the
+               entry off the stack. */
+            curr_max_member_alignment = pack_alignment_stack->alignment;
+            pop_pack_alignment();
+            updated = TRUE;
+          }  /* if */
+        }  /* if */
+      }  /* if */
+    }  /* if */
+  }  /* if */
+  if (curr_token == tok_int_constant) {
+    /* Get the integer constant variable and check it against allowable
+       values for a pack alignment. */
+    val = value_of_integer_constant(&const_for_curr_token, &err);
+    if (err ||
+        !check_pack_alignment_value(val, &curr_max_member_alignment)) {
+      diagnostic(microsoft_mode ? es_warning : es_error,
+                 ec_bad_pack_alignment);
+      /* Reset the current pack alignment value to zero, which means: use the
+         default pack alignment that was specified on the command line. */
+      if (!microsoft_mode) curr_max_member_alignment = 0;
+    } else {
+      updated = TRUE;
+    }  /* if */
+    /* Advance to the right parenthesis. */
+    (void)get_token();
+  } else if (curr_token == tok_rparen) {
+    if (is_push || is_pop) {
+      /* push/pop version, optionally with a name, but with no constant value
+         (i.e., pack(push), pack(push, xxx), pack(pop), or pack(pop, xxx) --
+         already dealt with. */
+    } else {
+      /* Empty argument list: "#pragma pack()", which means revert to the
+         command-line default. */
+      curr_max_member_alignment = 0;
+      updated = TRUE;
+    }  /* if */
+  } else {
+    /* Expected an integer constant. */
+    syntax_error(ec_exp_int_constant);
+  }  /* if */
+  remove_stop_token(tok_rparen);
+  /* Check for the closing parenthesis. */
+  if (microsoft_mode && curr_token != tok_rparen) {
+    /* Microsoft mode issues a warning. */
+    warning(ec_exp_rparen);
+  } else {
+    (void)required_token(tok_rparen, ec_exp_rparen);
+  }  /* if */
+  /* Restore the stop token array, pop the pragma scope, etc. */
+  wrapup_rescan_of_pragma_tokens(/*pragma_err=*/FALSE);
+  if (updated) {
+    /* Issue a diagnostic on a #pragma pack that appears within an
+       instantiation or inline-defined member function definition. */
+    a_scope_stack_entry_ptr  ssep;
+    a_symbol_ptr             sym = NULL;
+
+    if (depth_innermost_function_scope != NO_SCOPE_DEPTH) {
+      ssep = &scope_stack[depth_innermost_function_scope];
+      if (ssep->pragma_pack_is_local) {
+        sym = (a_symbol_ptr)(ssep->il_scope->
+                              variant.routine.ptr->source_corresp.assoc_info);
+      }  /* if */
+    } else if (depth_innermost_instantiation_scope != NO_SCOPE_DEPTH) {
+      ssep = &scope_stack[depth_innermost_instantiation_scope] + 1;
+      if (ssep->kind == (a_scope_kind)sck_class_struct_union &&
+          !ssep->in_prototype_instantiation) {
+        sym = (a_symbol_ptr)(ssep->il_scope->
+                               variant.assoc_type->source_corresp.assoc_info);
+      }  /* if */
+    }  /* if */
+    if (sym != NULL) {
+      pos_sy_remark(ec_local_pragma_pack, &ppp->pragma_position, sym);
+    }  /* if */
+  }  /* if */
+#if DEBUG
+  if (debug_level >= 3) {
+    fprintf(f_debug, "curr_max_member_alignment = %d, stack = ",
+            (int)curr_max_member_alignment);
+    if (pack_alignment_stack == NULL) {
+      fputs("NULL\n", f_debug);
+    } else {
+      char *name = pack_alignment_stack->name;
+      fprintf(f_debug, "\"%s\" : %d\n", name == NULL ? "" : name,
+              pack_alignment_stack->alignment);
+    }  /* if */
+  }  /* if */
+#endif /* DEBUG */
+  db_exit();
+} /* pack_pragma */
+
+
+a_targ_alignment current_max_alignment_for_class_members(void)
+/*
+Return the current pack alignment -- using curr_max_member_alignment if it
+is non-zero and default_max_member_alignment otherwise.
+*/
+{
+  return (curr_max_member_alignment > 0) ? curr_max_member_alignment :
+                                           default_max_member_alignment;
+}  /* current_max_alignment_for_class_members */
+
+
+static void adjust_alignment_for_packing(a_targ_alignment *alignment,
+                                         a_type_ptr       class_type)
+/*
+The "pack alignment" (if any) that is specified for class_type is the
+maximum alignment for any of its nonstatic data members. Adjust *alignment
+if necessary.
+*/
+{
+  a_targ_alignment  pack_alignment;
+
+#if GNU_EXTENSIONS_ALLOWED
+  if (gcc_mode && targ_bit_field_container_size < 0 &&
+      is_union_type(class_type)) {
+    /* Versions of GNU C that follow a Microsoft-like bit field allocation
+       strategy (negative targ_bit_field_container_size) do not honor the
+       pack alignment for unions. */
+  } else
+#endif /* GNU_EXTENSIONS_ALLOWED */
+  /* Do not insert code here. */
+  {
+    pack_alignment =
+                   class_type->variant.class_struct_union.max_member_alignment;
+    if (pack_alignment > 0 && pack_alignment < *alignment) {
+      *alignment = pack_alignment;
+    }  /* if */
+  }  /* if */
+} /* adjust_alignment_for_packing */
+
+#endif /* USER_CONTROL_OF_STRUCT_PACKING */
+
+static a_boolean increment_field_offsets(
+                                     a_targ_size_t               *byte_offset,
+                                     an_unnormalized_bit_offset  *bit_offset,
+                                     a_targ_size_t               byte_incr,
+                                     an_unnormalized_bit_offset  bit_incr)
+/*
+Increment the byte and bit offsets by the indicated amount, checking for
+overflow.  Return TRUE if the update is successful, FALSE if there was an
+overflow error.
+*/
+{
+  a_targ_size_t extra_byte_offset;
+  a_boolean     overflow = FALSE;
+
+  db_enter(4, "increment_field_offsets");
+  if (byte_incr > targ_max_class_object_size ||
+      *byte_offset > (targ_max_class_object_size - byte_incr)) {
+    overflow = TRUE;
+  } else {
+    *byte_offset += byte_incr;
+  }  /* if */
+  if (bit_incr != 0) {
+    if (*bit_offset > INT_MAX-bit_incr) {
+      overflow = TRUE;
+    } else {
+      *bit_offset += bit_incr;
+    }  /* if */
+    /* If the bit offset has gone into the next byte, transfer some of the
+       bit offset over to the byte offset. */
+    if (*bit_offset >= targ_char_bit) {
+      extra_byte_offset = *bit_offset / targ_char_bit;
+      if (*byte_offset > (targ_max_class_object_size - extra_byte_offset)) {
+        overflow = TRUE;
+      } else {
+        *byte_offset += extra_byte_offset;
+      }  /* if */
+      *bit_offset = *bit_offset % targ_char_bit;
+    }  /* if */
+  }  /* if */
+  db_exit();
+  return !overflow;
+}  /* increment_field_offsets */
+
+
+static a_boolean do_alignment(a_targ_size_t               *byte_offset,
+                              an_unnormalized_bit_offset  *bit_offset,
+                              a_targ_alignment            alignment)
+/*
+Increment the byte and bit offsets to align them with the indicated 
+byte-multiple boundary.  Return TRUE if the update is successful, FALSE if
+there was an overflow error.
+*/
+{
+  a_targ_size_t byte_mod;
+  a_boolean	overflow = FALSE;
+
+  if (*bit_offset != 0) {
+    /* If the bit offset indicates a partial storage byte, round the offsets
+       to the next byte. */
+    overflow = !increment_field_offsets(byte_offset, bit_offset,
+				       (a_targ_size_t)0,
+                                       targ_char_bit - *bit_offset);
+  }  /* if */
+  if (!overflow) {
+    byte_mod = *byte_offset % alignment;
+    if (byte_mod != 0) {
+      /* Increment the byte offset to make it a multiple of the required
+         alignment. */
+      overflow = !increment_field_offsets(byte_offset, bit_offset,
+                                         (a_targ_size_t)(alignment - byte_mod),
+					 (an_unnormalized_bit_offset)0);
+    }  /* if */
+  }  /* if */
+  return !overflow;
+}  /* do_alignment */
+
+
+static void pad_ms_bit_field_container(a_layout_block_ptr  lob)
+/*
+Pad the remaining bits in the current bit field container, as represented
+by the state of the layout block pointed to by lob -- that is, reset the
+offset values as though the extra bits actually were being used.
+*/
+{
+  check_assertion(lob->curr_container_type != NULL);
+  (void)increment_field_offsets(&lob->byte_offset, &lob->bit_offset,
+                                (a_targ_size_t)0, 
+                                lob->curr_container_avail_bits);
+  /* Padding to the end of the container means there's no room left
+     for additional bit fields. */
+  lob->curr_container_type = NULL;
+  lob->curr_container_avail_bits = 0;
+}  /* pad_ms_bit_field_container */
+
+
+static a_boolean align_offsets_for_bit_field(a_field_ptr         field,
+                                             a_layout_block_ptr  lob)
+/*
+As part of maintaining field offsets while processing fields of a struct
+definition, update the byte_offset and bit_offset fields of the layout block
+pointed to by lob to indicate the position (after alignment if necessary) of
+the bit field designated by *field.  If bit_size == 0, this forces some kind
+of bit-field alignment.  See 3.5.2.1.  Moreover, if the alignment for the
+container is greater than any field alignment seen so far, the layout
+block's alignment field is updated.  If any overflow was detected in
+computing the alignment, FALSE is returned; if there's no overflow TRUE is
+returned.
+*/
+{
+  a_targ_size_t     container_size;
+  a_targ_alignment  container_alignment;
+  a_boolean         overflow = FALSE;
+  unsigned int      bit_size = (int)field->bit_size;
+  a_type_ptr        base_type = skip_typerefs(field->type);
+
+  db_enter(4, "align_offsets_for_bit_field");
+
+/*
+Useful macro that determines whether a field of size bit_size at the
+current offset will fit into a container of the indicated size (in bytes)
+that is aligned according to the indicated alignment.  (For use only when
+targ_microsoft_bit_field_allocation is FALSE.)
+*/
+#define fits_in_container(size, alignment)                               \
+ (bit_size <=                                                            \
+    targ_char_bit * ((size) - (lob->byte_offset % (alignment))) -        \
+                                                       lob->bit_offset)
+
+  if (bit_size == 0) {
+    /* A zero-width bit field is declared for alignment only.  The container
+       size is not significant. */
+    container_size = 1;
+    /* Do the necessary alignment for a zero width bit field. */
+    /* targ_zero_width_bit_field_alignment is
+         >  0 to indicate a particular alignment
+         == 0 to indicate minimal alignment
+         <  0 to indicate "use the alignment of the base type from the
+              declaration as the container alignment".
+    */
+    if (targ_zero_width_bit_field_alignment > 0) {
+      container_alignment =
+                       (a_targ_alignment)targ_zero_width_bit_field_alignment;
+    } else if (targ_zero_width_bit_field_alignment == 0) {
+      container_alignment = (a_targ_alignment)1;
+    } else {
+      /* targ_zero_width_bit_field_alignment < 0 */
+      /* Use the base type alignment. */
+      container_alignment = base_type->alignment;
+    }  /* if */
+    if (targ_microsoft_bit_field_allocation) {
+      /* Special handling of zero-width bit fields in Microsoft mode,
+         depending on whether the previous field was a bit field or not. */
+      if (lob->curr_container_type != NULL) {
+        /* The previous member was a bit-field, so pad out the container
+           before doing the alignment adjustment that was specified. */
+        pad_ms_bit_field_container(lob);
+      } else {
+        /* In Microsoft mode a zero-sized bit field is only effective after
+           a bit field, so reset container_alignment to a value that will
+           cause it have no effect. */
+        container_alignment = (a_targ_alignment)1;
+      }  /* if */
+    }  /* if */
+  } else {
+    /* targ_bit_field_container_size is
+         >  0 to indicate a particular size for the bit-field container.
+         == 0 to indicate "use the smallest integral type into which the
+              bit-field will fit".
+         < 0  to indicate "use the base type from the declaration as
+              the container type".
+    */
+    if (targ_bit_field_container_size > 0) {
+      /* Use a fixed size container.  targ_bit_field_container_size indicates
+         the size in bytes. */
+      container_size = targ_bit_field_container_size;
+      if (container_size == 1) {
+        container_alignment = 1;
+      } else if (container_size == targ_sizeof_short) {
+        container_alignment = targ_alignof_short;
+      } else if (container_size == targ_sizeof_int) {
+        container_alignment = targ_alignof_int;
+      } else if (container_size == targ_sizeof_long) {
+        container_alignment = targ_alignof_long;
+#if LONG_LONG_ALLOWED
+      } else if (container_size == targ_sizeof_long_long) {
+       container_alignment = targ_alignof_long_long;
+#endif /* LONG_LONG_ALLOWED */
+#if CHECKING
+      } else {
+        internal_error(
+             "align_offsets_for_bit_field: bad targ_bit_field_container_size");
+#endif /* CHECKING */
+      }  /* if */
+    } else if (targ_bit_field_container_size == 0) {
+      /* Use the smallest integral type into which the field will fit as
+         the container.  Try first to find such a type for the current
+         position (where the field may start off a byte boundary, and
+         may therefore require a larger container than it would if optimally
+         aligned). */
+      container_size = 0;  /* Meaning not set yet. */
+      if (bit_size > 0) {
+        if (fits_in_container(1, 1)) {
+          /* Char. */
+          container_size      = 1;
+          container_alignment = 1;
+        } else if (fits_in_container(targ_sizeof_short, targ_alignof_short)) {
+          /* Short. */
+          container_size      = targ_sizeof_short;
+          container_alignment = targ_alignof_short;
+        } else if (fits_in_container(targ_sizeof_int, targ_alignof_int)) {
+          /* Int. */
+          container_size      = targ_sizeof_int;
+          container_alignment = targ_alignof_int;
+        } else if (fits_in_container(targ_sizeof_long, targ_alignof_long)) {
+          /* Long. */
+          container_size      = targ_sizeof_long;
+          container_alignment = targ_alignof_long;
+        }  /* if */
+      }  /* if */
+      if (container_size == 0) {
+        /* The field can't be made to fit at the current position, so alignment
+           will have to be done.  A smaller container size might now apply,
+           since the field will be optimally aligned. */
+        container_size = ((a_targ_size_t)bit_size +
+                                        (targ_char_bit-1)) / targ_char_bit;
+        if (container_size <= 1) {
+          /* Char. */
+          container_size      = 1;
+          container_alignment = 1;
+        } else if (container_size <= targ_sizeof_short) {
+          /* Short. */
+          container_size      = targ_sizeof_short;
+          container_alignment = targ_alignof_short;
+        } else if (container_size <= targ_sizeof_int) {
+          /* Int. */
+          container_size      = targ_sizeof_int;
+          container_alignment = targ_alignof_int;
+        } else if (container_size <= targ_sizeof_long) {
+          /* Long. */
+          container_size      = targ_sizeof_long;
+          container_alignment = targ_alignof_long;
+#if LONG_LONG_ALLOWED
+        } else if (container_size <= targ_sizeof_long_long) {
+          /* Long long. */
+          container_size      = targ_sizeof_long_long;
+          container_alignment = targ_alignof_long_long;
+#endif /* LONG_LONG_ALLOWED */
+#if CHECKING
+        } else {
+          internal_error("align_offsets_for_bit_field: size is too big");
+#endif /* CHECKING */
+        }  /* if */
+      }  /* if */
+    } else {
+      /* targ_bit_field_container_size < 0 */
+      /* Always use the base type size and alignment. */
+      container_size      = base_type->size;
+      container_alignment = base_type->alignment;
+#if GNU_EXTENSIONS_ALLOWED && USER_CONTROL_OF_STRUCT_PACKING
+      if (field->alignment) {
+        /* Honor the "packed" or "alignment" attribute, even on bit
+           fields. */
+        container_alignment = field->alignment;
+      }  /* if */
+#endif /* GNU_EXTENSIONS_ALLOWED && USER_CONTROL_OF_STRUCT_PACKING */
+    }  /* if */
+  }  /* if */
+
+#if USER_CONTROL_OF_STRUCT_PACKING
+  /* Adjust the container alignment for packing, if required.  Some
+     environments do not let packing directives influence the layout of bit
+     fields that cross their base type's alignment boundary, but the class
+     type containing the bit field is still aligned according to the
+     directive.  (I.e., the bit field is aligned independently from the
+     directive wrt. the origin of the containing object, but in absolute
+     terms the field may end up being unaligned.)  For such environments, the
+     adjustment is made later on. */
+  if (targ_user_control_of_struct_packing_affects_bit_fields) {
+    adjust_alignment_for_packing(&container_alignment, lob->class_type);
+  }  /* if */
+#endif /* USER_CONTROL_OF_STRUCT_PACKING */
+  /* We want to make sure that the bit field can be grabbed using one
+     load of the size of the container aligned the way the container
+     must be. */
+  if (targ_microsoft_bit_field_allocation && bit_size != 0) {
+    /* A Microsoft-style two-stage bit-field allocation strategy is being
+       used.  This means it's as though the container were preallocated as a
+       field in its own right.  If the container type changes or hasn't
+       enough room for the current bit field, simulate its having been
+       allocated by padding it out. */
+    if ((lob->curr_container_type == NULL) ||
+        !compatible_ms_bit_field_container_types(lob->curr_container_type,
+                                                 base_type) ||
+        lob->curr_container_avail_bits < bit_size) {
+      /* Either this is a bit field that does not follow another bit field of
+         the same type or else it won't fit in the current container.  In
+         either case, create a new container for it. */
+      /* First, pad out the rest of the current container. */
+      if (lob->curr_container_type != NULL) pad_ms_bit_field_container(lob);
+      /* Make sure the new container is properly aligned. */
+      overflow = !do_alignment(&lob->byte_offset, &lob->bit_offset,
+                               container_alignment);
+      /* Establish the new container. */
+      lob->curr_container_type = base_type;
+      lob->curr_container_avail_bits = (container_size * targ_char_bit);
+    } /* if */
+  } else if (bit_size == 0 ||
+#if GNU_EXTENSIONS_ALLOWED && USER_CONTROL_OF_STRUCT_PACKING
+             field->alignment != 0 ||
+#endif /* GNU_EXTENSIONS_ALLOWED && USER_CONTROL_OF_STRUCT_PACKING */
+             !fits_in_container(container_size, container_alignment)) {
+    /* Force alignment. */
+    overflow = !do_alignment(&lob->byte_offset, &lob->bit_offset,
+                             container_alignment);
+  }  /* if */
+  if ((bit_size == 0 &&
+       !targ_zero_width_bit_field_affects_struct_alignment) ||
+      (!targ_unnamed_bit_field_affects_struct_alignment &&
+       field->source_corresp.assoc_info == (char *)unnamed_field_symbol())) {
+    /* This is a zero-width bit field or an unnamed bit field, but the
+       alignment it forces should not affect the alignment of the struct as
+       a whole. */
+  } else {
+    /* Remember the most stringent alignment requirement as the alignment
+       requirement for the overall struct. */
+#if USER_CONTROL_OF_STRUCT_PACKING
+    /* The alignment was not adjusted earlier on because the environment does
+       not apply packing directives to the relative layout of bit fields that
+       straddle their base type's alignment boundary.  The class as a whole
+       still obeys the packing directive however. */
+    if (!targ_user_control_of_struct_packing_affects_bit_fields) {
+      adjust_alignment_for_packing(&container_alignment, lob->class_type);
+    }  /* if */
+#endif /* USER_CONTROL_OF_STRUCT_PACKING */
+    if (container_alignment > lob->alignment) {
+      lob->alignment = container_alignment;
+    }  /* if */
+  }  /* if */
+  db_exit();
+  return !overflow;
+}  /* align_offsets_for_bit_field */
+                              
+
+/*
+Return the error code to be used when a class (or in C a struct/union)
+is too large.
+*/
+#define struct_too_large_error()					\
+  (C_mode() ? ec_struct_too_large : ec_class_too_large)
+
+
+static a_boolean set_field_size_and_offset(a_field_ptr         field,
+                                           a_layout_block_ptr  lob)
+/*
+
+field points to a field that has not yet been allocated.  So far in the
+class to which it belongs, the byte/bit offsets are as given by the
+byte_offset and bit_offset fields of *lob.  Set the field's type size and
+alignment, and update the byte/bit offset values.  The alignment field in
+*lob contains the maximum alignment required so far in the structure, and is
+updated if the new field requires a larger alignment value.  If any overflow
+was detected in computing the byte or bit offset, FALSE is returned; if
+there's no overflow TRUE is returned.
+
+*/
+{
+  a_type_ptr                  field_type;
+  a_targ_alignment            field_alignment;
+  a_boolean	              overflow = FALSE;
+  a_targ_size_t               save_byte_offset;
+  an_unnormalized_bit_offset  save_bit_offset;
+  a_type_ptr                  class_type;
+
+  db_enter(4, "set_field_size_and_offset");
+  /* Set the size and alignment for the field's type, if necessary. */
+  field_type = skip_typerefs(field->type);
+  class_type = field->source_corresp.parent.class_type;
+  if (is_error_type(field_type)) {
+    /* Do nothing if the field has an error type. */
+#if MICROSOFT_EXTENSIONS_ALLOWED
+  } else if (microsoft_mode &&
+             (field->get_property_name != NULL ||
+              field->put_property_name != NULL)) {
+    /* Fields declared with __declspec(property(...)) do not take any space. */
+    field->offset = field->offset_bit_remainder = 0;
+#endif /* MICROSOFT_EXTENSIONS_ALLOWED */
+  } else {
+    /* Ensure that the size of the field's type has been computed. */
+    set_type_size(field_type);
+    /* Check for a bit-field. */
+    if (field->is_bit_field) {
+      /* Do any necessary alignment for a bit-field. */
+#if GNU_EXTENSIONS_ALLOWED && USER_CONTROL_OF_STRUCT_PACKING
+      if (field->is_packed) {
+        /* No alignment to perform. */
+      } else
+#endif /* GNU_EXTENSIONS_ALLOWED && USER_CONTROL_OF_STRUCT_PACKING */
+      {
+        overflow = !align_offsets_for_bit_field(field, lob);
+      }  /* if */
+    } else {
+      /* Do any necessary alignment for a normal field. */
+      if (targ_microsoft_bit_field_allocation &&
+          lob->curr_container_type != NULL) {
+        /* This is a normal field immediately following a bit field.  When
+           emulating Microsoft bit-field allocation, treat the container as
+           having been independently allocated: pad out the rest of it before
+           proceeding. */
+        pad_ms_bit_field_container(lob);
+      }  /* if */
+      field_alignment = field_type->alignment;
+#if USER_CONTROL_OF_STRUCT_PACKING
+#if GNU_EXTENSIONS_ALLOWED
+      /* If the alignment of this field was explicitly specified,
+         honor that. */
+      if (field->alignment != 0) {
+        if (gcc_mode && field->alignment < field_alignment &&
+            !(field->is_packed ||
+              class_type->variant.class_struct_union.is_packed)) {
+          /* GNU C compilers ignore alignment directives that reduce the
+             alignment, unless the packed attribute was also specified. */
+          pos_warning(ec_alignment_reduction_ignored,
+                      &field->source_corresp.decl_position);
+          field->alignment = field_alignment;
+        } else {
+          field_alignment = field->alignment;
+        }  /* if */
+      } else
+#endif /* GNU_EXTENSIONS_ALLOWED */
+      /* Do not insert code here. */
+      {
+	/* Adjust the field's alignment for packing, if required. */
+	adjust_alignment_for_packing(&field_alignment, class_type);
+      }  /* if */
+#endif /* USER_CONTROL_OF_STRUCT_PACKING */
+      overflow = !do_alignment(&lob->byte_offset, &lob->bit_offset,
+                               field_alignment);
+      /* Remember the most stringent alignment requirement as the alignment
+         requirement for the overall struct. */
+      if (field_alignment > lob->alignment) lob->alignment = field_alignment;
+    }  /* if */
+    if (!overflow) {
+      /* Save the current byte_offset and bit_offset values.  The bit_offset
+         value for the field is not updated until after increment_field_offsets
+         is called because the latter performs overflow checking. */
+      save_byte_offset = lob->byte_offset;
+      save_bit_offset = lob->bit_offset;
+      /* Increment the current offsets to account for the field. */
+      if (field->is_bit_field) {
+        /* For a bit-field. */
+        overflow = !increment_field_offsets(
+                                 &lob->byte_offset, &lob->bit_offset,
+                                 (a_targ_size_t)0,
+                                 (an_unnormalized_bit_offset)field->bit_size);
+        if (targ_microsoft_bit_field_allocation &&
+            lob->curr_container_type != NULL) {
+          /* Update the number of bits that are available in the container
+             after the bit field is allocated by subtracting from the number
+             of bits available in the container the number that is now being
+             allocated.  It ought not to be a negative value. */
+          check_assertion_str2(lob->curr_container_avail_bits >=
+                                  (an_unnormalized_bit_offset)field->bit_size,
+                               "set_field_size_and_alignment:",
+                               "bad curr_container_avail_bits adjustment");
+          lob->curr_container_avail_bits -=
+                                  (an_unnormalized_bit_offset)field->bit_size;
+          if (class_type->kind == (a_type_kind)tk_union) {
+            /* Pad out the rest of the current container. */
+            pad_ms_bit_field_container(lob);
+          }  /* if */
+        }  /* if */
+      } else {
+        /* For a normal field. */
+        overflow = !increment_field_offsets(&lob->byte_offset,
+                                            &lob->bit_offset,
+                                            (a_targ_size_t)field_type->size,
+                                            (an_unnormalized_bit_offset)0);
+      }  /* if */
+      if (!overflow) {
+        /* Now compute the field's bit offset within the struct.  We know the
+           sum will fit in the bit_offset field because increment_field_offsets
+           did not report overflow. */
+        field->offset = save_byte_offset;
+        check_assertion(save_bit_offset < targ_char_bit);
+        field->offset_bit_remainder = (an_offset_bit_remainder)save_bit_offset;
+      }  /* if */
+    }  /* if */
+    if (overflow && !lob->any_overflow) {
+      error(struct_too_large_error());
+      lob->any_overflow = TRUE;
+    }  /* if */
+  }  /* if */
+  db_exit();
+  return !overflow;
+}  /* set_field_size_and_offset */
+
+
+static a_targ_size_t set_offset_and_alignment(a_layout_block_ptr  lob,
+                                              a_targ_size_t       size,
+                                              a_targ_alignment    alignment)
+/*
+Given a subobject of the specified size in bytes and requiring the specified
+alignment, allocate space for it in the class whose current status is
+given in the layout block pointed to by lob.  Return the byte offset at
+which it is allocated.
+*/
+{
+  a_targ_size_t  offset;
+
+  /* Be sure the current byte_offset is consistent with the alignment required
+     for the subobject. */
+  if (!do_alignment(&lob->byte_offset, &lob->bit_offset, alignment)) {
+    /* Issue an error only if one has not yet been put out. */
+    if (!lob->any_overflow) {
+      error(struct_too_large_error());
+      lob->any_overflow = TRUE;
+    }  /* if */
+  }  /* if */
+  /* Save the offset at which space for the subobject is being reserved. */
+  offset = lob->byte_offset;
+  /* Adjust the overall alignment requirement for the current class, if
+     necessary. */
+  if (lob->alignment < alignment) lob->alignment = alignment;
+  /* Advance the layout block's byte_offset value -- it will be class's
+     size if no new subobjects are added or else the offset for the *next*
+     subobject. */
+  if (!increment_field_offsets(&lob->byte_offset, &lob->bit_offset, size,
+                               (an_unnormalized_bit_offset)0)) {
+    /* Not enough space remains available in the class for this subobject. */
+    if (!lob->any_overflow) {
+      /* Issue an error only if one has not yet been put out. */
+      error(struct_too_large_error());
+      lob->any_overflow = TRUE;
+    }  /* if */
+  }  /* if */
+  /* Return the offset for the current subobject.  This value will typically
+     be stored in the data struct representing the subobject. */
+  return offset;
+}  /* set_offset_and_alignment */
+
+
+static a_boolean is_empty_class_type(a_type_ptr type)
+/*
+Returns TRUE if the type passed as argument is a class type with no nonstatic
+data members, no virtual functions or virtual bases, no nonempty bases and
+(except in ABIs compatible with versions prior to 3.0) no empty bases that
+take up their own space (making the size of the object larger than
+targ_minimum_struct_alignment).  Otherwise, FALSE is returned.
+*/
+{
+  a_boolean result = TRUE;
+
+  type = skip_typerefs(type);
+  if (!is_immediate_class_type(type)) {
+    result = FALSE;
+  } else {
+    result = type->variant.class_struct_union.is_empty_class;
+#if ABI_COMPATIBILITY_VERSION >= 300
+    result = result && (type->size == targ_minimum_struct_alignment);
+#endif /* ABI_COMPATIBILITY_VERSION >= 300 */
+  }  /* if */
+  return result;
+}  /* is_empty_class_type */
+
+
+static void set_offsets_for_nonvirtual_base_classes(a_layout_block_ptr  lob)
+/*
+Lay out the class_type object to store the nonvirtual direct base classes.
+(They will precede the fields of the current class.)  Do this by going
+through the base classes list for the current class and reserving enough
+space for each base class that is directly and nonvirtually inherited;
+storage is reserved in the order in which the base classes appear.  (Virtual
+base classes, both direct and indirect, are dealt with after the fields of
+the current class are allocated; indirect nonvirtual base classes are just
+subobjects of the direct nonvirtual base classes.)  Lob points to the
+layout block used to track the layout of the current class.
+*/
+{
+  a_targ_size_t     size;
+  a_targ_alignment  alignment;
+  a_base_class_ptr  bcp;
+  
+  db_enter(4, "set_offsets_for_nonvirtual_base_classes");
+  /* Traverse the list of base classes. */
+  for (bcp = base_classes_of(lob->class_type); bcp != NULL; bcp = bcp->next) {
+    if (bcp->direct && !bcp->is_virtual) {
+      if (targ_optimize_empty_base_class_layout &&
+          is_empty_class_type(bcp->type)) {
+        /* Empty bases will be allocated later. */
+        continue;
+      }  /* if */
+#if CFRONT_OBJECT_CODE_COMPATIBILITY
+      /* When cfront compatibility is required, space for a complete
+         subobject (i.e., including space for it virtual base classes)
+         is sometimes reserved, depending on how the complete_subobject
+         flag has been set during prior processing. */
+      if (bcp->complete_subobject) {
+        alignment = bcp->type->alignment;
+        size = bcp->type->size;
+      } else
+#endif /* CFRONT_OBJECT_CODE_COMPATIBILITY */
+      /* Do not insert code here. */
+      {
+        /* For a nonvirtual base classes reserve space for all the base
+           class except what is required for its own virtual base classes.
+           The latter will be added at the end of the storage. */
+        alignment = bcp->type->variant.class_struct_union.extra_info->
+                                      alignment_without_virtual_base_classes;
+        size = bcp->type->variant.class_struct_union.extra_info->
+                                      size_without_virtual_base_classes;
+      }  /* if */
+      bcp->offset = set_offset_and_alignment(lob, size, alignment);
+#if DEBUG
+      if (debug_level >= 4) {
+        fputs("updated offset for ", f_debug);
+        db_base_class(bcp, /*show_offset=*/TRUE);
+      }  /* if */
+#endif /* DEBUG */
+    }  /* if */
+  }  /* for */
+  db_exit();
+}  /* set_offsets_for_nonvirtual_base_classes */
+
+
+static a_base_class_ptr next_empty_nonvirtual_direct_base(a_base_class_ptr
+                                                                         ebcp)
+/*
+Return the given base class if it is empty; otherwise the next empty
+nonvirtual direct base or NULL if there is none such.
+*/
+{
+  for (; ebcp != NULL; ebcp = ebcp->next) {
+    if (ebcp->direct && !ebcp->is_virtual &&
+        is_empty_class_type(ebcp->type)) {
+      break;
+    }  /* if */
+  }  /* for */
+  return ebcp;
+}  /* next_empty_nonvirtual_direct_base */
+
+
+static a_base_class_ptr next_nonempty_nonvirtual_direct_base(a_base_class_ptr
+                                                                         nbcp)
+/*
+Return the given base class if it is nonempty; otherwise the next nonempty
+nonvirtual direct base or NULL if there is none such.
+*/
+{
+  for (; nbcp != NULL; nbcp = nbcp->next) {
+    if (nbcp->direct && !nbcp->is_virtual &&
+        !is_empty_class_type(nbcp->type)) {
+      break;
+    }  /* if */
+  }  /* for */
+  return nbcp;
+}  /* next_nonempty_nonvirtual_direct_base */
+
+
+static a_field_ptr first_allocated_field(a_type_ptr class_type)
+/*
+Return the first field of a given class to be allocated.  By default this is
+the first declared field; if TARG_FIELD_ALLOC_SEQUENCE_EQUALS_DECL_SEQUENCE is
+defined to be FALSE however, it is the first field with the most access (i.e.,
+public is preferred over protected, which is preferred over private).
+Also, in Microsoft mode we must skip over property fields.
+*/
+{
+#if TARG_FIELD_ALLOC_SEQUENCE_EQUALS_DECL_SEQUENCE
+  a_field_ptr  result = class_type->variant.class_struct_union.field_list;
+#if MICROSOFT_EXTENSIONS_ALLOWED
+  if (microsoft_mode) {
+    while (result && (result->get_property_name != NULL ||
+                      result->put_property_name != NULL)) {
+      result = result->next;
+    }  /* while */
+  }  /* if */
+#endif /* MICROSOFT_EXTENSIONS_ALLOWED */
+#else /* !TARG_FIELD_ALLOC_SEQUENCE_EQUALS_DECL_SEQUENCE */
+  /* Public fields are allocated first, then the protected ones and finally
+     the private ones; so fetch the first allocated one. */
+  an_access_specifier access = (an_access_specifier)as_inaccessible;
+  a_field_ptr         field =
+                            class_type->variant.class_struct_union.field_list;
+  a_field_ptr         result = field;
+  while (field) {
+#if MICROSOFT_EXTENSIONS_ALLOWED
+    if (microsoft_mode && (field->get_property_name != NULL ||
+                           field->put_property_name != NULL)) {
+      /* Fields declared with __declspec(property(...)) do not take any
+         space. */
+    } else
+#endif /* MICROSOFT_EXTENSIONS_ALLOWED */
+    /* Do not insert code here. */
+    if (field->source_corresp.access == (an_access_specifier)as_public) {
+      break;
+    } else if (field->source_corresp.access < access) {
+      access = field->source_corresp.access;
+      result = field;
+    }  /* if */
+    field = field->next;
+  }  /* while */
+#endif /* TARG_FIELD_ALLOC_SEQUENCE_EQUALS_DECL_SEQUENCE */
+  return result;
+}  /* first_allocated_field */
+
+
+static a_boolean empty_base_conflict(a_type_ptr etype, a_type_ptr atype)
+/*
+Determine whether a subobject of type etype (an empty class type) can be
+allocated at the same offset as another (not necessarily empty) class type
+atype.  Return TRUE is this is not the case (i.e., there is a type conflict
+that would cause to empty subobjects of the same type to end up at the same
+address); FALSE otherwise.
+*/
+{
+  a_boolean result = FALSE;
+
+#if CHECKING
+  check_assertion(is_empty_class_type(etype));
+#endif /* CHECKING */
+  if (same_entities(etype, atype)) {
+    /* Is there a direct type conflict? */
+    result = TRUE;
+  } else {
+    /* Is there a type conflict with any of the bases of the empty base (they
+       are by definition also empty)? */
+    a_base_class_ptr bcp = base_classes_of(etype);
+    for (; bcp != NULL; bcp = bcp->next) {
+      if (same_entities(bcp->type, atype)) {
+        result = TRUE;
+        break;
+      }  /* if */
+    }  /* for */
+  }  /* if */
+  /* Apply these tests recursively to any base and field of atype that was
+     allocated at offset zero. */
+  if (!result) {
+    /* Check against base class types: */
+    a_base_class_ptr bcp = base_classes_of(atype);
+    for (; bcp != NULL; bcp = bcp->next) {
+      if (bcp->offset == 0 && empty_base_conflict(etype, bcp->type)) {
+        result = TRUE;
+        break;
+      }  /* if */
+    }  /* for */
+  }  /* if */
+  if (!result) {
+    /* Check against field types: */
+    a_field_ptr field = atype->variant.class_struct_union.field_list;
+    for (; field != NULL; field = field->next) {
+      if (field->offset == 0) {
+        a_type_ptr field_type = skip_typerefs(field->type);
+#if ABI_COMPATIBILITY_VERSION >= 300
+        if (is_array_type(field_type)) {
+          /* If the field has an array type, we're really only interested in
+             the type of the first element of that array. */
+          field_type = underlying_array_element_type(field_type);
+          field_type = skip_typerefs(field_type);
+        }  /* if */
+#endif /* ABI_COMPATIBILITY_VERSION >= 300 */
+        if (is_class_struct_union_type(field_type) &&
+            empty_base_conflict(etype, field_type)) {
+          result = TRUE;
+          break;
+        }  /* if */
+      }  /* if */
+    }  /* for */
+  }  /* if */
+  return result;
+}  /* empty_base_conflict */
+
+
+static void set_offsets_for_empty_nonvirtual_base_classes(
+                                                      a_layout_block_ptr  lob)
+/*
+This routine is called if the empty base optimization is enabled.  If so, the
+empty base subobjects were not yet allocated in the class layout and this
+runs an extra pass to allocate them at the same location as other bases or
+(when that is not possible) just after the last already allocated base.
+Most of the work consists in avoiding situations where two empty subobjects
+would end up at the same address (this would be two base subobjects or a base
+subobject and the first allocated field).  The layout state lob is updated if
+necessary.
+*/
+{
+  a_type_ptr       class_type = lob->class_type;
+  /* nbcp points to the next nonempty base class; ebcp to the next empty base
+     class. */
+  a_base_class_ptr nbcp = next_nonempty_nonvirtual_direct_base(
+                                                 base_classes_of(class_type));
+  a_base_class_ptr ebcp = next_empty_nonvirtual_direct_base(
+                                                 base_classes_of(class_type));
+  a_base_class_ptr first_empty_base = ebcp, last_optimized_base = NULL;
+  a_boolean conflict;
+
+  while (ebcp != NULL) {
+    ebcp->is_optimized_empty_base = TRUE; /* Assume we can overlap it. */
+    conflict = FALSE;
+    /* First tentatively allocate the empty base ignoring conflicts. */
+    if (nbcp != NULL) {
+      ebcp->offset = nbcp->offset;
+    } else {
+      ebcp->offset = lob->byte_offset;
+    }
+    /* Next, verify if this offset causes a conflict with another empty
+       subobject that has a common empty type at that location. */
+    if (nbcp != NULL && empty_base_conflict(ebcp->type, nbcp->type)) {
+      /* A conflict with a nonempty base subobject. */
+      conflict = TRUE;
+    } else {
+      /* Check for conflicts with previously allocated empty bases. */
+      a_base_class_ptr prior_ebcp = first_empty_base;
+      while (prior_ebcp && prior_ebcp != ebcp) {
+        if (prior_ebcp->offset == ebcp->offset &&
+            empty_base_conflict(ebcp->type, prior_ebcp->type)) {
+          conflict = TRUE;
+          break;
+        }  /* if */
+        prior_ebcp = next_empty_nonvirtual_direct_base(prior_ebcp->next);
+      }  /* while */
+    }  /* if */
+    /* If there was no conflict, move to the next empty base; otherwise,
+       try to find another slot where the empty base could be allocated. */
+    if (!conflict) {
+      last_optimized_base = ebcp;
+      ebcp = next_empty_nonvirtual_direct_base(ebcp->next);
+    } else {
+      if (nbcp != NULL) {
+        nbcp = next_nonempty_nonvirtual_direct_base(nbcp->next);
+      } else {
+        /* We were already at the end of the list of nonempty bases.  So the
+           conflict was with a previously allocated empty base. Move to the
+           next available byte. */
+        lob->byte_offset += targ_minimum_struct_alignment;
+        /* The previously allocated empty base takes up its own space after
+           all. */
+        last_optimized_base->is_optimized_empty_base = FALSE;
+      }  /* if */
+    }  /* if */
+  }  /* while */
+  /* Finally, check if we created a conflict with the first field. */
+  if (nbcp != NULL || first_empty_base == NULL) {
+    /* There are nonempty bases left after the last empty base, so there
+       cannot be a conflict with the fields (since they are allocated after
+       the nonempty base). */
+  } else {
+    a_field_ptr field = first_allocated_field(class_type);
+    if (field) {
+      /* There is a field. */
+      a_type_ptr field_type = skip_typerefs(field->type);
+#if ABI_COMPATIBILITY_VERSION >= 300
+      if (is_array_type(field_type)) {
+        /* If the field has an array type, we are really interested in the
+           type of its first element. */
+        field_type = underlying_array_element_type(field_type);
+        field_type = skip_typerefs(field_type);
+      }  /* if */
+#endif /* ABI_COMPATIBILITY_VERSION >= 300 */
+      if (is_class_struct_union_type(field_type)) {
+        ebcp = next_empty_nonvirtual_direct_base(base_classes_of(class_type));
+        while (ebcp) {
+          if (ebcp->offset == lob->byte_offset &&
+              empty_base_conflict(ebcp->type, field_type)) {
+            lob->byte_offset += targ_minimum_struct_alignment;
+            break;
+          }  /* if */
+          ebcp = next_empty_nonvirtual_direct_base(ebcp->next);
+        }  /* while */
+      }  /* if */
+    } else {
+      /* We cannot end the layout with a zero-sized empty base because
+         otherwise we might end up conflicting with an adjacent object. */
+      a_class_type_supplement_ptr
+           ctsp = class_type->variant.class_struct_union.extra_info;
+      if (class_type->variant.class_struct_union.any_virtual_functions &&
+          ctsp->virtual_function_info_base_class == NULL) {
+        /* This class has its own (as opposed to inherited) virtual function
+           info block pointer, whose offset can be shared by the last empty
+           base. */
+      } else {
+        /* Check if there is a direct virtual base: if so, there will be a
+           virtual base pointer whose offset can be shared by the last empty
+           base. */
+        a_base_class_ptr  bcp = base_classes_of(class_type);
+        for (; bcp != NULL; bcp = bcp->next) {
+          if (bcp->direct && bcp->is_virtual) { break; }
+        }  /* for */
+        if (bcp == NULL) {
+          /* We did not find anything to share an offset with, so allocate
+             space for the last empty base. */
+          lob->byte_offset += targ_minimum_struct_alignment;
+        }  /* if */
+      }  /* if */
+    }  /* if */
+    if (last_optimized_base &&
+        last_optimized_base->offset != lob->byte_offset) {
+      /* The last empty base takes up its own place after all. */
+      last_optimized_base->is_optimized_empty_base = FALSE;
+    }  /* if */
+  }  /* if */
+}  /* set_offsets_for_empty_nonvirtual_base_classes */
+
+
+static void check_if_last_empty_base_is_optimized(a_layout_block_ptr  lob)
+/*
+An empty base is said to be "optimized" if it is allocated at the same offset
+as another subobject.  That other subobject can be: another empty base, a
+field, a virtual function info block (typically: a pointer to a virtual
+function table) or a pointer to a virtual base.  The latter three cases only
+occur for the last declared empty base and can only reliably be determined
+after the corresponding subobjects have been allocated.  Hence this separate
+function to confirm the "is_optimized_empty_base" bit.
+*/
+{
+  a_type_ptr        type = lob->class_type;
+  a_base_class_ptr  last = 0, ebcp = base_classes_of(type);
+  a_targ_size_t     max_base_offset = 0;
+  a_boolean         max_base_offset_valid = FALSE;
+
+  /* Look for the direct nonvirtual base with the largest offset. */
+  for (; ebcp != NULL; ebcp = ebcp->next) {
+    if (ebcp->direct && !ebcp->is_virtual) {
+      if (!max_base_offset_valid || ebcp->offset>max_base_offset) {
+        max_base_offset_valid = TRUE;
+        max_base_offset = ebcp->offset;
+        last = ebcp;
+      } else if (last != NULL && ebcp->offset == max_base_offset) {
+        /* The are two base at the same offset: at least one was optimized and
+           another base at that offset must be nonempty or not optimized. */
+        last = NULL;
+      }  /* if */
+    }  /* if */
+  }  /* for */
+  /* If there was a trailing optimized base, check if it really shares the
+     offset of another subobject. */
+  if (last && last->is_optimized_empty_base) {
+    a_field_ptr  first_field = first_allocated_field(type);
+
+    last->is_optimized_empty_base = FALSE;
+    if (first_field && first_field->offset == last->offset) {
+      /* The last base is allocated at the address of the first field, so
+         it is indeed optimized. */
+      last->is_optimized_empty_base = TRUE;
+    } else {
+      a_class_type_supplement_ptr ctsp =
+                                  type->variant.class_struct_union.extra_info;
+      if (ctsp->virtual_function_info_offset == last->offset) {
+        last->is_optimized_empty_base = TRUE;
+      } else if (type->variant.class_struct_union.any_virtual_base_classes) {
+        a_base_class_ptr  bcp = base_classes_of(type);
+
+        for (; bcp != NULL; bcp = bcp->next) {
+          if (bcp->is_virtual && bcp->pointer_offset == last->offset) {
+            last->is_optimized_empty_base = TRUE;
+            break;
+          }  /* if */
+        }  /* for */
+      }  /* if */
+    }  /* if */
+  }  /* if */
+}  /* check_if_last_empty_base_is_optimized */
+
+
+static void set_offsets_for_fields(a_layout_block_ptr  lob)
+/*
+Set the sizes and offsets of the fields of lob->class_type. By default (i.e.,
+when TARG_FIELD_ALLOC_SEQUENCE_EQUALS_DECL_SEQUENCE is TRUE) the fields are
+allocated in exactly the same order in which they were declared. Optionally
+(i.e., when TARG_FIELD_ALLOC_SEQUENCE_EQUALS_DECL_SEQUENCE is FALSE), fields
+are grouped by access before being allocated (though within each group they
+are allocated in declaration order).
+*/
+{
+  a_type_ptr                  class_type = lob->class_type;
+  a_field_ptr                 fp;
+  a_targ_size_t               initial_byte_offset = lob->byte_offset;
+  a_targ_size_t               max_byte_offset = initial_byte_offset;
+  an_unnormalized_bit_offset  max_bit_offset = 0;
+#if !TARG_FIELD_ALLOC_SEQUENCE_EQUALS_DECL_SEQUENCE
+  an_access_specifier  access = (an_access_specifier)as_public;
+
+  /* Fields are allocated in groups based on access -- first all the public
+     fields, then all the protected fields, and finally all the private
+     fields.  Therefore, there is an outer loop that so that the field list
+     is traversed three times, once for each access category. */
+  for (;;) {
+#endif /* !TARG_FIELD_ALLOC_SEQUENCE_EQUALS_DECL_SEQUENCE */
+    /* Traverse the field list. */
+    for (fp = class_type->variant.class_struct_union.field_list;
+         fp != NULL;
+         fp = fp->next) {
+#if !TARG_FIELD_ALLOC_SEQUENCE_EQUALS_DECL_SEQUENCE
+      if (fp->source_corresp.access == access) {
+#endif /* !TARG_FIELD_ALLOC_SEQUENCE_EQUALS_DECL_SEQUENCE */
+        if (class_type->kind == (a_type_kind)tk_union) {
+          /* All fields in a union have offset zero. */
+          lob->byte_offset = initial_byte_offset;
+          lob->bit_offset = 0;
+        }  /* if */
+        if (set_field_size_and_offset(fp, lob)) {
+          /* Offset values were modified.  For unions save the highest offset
+             in order to establish the size of the overall aggregate. */
+          if (class_type->kind == (a_type_kind)tk_union &&
+              (lob->byte_offset > max_byte_offset ||
+               (lob->byte_offset == max_byte_offset &&
+                lob->bit_offset > max_bit_offset))) {
+            max_byte_offset = lob->byte_offset;
+            max_bit_offset = lob->bit_offset;
+          }  /* if */
+        }  /* if */
+#if !TARG_FIELD_ALLOC_SEQUENCE_EQUALS_DECL_SEQUENCE
+      }  /* if */
+#endif /* !TARG_FIELD_ALLOC_SEQUENCE_EQUALS_DECL_SEQUENCE */
+      /* Continue the field list traversal. */
+    }  /* for */
+#if !TARG_FIELD_ALLOC_SEQUENCE_EQUALS_DECL_SEQUENCE
+    /* Advance to the next access specifier and resume the outer loop. */
+    if (access == (an_access_specifier)as_public) {
+      access = (an_access_specifier)as_protected;
+    } else if (access == (an_access_specifier)as_protected) {
+      access = (an_access_specifier)as_private;
+    } else {
+      /* This must be the third iteration of the outer loop -- we're done. */
+      break;
+    }  /* if */
+  }  /* for */
+#endif /* !TARG_FIELD_ALLOC_SEQUENCE_EQUALS_DECL_SEQUENCE */
+  if (class_type->kind == (a_type_kind)tk_union) {
+    /* Now reset the offset fields in the layout block to reflect the minimum
+       size this union has to be. */
+    lob->byte_offset = max_byte_offset;
+    lob->bit_offset = max_bit_offset;
+  } else {
+    if (targ_microsoft_bit_field_allocation &&
+        lob->curr_container_type != NULL) {
+      /* The last field in the struct was a bit field.  When emulating
+         Microsoft bit-field allocation, treat the container as having been
+         independently allocated: pad out the rest of it before proceeding. */
+      pad_ms_bit_field_container(lob);
+    }  /* if */
+  }  /* if */
+}  /* set_offsets_for_fields */
+
+
+static void set_offset_for_virtual_function_info(a_layout_block_ptr  lob)
+/*
+In C++ classes with virtual functions provide a special mechanism for
+dynamic function binding.  Typically, this is a virtual function table,
+and each object of the class contains a pointer to the table.  For each
+class with virtual functions this routine allocates a field to contain
+such a pointer -- or other data as required by a given implementation.
+The size and alignment of such a field are defined by global configuration
+variables that can be redefined for various implementation strategies.  lob
+points to the layout block used to track the layout of the current class.
+*/
+{
+  a_targ_size_t                size;
+  a_targ_alignment             alignment;
+  a_base_class_ptr             bcp;
+
+  db_enter(4, "set_offset_for_virtual_function_info");
+  if (lob->class_type->variant.class_struct_union.any_virtual_functions) {
+    a_class_type_supplement_ptr  ctsp, bcp_ctsp;
+    ctsp = lob->class_type->variant.class_struct_union.extra_info;
+    if (ctsp->virtual_function_info_base_class == NULL) {
+      size = (a_targ_size_t)targ_sizeof_virtual_function_info;
+      alignment = (a_targ_alignment)targ_alignof_virtual_function_info;
+#if USER_CONTROL_OF_STRUCT_PACKING
+      /* Adjust the vtbl pointer's alignment for packing, if required. */
+      adjust_alignment_for_packing(&alignment, lob->class_type);
+#endif /* USER_CONTROL_OF_STRUCT_PACKING */
+      ctsp->virtual_function_info_offset =
+                               set_offset_and_alignment (lob, size, alignment);
+    } else {
+      bcp = ctsp->virtual_function_info_base_class;
+#if CHECKING
+      if (bcp->offset != 0) {
+        internal_error(
+                  "set_offset_for_virtual_function_info: non-zero bcp offset");
+      }  /* if */
+#endif /* CHECKING */
+      bcp_ctsp = bcp->type->variant.class_struct_union.extra_info;
+      ctsp->virtual_function_info_offset = 
+                          bcp->offset + bcp_ctsp->virtual_function_info_offset;
+    }  /* if */
+  }  /* if */
+  db_exit();
+}  /* set_offset_for_virtual_function_info */
+
+
+static void pointer_offset_for_virtual_base_class(a_layout_block_ptr  lob,
+                                                  a_base_class_ptr    bcp)
+/*
+Allocate space in the current class for a pointer to virtual base class
+bcp.
+*/
+{
+  a_targ_size_t      size;
+  a_targ_alignment   alignment;
+
+  db_enter(4, "pointer_offset_for_virtual_base_class");
+#if CFRONT_OBJECT_CODE_COMPATIBILITY
+#if CHECKING
+  if (bcp->pointer_offset_is_set) {
+    internal_error("pointer_offset_for_virtual_base_class: already set");
+  }  /* if */
+#endif /* CHECKING */
+  bcp->pointer_offset_is_set = TRUE;
+#endif /* CFRONT_OBJECT_CODE_COMPATIBILITY */
+  size = (a_targ_size_t)targ_sizeof_ptr_to_virtual_base_class;
+  alignment = (a_targ_alignment)targ_alignof_ptr_to_virtual_base_class;
+#if USER_CONTROL_OF_STRUCT_PACKING
+  /* Adjust the virtual base class pointer's alignment for packing, if
+     required. */
+  adjust_alignment_for_packing(&alignment, lob->class_type);
+#endif /* USER_CONTROL_OF_STRUCT_PACKING */
+  bcp->pointer_offset = set_offset_and_alignment(lob, size, alignment);
+#if DEBUG
+  if (debug_level >= 4) {
+    fputs("updated pointer offset for ", f_debug);
+    db_base_class(bcp, /*show_offset=*/TRUE);
+  }  /* if */
+#endif /* DEBUG */
+  db_exit();
+}  /* pointer_offset_for_virtual_base_class */
+
+#if CFRONT_OBJECT_CODE_COMPATIBILITY
+
+/* This is a set of routines that allocate space for pointers to virtual
+   base class data sections in cfront compatibility mode.  It is much more
+   complicated that what is provided for normal mode because we have had
+   to reverse-engineer cfront's algorithm for ordering the pointers. */
+
+static a_boolean is_best_derivation(a_base_class_ptr  bcp,
+                                    a_base_class_ptr  derived_bcp,
+                                    a_type_ptr        class_type)
+/*
+Return TRUE if bcp is a direct base class (meaning derived_bcp is NULL) or if
+the base class in class_type that corresponds to derived_bcp is on a
+derivation path of the base class in class_type that corresponds to bcp.
+*/
+{
+  a_boolean                 is_best_path;
+  a_base_class_derivation_ptr  bcdp;
+  a_derivation_step_ptr     step;
+
+  if (derived_bcp == NULL) {
+#if CHECKING
+    if (!bcp->direct) {
+      internal_error(
+                 "is_best_derivation: no derived_bcp for indirect base class");
+    }  /* if */
+#endif /* CHECKING */
+    is_best_path = TRUE;
+  } else {
+    bcp = corresponding_base_class(bcp, class_type, (a_base_class_ptr)NULL);
+    if (first_derivation_is_direct(bcp)) {
+      is_best_path = FALSE;
+    } else {
+      derived_bcp = corresponding_base_class(derived_bcp, class_type,
+                                             (a_base_class_ptr)NULL);
+      /* Return TRUE if a step pointing to derived_bcp is on the derivation
+         for bcp. */
+      bcdp = bcp->derivation;
+      is_best_path = FALSE;
+      while (!bcdp->direct) {
+        for (step = bcdp->path; step != NULL; step = step->next) {
+          if (step->base_class == derived_bcp) {
+            is_best_path = TRUE;
+            goto done;
+          }  /* if */
+        }  /* for */
+        bcdp = bcdp->path->base_class->derivation;
+      }  /* for */
+    }  /* if */
+  }  /* if */
+done:
+  return is_best_path;
+}  /* is_best_derivation */
+
+
+static void set_pointer_offsets_for_corresponding_virtual_base_classes(
+                                             a_layout_block_ptr lob,
+                                             a_base_class_ptr   base_class,
+                                             a_boolean          use_decl_order,
+                                             a_base_class_ptr   derived_bcp)
+/*
+base_class is a base class on the base classes list of derived_bcp.  Look
+at it and its successors on the list.  For each that is a direct virtual
+base class of derived_bcp and that has a NULL pointer base class allocate a
+pointer to its data section.  For each base class on the list that is a
+direct nonvirtual base class, call this routine recursively to pick up its
+own virtual base classes, if any.  If use_decl_order is TRUE, we have a
+simple loop, allocating pointers for base classes in the order they appear
+on the base classes list; if it is FALSE, a recursive call assures that the
+successors on the list, if any, are processed before the predecessor.
+*/
+{
+  a_base_class_ptr  bcp;
+  a_type_ptr        tp;
+
+  db_enter(4, "set_pointer_offsets_for_corresponding_virtual_base_classes");
+  for (; base_class != NULL; base_class = base_class->next) {
+    if (first_derivation_is_direct(base_class)) {
+      /* We are only interested in direct base classes. */
+      if (!use_decl_order) {
+        /* We should use reverse declaration order, so do the successors
+           first, then return to the current base class. */
+        set_pointer_offsets_for_corresponding_virtual_base_classes(
+                                 lob, base_class->next, use_decl_order,
+                                 derived_bcp);
+      }  /* if */
+      /* Virtual and nonvirtual direct base classes are handled differently. */
+      if (base_class->is_virtual) {
+        /* If the virtual base class needs and does not yet have a pointer
+           to its data section, allocate it now and then allocate a pointer
+           for any of its own virtual base classes that may need it. */
+        bcp = corresponding_base_class(base_class, lob->class_type,
+                                       (a_base_class_ptr)NULL);
+        if (bcp->pointer_base_class == NULL && !bcp->pointer_offset_is_set &&
+            is_best_derivation(bcp, derived_bcp, lob->class_type)) {
+          /* Allocate the pointer. */
+          pointer_offset_for_virtual_base_class(lob, bcp);
+          /* Check its own virtual base classes, reversing the setting of
+             use_decl_order as we go down another step in the derivation. */
+          tp = bcp->type;
+          if (tp->variant.class_struct_union.any_virtual_base_classes) {
+            set_pointer_offsets_for_corresponding_virtual_base_classes(
+                               lob, base_classes_of(tp), !use_decl_order, bcp);
+          }  /* if */
+        }  /* if */
+      } else {
+        /* If the base class has any virtual base classes of its own, allocate
+           pointers to their data sections as needed.  Reverse the setting of
+           use_decl_order as we go down another step in the derivation. */
+        tp = base_class->type;
+        if (tp->variant.class_struct_union.any_virtual_base_classes) {
+          set_pointer_offsets_for_corresponding_virtual_base_classes(
+                        lob, base_classes_of(tp), !use_decl_order, base_class);
+        }  /* if */
+      }  /* if */
+      /* If we've already done the successors, break out of the loop now. */
+      if (!use_decl_order) break;
+    }  /* if */
+  }  /* for */
+  db_exit();
+}  /* set_pointer_offsets_for_corresponding_virtual_base_classes */
+
+
+static a_boolean has_virtual_base_class_with_null_pointer_base_class(
+                                                  a_base_class_ptr  base_class,
+                                                  a_type_ptr        class_type)
+/*
+Return TRUE if any of the base classes of base_class have a NULL pointer-
+base-class field.  (It is the base class entry in the list associated with
+class_type that we are interesting in examining.)
+*/
+{
+  a_base_class_ptr  bcp, corresp_bcp;
+  a_boolean         has_one = FALSE;
+
+  /* Traverse the list of base classes of base_class. */
+  for (bcp = base_classes_of(base_class->type); bcp != NULL; bcp = bcp->next) {
+    /* If bcp is a virtual base class, look for the corresponding base class
+       among the base classes of class_type. */
+    if (bcp->is_virtual) {
+      corresp_bcp = corresponding_base_class(bcp, class_type,
+                                             (a_base_class_ptr)NULL);
+      /* If it has a NULL pointer base class (meaning its pointer is not
+         embedded within the body of some other base class) return TRUE.
+         Otherwise keep looking. */
+      if (corresp_bcp->pointer_base_class == NULL) {
+        has_one = TRUE;
+        break;
+      }  /* if */
+    }  /* if */
+  }  /* for */
+  return has_one;
+}  /* has_virtual_base_class_with_null_pointer_base_class */
+
+
+/* Forward declaration for set_pointer_offset_for_direct_virtual_base_class --
+   mutual recursion with check_direct_virtual_base_classes_for_special_case */
+static void set_pointer_offset_for_direct_virtual_base_class(
+                                            a_layout_block_ptr lob,
+                                            a_base_class_ptr   base_class,
+                                            a_boolean          use_decl_order);
+
+static void check_direct_virtual_base_classes_for_special_case(
+                                             a_layout_block_ptr lob,
+                                             a_base_class_ptr   bcp,
+                                             a_boolean          use_decl_order,
+                                             a_base_class_ptr   derived_bcp)
+/*
+bcp is a base class on the base classes list of derived_bcp.  Look at bcp
+and its successors on the list.  For each that is a direct virtual base class
+of derived_bcp that has a NULL pointer base class *and* has at least one of
+its own virtual base classes with a NULL pointer base class (that's the
+special case) allocate a pointer to its data section.  If use_decl_order is
+TRUE, we have a simple loop, allocating pointers for base classes in the
+order they appear on the base classes list; if it is FALSE, a recursive call
+assures that the successors on the list, if any, are processed before the
+predecessor.
+*/
+{
+  for (; bcp != NULL; bcp = bcp->next) {
+    if (bcp->direct && bcp->is_virtual && bcp->pointer_base_class == NULL &&
+        has_virtual_base_class_with_null_pointer_base_class(bcp,
+                                                            lob->class_type)) {
+      if (!use_decl_order) {
+        check_direct_virtual_base_classes_for_special_case(lob, bcp->next,
+                                                           use_decl_order,
+                                                           derived_bcp);
+      }  /* if */
+      /* Is there another derivation for this virtual base class via a more
+         directly reachable intermediate base class?  If so, skip over it now
+         -- it will be put out later. */
+      if (is_best_derivation(bcp, derived_bcp, lob->class_type)) {
+        set_pointer_offset_for_direct_virtual_base_class(lob, bcp,
+                                                         use_decl_order);
+      }  /* if */
+      if (!use_decl_order) break;
+    }  /* if */
+  }  /* for */
+}  /* check_direct_virtual_base_classes_for_special_case */
+
+
+static void set_pointer_offset_for_direct_virtual_base_class(
+                                             a_layout_block_ptr lob,
+                                             a_base_class_ptr   base_class,
+                                             a_boolean          use_decl_order)
+/*
+base_class is a direct virtual base class of a base class of the current
+class (identified by lob->class_type).  Allocate a pointer to its data
+section in the current class, and then check its own direct virtual base
+classes, for which pointers may also be needed.  Once all its own direct
+virtual base classes have been accounted for, go through all its virtual
+base classes, direct and indirect, and allocate pointers as needed for them.
+*/
+{
+  a_base_class_ptr  bcp;
+  a_type_ptr        tp;
+
+  /* Find the base class entry on the base classes list of the current class
+     that corresponds to base_class. */
+  bcp = corresponding_base_class(base_class, lob->class_type,
+                                 (a_base_class_ptr)NULL);
+  if (!bcp->pointer_offset_is_set) {
+    /* Allocate a pointer to its data section.  The offset of the pointer will
+       be recored in *bcp. */
+    pointer_offset_for_virtual_base_class(lob, bcp);
+    tp = base_class->type; 
+    if (tp->variant.class_struct_union.any_virtual_base_classes) {
+      /* Next go through the base class's own direct virtual base classes,
+         looking for any that require special handling. */
+      bcp = base_classes_of(tp);
+      check_direct_virtual_base_classes_for_special_case(lob, bcp,
+                                                         !use_decl_order,
+                                                         base_class);
+      /* Finally, make another pass over the base classes list.  All base
+         classes for which pointers must be allocated should be taken care
+         of now. */
+      set_pointer_offsets_for_corresponding_virtual_base_classes(
+                                         lob, bcp, use_decl_order, base_class);
+    }  /* if */
+  }  /* if */
+}  /* set_pointer_offsets_for_direct_virtual_base_class */
+
+#endif /* CFRONT_OBJECT_CODE_COMPATIBILITY */
+
+static void set_virtual_base_class_pointer_offsets(a_layout_block_ptr lob)
+/*
+Set the pointer_offset fields in direct virtual base classes where the pointer
+is not shared (i.e., where the pointer from a base class is not used).
+*/
+{
+  a_base_class_ptr   bcp;
+  
+  db_enter(4, "set_virtual_base_class_pointer_offsets");
+
+  if (lob->class_type->variant.class_struct_union.any_virtual_base_classes) {
+    /* Since we are going to allocate pointers, any active empty base can be
+       deactivated (i.e., there is no danger that a subsequent subobject will
+       be allocated at the same location. */
+    bcp = base_classes_of(lob->class_type);
+#if CFRONT_OBJECT_CODE_COMPATIBILITY
+    /* In cfront compatibility mode we go through the base classes list
+       twice.  First we look at direct virtual base classes with a NULL pointer
+       base class field and for which at least one of its own base classes
+       has a NULL pointer base class field.  These get special treatment and
+       are put out in declaration order. */
+
+    for (; bcp != NULL; bcp = bcp->next) {
+      if (bcp->is_virtual && first_derivation_is_direct(bcp) &&
+          bcp->pointer_base_class == NULL &&
+          has_virtual_base_class_with_null_pointer_base_class(
+                                                    bcp, lob->class_type)) {
+        set_pointer_offset_for_direct_virtual_base_class(
+                                          lob, bcp, /*use_decl_order=*/TRUE);
+      }  /* if */
+    }  /* for */
+    /* Next we traverse the base classes list again to look for pointers that
+       are still unaccounted for (i.e., have a NULL pointer base class and
+       and still have a zero pointer offset).  Direct virtual base classes are
+       put out in reverse declaration order, direct virtual base classes of
+       direct virtual bases are put out in declaration order, etc.; in other
+       words, if the number of levels of derivation is odd, they are put out in
+       reverse order; if it is even, they are put out in the same order as they
+       were declared.  Thus we use a recursive loop, and each time we go down
+       a level we reverse the value of use_decl_order. */
+    set_pointer_offsets_for_corresponding_virtual_base_classes(
+                          lob, base_classes_of(lob->class_type),
+                          /*use_decl_order=*/FALSE, (a_base_class_ptr)NULL);
+
+#else /* i.e., #if !CFRONT_OBJECT_CODE_COMPATIBILITY */
+    /* In normal layout mode we traverse the base classes list only once.
+       The pointers are put out (when needed -- i.e., when the pointer base
+       class is NULL) in base class order. */
+
+    for (; bcp != NULL; bcp = bcp->next) {
+      /* For virtual base classes we only reserve enough space for a pointer
+         to the actual data section.  The latter is added at the end of the
+         storage. */
+      /* Only pointers to direct virtual base classes need space reserved --
+         and only when the pointer is not shared, i.e., not already present in
+         the data section of another base class, as indicated by the
+         pointer_base_class field. */
+      if (bcp->is_virtual && bcp->pointer_base_class == NULL) {
+        pointer_offset_for_virtual_base_class(lob, bcp);
+      }  /* if */
+    }  /* for */
+#endif /* !CFRONT_OBJECT_CODE_COMPATIBILITY */
+  }  /* if */
+  db_exit();
+}  /* set_virtual_base_class_pointer_offsets */
+
+#if CFRONT_OBJECT_CODE_COMPATIBILITY
+
+static void fixup_embedded_virtual_base_classes(a_base_class_ptr base_class,
+                                                a_type_ptr       class_type)
+/*
+base_class is a virtual base class whose data section is being allocated;
+base_class will be represented as a "complete subobject" of class_type, which
+means space will be reserved for all its own virtual base classes. Therefore,
+if it has any virtual base classes with data sections that have not already
+been associated with some other base class, record the "official" location
+of the latter as its position within base_class.  This is a recursive
+algorithm.
+*/
+{
+  a_base_class_ptr  bcp, embedded_base_class;
+
+  db_enter(4, "fixup_embedded_virtual_base_classes");
+  if (base_class->type->variant.class_struct_union.any_virtual_base_classes) {
+    /* base_class has one or more virtual base classes of its own. */
+    for (bcp = base_classes_of(base_class->type);
+         bcp != NULL;
+         bcp = bcp->next) {
+      if (bcp->is_virtual) {
+        /* bcp is one of the virtual base class of base_class.  Find the
+           base class entry that corresponds to it in the base classes list
+           for class_type. */
+        embedded_base_class = corresponding_base_class(bcp, class_type,
+                                                       (a_base_class_ptr)NULL);
+        if (embedded_base_class->data_section_base_class != NULL) {
+          /* The data section for this virtual base class has already been
+             assigned a location. */
+        } else {
+          /* Proceed to specify how it should be embedded. */
+          if (bcp->data_section_base_class == NULL) {
+            /* In the context of base_class, it was not embedded (for instance,
+               it may have been a direct virtual base class or a virtual
+               base class that was inherited through a direct base class
+               represented as an "incomplete subobject").  Therefore it will
+               be embedded in the data section reserved for base_class in
+               the layout of class_type. */
+            embedded_base_class->data_section_base_class = base_class;
+          } else {
+            /* In the context of base class it was embedded (for instance,
+               it may have been inherited through another virtual base class
+               or through a "complete subobject" base class).  Use the same
+               location in the layout of class_type. */
+            embedded_base_class->data_section_base_class =
+                  corresponding_base_class(bcp->data_section_base_class,
+                                           class_type, (a_base_class_ptr)NULL);
+          }  /* if */
+          /* Apply the algorithm recursively. */
+          fixup_embedded_virtual_base_classes(embedded_base_class, class_type);
+        }  /* if */
+      }  /* for */
+    }  /* for */
+  }  /* for */
+  db_exit();
+}  /* fixup_embedded_virtual_base_classes */
+
+
+static void set_offsets_for_corresponding_virtual_base_classes(
+                                             a_layout_block_ptr lob,
+                                             a_base_class_ptr   base_class,
+                                             a_boolean          use_decl_order)
+/*
+Check each direct virtual base class in the list (or partial list) headed by
+base_class.  If use_decl_order is true, the qualifying entries are processed
+in list order; otherwise, they are processed from back to front -- a recursive
+call processes the successors first, then returns to the qualifying entry.
+The processing that is done is to allocate space for a virtual base class
+that has turned out not be embedded anywhere; once this is done, any virtual
+base class it is derived from is marked as embedded in it (if not already so
+designated).
+*/
+{
+  a_base_class_ptr             bcp;
+  a_base_class_derivation_ptr  bcdp;
+
+  db_enter(4, "set_offsets_for_corresponding_virtual_base_classes");
+  for (; base_class != NULL; base_class = base_class->next) {
+    if (base_class->is_virtual && base_class->direct &&
+        base_class->data_section_base_class == NULL) {
+      if (!use_decl_order) {
+        set_offsets_for_corresponding_virtual_base_classes(
+                                        lob, base_class->next, use_decl_order);
+      }  /* if */
+      /* base_class may be a base class of another type, not a base class of
+         lob->class_type.  Find the corresponding base class of the latter. */
+      bcp = corresponding_base_class(base_class, lob->class_type,
+                                     (a_base_class_ptr)NULL);
+      if (bcp->data_section_base_class == NULL && bcp->offset == 0 &&
+          !lob->any_overflow) {
+#if CHECKING
+        /* All virtual base classes should be marked as "complete
+           subobjects". */
+        if (!bcp->complete_subobject) {
+          internal_error("set_offsets_for_corresp...: not complete subobj");
+        }  /* if */
+        if (lob->byte_offset == 0 && lob->bit_offset == 0) {
+          internal_error("set_offsets_for_corresp...: zero offset");
+        }  /* if */
+#endif /* CHECKING */
+        /* Does this virtual base class have a virtual base class on any its
+           own derivation paths?  If so, it is still a candidate for being
+           embedded, so don't allocate space for it yet. */
+        for (bcdp = bcp->derivation; bcdp != NULL; bcdp = bcdp->next) {
+          if (!bcdp->direct && bcdp->path->base_class->is_virtual) {
+            break;
+          }  /* if */
+        }  /* for */
+        if (bcdp == NULL) {
+          /* No virtual base classes on any of its derivations. */
+          bcp->offset = set_offset_and_alignment(lob, bcp->type->size,
+                                                 bcp->type->alignment);
+#if DEBUG
+          if (debug_level >= 4) {
+            fputs("updated offset for ", f_debug);
+            db_base_class(bcp, /*show_offset=*/TRUE);
+          }  /* if */
+#endif /* DEBUG */
+          fixup_embedded_virtual_base_classes(bcp, lob->class_type);
+        }  /* if */
+      }  /* if */
+      if (!use_decl_order) break;
+    }  /* if */
+  }  /* for */
+  db_exit();
+}  /* set_offsets_for_corresponding_virtual_base_classes */
+
+
+static void cfc_set_virtual_base_class_offsets(a_layout_block_ptr lob,
+                                               a_base_class_ptr   base_class,
+                                               a_boolean        use_decl_order)
+/*
+lob->class_type is the most-derived-type whose offsets are currently being
+specified.  base_class may be NULL, in which case the direct base classes of
+lob->class_type are processed; if base_class is non-NULL, the direct base
+classes of base_class->type are processed.  A non-NULL base_class is a direct
+or indirect nonvirtual base class of lob->class_type with a complete_subobject
+flag set to FALSE.  The processing involves going through the appropriate set
+of direct base classes (of either lob->class_type or of base_class->type) and
+locating virtual base classes that are not embedded anywhere else.  Space in
+lob->class_type must be reserved for them.
+
+base_class is a direct or indirect base class of lob->class_type for which
+the complete_subobject flag is FALSE and whose virtual base classes, therefore,
+may space reserved in the compete derived class.  Examine the direct
+virtual base classes of base_class, find the corresponding indirect virtual
+base class of class_type, and allocate space for the latter.
+*/
+{
+  a_base_class_ptr  base_class_list, bcp;
+
+  db_enter(4, "cfc_set_virtual_base_class_offsets");
+  if (base_class == NULL) {
+    /* Go through the base classes of lob->class_type, which is the most
+       derived class. */
+    base_class_list = base_classes_of(lob->class_type);
+    /* Look for virtual bass classes which have already been determined to
+       be embedded in another data section.  If such class have virtual base
+       classes of their own, record their virtual base classes as embedded
+       within them. */
+    /* Why is this being done at precisely this point?  Virtual base classes
+       that could be embedded in a nonvirtual base class will already have
+       been dealt with (in set_data_section_base_class in class_decl.c).  That
+       leaves only those whose embedding has been deferred and will be
+       embedded, if anywhere, only in another virtual base class.  But if it
+       is a base class of two virtual base classes, one of which is already
+       embedded and the other of which is not (because it is a direct base
+       class, say), should the former have precedence?  For example:
+               V1        V1, V2, and V3 are virtual base classes,
+              /  \       V2 is embedded in Y (a complete subobject), and
+             V2   V3     V3, being a direct base class, is not embedded.
+              |   /      Should V1 be embedded in V2 or V3?  The current
+           X  Y  /       processing assures that it is embedded in V2-in-Y.
+            \ | /        (What does cfront do?  CC3 aborts on this example.)
+              D
+     One reason for doing it at this point is to assure that virtual base
+     classes that are both direct and indirect get embedded if they can be. */
+    for (bcp = base_class_list; bcp != NULL; bcp = bcp->next) {
+      if (bcp->data_section_base_class != NULL) {
+        /* bcp is an embedded virtual base class. */
+        fixup_embedded_virtual_base_classes(bcp, lob->class_type);
+      }  /* if */
+    }  /* for */
+  } else {
+    /* Go though the base classes of a (direct or indirect) base class of
+       lob->class_type. */
+    base_class_list = base_classes_of(base_class->type);
+  }  /* if */
+  if (use_decl_order) {
+    /* Examine all the direct virtual base classes in list order. */
+    set_offsets_for_corresponding_virtual_base_classes(lob, base_class_list,
+                                                       use_decl_order);
+  }  /* if */
+  for (bcp = base_class_list; bcp != NULL; bcp = bcp->next) {
+    if (bcp->direct) {
+      /* bcp is a direct base class either of lob->class_type or of
+         base_class->type. */
+      if (base_class == NULL) {
+        /* This is a "top-level" base class list -- i.e., a direct base
+           of lob->class_type. */
+        if (!bcp->complete_subobject) {
+          /* bcp is not a complete subobject.  That means it must be the
+             first non-virtual direct base class in the list. There will not
+             be any others, so we break after processing it. */
+          cfc_set_virtual_base_class_offsets(lob, bcp, !use_decl_order);
+          break;
+        }  /* if */
+      } else {
+        /* This is a direct base class of base_class->type but an indirect
+           base class of lob->class_type.  More important, it is a base
+           class of an incomplete subobject, which means virtual base
+           classes from which it is derived may not have been embedded,
+           whether bcp is itself incomplete or not. */
+        cfc_set_virtual_base_class_offsets(lob, bcp, !use_decl_order);
+      }  /* if */
+    }  /* if */
+  }  /* for */
+  if (!use_decl_order) {
+    /* Examine all the direct virtual base classes in the opposite of
+       list order. */
+    set_offsets_for_corresponding_virtual_base_classes(lob, base_class_list,
+                                                       use_decl_order);
+  }  /* if */
+  db_exit();
+}  /* cfc_set_virtual_base_class_offsets */
+
+#endif /* CFRONT_OBJECT_CODE_COMPATIBILITY */
+
+static void set_virtual_base_class_offsets(a_layout_block_ptr  lob)
+/*
+Reserve space at the end of the class object for virtual base classes.
+*/
+{
+  a_class_type_supplement_ptr	ctsp;
+  an_unnormalized_bit_offset    zero = 0;
+  
+  db_enter(4, "set_virtual_base_class_offsets");
+
+  if (lob->class_type->variant.class_struct_union.any_virtual_base_classes) {
+    ctsp = lob->class_type->variant.class_struct_union.extra_info;
+    /* Record the size and alignment of the class before space is added for
+       virtual base classes. */
+    if (lob->bit_offset > 0) {
+      /* If the last data field was a bit field, bump the byte count by one
+         before setting the size-without-virtual-base-classes value. */
+      if (!increment_field_offsets(&lob->byte_offset, &lob->bit_offset,
+                                   (a_targ_size_t)1,
+                                   (an_unnormalized_bit_offset)0)) {
+        if (!lob->any_overflow) {
+          error(struct_too_large_error());
+          lob->any_overflow = TRUE;
+        }  /* if */
+      }  /* if */
+      lob->bit_offset = 0;
+    }  /* if */
+    ctsp->size_without_virtual_base_classes = lob->byte_offset;
+    ctsp->alignment_without_virtual_base_classes = lob->alignment;
+    /* Note that the current size may not be consistent (according to the
+       rules for C structs) with the current alignment.  Modify
+       size-without-virtual-base-classes in such a case, but without changing
+       lob->byte_offset (i.e., without introducing unwanted padding in the
+       current class before the data sections for the virtual base classes
+       are put out.  This assures that size-without-virtual-base-classes will
+       correspond to the actual size of an incomplete subobject. */
+    if (!do_alignment(&ctsp->size_without_virtual_base_classes, &zero,
+                      ctsp->alignment_without_virtual_base_classes)) {
+      if (!lob->any_overflow) {
+        error(struct_too_large_error());
+        lob->any_overflow = TRUE;
+      }  /* if */
+    }  /* if */
+    /* Now see if there are any virtual base class data sections that need to
+       be added to the layout for the current class. */
+#if CFRONT_OBJECT_CODE_COMPATIBILITY
+    /* In cfront compatibility layout mode all virtual base classes that
+       are not embedded in another class have space reserved for them.  The
+       order in which cfront puts them out is emulated. */
+    cfc_set_virtual_base_class_offsets(lob, (a_base_class_ptr)NULL,
+                                       /*use_decl_order=*/FALSE);
+#else /* !CFRONT_OBJECT_CODE_COMPATIBILITY */
+    /* In normal layout mode all virtual base classes have space reserved at
+       this point in the layout.  The order in which they are put out is
+       the order of their appearance in the base classes list, which
+       corresponds to a depth-first left-to-right traversal of the base
+       classes represented in a directed acyclic graph (see ARM 12.6.2). */
+    if (ctsp->base_classes != NULL) {
+      /* Now add the virtual base classes to the storage.  This is done
+         almost exactly as for nonvirtual base classes. */
+      a_base_class_ptr   bcp;
+      a_targ_size_t      size;
+      a_targ_alignment   alignment;
+
+      for (bcp = ctsp->base_classes; bcp != NULL; bcp = bcp->next) {
+        if (bcp->is_virtual) {
+          /* Allocate space for the virtual base class (not including any
+             virtual bases it may itself have). */
+          size = bcp->type->variant.class_struct_union.extra_info->
+                                             size_without_virtual_base_classes;
+          alignment = bcp->type->variant.class_struct_union.extra_info->
+                                        alignment_without_virtual_base_classes;
+          bcp->offset = set_offset_and_alignment(lob, size, alignment);
+#if DEBUG
+          if (debug_level >= 4) {
+            fputs("updated offset for ", f_debug);
+            db_base_class(bcp, /*show_offset=*/TRUE);
+          }  /* if */
+#endif /* DEBUG */
+        }  /* if */
+      }  /* for */
+    }  /* if */
+#endif /* CFRONT_OBJECT_CODE_COMPATIBILITY */
+  }  /* if */
+  db_exit();
+}  /* set_virtual_base_class_offsets */
+
+
+static void set_base_class_offsets(a_base_class_ptr  proximate_derivation)
+/*
+The offset of base class proximate_derivation has been computed, but the
+offsets of its own base classes have not.  The confusing part of this
+processing is that two different base class entries are involved.  First,
+the "most derived class" contains a list of all its base classes, direct
+and indirect.  But each class from which it is derived has its own base
+class list, too.  For example:
+
+          A    A       class B points to base class A (path ==>A)
+          |    |
+          B    C       class C points to base class A (path ==>A)
+           \  /
+             D         class D points to base classes B (path ==>B)
+                                                      A (path ==>B==>A)
+                                                      C (path ==>C)
+                                                      A (path ==>C==>A)
+
+Thus, while the base classes for D, the "most derived class", are
+represented by only 3 type entries (A, B, and C), there are 4 base class
+entries involved, since 2 are associated with class A.  As for offsets, B's
+"A" base class entry indicates the offset of the "A" data section within
+the block occupied by class "B" entities, whereas the two "A" base classes
+associated with class D should have offsets representing their locations
+within a "D" object.  Computing the offset of an indirect base class (e.g.,
+A) within a most derived class (e.g., D) requires adding the offset of the
+base class immediately derived from it (e.g., B) to its own offset within
+that class (e.g., A's offset within B); in other words, the D::A offset
+equals the D::B offset plus the B::A offset.
+
+The algorithm involves going through direct base classes of
+proximate_derivation (in this example "B in D" is the proximate_derivation,
+and it has only one direct base class of its own, namely, "A in B"),
+finding the corresponding base class entry in the most derived class (e.g.,
+finding the appropriate "A in D" -- the one whose path is ==>B==A), and
+setting the offset field in the latter.
+*/
+{
+  a_base_class_ptr  ref_bcp, bcp;
+
+  db_enter(4, "set_base_class_offsets");
+  /* Get the first "reference" base class of the root class, which is itself
+     a base class of the most derived class.  It is called a reference base
+     class because it contains an offset relative to the root base class.
+     It is the offset value relative to the most derived class that we need
+     to determine and record. */
+  ref_bcp = base_classes_of(proximate_derivation->type);
+#if DEBUG
+  if (debug_level >= 4) {
+    if (ref_bcp != NULL) {
+      fputs("setting offsets for base classes of:\n  ", f_debug);
+      db_base_class(proximate_derivation, /*show_offset=*/TRUE);
+    }  /* if */
+  }  /* if */
+#endif /* DEBUG */
+  /* Loop through the reference base classes, the direct base classes of
+     the proximate_derivation base class. */
+  for (; ref_bcp != NULL; ref_bcp = ref_bcp->next) {
+    if (ref_bcp->direct) {
+      bcp = corresponding_base_class(ref_bcp,
+                                     proximate_derivation->derived_class,
+                                     proximate_derivation);
+      if (!bcp->is_virtual) {
+        /* Nonvirtual base class. */
+        bcp->offset = proximate_derivation->offset + ref_bcp->offset;
+#if DEBUG
+        if (debug_level >= 4) {
+          fputs("reference base class ", f_debug);
+          db_base_class(ref_bcp, /*show_offset=*/TRUE);
+          fputs("new offset for ", f_debug);
+          db_base_class(bcp, /*show_offset=*/TRUE);
+        }  /* if */
+#endif /* DEBUG */
+#if CFRONT_OBJECT_CODE_COMPATIBILITY
+      } else {
+        /* Virtual base class. */
+        if (bcp->data_section_base_class == proximate_derivation) {
+          /* bcp is a virtual base class whose data section is embedded in
+             the data section of another base class data section.  Update
+             the offset. */
+          bcp->offset = proximate_derivation->offset + ref_bcp->offset;
+#if DEBUG
+          if (debug_level >= 4) {
+            fputs("reference base class ", f_debug);
+            db_base_class(ref_bcp, /*show_offset=*/TRUE);
+            fputs("new offset for ", f_debug);
+            db_base_class(bcp, /*show_offset=*/TRUE);
+          }  /* if */
+#endif /* DEBUG */
+        }  /* if */
+#endif /* CFRONT_OBJECT_CODE_COMPATIBILITY */
+      }  /* if */
+      /* Make a recursive call to apply this processing to the next level of
+         base classes. */
+      set_base_class_offsets(bcp);
+#if CFRONT_OBJECT_CODE_COMPATIBILITY
+    } else if (ref_bcp->is_virtual) {
+      /* Virtual indirect base class. */
+      bcp = corresponding_base_class(ref_bcp,
+                                     proximate_derivation->derived_class,
+                                     (a_base_class_ptr)NULL);
+      if (bcp->data_section_base_class == proximate_derivation) {
+        /* bcp is a virtual base class whose data section is embedded in
+           the data section of another base class data section.  Update
+           the offset. */
+        bcp->offset = proximate_derivation->offset + ref_bcp->offset;
+#if DEBUG
+        if (debug_level >= 4) {
+          fputs("reference base class ", f_debug);
+          db_base_class(ref_bcp, /*show_offset=*/TRUE);
+          fputs("new offset for ", f_debug);
+          db_base_class(bcp, /*show_offset=*/TRUE);
+        }  /* if */
+#endif /* DEBUG */
+      }  /* if */
+#endif /* CFRONT_OBJECT_CODE_COMPATIBILITY */
+    }  /* if */
+  }  /* for */
+  db_exit();
+}  /* set_base_class_offsets */
+
+
+static void set_offsets_for_indirect_base_classes(a_type_ptr  class_type)
+/*
+Compute the offsets from the start of the object described by class_type
+of each of its indirect base classes.  The direct base classes and the
+data sections of all virtual base classes, direct or indirect, have already
+been handled.  The processing of this routine and its subroutines is
+addressed to indirect base classes.
+*/
+{
+  a_base_class_ptr      bcp;
+
+  db_enter(4, "set_offsets_for_indirect_base_classes");
+  bcp = base_classes_of(class_type);
+#if DEBUG
+  if (debug_level >= 4) {
+    if (bcp != NULL) {
+      fputs("before setting offsets: ", f_debug);
+      db_base_class_list(class_type);
+    }  /* if */
+  }  /* if */
+#endif /* DEBUG */
+  /* Loop through the list of base classes, direct and indirect, that are
+     defined for the class, but ignore all but the direct base classes.  The
+     rest are handled by recursively scanning the base class tree. */
+  for (; bcp != NULL; bcp = bcp->next) {
+    if (first_derivation_is_direct(bcp)) {
+      set_base_class_offsets(bcp);
+    }  /* if */
+  }  /* for */
+  db_exit();
+}  /* set_offsets_for_indirect_base_classes */
+
+#if CFRONT_OBJECT_CODE_COMPATIBILITY
+
+static void set_embedded_virtual_base_class_offset(a_base_class_ptr base_class)
+/*
+base_class is a direct or indirect virtual base class of class_type.  If
+it is allocated inside another base class, compute its offset within the layout
+its class.  Then do the same check for its own direct virtual base
+classes.
+*/
+{
+  a_base_class_ptr  data_section_bcp, bcp, curr_class_bcp;
+
+  db_enter(4, "set_embedded_virtual_base_class_offset");
+  if (base_class->offset == 0) {
+    /* Offset has not yet been set. */
+#if DEBUG
+    if (debug_level >= 4) {
+      db_base_class(base_class, /*show_offset=*/TRUE);
+    }  /* if */
+#endif /* DEBUG */
+    data_section_bcp = base_class->data_section_base_class;
+    if (data_section_bcp != NULL) {
+      if (data_section_bcp->is_virtual &&
+          data_section_bcp->data_section_base_class != NULL &&
+          data_section_bcp->offset == 0) {
+        set_embedded_virtual_base_class_offset(data_section_bcp);
+      }  /* if */
+      /* Look for the corresponding virtual base class. */
+      bcp = corresponding_base_class(base_class, data_section_bcp->type,
+                                     (a_base_class_ptr)NULL);
+      /* The pointer_offset value in the context of the derived class
+         is the offset of the pointer base class plus the offset of the
+         virtual base class pointer within the latter. */
+      base_class->offset = bcp->offset + data_section_bcp->offset;
+      /* Update the offsets of nonvirtual base classes from which base_class is
+         derived. */
+      set_base_class_offsets(base_class);
+      /* Apply the check recursively to see if there are any indirect virtual
+         base classes of class_type that have not been properly assigned an
+         offset yet. */
+      bcp = base_classes_of(base_class->type);
+      for (; bcp != NULL; bcp = bcp->next) {
+        if (bcp->is_virtual && bcp->direct) {
+          curr_class_bcp = corresponding_base_class(bcp,
+                                                    base_class->derived_class,
+                                                    (a_base_class_ptr)NULL);
+          if (curr_class_bcp->data_section_base_class == NULL) {
+            /* curr_class_bcp is an indirect virtual base class of class type
+               that is not yet marked as embedded. */
+            curr_class_bcp->data_section_base_class = base_class;
+          }  /* if */
+          set_embedded_virtual_base_class_offset(curr_class_bcp);
+        }  /* if */
+      }  /* for */
+    }  /* if */
+  }  /* if */
+  db_exit();
+}  /* set_embedded_virtual_base_class_offset */
+
+#endif /* CFRONT_OBJECT_CODE_COMPATIBILITY */
+
+static void fixup_shared_virtual_base_class_offsets(a_type_ptr  class_type)
+/*
+Set the pointer_offset fields in direct virtual base classes where the
+virtual base class pointer is shared with some other base class.
+*/
+{
+  a_base_class_ptr             virtual_base_class;
+  a_base_class_ptr             pointer_base_class;
+  a_base_class_ptr             bcp;
+
+  db_enter(4, "fixup_shared_virtual_base_class_offsets");
+  /* Make a pass over all the base classes for the current derived class and
+     check each virtual base class. */
+  for (virtual_base_class = base_classes_of(class_type);
+       virtual_base_class != NULL;
+       virtual_base_class = virtual_base_class->next) {
+    if (virtual_base_class->is_virtual) {
+      /* If the pointer_base_class field is non-NULL, the virtual base class
+         pointer for the derived class is the same as the pointer to the
+         corresponding virtual base class for pointer_base_class. */
+      pointer_base_class = virtual_base_class->pointer_base_class;
+      if (pointer_base_class != NULL) {
+        /* Look for the corresponding virtual base class. */
+        bcp = corresponding_base_class(virtual_base_class,
+                                       pointer_base_class->type,
+                                       (a_base_class_ptr)NULL);
+        /* The pointer_offset value in the context of the derived class
+           is the offset of the pointer base class plus the offset of the
+           virtual base class pointer within the latter. */
+        virtual_base_class->pointer_offset = bcp->pointer_offset +
+                                                  pointer_base_class->offset;
+      }  /* if */
+#if CFRONT_OBJECT_CODE_COMPATIBILITY
+      set_embedded_virtual_base_class_offset(virtual_base_class);
+#endif /* CFRONT_OBJECT_CODE_COMPATIBILITY */
+    }  /* if */
+  }  /* for */
+  db_exit();
+}  /* fixup_shared_virtual_base_class_offsets */
+
+
+static void check_base_class_offsets(a_layout_block *lob)
+/*
+Issue an error if any base class offset exceeds the maximum that is allowed.
+*/
+{
+  a_base_class_ptr  bcp;
+
+  if (lob->byte_offset <= targ_max_base_class_offset) {
+    /* The entire class is within the limit, so no base class offset can
+       exceed it. */
+  } else if (lob->any_overflow) {
+    /* An error has already been issued for the class.  Don't bother with
+       another (possibly redundant) error. */
+  } else {
+    /* Check the base classes. */
+    bcp = base_classes_of(lob->class_type);
+    for (; bcp != NULL; bcp = bcp->next) {
+      if (bcp->offset > targ_max_base_class_offset) {
+        /* Issue an error only on the first base class that exceeds the
+           limit. */
+        pos_sy2_error(ec_base_class_offset_too_large, &bcp->decl_position,
+                     (a_symbol_ptr)bcp->type->source_corresp.assoc_info,
+                     (a_symbol_ptr)lob->class_type->source_corresp.assoc_info);
+        break;
+      }  /* if */
+    }  /* for */
+  }  /* if */
+}  /* check_base_class_offsets */
+
+
+static void compute_empty_class_bit(a_type_ptr  type)
+/*
+Determine whether the given class type is empty---i.e., has no nonstatic
+data members, virtual functions, virtual base classes or base classes with
+such things---and record the outcome in the type.
+*/
+{
+  a_boolean  result;
+
+  if (type->variant.class_struct_union.field_list != NULL ||
+      type->variant.class_struct_union.any_virtual_base_classes ||
+      type->variant.class_struct_union.any_virtual_functions) {
+    result = FALSE;
+  } else {
+    /* Also check that every base class is similarly empty
+       (except in C mode, where there is no class type supplement): */
+    a_base_class_ptr bcp;
+
+    result = TRUE;
+    if (!C_mode()) {
+      for (bcp = base_classes_of(type); bcp != NULL; bcp = bcp->next) {
+        if (!bcp->type->variant.class_struct_union.is_empty_class) {
+          result = FALSE;
+          break;
+        }  /* if */
+      }  /* for */
+    }  /* if */
+  }  /* if */
+  type->variant.class_struct_union.is_empty_class = result;
+}  /* compute_empty_class_bit */
+
+    
+void do_class_layout(a_type_ptr  class_type)
+/*
+Allocate the subobjects defined for class_type -- its nonvirtual and
+virtual base classes, its nonstatic data members, and various pointers
+for handling virtual bases and functions.
+*/
+{
+  a_layout_block              lob;
+#if GNU_EXTENSIONS_ALLOWED
+  a_targ_alignment            alignment;
+#endif /* GNU_EXTENSIONS_ALLOWED */
+
+  db_enter(3, "do_class_layout");
+#if DEBUG
+  if (db_trace("dump_layout", class_type, iek_type)) {
+    fprintf(f_debug, "Computing layout for ");
+    db_abbreviated_type(class_type);
+    fprintf(f_debug, "\n");
+  }  /* if */
+#endif /* DEBUG */
+#if GNU_EXTENSIONS_ALLOWED
+  if (class_type->alignment_set_explicitly) {
+    /* Save the desired alignment and compute the alignment normally.
+       Later, we will adjust the computed alignment, if necessary. */
+    alignment = class_type->alignment;
+    class_type->alignment = 1;
+  }  /* if */
+#endif /* GNU_EXTENSIONS_ALLOWED */
+  clear_layout_block(&lob, class_type);
+  compute_empty_class_bit(class_type);
+  if (C_dialect == C_dialect_cplusplus) {
+    /* Reserve space in the current class for its nonvirtual base classes,
+       which are located at the start of the object.  (Virtual base classes
+       appear at the end.) */
+    set_offsets_for_nonvirtual_base_classes(&lob);
+    if (targ_optimize_empty_base_class_layout) {
+      set_offsets_for_empty_nonvirtual_base_classes(&lob);
+    }  /* if */
+  }  /* if */
+  /* Set offsets for nonstatic data members (fields) declared for the current
+     class. */
+  set_offsets_for_fields(&lob);
+  if (C_dialect == C_dialect_cplusplus) {
+    /* After the nonstatic data members allocate space for the virtual
+       function info block (typically a pointer to the virtual function
+       table. */
+    set_offset_for_virtual_function_info(&lob);
+    /* Next allocate space for pointers to the virtual base class data
+       sections. */
+    set_virtual_base_class_pointer_offsets(&lob);
+    /* Finally, allocate space for the virtual base class data sections
+       themselves. */
+    set_virtual_base_class_offsets(&lob);
+    /* Now verify if the last empty base really does overlap with a field,
+       a virtual function info block or a pointer to a virtual base. */
+    if (targ_optimize_empty_base_class_layout) {
+      check_if_last_empty_base_is_optimized(&lob);
+    }  /* if */
+  }  /* if */
+#if GNU_EXTENSIONS_ALLOWED
+  if (class_type->alignment_set_explicitly) {
+    /* GNU C allows the alignment to be increased.  If the class has the
+       "packed" attribute its alignment can also be decreased; otherwise,
+        a reduction in alignment is ignored. */
+    if (alignment < lob.alignment &&
+        !class_type->variant.class_struct_union.is_packed) {
+      pos_warning(ec_alignment_reduction_ignored,
+                  &class_type->source_corresp.decl_position);
+      alignment = lob.alignment;
+    } else {
+      lob.alignment = alignment;
+    }  /* if */
+  }  /* if */
+#endif /* GNU_EXTENSIONS_ALLOWED */
+  /* Adjust the total size of the class to be consistent with the
+     overall alignment required for the class. */
+  if (!do_alignment(&lob.byte_offset, &lob.bit_offset, lob.alignment)) {
+    if (!lob.any_overflow) {
+      error(struct_too_large_error());
+      lob.any_overflow = TRUE;
+    }  /* if */
+  }  /* if */
+  if (C_dialect == C_dialect_cplusplus) {
+    /* Go through all the indirect base classes and compute their
+       offsets within the current derived class. */
+    set_offsets_for_indirect_base_classes(class_type);
+    /* Similarly go through all the virtual base classes and do any required
+       fixup on their pointer offsets and (in cfront compatibility mode)
+       their data section offsets. */
+    fixup_shared_virtual_base_class_offsets(class_type);
+    /* Issue a diagnostic if the offset assigned to any base class is too
+       large. */
+    check_base_class_offsets(&lob);
+  }  /* if */
+  /* Record the overall size and alignment in the class's type entry. */
+  class_type->size = lob.byte_offset;
+  class_type->alignment = lob.alignment;
+  /* Avoid a zero-sized structure (as in "struct {int : 0;}" for C and in
+     "class {}" for C++). */
+  if (class_type->size == 0) {
+#if MICROSOFT_EXTENSIONS_ALLOWED
+    a_field_ptr  fp;
+    if (microsoft_mode && C_mode() &&
+        (fp = class_type->variant.class_struct_union.field_list) != NULL &&
+        !is_error_type(fp->type)) {
+#if CHECKING
+      check_assertion_str2((fp->next == NULL || is_union_type(class_type)) &&
+                           is_array_type(fp->type) &&
+                           is_incomplete_type(fp->type),
+                           "do_class_layout: unexpected field in zero-size",
+                           "struct (Microsoft C mode)");
+#endif /* CHECKING */
+      /* Something like this:
+           struct S { T t[]; };           // sizeof(S) == sizeof(int)
+         where T is any type -- sizeof(S) in Microsoft C mode is 2 on x86 and
+         4 on PowerPCs.  However, we don't really understand what's going on
+         here, and we may not have reverse engineered it quite accurately.
+         In any case, it's different in C++ mode, and even in C mode this sort
+         of case is handled differently:
+           struct S2 { char c; T t[]; };  // sizeof (S2) == 1
+      */
+      class_type->size = targ_sizeof_int;
+    } else
+#endif /* MICROSOFT_EXTENSIONS_ALLOWED */
+    /* Do not insert code here. */
+    {
+      class_type->size = 1;
+    }  /* if */
+  }  /* if */
+  /* If the class has virtual base classes, the size and alignment without
+     virtual base classes will already have been recorded; otherwise, record
+     it now. */
+  if (!C_mode() &&
+      !lob.class_type->variant.class_struct_union.any_virtual_base_classes) {
+    a_class_type_supplement_ptr	ctsp = lob.class_type->
+                                        variant.class_struct_union.extra_info;
+    ctsp->size_without_virtual_base_classes = class_type->size;
+    ctsp->alignment_without_virtual_base_classes = class_type->alignment;
+  }  /* if */
+  /* The alignment for the class is (by definition) no less than
+     targ_minimum_struct_alignment, but its size may have been computed to be
+     smaller (e.g., for an empty class).  Adjust the size if appropriate. */
+  if (class_type->size < class_type->alignment) {
+    class_type->size = class_type->alignment;
+#if TARG_PAD_ALLOCATED_EMPTY_BASE
+    /* The size as a base can remain small, so that subsequent fields or bases
+       can be allocated in the area that would otherwise be padding.  However,
+       sometimes that is not desirable.  (In particular with a C generating
+       back end where the base will be emitted as a structure field: the C
+       compiler will perform the padding and we must ensure that this front
+       end agrees with the C compiler on the size and offsets of the type. */
+    if (!C_mode()) {
+      a_class_type_supplement_ptr	ctsp = lob.class_type->
+                                        variant.class_struct_union.extra_info;
+      ctsp->size_without_virtual_base_classes =
+                                 ctsp->alignment_without_virtual_base_classes;
+    }  /* if */
+#endif /* TARG_PAD_ALLOCATED_EMPTY_BASE */
+  }  /* if */
+#if GNU_EXTENSIONS_ALLOWED
+  /* If the class is a transparent union, verify that transparency
+     is legal. */
+  if (class_type->kind == (a_type_kind)tk_union &&
+      class_type->variant.class_struct_union.is_transparent &&
+      !check_transparent_union(class_type, &error_position)) {
+    class_type->variant.class_struct_union.is_transparent = FALSE;
+  }  /* if */
+#endif /* GNU_EXTENSIONS_ALLOWED */
+#if DEBUG
+  if (debug_level >= 3) {
+    if (C_dialect == C_dialect_cplusplus) db_base_class_list(class_type);
+  }  /* if */
+  if (db_flag_is_set("dump_layout")) {
+    db_type(class_type);
+    fputs("\n", f_debug);
+  }  /* if */
+#endif /* DEBUG */
+  db_exit();
+}  /* do_class_layout */
+
+
+void layout_one_time_init(void)
+/*
+Do one-time initialization of variables related to class layout.  (Variables
+that need to be reinitialized with each new translation unit are handled in
+layout_init.)
+*/
+{
+#if USER_CONTROL_OF_STRUCT_PACKING
+  /* Save variable needed for precompiled headers */
+  if (precompiled_header_processing_required) {
+    static a_pch_saved_variable saved_vars[] = {
+      pch_saved_var_array_elem(curr_max_member_alignment),
+      pch_saved_var_array_elem(pack_alignment_stack),
+      pch_saved_var_array_elem(avail_pack_alignment_stack_entries),
+      pch_saved_var_array_terminating_elem()
+    };
+    register_pch_saved_variables(saved_vars);
+  }  /* if */
+#endif /* USER_CONTROL_OF_STRUCT_PACKING */
+#if USER_CONTROL_OF_STRUCT_PACKING
+  register_trans_unit_variable(curr_max_member_alignment);
+  register_trans_unit_variable(pack_alignment_stack);
+#endif /* USER_CONTROL_OF_STRUCT_PACKING */
+}  /* layout_one_time_init */
+
+
+void layout_trans_unit_init(void)
+/*
+Initialize static variables related to class layout.  This function is
+responsible for those variables that need to be initialized for the
+processing of each (primary or secondary) translation unit.
+*/
+{
+#if USER_CONTROL_OF_STRUCT_PACKING
+  curr_max_member_alignment = 0;
+  pack_alignment_stack = NULL;
+#endif /* USER_CONTROL_OF_STRUCT_PACKING */
+}  /* layout_trans_unit_init */
+
+
+void layout_init(void)
+/*
+Initialize static variables related to class layout.  This is done as a
+subroutine (rather than relying on static initialization) so that it
+can be redone to compile more than one source file in a single invocation
+of the front end.
+*/
+{
+#if USER_CONTROL_OF_STRUCT_PACKING
+  avail_pack_alignment_stack_entries = NULL;
+#endif /* USER_CONTROL_OF_STRUCT_PACKING */
+  check_assertion_str2(!targ_microsoft_bit_field_allocation ||
+                              (targ_bit_field_container_size < 0),
+                       "layout_init: inconsistent configuration",
+                       "for bit field allocation");
+}  /* layout_init */
+
+/******************************************************************************
+*                                                             \  ___  /       *
+*                                                               /   \         *
+* Edison Design Group C++/C Front End                        - | \^/ | -      *
+*                                                               \   /         *
+* Proprietary information of Edison Design Group Inc.         /  | |  \       *
+* Copyright 1988-1992 Edison Design Group Inc.                   [_]          *
+*                                                                             *
+******************************************************************************/

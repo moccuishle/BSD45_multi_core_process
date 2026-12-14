@@ -1,0 +1,198 @@
+/******************************************************************************
+*                                                             \  ___  /       *
+*                                                               /   \         *
+* Edison Design Group C++/C Front End                        - | \^/ | -      *
+*                                                               \   /         *
+* Proprietary information of Edison Design Group Inc.         /  | |  \       *
+* Copyright 1988-1992 Edison Design Group Inc.                   [_]          *
+*                                                                             *
+******************************************************************************/
+/*
+
+class_decl.h -- Declarations related to class_decl.c (having to do with
+	        scanning declarations of C++ classes).
+
+*/
+
+/* Avoid including these declarations more than once: */
+#ifndef CLASS_DECL_H
+#define CLASS_DECL_H 1
+
+#ifndef LANG_FEAT_H
+#include "lang_feat.h"
+#endif /* ifndef LANG_FEAT_H */
+#ifndef IL_H
+#include "il.h"
+#endif /* ifndef IL_H */
+#ifndef SYMBOL_TBL_H
+#include "symbol_tbl.h"
+#endif /* ifndef SYMBOL_TBL_H */
+#ifndef DECLS_H
+#include "decls.h"
+#endif /* ifndef DECLS_H */
+
+extern a_symbol_ptr find_corresp_prototype_tag_sym(a_symbol_ptr  curr_sym);
+
+extern a_boolean conflicts_with_previous_function_decl(
+                                                a_symbol_ptr       fund_sym,
+                                                a_symbol_ptr       sym,
+                                                a_source_position  *pos);
+
+extern void check_for_conflicts_with_using_decls(
+                                             a_symbol_ptr       overload_sym,
+                                             a_source_position  *pos);
+
+extern
+void prescan_member_function_default_arg_expr(a_param_type_ptr  ptp,
+					      a_boolean		is_friend,
+					      a_token_cache_ptr decl_cache);
+
+extern a_symbol_ptr class_member_template_declaration(
+                                     a_type_ptr            class_type,
+                                     a_template_param_ptr  templ_param_list,
+                                     a_template_ptr        il_template_entry,
+                                     a_decl_pos_block_ptr  decl_pos_block_ptr);
+
+extern a_type_ptr rescan_member_template_declaration(
+                                           a_type_ptr               class_type,
+                                           a_template_instance_ptr  instance);
+
+extern a_boolean scan_class_definition(
+                                   a_type_ptr       class_type,
+                                   a_scope_depth    effective_decl_level,
+                                   a_scope_depth    orig_decl_level,
+                                   a_boolean        is_local_class,
+                                   a_boolean        delayed_nested_class_def,
+                                   a_boolean        is_template_instantiation,
+				   a_boolean	    is_template_specialization,
+                                   a_template_ptr   il_template_entry,
+                                   a_decl_pos_block *decl_pos_block);
+
+extern void process_deferred_class_fixups_and_instantiations(void);
+
+extern void set_mixed_static_nonstatic_flag(a_symbol_ptr  overload_sym);
+
+extern
+void add_routine_fixup_for_specialization(a_type_ptr		class_type,
+					  a_symbol_ptr		symbol,
+					  a_func_info_block	*func_info,
+					  a_token_cache_ptr	body_cache);
+
+extern void add_routine_fixup_for_template_decl(
+		a_symbol_ptr			symbol,
+		a_symbol_ptr			prototype_scope_symbols,
+		a_type_ptr			class_type,
+		a_boolean			is_definition,
+		a_def_arg_expr_fixup_ptr	default_args);
+
+extern void check_member_decl_is_copy_constructor(
+				a_routine_ptr		rout_ptr,
+				a_type_ptr		class_type,
+				a_boolean		compiler_generated);
+
+extern void report_abstract_class_error(an_error_code      error_code,
+                                        a_type_ptr         class_type,
+                                        a_source_position  *error_pos);
+
+extern void check_anonymous_union_symbols(a_symbol_ptr  assoc_object_sym,
+                                          a_type_ptr    class_type,
+                                          a_boolean     is_nonstd);
+
+#if NEW_CAN_BE_FOLDED_INTO_CTOR
+extern void set_class_assoc_operator_new_routine(a_type_ptr     class_type);
+#endif /* NEW_CAN_BE_FOLDED_INTO_CTOR */
+
+#if DELETE_CAN_BE_FOLDED_INTO_DTOR
+extern void set_class_assoc_operator_delete_routine(a_type_ptr     class_type,
+                                                    a_routine_ptr  rout);
+#endif /* DELETE_CAN_BE_FOLDED_INTO_DTOR */
+
+extern a_boolean is_assignment_operator_for_copy(
+                                   a_symbol_ptr          sym,
+                                   a_boolean             *is_ref_arg,
+                                   a_type_qualifier_set  *qualifiers,
+                                   a_boolean             *is_base_class_match);
+
+#if MICROSOFT_EXTENSIONS_ALLOWED
+extern a_symbol_ptr copy_assignment_specialization(
+                                   a_symbol_ptr          templ_sym,
+                                   a_boolean             *is_ref_arg,
+                                   a_type_qualifier_set  *qualifiers,
+                                   a_boolean             *is_base_class_match);
+#endif /* MICROSOFT_EXTENSIONS_ALLOWED */
+
+extern
+void update_friend_function_info(a_routine_ptr rout_ptr,
+                                 a_type_ptr    class_type);
+
+extern void decl_friend_class(a_type_ptr          class_type,
+			      a_type_ptr          friend_class_type);
+
+extern a_symbol_ptr member_function_redecl_sym(
+				a_symbol_ptr 		sym,
+                                a_type_ptr    		type,
+				a_template_param_ptr	templ_param_list);
+
+extern a_base_class_ptr find_disambiguator(a_base_class_ptr  bcp1,
+                                           a_base_class_ptr  bcp2);
+
+extern a_derivation_step_ptr make_derivation_step(
+                                            a_base_class       *base_class,
+                                            a_derivation_step  *existing_step);
+
+extern void free_derivation_step(a_derivation_step_ptr  step);
+
+extern a_boolean congruent_paths(a_derivation_step_ptr  dsp1,
+                                 a_derivation_step_ptr  dsp2);
+
+extern void check_class_linkage(void);
+
+extern void class_decl_one_time_init(void);
+
+extern void class_decl_trans_unit_init(void);
+
+extern void class_decl_init(void);
+
+extern void define_type_info_pragma(a_pending_pragma_ptr    ppp,
+				    a_symbol_ptr            sym,
+				    a_statement_ptr         stmt);
+
+extern void deferred_friend_function_fixup(a_routine_fixup_ptr	rfp);
+
+typedef unsigned long a_pending_class_definition_count;
+
+EXTERN a_pending_class_definition_count
+		pending_class_definitions;
+			/* The number of class definitions currently in
+			   process.  This includes normal class definitions
+			   and template class instantiations. */
+
+#if DEBUG
+extern unsigned long db_show_routine_fixups_used(unsigned long grand_total);
+
+extern unsigned long db_show_class_fixups_used(unsigned long grand_total);
+
+extern void db_path(a_derivation_step_ptr dsp,
+                    a_boolean             show_offset);
+
+extern void db_abbreviated_base_class(a_base_class_ptr  bcp);
+
+extern void db_base_class(a_base_class_ptr  bcp,
+                          a_boolean         show_offset);
+
+extern void db_base_class_list(a_type_ptr tp);
+
+extern void db_all_virtual_function_override_lists(a_type_ptr  class_type);
+#endif /* DEBUG */
+
+#endif /* CLASS_DECL_H */
+
+/******************************************************************************
+*                                                             \  ___  /       *
+*                                                               /   \         *
+* Edison Design Group C++/C Front End                        - | \^/ | -      *
+*                                                               \   /         *
+* Proprietary information of Edison Design Group Inc.         /  | |  \       *
+* Copyright 1988-1992 Edison Design Group Inc.                   [_]          *
+*                                                                             *
+******************************************************************************/

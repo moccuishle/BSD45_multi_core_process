@@ -1,0 +1,6724 @@
+/******************************************************************************
+*                                                             \  ___  /       *
+*                                                               /   \         *
+* Edison Design Group C++/C Front End                        - | \^/ | -      *
+*                                                               \   /         *
+* Proprietary information of Edison Design Group Inc.         /  | |  \       *
+* Copyright 1988-1992 Edison Design Group Inc.                   [_]          *
+*                                                                             *
+******************************************************************************/
+/*
+
+statements.c -- Scanning of statements.
+
+*/
+
+
+/* Header files common to all files. */
+#include "fe_common.h"
+
+#ifdef PCH_PRAGMA_GUARD
+/* Mark the end of the sequence of headers subject to precompiled header
+   processing. */
+#pragma hdrstop
+#endif /* ifdef PCH_PRAGMA_GUARD */
+
+/* Additional header files. */
+#include "decls.h"
+#include "disambig.h"
+#include "expr.h"
+#include "exprutil.h"
+#include "folding.h"
+#include "pch.h"
+#include "pragma.h"
+#include "statements.h"
+
+
+static a_struct_stmt_stack_entry_ptr
+		struct_stmt_stack_container;
+			/* A dynamically allocated array of structured
+			   statement stack entries that can accommodate
+			   the coexistence of more than one stack.  When a
+                           stack is currently active and a new stack is
+                           required (for member function definitions of
+			   local classes, for instance) an unused segment of
+			   the container is employed; later the inactive
+			   stack can be reactivated.  Because the container
+			   is dynamically allocated, it can be expanded if
+			   necessary.  size_struct_stmt_stack_container
+			   gives the number of elements currently allocated.
+			   Allocation is not per-file. */
+static sizeof_t	size_struct_stmt_stack_container;
+			/* Size of struct_stmt_stack_container, in terms of
+			   the number of elements. */
+#define STRUCT_STMT_STACK_INCREMENTAL_ALLOCATION 30
+			/* The number of elements added to struct_stmt_stack
+			   each time it is reallocated; also the initial
+			   allocation. */
+
+static a_reachability_summary
+		curr_reachability;
+			/* Indicates whether or not the current location in
+			   the code (following the last statement of the top
+			   structured statement on the statement stack) is
+			   reachable by flowing into it from the previous
+			   statement. */
+
+static a_control_flow_descr_ptr
+		control_flow_descr_list;
+			/* A linked list that represents that part of the
+			   static control flow pattern of a given function
+			   that is relevant to detecting transfers of control
+			   that bypass declarations with explicit or implicit
+			   initializers.  The list represents labels, gotos,
+			   blocks, and initializing declarations.  Note that
+			   the list is dynamically pruned -- it has only
+			   enough information on it for the checking that is
+			   required.  For instance, once a block is closed,
+			   it may be removed from the list entirely if it is
+			   not relevant to subsequent analysis.  Similarly,
+			   once a forward goto has been checked, it is no
+			   longer interesting and is removed.  Some of the
+			   entries on the list point to IL entries, but the
+			   IL does not point back.  It is for front-end use
+			   only. */
+static a_control_flow_descr_ptr
+		end_of_control_flow_descr_list;
+			/* Pointer to the tail of control_flow_descr_list;
+			   NULL only when control_flow_descr_list itself is
+			   NULL. */
+static a_control_flow_descr_ptr
+		avail_control_flow_descrs;
+			/* Linked list of a_control_flow_descr entries that
+			   have been freed for reuse. */
+static a_control_flow_descr_ptr
+		goto_fixup_list;
+			/* Linked list of control flow entries with kind
+			   cfdk_goto for entries that have been removed from
+			   the control flow list but need to be revisited in
+			   case the lifetime pointer in the associated
+			   statement should be cleared. */
+
+#define function_scope_object_lifetime                                \
+  (scope_stack[depth_innermost_function_scope].curr_scope_object_lifetime)
+
+#if DEBUG
+/*
+Counts of tables allocated, to track total use of memory.
+*/
+static unsigned long
+		num_control_flow_descrs_allocated;
+#endif /* DEBUG */
+
+/*
+Set var to indicate that the associated code is reachable.
+*/
+#define set_reachable(var)                                            \
+{ (var).reachable = TRUE;                                             \
+  (var).reachable_considering_hints = TRUE;                           \
+  (var).suppress_unreachable_warning = FALSE;                         \
+}  /* set_reachable */
+
+/*
+Set var to indicate that the associated code is unreachable.
+*/
+#define set_unreachable(var)                                          \
+{ (var).reachable = FALSE;                                            \
+  (var).reachable_considering_hints = FALSE;                          \
+  (var).suppress_unreachable_warning = FALSE;                         \
+}  /* set_unreachable */
+
+
+/*
+Declarations needed because of forward references:
+*/
+static void statement(a_boolean is_dependent_statement,
+                      a_boolean marked_as_gnu_extension);
+
+
+static void check_lint_notreached_state(void)
+/*
+Check for a lint-notreached comment on the pending pragma list for the current
+statement, and if one is found update the curr_reachability state so as to
+suppress warnings that might otherwise be issued later.
+*/
+{
+  a_pending_pragma_ptr  ppp;
+
+  /* Determine whether a lint notreached comment immediately preceded this
+     statement.  (Note that we don't need to pass a statement pointer to
+     extract_specific_pragmas since no IL entry is generated for lint
+     notreached comments.) */
+  ppp = extract_specific_pragmas((a_pragma_kind)pk_lint_notreached,
+                                 (a_symbol_ptr)NULL, (a_statement_ptr)NULL,
+                                 /*curr_scope_only=*/FALSE);
+  if (ppp != NULL) {
+    /* There is a currently active notreached comment. */
+    curr_reachability.reachable_considering_hints = FALSE;
+    curr_reachability.suppress_unreachable_warning = TRUE;
+    /* The pending-pragma entry has been unlinked from the scope stack entry
+       list, but it still must be returned to the available list. */
+    free_pending_pragma_list(ppp);
+  }  /* if */
+}  /* check_lint_notreached_state */
+
+
+static void check_reachability_following_expression(an_expr_node_ptr  node)
+/*
+If the indicated expression node represents a throw or (in Microsoft mode)
+a call of a function that may not return, update the current "reachability"
+to indicate that the code directly following the expression is (or may be)
+unreachable.
+*/
+{
+  if (node->kind == (an_expr_node_kind)enk_object_lifetime) {
+    node = node->variant.object_lifetime.expr;
+  }  /* if */
+  if (node->kind == (an_expr_node_kind)enk_throw) {
+    /* A throw expression. */
+    /* This could be much fancier and could check for things like
+         x ? throw a : throw b
+         (throw c, y)
+       but it doesn't seem worth it. */
+    set_unreachable(curr_reachability);
+#if MICROSOFT_EXTENSIONS_ALLOWED || GNU_EXTENSIONS_ALLOWED
+  } else if (microsoft_mode || gcc_mode) {
+    if (node->kind == (an_expr_node_kind)enk_operation &&
+        (node->variant.operation.kind == (an_expr_operator_kind)eok_call ||
+         node->variant.operation.kind ==
+                                    (an_expr_operator_kind)eok_generic_call ||
+         node->variant.operation.kind ==
+                             (an_expr_operator_kind)eok_generic_member_call)) {
+      node = node->variant.operation.operands;
+      if (node->kind == (an_expr_node_kind)enk_routine_address) {
+        a_boolean  routine_does_not_return = FALSE;
+#if MICROSOFT_EXTENSIONS_ALLOWED
+        if (node->variant.routine->decl_modifiers & DM_NORETURN) {
+          routine_does_not_return = TRUE;
+        }  /* if */
+#endif /* MICROSOFT_EXTENSIONS_ALLOWED */
+#if GNU_EXTENSIONS_ALLOWED
+        routine_does_not_return |= skip_typerefs(node->variant.routine->type)
+                                       ->variant.routine.extra_info
+                                       ->does_not_return;
+#endif /* GNU_EXTENSIONS_ALLOWED */
+        if (routine_does_not_return) {
+          /* The statement is a call of a routine that is marked as not
+             returning.  Treat this like a lint notreached comment -- i.e.,
+             as a hint to the compiler but not something we know for sure. */
+          curr_reachability.reachable_considering_hints = FALSE;
+          curr_reachability.suppress_unreachable_warning = TRUE;
+        }  /* if */
+      }  /* if */
+    }  /* if */
+#endif /* MICROSOFT_EXTENSIONS_ALLOWED || GNU_EXTENSIONS_ALLOWED */
+  }  /* if */
+}  /* check_reachability_following_expression */
+
+
+static void merge_reachability(a_reachability_summary *reachability,
+                               a_reachability_summary *merged_reachability)
+/*
+Merge the reachability information from "reachability" into
+"merged_reachability".
+*/
+{
+  merged_reachability->reachable |= reachability->reachable;
+  merged_reachability->reachable_considering_hints |= 
+                                    reachability->reachable_considering_hints;
+  merged_reachability->suppress_unreachable_warning |=
+                                    reachability->suppress_unreachable_warning;
+}  /* merge_reachability */
+
+#if DEBUG
+
+static void db_cfd(a_control_flow_descr_ptr cfdp)
+/*
+Routine to display an entry of type a_control_flow_descr, for debugging
+purposes.
+*/
+{
+  a_statement_ptr  sp;
+  a_label_ptr      label;
+
+  switch (cfdp->kind) {
+    case cfdk_block:
+      fprintf(f_debug, "block (#%lu, line %lu)", cfdp->id_number,
+              cfdp->source_pos.seq);
+      if (cfdp->variant.block.is_catch_block) {
+        fprintf(f_debug, ", catch");
+      } else if (cfdp->variant.block.is_try_block) {
+        fprintf(f_debug, ", try");
+      } else if (cfdp->variant.block.is_within_catch_or_try_block) {
+        fprintf(f_debug, ", inside catch or try");
+      } else if (cfdp->variant.block.is_function_try_block) {
+        fprintf(f_debug, ", function try");
+      }  /* if */
+      if (cfdp->variant.block.is_switch_block) {
+        fprintf(f_debug, ", switch");
+      } else if (cfdp->variant.block.is_switch_subblock) {
+        fprintf(f_debug, ", inside switch");
+      }  /* if */
+      if (cfdp->variant.block.any_labels) fprintf(f_debug, ", labels");
+      if (cfdp->variant.block.goto_count > 0) {
+        fprintf (f_debug, ", %lu goto%s",
+                 cfdp->variant.block.goto_count,
+                 cfdp->variant.block.goto_count == 1 ? "" : "s");
+      }  /* if */
+      if (cfdp->variant.block.last_case_label != NULL) {
+        fprintf(f_debug, ", last case label #%lu",
+                cfdp->variant.block.last_case_label->id_number);
+      }  /* if */
+      if (cfdp->variant.block.end_of_block != NULL) {
+        fprintf(f_debug, ", EOB #%lu",
+                cfdp->variant.block.end_of_block->id_number);
+      }  /* if */
+      break;
+    case cfdk_goto:
+      label = cfdp->variant.goto_statement.ptr->variant.label.ptr;
+      if (label->continue_label) {
+        fputs("continue", f_debug);
+      } else if (label->break_label) {
+        fputs("break", f_debug);
+      } else {
+        fprintf(f_debug, "goto %s", label->source_corresp.name);
+      }  /* if */
+      fprintf(f_debug, " (#%lu, line %lu)", cfdp->id_number,
+              cfdp->source_pos.seq);
+      break;
+    case cfdk_label:
+      label = cfdp->variant.label_statement->variant.label.ptr;
+      if (label->continue_label) {
+        fputs("continue label", f_debug);
+      } else if (label->break_label) {
+        fputs("break label", f_debug);
+      } else {
+        fprintf(f_debug, "label \"%s\"", label->source_corresp.name);
+      }  /* if */
+      fprintf(f_debug, " (#%lu, line %lu)", cfdp->id_number,
+              cfdp->source_pos.seq);
+      break;
+    case cfdk_init:
+      sp = cfdp->variant.init.statement;
+      if (sp->kind == (a_statement_kind)stmk_init ||
+          (C_mode() && microsoft_mode &&
+           sp->kind == (a_statement_kind)stmk_block)) {
+        a_variable_ptr  vp = cfdp->variant.init.variable;
+        fprintf(f_debug, "initialization");
+        if (vp != NULL) {
+          fputs(" of \"", f_debug);
+          db_name(&vp->source_corresp);
+          fputc('"', f_debug);
+        }  /* if */
+      } else if (sp->kind == (a_statement_kind)stmk_set_vla_size) {
+        a_vla_dimension_ptr  vdp = sp->variant.vla_dimension;
+        fprintf(f_debug, "VLA declaration");
+        if (vdp != NULL) {
+          fputs(": \"", f_debug);
+          db_type(vdp->type);
+          fputc('"', f_debug);
+        }  /* if */
+      } else if (sp->kind == (a_statement_kind)stmk_vla_decl) {
+        fprintf(f_debug, "VLA declaration: ");
+        if (sp->variant.vla.is_typedef_decl) {
+          db_type(sp->variant.vla.variant.typedef_type);
+        } else {
+          db_variable(sp->variant.vla.variant.variable);
+        }  /* if */
+      } else {
+        fprintf(f_debug, "***BAD STMT KIND***");
+      }  /* if */
+      fprintf(f_debug, " (#%lu, line %lu)", cfdp->id_number,
+              cfdp->source_pos.seq);
+      break;
+    case cfdk_end_of_block:
+      fprintf(f_debug, "EOB (#%lu, line %lu)", cfdp->id_number,
+              cfdp->source_pos.seq);
+      if (cfdp->variant.start_of_block != NULL) {
+        fprintf(f_debug, " for block #%lu",
+                cfdp->variant.start_of_block->id_number);
+      }  /* if */
+      break;
+    case cfdk_case_label:
+      fprintf(f_debug, "case label (#%lu, line %lu)", cfdp->id_number,
+              cfdp->source_pos.seq);
+      break;
+    default:
+      fprintf(f_debug, "***UNKNOWN KIND***");
+  }  /* switch */
+  if (cfdp->parent != NULL) {
+    fprintf(f_debug, ", parent #%lu", cfdp->parent->id_number);
+  }  /* if */
+  fputc('\n', f_debug);
+}  /* db_cfd */
+
+
+static void db_cfd_list(a_control_flow_descr_ptr cfdp,
+                        int                      back,
+                        int                      forward)
+/*
+Routine to display a sublist of linked list of entries of type
+a_control_flow_descr, for debugging purposes.  cfdp is a pointer to some
+entry on the list; back and forward represent the number of entries
+preceding and following cfdp that should be displayed.
+*/
+{
+  int                     count;
+  an_object_lifetime_ptr  olp;
+  a_boolean               is_provisional;
+
+  if (cfdp != NULL) {  
+    for (count = 0; count < back; ++count) {
+      if (cfdp->prev == NULL) break;
+      cfdp = cfdp->prev;
+    }  /* if */
+    count = count + forward;
+    for (; count >= 0 && cfdp != NULL; --count, cfdp = cfdp->next) {
+      fputs("  ", f_debug);
+      db_cfd(cfdp);
+      if (!C_mode()) {
+        olp = NULL;
+        is_provisional = FALSE;
+        if (cfdp->kind == (a_control_flow_descr_kind)cfdk_label) {
+          olp = cfdp->variant.label_statement->variant.label.lifetime;
+        } else if (cfdp->kind == (a_control_flow_descr_kind)cfdk_goto) {
+          olp = cfdp->variant.goto_statement.ptr->variant.label.lifetime;
+          is_provisional = (cfdp->variant.goto_statement.ptr->
+                               variant.label.ptr->variant.exec_stmt == NULL);
+        } else if (cfdp->kind == (a_control_flow_descr_kind)cfdk_block) {
+          olp = cfdp->variant.block.object_lifetime;
+        } else {
+          continue;
+        }  /* if */
+        fprintf(f_debug, "    %slifetime = %s",
+                         is_provisional ? "provisional " : "",
+                         olp == NULL ? "<null>" : "");
+        if (olp != NULL) db_object_lifetime_name(olp);
+        fputc('\n', f_debug);
+      }  /* if */
+    }  /* for */
+  }  /* if */
+}  /* db_cfd_list */
+
+
+static void db_cfd_and_parents(a_control_flow_descr_ptr cfdp)
+/*
+Routine to display an entry of type a_control_flow_descr along with its
+parent entries (i.e., the blocks which contain it), for debugging purposes.
+*/
+{
+  if (cfdp != NULL) {
+    db_cfd(cfdp);
+    while ((cfdp = cfdp->parent) != NULL) {
+      fprintf(f_debug, "  with parent: ");
+      db_cfd(cfdp);
+    }  /* while */
+  }  /* if */
+}  /* db_cfd_and_parents */
+
+
+static void db_cfd_with_indentation(a_control_flow_descr_ptr  cfdp)
+/*
+Display a control flow description in a special format, for use when
+dump_control_flow has been enabled at the command line.  The display line
+includes the current sequence number, indentation corresponding to the depth
+of parent block, and the control flow entry itself.
+*/
+{
+  a_control_flow_descr_ptr  parent = cfdp->parent;
+
+  fprintf(f_debug, "CF-%.4d    ", (int)pos_curr_token.seq);
+  for (; parent != NULL; parent = parent->parent) {
+    fputs("  ", f_debug);
+  }  /* for */
+  db_cfd(cfdp);
+}  /* db_cfd_with_indentation */
+
+
+static void db_ssse_with_indentation(a_struct_stmt_kind  kind,
+                                     char                *str)
+/*
+Display a structured statement stack entry in a special format, for use when
+dump_control_flow has been enabled at the command line.
+*/
+{
+  fprintf(f_debug, "SS-%.4d    %*.10s", (int)pos_curr_token.seq,
+          (int)(strlen(str)+2*depth_stmt_stack), str);
+  switch (kind) {
+    case ssk_compound:   str = "compound";   break;
+    case ssk_if:         str = "if";         break;
+    case ssk_switch:     str = "switch";     break;
+    case ssk_while:      str = "while";      break;
+    case ssk_do:         str = "do";         break;
+    case ssk_for:        str = "for";        break;
+    case ssk_try_block:  str = "try_block";  break;
+#if MICROSOFT_EXTENSIONS_ALLOWED
+    case ssk_microsoft_try:  str = "microsoft_try";  break;
+#endif /* MICROSOFT_EXTENSIONS_ALLOWED */
+    default:             str = "???"; break;
+  }  /* switch */
+  fprintf(f_debug, "ssk_%s\n", str);
+}  /* db_ssse_with_indentation */
+
+#endif /* DEBUG */
+
+static a_control_flow_descr_ptr alloc_control_flow_descr(
+                                               a_control_flow_descr_kind kind)
+/*
+Allocate a control-flow descriptor of the specified kind (or reuse one from
+the available list), set its fields to default values, and return a pointer
+to it.
+*/
+{
+  register a_control_flow_descr_ptr  cfdp;
+#if DEBUG
+  static   unsigned long             id_number = 0;
+#endif /* DEBUG */
+
+  db_enter(5, "alloc_control_flow_descr");
+  if (avail_control_flow_descrs != NULL) {
+    /* Reuse a previously freed entry. */
+    cfdp = avail_control_flow_descrs;
+    avail_control_flow_descrs = avail_control_flow_descrs->next;
+  } else {
+    /* Allocate a new entry. */
+    cfdp = (a_control_flow_descr_ptr)alloc_fe(sizeof(a_control_flow_descr));
+#if DEBUG
+    num_control_flow_descrs_allocated++;
+#endif /* DEBUG */
+  }  /* if */
+  /* Set the entry's fields to default values. */
+  cfdp->next = NULL;
+  cfdp->prev = NULL;
+  cfdp->parent = NULL;
+  cfdp->kind = kind;
+  cfdp->source_pos = error_position;
+#if DEBUG
+  cfdp->id_number = ++id_number;
+#endif /* DEBUG */
+  switch (kind) {
+    case cfdk_block:
+      cfdp->variant.block.end_of_block = NULL;
+      cfdp->variant.block.last_case_label = NULL;
+      cfdp->variant.block.object_lifetime = NULL;
+      cfdp->variant.block.goto_count = 0;
+      cfdp->variant.block.any_labels = FALSE;
+      cfdp->variant.block.is_switch_block = FALSE;
+      cfdp->variant.block.is_switch_subblock = FALSE;
+      cfdp->variant.block.exposed_init_in_switch = FALSE;
+      cfdp->variant.block.is_catch_block = FALSE;
+      cfdp->variant.block.is_try_block = FALSE;
+      cfdp->variant.block.is_function_try_block = FALSE;
+      cfdp->variant.block.is_within_catch_or_try_block = FALSE;
+      break;
+    case cfdk_init:
+      cfdp->variant.init.statement = NULL;
+      cfdp->variant.init.variable = NULL;
+      cfdp->variant.init.is_vla_variable = FALSE;
+      break;
+    case cfdk_goto:
+      cfdp->variant.goto_statement.ptr = NULL;
+      cfdp->variant.goto_statement.prev_goto = NULL;
+      break;
+    case cfdk_label:
+      cfdp->variant.label_statement = NULL;
+      break;
+    case cfdk_end_of_block:
+      cfdp->variant.start_of_block = NULL;
+      break;
+    case cfdk_case_label:
+      break;
+#if CHECKING
+    default:
+      internal_error("alloc_control_flow_descr: bad kind");
+#endif /* CHECKING */
+  }  /* switch */
+  db_exit();
+  return cfdp;
+}  /* alloc_control_flow_descr */
+
+
+static void free_control_flow_descr(a_control_flow_descr_ptr cfdp)
+/*
+Return an entry of type a_control_flow_descr to the available list for reuse.
+It will already have been removed from any other lists.  Note that the
+available list does not make use of the prev pointer, which (like all fields
+except "next" of entries on this list) is likely to be invalid.
+*/
+{
+  cfdp->next = avail_control_flow_descrs;
+  avail_control_flow_descrs = cfdp;
+}  /* free_control_flow_descr */
+
+
+static void remove_list_of_control_flow_descrs(a_control_flow_descr_ptr  head,
+                                               a_control_flow_descr_ptr  tail)
+/*
+Remove the list of control flow descriptors headed by head and terminated by
+tail from control_flow_descr_list and add it onto the available list.  It
+may be a sublist of the larger list, so link around it (both next and prev
+pointers) and move the list as a whole to the available list.
+*/
+{
+  db_enter(5, "remove_list_of_control_flow_descrs");
+  if (head != NULL) {
+#if DEBUG
+    if (debug_level >= 5) {
+      a_control_flow_descr_ptr cfdp = head;
+      fprintf(f_debug, "Removing entire list:\n");
+      for (;;) {
+        fprintf(f_debug, "  ");
+        db_cfd(cfdp);
+        if (cfdp == tail) break;
+        cfdp = cfdp->next;
+        if (cfdp == NULL) {
+          if (tail != NULL) {
+            fprintf(f_debug, "  ***TAIL NOT FOUND*** tail = ");
+            db_cfd(tail);
+            break;
+          }  /* if */
+        }  /* if */
+      }  /* for */
+    }  /* if */
+#endif /* DEBUG */
+    /* Reset the next pointer of the entry on the list that precedes head, or
+       if there is no preceding entry reset the list head pointer. */
+    if (head->prev == NULL) {
+      check_assertion(head == control_flow_descr_list);
+      control_flow_descr_list = tail->next;
+    } else {
+      head->prev->next = tail->next;
+    }  /* if */
+    /* Reset the prev pointer of tail's successor on the list, or if there is
+       no successor entry reset the list tail pointer. */
+    if (tail->next == NULL) {
+      check_assertion(tail == end_of_control_flow_descr_list);
+      end_of_control_flow_descr_list = head->prev;
+    } else {
+      tail->next->prev = head->prev;
+    }  /* if */
+    tail->next = avail_control_flow_descrs;
+    avail_control_flow_descrs = head;
+  }  /* if */
+  db_exit();
+}  /* remove_list_of_control_flow_descrs */
+
+
+static void remove_control_flow_descr(a_control_flow_descr_ptr  cfdp)
+/*
+Remove cfdp from the control_flow_descr_list and put it on the available list.
+If a goto is removed, the goto-counts of its parent, grandparent, and so
+forth, are decremented.
+*/
+{
+  a_control_flow_descr_ptr  parent_cfdp = NULL, grandparent_cfdp;
+
+  db_enter(5, "remove_control_flow_descr");
+#if DEBUG
+  if (debug_level >= 5) {
+    fprintf(f_debug, "Removing: ");
+    db_cfd(cfdp);
+  }  /* if */
+#endif /* DEBUG */
+  /* Reset the next pointer of the entry on the list that precedes cfdp, or
+     if there is no preceding entry reset the list head pointer. */
+  if (cfdp->prev == NULL) {
+    check_assertion(cfdp == control_flow_descr_list);
+    control_flow_descr_list = cfdp->next;
+  } else {
+    cfdp->prev->next = cfdp->next;
+  }  /* if */
+  /* Reset the prev pointer of cfdp's successor on the list, or if there is no
+     successor entry reset the list tail pointer. */
+  if (cfdp->next == NULL) {
+    check_assertion(cfdp == end_of_control_flow_descr_list);
+    end_of_control_flow_descr_list = cfdp->prev;
+  } else {
+    cfdp->next->prev = cfdp->prev;
+  }  /* if */
+  if (cfdp->kind == (a_control_flow_descr_kind)cfdk_goto) {
+    /* Decrement the goto counters in the parent, the parent's parent, etc. */
+    for (parent_cfdp = cfdp->parent;
+         parent_cfdp != NULL;
+         parent_cfdp = grandparent_cfdp) {
+      /* Save the pointer to the parent's parent, in case the parent becomes
+         irrelevant and is removed from the list. */
+      grandparent_cfdp = parent_cfdp->parent;
+      /* Decrement the goto count in the parent. */
+      --(parent_cfdp->variant.block.goto_count);
+      /* If there are no labels and no more gotos in the block, it can be
+         removed.  Note that there may be initializations, but there are not
+         interesting if there is no way to jump into the block. */
+      if (parent_cfdp->variant.block.goto_count == 0 &&
+          !parent_cfdp->variant.block.any_labels &&
+          !parent_cfdp->variant.block.any_vla_variables &&
+          parent_cfdp->variant.block.end_of_block != NULL) {
+        remove_list_of_control_flow_descrs(
+                        parent_cfdp, parent_cfdp->variant.block.end_of_block);
+      }  /* if */
+    }  /* for */
+    if (!C_mode()) {
+      if (cfdp->variant.goto_statement.ptr->variant.label.lifetime !=
+                                           function_scope_object_lifetime) {
+        /* The lifetime entry with which this goto is associated "survived"
+           (i.e., did not decay to the function scope object lifetime) and thus
+           will remain in the IL, so no fixup of the pointer is required. */
+      } else if (function_scope_object_lifetime->destructions == NULL) {
+        /* It is certain that the functions scope object lifetime will survive
+           in the IL.  Again, no pointer fixup is required. */
+      } else {
+        /* It may turn out that the lifetime created for the function scope
+           will be eliminated, in which case the lifetime pointer in the goto
+           statement will have to be cleared.  Put the entry on a fixup
+           list. */
+        cfdp->next = goto_fixup_list;
+        goto_fixup_list = cfdp;
+        /* Don't return it to the available list. */
+        goto done;
+      }  /* if */
+    }  /* if */
+  }  /* if */
+  free_control_flow_descr(cfdp);
+done:;
+  db_exit();
+}  /* remove_control_flow_descr */
+
+
+static a_boolean is_on_cfd_parent_list(a_control_flow_descr_ptr cfdp,
+                                       a_control_flow_descr_ptr cfdp2)
+/*
+Return TRUE if cfdp (a block entry) is on the list of parent blocks of
+cfdp2. */
+{
+  a_control_flow_descr_ptr  parent;
+  a_boolean                 on_list = FALSE;
+
+  for (parent = cfdp2->parent; parent != NULL; parent = parent->parent) {
+    if (cfdp == parent) {
+      on_list = TRUE;
+      break;
+    }  /* if */
+  }  /* for */
+  return on_list;
+}  /* is_on_cfd_parent_list */
+
+
+static a_boolean check_for_branch_into_try_or_catch_block(
+                                      a_control_flow_descr_ptr  label_cfdp,
+                                      a_control_flow_descr_ptr  goto_cfdp)
+/*
+Check for an attempt to branch into a try block or a catch clause (an
+exception handler).  Either label_cfdp points to a label entry and goto_cfdp
+to a goto entry, or else label_cfdp points to a case label entry and
+goto_cfdp is NULL (in which case we need to find the switch with which the
+case label is associated).  If an error is found, issue the diagnostic and
+return TRUE.
+*/
+{
+  a_boolean                 err = FALSE;
+  a_control_flow_descr_ptr  cfdp;
+
+  db_enter(4, "check_for_branch_into_try_or_catch_block");
+  cfdp = label_cfdp->parent;
+  if (cfdp->variant.block.is_within_catch_or_try_block) {
+    /* The label is inside a catch clause or a try block. */
+    while (!cfdp->variant.block.is_catch_block &&
+           !cfdp->variant.block.is_try_block) {
+      cfdp = cfdp->parent;
+      check_assertion(cfdp != NULL);
+    }  /* while */
+    if (goto_cfdp == NULL) {
+      /* This must be a branch to a case label -- there's no explicit goto
+         statement. */
+      check_assertion(label_cfdp->kind ==
+                             (a_control_flow_descr_kind)cfdk_case_label);
+      /* Find the innermost enclosing switch block -- it's the block in which
+         the implicit goto occurs. */
+      goto_cfdp = label_cfdp->parent;
+      while (!goto_cfdp->variant.block.is_switch_block) {
+        goto_cfdp = goto_cfdp->parent;
+        check_assertion(goto_cfdp != NULL);
+      }  /* for */
+    }  /* if */
+    if (is_on_cfd_parent_list(cfdp, goto_cfdp)) {
+      /* The catch or try block is a parent (or grandparent, etc.) of the
+         block where the goto occurs.  A local branch within a single
+         catch clause or try block is allowed. */
+#if MICROSOFT_EXTENSIONS_ALLOWED
+    } else if (microsoft_bugs && cfdp->variant.block.is_try_block) {
+      /* Just a warning for branching into a try-block in Microsoft bugs
+         mode. */
+      pos_warning(ec_branch_into_try_block, &goto_cfdp->source_pos);
+#endif /* MICROSOFT_EXTENSIONS_ALLOWED */
+    } else {
+      /* It's a branch into the catch or try block from outside. */
+      pos_error(cfdp->variant.block.is_catch_block ?
+                  ec_branch_into_handler : ec_branch_into_try_block,
+                &goto_cfdp->source_pos);
+      err = TRUE;
+    }  /* if */
+  }  /* if */
+  db_exit();
+  return err;
+}  /* check_for_branch_into_try_or_catch_block */
+
+
+static void report_switch_past_init(a_control_flow_descr_ptr  block,
+                                    an_error_severity         *prev_severity)
+/*
+This routine traverses the portion of the control_flow_descr_list associated
+with "block", which is a switch block or a block contained within a switch
+block, and looks for initializing declarations that may be bypassed by a
+transfer of control to a case label.  Once the last case label in the
+block has been reached, the search stops, since any subsequent initialization
+cannot be jumped over (at least, not by the switch).  When an initialization
+is found, a diagnostic is issued (an error in C++, a warning otherwise), and
+*err is set to TRUE.
+*/
+{
+  a_control_flow_descr_ptr  cfdp, next_cfdp, parent;
+  a_variable_ptr            vp;
+  a_boolean                 done;
+  an_error_severity         severity;
+  a_type_ptr                tp;
+  a_statement_ptr           sp;
+
+
+  db_enter(4, "report_switch_past_init");
+#if DEBUG
+  if (debug_level >= 4) {
+    fprintf(f_debug, "block = ");
+    db_cfd(block);
+  }  /* if */
+#endif /* DEBUG */
+  /* Start at the first entry within the block. */
+  cfdp = block->next;
+  done = FALSE;
+  for (;;) {
+    switch (cfdp->kind) {
+      case cfdk_block:
+        /* A nested block.  If it has any case labels (either directly
+           contained or in a subblock) search for initializations. */
+        next_cfdp = cfdp->variant.block.end_of_block->next;
+        if (cfdp->variant.block.last_case_label != NULL) {
+          report_switch_past_init(cfdp, prev_severity);
+          /* All case labels will have been removed.  Is there any reason to
+             keep this block around? */
+          check_assertion(cfdp->variant.block.last_case_label == NULL);
+          if (!cfdp->variant.block.any_labels &&
+              !cfdp->variant.block.any_vla_variables &&
+              cfdp->variant.block.goto_count == 0) {
+            /* A block with no labels and no forward gotos. */
+            remove_list_of_control_flow_descrs(cfdp, cfdp->variant.
+                                                       block.end_of_block);
+          }  /* if */
+          /* Processing the subblock may mean the current block does not
+             need to be searched any more.  For example:
+               switch (i) {
+                 case 1:
+                   {                // start of subblock
+                   int i = 0;       // diagnostic issued
+                   case 2:
+                   }                // end of subblock
+                   int j = 0;       // no diagnostic (since decl is not
+               }                    //   followed by another case label)
+             In this example, the outer block is originally marked as having
+             "case 2" as its last case label (even though it is contained
+             within a subblock), but when case 2 is found, it is removed and
+             the last_case_label fields of both the inner and outer block are
+             set to NULL. */
+          done = (block->variant.block.last_case_label == NULL);
+        }  /* if */
+        break;
+      case cfdk_case_label:
+        /* A case label. */
+        if (cfdp == block->variant.block.last_case_label) {
+          /* Moreover, the last case label in the current block.  No further
+             checking in this block is required, so done is set to TRUE. */
+          done = TRUE;
+          /* Now that the case label has been seen (it's really just serving
+             as a marker to tell us to stop searching for initializations),
+             it can be removed from the list.  Therefore the last_case_label
+             pointer in the current block should be set to to NULL, as should
+             the pointers to this case label in the parent chain. */
+          block->variant.block.last_case_label = NULL;
+          if (!block->variant.block.is_switch_block) {
+            for (parent = block->parent; ; parent = parent->parent) {
+              if (cfdp == parent->variant.block.last_case_label) {
+                parent->variant.block.last_case_label = NULL;
+                if (parent->variant.block.is_switch_block) break;
+              } else {
+                break;
+              }  /* if */
+            }  /* for */
+          }  /* if */
+        } else {
+          /* It's not the last case label in the block, so we keep searching,
+             but the case label can still be removed. */
+          next_cfdp = cfdp->next;
+        }  /* if */
+        remove_control_flow_descr(cfdp);
+        break;
+      case cfdk_end_of_block:
+        /* End of block.  Only under rare circumstances should we get all
+           the way to the end of the block before stopping. */
+        done = TRUE;
+        break;
+      case cfdk_init:
+        /* An initialization or (when support for VLAs is enabled) a VLA
+           declaration.  Issue a diagnostic for automatic variables;
+           initializations for which a diagnostic should not be issued will
+           not be found, since we stop searching the block once its last case
+           label has been seen. */
+        sp = cfdp->variant.init.statement;
+        vp = cfdp->variant.init.variable;
+        severity = es_none;
+        if (vp != NULL && !cfdp->variant.init.is_vla_variable) {
+          check_assertion(sp->kind == (a_statement_kind)stmk_init ||
+                          (C_mode() && microsoft_mode &&
+                           sp->kind == (a_statement_kind)stmk_block));
+          if (!has_static_storage_duration(vp->storage_class)) {
+            severity = es_warning;
+            if (!C_mode() && !cfront_2_1_mode) {
+              tp = vp->type;
+              if (is_array_type(tp)) tp = underlying_array_element_type(tp);
+              tp = skip_typerefs(tp);
+              if (is_class_struct_union_type(tp) &&
+                  symbol_supplement_for_class(tp)->destructor != NULL) {
+                severity = es_error;
+              } else if (strict_ansi_mode) {
+                severity = strict_ansi_error_severity;
+              }  /* if */
+            }  /* if */
+          }  /* if */
+        } else {
+          if (sp->kind == (a_statement_kind)stmk_vla_decl) {
+            if (!sp->variant.vla.is_typedef_decl) {
+              vp = sp->variant.vla.variant.variable;
+            }  /* if */
+          } else {
+            check_assertion(sp->kind == (a_statement_kind)stmk_set_vla_size);
+          }  /* if */
+          severity = es_error;
+        }  /* if */
+        if (severity != es_none) {
+          if (severity != *prev_severity) {
+            if (*prev_severity != es_none) end_error();
+            /* This is the first initializing declaration seen.  Issue the
+               header diagnostic. */
+            /* We need the switch block itself for the error position. */
+            parent = cfdp->parent;
+            while (parent->variant.block.is_switch_subblock) {
+              parent = parent->parent;
+            }  /* while */
+            check_assertion(parent->variant.block.is_switch_block);
+            /* Issue a warning in C mode or for compatibility with cfront 2.1.
+               Otherwise, issue an error. */
+            pos_start_diagnostic(severity, ec_branch_past_initialization,
+                                 &parent->source_pos);
+            *prev_severity = severity;
+          }  /* if */
+          if (vp != NULL) {
+            /* Issue the diagnostic addendum that identifies this particular
+               variable. */
+            sym_add_diag_info(sp->kind == (a_statement_kind)stmk_vla_decl ?
+                                ec_vla_name_at_decl_position :
+                                ec_name_at_decl_position,
+                              (a_symbol_ptr)vp->source_corresp.assoc_info);
+          } else {	
+            /* Diagnostic addendum that identifies the VLA declaration. */
+            a_source_position  pos;
+            set_position_from_stmt_source_position(pos, sp->position);
+            add_diag_info_with_pos_insert(ec_vla_at_decl_pos, &pos);
+          }  /* if */
+        }  /* if */
+        /* Fall through. */
+      default:
+        /* Advance to the next entry in the list. */
+        next_cfdp = cfdp->next;
+    }  /* switch */
+    if (done) break;
+    cfdp = next_cfdp;
+  }  /* for */
+  db_exit();
+}  /* report_switch_past_init */
+
+
+static void promote_label_and_goto_lifetimes(
+                                        a_control_flow_descr_ptr  block_cfdp,
+                                        an_object_lifetime_ptr    promote_from,
+                                        an_object_lifetime_ptr    promote_to)
+/*
+Loop through the entries in the list headed by block_cfdp, and for each
+goto and label statement with a lifetime matching promote_from, change it
+to point to the lifetime promote_to.
+*/
+{
+  a_control_flow_descr_ptr  cfdp;
+  a_statement_ptr           sp;
+
+  for (cfdp = block_cfdp->next; cfdp != NULL; cfdp = cfdp->next) {
+    switch (cfdp->kind) {
+      case cfdk_goto:
+        /* Pull out the goto statement pointer. */
+        sp = cfdp->variant.goto_statement.ptr;
+        break;
+      case cfdk_label:
+        /* Pull out the label statement pointer. */
+        sp = cfdp->variant.label_statement;
+        break;
+      case cfdk_block:
+        if (cfdp->variant.block.goto_count > 0 ||
+            cfdp->variant.block.any_labels) {
+          /* Find the gotos and labels in the nested block and promote
+             their object lifetime pointers, too. */
+        } else {
+          /* Skip over the nested block. */
+          cfdp = cfdp->variant.block.end_of_block;
+        }  /* if */
+      default:
+        continue;
+    }  /* switch */
+    /* If the object lifetime pointer in the goto or label statement matches
+       promote_from, change it to refer to promote_to. */
+    if (sp->variant.label.lifetime == promote_from) {
+      sp->variant.label.lifetime = promote_to;
+    }  /* if */
+  }  /* for */
+}  /* promote_label_and_goto_lifetimes */
+
+
+static void fixup_curr_block_labels_and_gotos(
+                                         a_control_flow_descr_ptr  block_cfdp)
+/*
+block_dfdp points to a control flow description that represents a block that
+is about to be terminated.  That means the lifetime associated with it (along
+with indirectly associated block-after-label lifetimes) will be popped from
+the object lifetime stack.  If any goto or label statement points to an object
+lifetime entry that is useless (that will not be retained in the IL), then
+the pointer must be "promoted" to refer to a lifetime that is still on the
+stack.  (Successive poppings of the structured statement stack may result in
+successive promotions of the lifetime associated with an inner-block label or
+goto.)  Here's an example:
+  void f()
+  {                     // function scope
+    {                   // block scope #1
+      {                 // block scope #2
+        goto L;
+      }
+  L:;
+    }
+  }
+When block scope #2 terminates, if there were no destructible objects declared
+in it, the lifetime for the goto statement is promoted to that of block scope
+#1.  Then, when block scope #1 terminates, the lifetimes of both the goto and
+the label are promoted to the lifetime of the function scope.
+*/
+{
+  an_object_lifetime_ptr  block_olp, promote_from = NULL, promote_to;
+  a_boolean               keep_block_object_lifetime;
+
+  db_enter(4, "fixup_curr_block_labels_and_gotos");
+  if (!block_cfdp->variant.block.is_switch_block) {
+    block_olp = block_cfdp->variant.block.object_lifetime;
+    check_assertion(block_olp != NULL &&
+                    block_olp->kind == (an_object_lifetime_kind)olk_block);
+    if (block_cfdp->parent == NULL) {
+      /* block_cfdp must represent the function scope.  Don't try to promote
+         its lifetime. */
+      keep_block_object_lifetime = TRUE;
+    } else if (block_olp->destructions != NULL) {
+      /* Don't promote the lifetime of an inner block if it has destructions
+         associated with it. */
+      keep_block_object_lifetime = TRUE;
+    } else if (block_cfdp->variant.block.is_catch_block) {
+      /* The lifetime of a try block or catch clause is retained in the IL,
+         even if it has no destructions. */
+      keep_block_object_lifetime = TRUE;
+    } else {
+      keep_block_object_lifetime = FALSE;
+    }  /* if */
+    /* Loop through any olk_block_after_label lifetimes that may belong to the
+       block that is being terminated. */
+    while (curr_object_lifetime != block_olp) {
+      check_assertion(curr_object_lifetime->kind ==
+                              (an_object_lifetime_kind)olk_block_after_label);
+      promote_from = curr_object_lifetime;
+      promote_to = curr_object_lifetime->parent_lifetime;
+      /* Pop the block-after-label object lifetime.  If, after it's popped,
+         it's no longer in the IL, we'll need to promote pointers that
+         reference it. */
+      if (pop_object_lifetime()) {
+        /* Popping the object lifetime did not result in its being removed
+           from the IL, so labels and gotos that reference it don't need to
+           have their pointers updated.  This means the block lifetime will
+           be retained. */
+        keep_block_object_lifetime = TRUE;
+      } else if (block_cfdp->variant.block.goto_count != 0 ||
+                 block_cfdp->variant.block.any_labels) {
+        /* Promote the label and goto lifetime pointers. */
+        promote_label_and_goto_lifetimes(block_cfdp, promote_from, promote_to);
+      }  /* if */
+      check_assertion(promote_to == curr_object_lifetime);
+    }  /* while */
+    /* At this point all the promotions have been done for the subblocks
+       created by label declarations.  Now do the top-level lifetime of the
+       block -- if required. */
+    if (block_cfdp->variant.block.goto_count != 0 ||
+        block_cfdp->variant.block.any_labels) {
+      if (!keep_block_object_lifetime &&
+          is_useless_object_lifetime(block_olp)) {
+        promote_to = block_olp->parent_lifetime;
+        check_assertion_str2(
+                    promote_to->kind == (an_object_lifetime_kind)olk_block ||
+                    promote_to->kind ==
+                            (an_object_lifetime_kind)olk_block_after_label ||
+                    promote_to->kind == (an_object_lifetime_kind)olk_try_block,
+                    "fixup_curr_block_labels_and_gotos:",
+                    "bad parent of curr block lifetime");
+        promote_label_and_goto_lifetimes(block_cfdp, block_olp, promote_to);
+        /* Null out the lifetime pointer in the block control flow entry.
+           "NULL" means that the lifetimes of any labels or statements within
+           are still subject to further promotion. */
+        block_cfdp->variant.block.object_lifetime = NULL;
+      }  /* if */
+    }  /* if */
+  }  /* if */
+  db_exit();
+}  /* fixup_curr_block_labels_and_gotos */
+
+
+static void remove_unneeded_set_vla_size_control_flow_entries(
+                                           a_control_flow_descr_ptr  cfdp)
+/*
+Examine the control flow entries immediately preceding the indicated entry,
+which should point to a vla-decl statement.  Each preceding entry that is
+associated with a set-vla-size statement belonging to the same declaration
+as the vla-decl statement can be deleted.  For example,
+    void f(int n) {
+      int a[n];
+      typedef int T[n];
+      T b;
+    }
+The statements generated for this declaration are:
+    set-vla-size
+    vla-decl
+    set-vla-size
+    vla-decl
+and for each a cfdk_init control-flow entry is generated.  The first two
+statements belong to the declaration of a; the third and fourth to the
+declarations of T and b, respectively.  The control-flow entry pointing at
+the first set-vla-size statement is removed, but the one pointing at the
+second is not.  The reason for removing superfluous entries is to avoid
+issuing redundant errors for branching around the declarations.  (The
+set-vla-size statements are generated in declarator, which doesn't know what
+the context of the array declarator is; the simplest approach is just to put
+them out and then remove them if they prove superfluous.)
+*/
+{
+  a_statement_ptr           sp, prev_sp;
+  a_control_flow_descr_ptr  prev;
+
+  sp = cfdp->variant.init.statement;
+  check_assertion(sp->kind == (a_statement_kind)stmk_vla_decl);
+  /* A multidimensional array may have more than one variable dimension, and
+     so more than one set-vla-size statement.  Therefore the checking is done
+     inside a loop. */
+  for (;;) {
+    prev = cfdp->prev;
+    if (prev != NULL && prev->kind == (a_control_flow_descr_kind)cfdk_init) {
+      prev_sp = prev->variant.init.statement;
+      if (prev_sp->kind == (a_statement_kind)stmk_set_vla_size) {
+        /* The preceding entry is indeed a cfdk_init that points to a
+           set-vla-size statement. */
+        a_type_ptr           tp = sp->variant.vla.variant.variable->type;
+        a_vla_dimension_ptr  vdp = prev_sp->variant.vla_dimension;
+        a_boolean            match = FALSE;
+
+        /* Look at each dimension of the variable length array, looking for
+           a match with the set-vla-size statement. */
+        while (is_array_type(tp) &&
+               !(tp->kind == (a_type_kind)tk_typeref &&
+                 typeref_is_typedef(tp))) {
+          a_type_ptr  unqualified_tp = skip_typerefs(tp);
+          if (same_entities(vdp->type, unqualified_tp)) {
+            match = TRUE;
+            break;
+          }  /* if */
+          /* No match -- advance to the array element, which may itself be
+             an array. */
+          tp = array_element_type(tp);
+        }  /* while */
+        if (match) {
+          /* Remove the superfluous control-flow entry. */
+          remove_control_flow_descr(prev);
+          /* Continue the loop, in case there's another dimension to
+             check. */
+          continue;
+        }  /* if */
+      }  /* if */
+    }  /* if */
+    /* Assume one pass, unless there was a match and prev was removed from
+       the control flow list. */
+    break;
+  }  /* for */
+}  /* remove_unneeded_set_vla_size_control_flow_entries */
+
+
+static void add_to_control_flow_descr_list(a_control_flow_descr_ptr  new_cfdp)
+/*
+Add new_cfdp to the end of control_flow_descr_list.  This typically involves
+setting its prev and parent pointers (its next pointer will be NULL), and
+setting end_of_control_flow_descr_list to point to it.  If it is a goto or
+label entry, its addition may produce changes to fields of parent (and
+grandparent, etc.) entries.  In some cases it will not be added to the list
+at all and will even cause other entries to be removed -- for instance, if
+appending an end-of-block entry will result in an empty block, or if the
+completed block would have no labels or gotos, the block can be eliminated,
+because such blocks are not relevant to detecting transfer of control past
+initializing declarations.
+*/
+{
+  a_control_flow_descr_ptr  cfdp, prev_cfdp, prev_parent, parent;
+
+  db_enter(4, "add_to_control_flow_descr_list");
+#if DEBUG
+  if (debug_level >= 4) {
+    fprintf(f_debug, "Candidate to add to list: ");
+    db_cfd(new_cfdp);
+  }  /* if */
+#endif /* DEBUG */
+  if (control_flow_descr_list == NULL) {
+    /* Add this entry to the start of the list. */
+    control_flow_descr_list = new_cfdp;
+  } else {
+    prev_parent = end_of_control_flow_descr_list->parent;
+    if (new_cfdp->kind == (a_control_flow_descr_kind)cfdk_end_of_block) {
+      if (end_of_control_flow_descr_list->kind ==
+                                   (a_control_flow_descr_kind)cfdk_block) {
+        if (!C_mode()) {
+          /* If there are any block-after-label object lifetimes (which can
+             happen if this is inside a switch statement) they need to be
+             popped off the object lifetime stack. */
+          fixup_curr_block_labels_and_gotos(end_of_control_flow_descr_list);
+        }  /* if */
+        /* No need to create an empty block. */
+        remove_control_flow_descr(end_of_control_flow_descr_list);
+        free_control_flow_descr(new_cfdp);
+        goto done;
+      }  /* if */
+      if (!C_mode()) {
+        /* Fix up the object lifetime pointers for labels and gotos, if
+           necessary.  Note: this function is called even when there are no
+           gotos and labels to worry about, since there may be
+           block-after-label lifetimes to pop off the object lifetime stack. */
+        fixup_curr_block_labels_and_gotos(prev_parent);
+      }  /* if */
+      if (!prev_parent->variant.block.any_labels &&
+          prev_parent->variant.block.last_case_label == NULL &&
+          !prev_parent->variant.block.any_vla_variables &&
+          prev_parent->variant.block.goto_count == 0) {
+        /* A block with no labels and no forward gotos is being closed.  It
+           can be removed from the list -- even if it has initializations,
+           it can't be jumped into. */
+        remove_list_of_control_flow_descrs(prev_parent,
+                                           end_of_control_flow_descr_list);
+        free_control_flow_descr(new_cfdp);
+        goto done;
+      }  /* if */
+      /* No initialization remains "exposed" after the block is closed. */
+      prev_parent->variant.block.exposed_init_in_switch = FALSE;
+      /* Set the association between the end-of-block and the block -- they
+         each point to the other. */
+      new_cfdp->variant.start_of_block = prev_parent;
+      prev_parent->variant.block.end_of_block = new_cfdp;
+      /* The parent of an end-of-block entry is the same as the parent of the
+         block entry it's associated with. */
+      new_cfdp->parent = prev_parent->parent;
+      /* We have reached the end-of-block entry for a switch block.  Traverse
+         the block looking for illegal initializations -- there should be one
+         if any case labels were entered, since that occurs only if "exposed"
+         initializations exist (that is, initializations that can be jumped
+         over when the switch is executed). */
+      if (new_cfdp->variant.start_of_block->variant.block.is_switch_block &&
+          new_cfdp->variant.start_of_block->
+                                      variant.block.last_case_label != NULL) {
+        an_error_severity  severity = es_none;
+
+        /* Check for and report switch-over errors. */
+        report_switch_past_init(new_cfdp->variant.start_of_block, &severity);
+        /* Unless the initializations were of static variables only, there
+           will have been at least one diagnostic. */
+        if (severity != es_none) end_error();
+      }  /* if */
+      /* Remove all init entries in the block that trail the last label or
+         case label in the block; if there is no label or case label *all*
+         the init entries will be removed. */
+      for (cfdp = end_of_control_flow_descr_list;
+           cfdp != new_cfdp->variant.start_of_block;
+           cfdp = prev_cfdp) {
+        if (cfdp->kind == (a_control_flow_descr_kind)cfdk_label ||
+            cfdp->kind == (a_control_flow_descr_kind)cfdk_case_label ||
+            (cfdp->kind == (a_control_flow_descr_kind)cfdk_block &&
+             (cfdp->variant.block.any_labels ||
+              cfdp->variant.block.last_case_label != NULL))) {
+          /* A label, a case label, or a block containing one or the other. */
+          break;
+        } else {
+          prev_cfdp = cfdp->prev;
+          if (cfdp->kind == (a_control_flow_descr_kind)cfdk_init) {
+            if (cfdp->variant.init.is_vla_variable &&
+                cfdp->parent->variant.block.goto_count != 0) {
+              /* Leave it on the list, in case there is a forward goto that
+                 needs fixup. */
+            } else {
+              remove_control_flow_descr(cfdp);
+            }  /* if */
+          }  /* if */
+        }  /* if */
+      }  /* for */
+    } else {
+      /* This is not an end-of-block entry.  Determine its parent. */      
+      if (end_of_control_flow_descr_list->kind ==
+                                   (a_control_flow_descr_kind)cfdk_block) {
+        /* Immediate successors of a block entry have that block as a
+           parent. */
+        parent = end_of_control_flow_descr_list;
+      } else {
+        /* Immediate successors of a nonblock have the same parent as the
+           entry they follow. */
+        parent = prev_parent;
+      }  /* if */
+      new_cfdp->parent = parent;
+      switch (new_cfdp->kind) {
+        case cfdk_init:
+          /* Initialization entries in the outermost block (the function scope)
+             can simply be ignored when no forward goto has been seen. */
+          if (parent->parent == NULL &&
+              parent->variant.block.goto_count == 0) {
+            if (new_cfdp->variant.init.is_vla_variable) {
+              /* This is the declaration of a VLA object.  Leave it on the
+                 list to signal the need for deallocation later. */
+            } else {
+              free_control_flow_descr(new_cfdp);
+              goto done;
+            }  /* if */
+          }  /* if */
+          if (new_cfdp->variant.init.is_vla_variable) {
+            parent->variant.block.any_vla_variables = TRUE;
+          }  /* if */
+          /* If the initializing declaration appears within the body of a
+             switch statement, set a flag in the current block to say that
+             there is an "exposed initialization" -- i.e., one that could
+             cause an error if case selection skips past it. */
+#if 0
+	  /* Why is this flag set unconditionally?  --rma, 8/29/00 */
+#endif /* if 0 */
+          parent->variant.block.exposed_init_in_switch = TRUE;
+          break;
+        case cfdk_label:
+          /* Set the any_labels flag of the parent of a new label entry (and
+             of the parent's parent, etc.). */
+          cfdp = parent;
+          do {
+            if (cfdp->variant.block.any_labels) {
+              /* The flag will already have been set further up the parent
+                 chain. */
+              break;
+            } else {
+              cfdp->variant.block.any_labels = TRUE;
+              cfdp = cfdp->parent;
+            }  /* if */
+          } while (cfdp != NULL);
+          break;
+        case cfdk_case_label:
+          if (check_for_branch_into_try_or_catch_block(
+                                  new_cfdp, (a_control_flow_descr_ptr)NULL)) {
+            /* Case label is within a handler or try block and the switch
+               statement with which it is associated is outside.  The error
+               has already been issued. */
+            free_control_flow_descr(new_cfdp);
+            goto done;
+          }  /* if */
+          if (!parent->variant.block.exposed_init_in_switch) {
+            /* There is no initializing declaration that would be jumped over
+               to reach this case label, so don't bother putting it on the
+               list.  This is done for reasons of economy -- the more trimmed
+               the list, the easier it is to search. */
+            free_control_flow_descr(new_cfdp);
+            goto done;
+          }  /* if */
+          /* Record the fact that a case label has been entered on each of
+             the blocks on the parent chain, up to the switch block itself. */
+          for (cfdp = parent; ; cfdp = cfdp->parent) {
+            check_assertion(cfdp != NULL &&
+                            (cfdp->variant.block.is_switch_block ||
+                             cfdp->variant.block.is_switch_subblock));
+            cfdp->variant.block.exposed_init_in_switch = FALSE;
+            cfdp->variant.block.last_case_label = new_cfdp;
+            if (cfdp->variant.block.is_switch_block) break;
+          }  /* for */
+          break;
+        case cfdk_goto:
+          /* Increment the goto_count field of the parent of a new goto entry
+             (and of the parent's parent, etc.). */
+          cfdp = parent;
+          do {
+            ++(cfdp->variant.block.goto_count);
+            cfdp = cfdp->parent;
+          } while (cfdp != NULL);
+          break;
+        case cfdk_block:
+          if (!new_cfdp->variant.block.is_switch_block) {
+            if (parent->variant.block.is_switch_block ||
+                parent->variant.block.is_switch_subblock) {
+              new_cfdp->variant.block.is_switch_subblock = TRUE;
+              new_cfdp->variant.block.exposed_init_in_switch =
+                          parent->variant.block.exposed_init_in_switch;
+            }  /* if */
+          }  /* if */
+          if (parent->variant.block.is_within_catch_or_try_block) {
+            new_cfdp->variant.block.is_within_catch_or_try_block = TRUE;
+          }  /* if */
+          break;
+        default:
+          unexpected_condition();
+      }  /* switch */
+    }  /* if */
+#if DEBUG
+    if (debug_level >= 5) {
+      fprintf(f_debug, "Adding:  ");
+      db_cfd_and_parents(new_cfdp);
+    }  /* if */
+#endif /* DEBUG */
+    /* Actually append it to the list. */
+    end_of_control_flow_descr_list->next = new_cfdp;
+    new_cfdp->prev = end_of_control_flow_descr_list;
+  }  /* if */
+  /* Set the tail pointer to point to the new entry. */
+  end_of_control_flow_descr_list = new_cfdp;
+  /* If the current entry represents a vla-decl statement, remove any
+     entries representing set-vla-size statements that belong to the same
+     declaration. */
+  if (vla_enabled &&
+      new_cfdp->kind == (a_control_flow_descr_kind)cfdk_init &&
+      new_cfdp->variant.init.statement->kind ==
+                                      (a_statement_kind)stmk_vla_decl) {
+    remove_unneeded_set_vla_size_control_flow_entries(new_cfdp);
+  }  /* if */
+#if DEBUG
+  if (db_flag_is_set("dump_control_flow")) {
+    db_cfd_with_indentation(new_cfdp);
+  }  /* if */
+#endif /* DEBUG */
+done:;
+#if DEBUG
+  if (debug_level >= 4) {
+    fprintf(f_debug, "Tail of control_flow_descr_list:\n");
+    db_cfd_list(end_of_control_flow_descr_list,10,0);
+  }  /* if */
+#endif /* DEBUG */
+  db_exit();
+}  /* add_to_control_flow_descr_list */
+
+
+/*
+Return TRUE if this block statement is bound to an object lifetime and
+must therefore be a cfront dependent statement (a dependent statement for
+which no scope is created).  Note: this test is only reliable
+while the corresponding structured statement is on the structured statement
+stack -- i.e., between calls of push_stmt_stack and pop_stmt_stack.
+*/
+#define block_stmt_is_cfront_dependent_stmt(sp)                        \
+  ((sp)->variant.block.extra_info->lifetime != NULL)
+
+
+static a_boolean is_primary_block_of_switch_statement(
+                                     a_struct_stmt_stack_entry_ptr  sssep)
+/*
+Return TRUE if sssep points to a structured-statement-stack entry for a
+compound statement that is the primary block of the switch statement, either
+because that's the way it was written -- switch (x) { ... } -- or because a
+block was inserted by the compiler (which occurs in C++ only).  This routine
+is not called for the top-level compound statement of a function.
+*/
+{
+  a_boolean  is_switch_block = FALSE;
+
+  if (sssep->kind == ssk_compound) {
+    check_assertion(depth_stmt_stack > 0);
+    /* See if the compound statement is nested immediately within a switch
+       statement.  Note that in C mode it's necessary to do a further check,
+       to rule out cases like this:
+         switch (x) case 1: { ... }
+    */
+    if ((sssep-1)->kind == ssk_switch &&
+        sssep->statement ==
+                  (sssep-1)->statement->variant.switch_stmt.body_statement) {
+      is_switch_block = TRUE;
+    }  /* if */
+  }  /* if */
+  return is_switch_block;
+}  /* is_primary_block_of_switch_statement */
+
+
+static void add_statement_list(a_statement_ptr  sp,
+                               a_boolean        reachable)
+/*
+Link the given list of statements onto the end of the current statement
+sequence.  If the first statement of the given list is reachable, reachable
+should be set to TRUE.
+*/
+{
+  a_boolean                     is_list = (sp->next != NULL);
+  a_struct_stmt_stack_entry_ptr sssep;
+  a_statement_ptr               ssp;
+  a_statement_ptr               *head_ptr;
+  a_boolean                     statement_list_allowed;
+  a_statement_ptr               extra_block;
+  a_statement_ptr               temp_stmt;
+#if MICROSOFT_EXTENSIONS_ALLOWED
+  a_boolean                     in_guarded_statement_of_microsoft_try = FALSE;
+#endif /* MICROSOFT_EXTENSIONS_ALLOWED */
+
+  db_enter(4, "add_statement_list");
+  /* Find the header pointer for the statement list for the current
+     structured statement. */
+#if CHECKING
+  if (depth_stmt_stack < 0) {
+    internal_error("add_statement_list: struct_stmt_stack is empty");
+  }  /* if */
+#endif /* CHECKING */
+  sssep = &struct_stmt_stack[depth_stmt_stack];
+  if (depth_stmt_stack > 0 &&
+      is_primary_block_of_switch_statement(sssep)) {
+    /* A block that is the primary statement of a switch should be ignored;
+       statements should be added to the switch itself. */
+    sssep--;
+  }  /* if */
+  statement_list_allowed = FALSE;
+  if (sssep->extra_block != NULL) {
+    /* An extra block statement has already been added under the primary
+       statement.  The instruction should be added under this extra block. */
+    head_ptr = &sssep->extra_block->variant.block.statements;
+    statement_list_allowed = TRUE;
+  } else {
+    ssp = sssep->statement;
+    switch(ssp->kind) {
+      case stmk_if:
+        if (sssep->in_else_of_if) {
+          head_ptr = &ssp->variant.if_stmt.else_statement;
+        } else {
+          head_ptr = &ssp->variant.if_stmt.then_statement;
+        }  /* if */
+        break;
+      case stmk_while:
+      case stmk_end_test_while:
+        head_ptr = &ssp->variant.loop_statement;
+        break;
+      case stmk_for:
+        if (sssep->for_init) {
+          head_ptr = &ssp->variant.for_loop.extra_info->initialization;
+        } else {
+          head_ptr = &ssp->variant.for_loop.statement;
+        }  /* if */
+        break;
+      case stmk_switch:
+        if (sssep->curr_switch_clause == NULL) {
+          /* There is no current switch clause, so add statements to the
+             body_statement of the switch (this is unusual). */
+          head_ptr = &ssp->variant.switch_stmt.body_statement;
+        } else {
+          head_ptr = &sssep->curr_switch_clause->statements;
+          statement_list_allowed = TRUE;
+        }  /* if */
+        break;
+      case stmk_block:
+        head_ptr = &ssp->variant.block.statements;
+        statement_list_allowed = TRUE;
+        break;
+      case stmk_try_block:
+        head_ptr = &ssp->variant.try_block->statement;
+        break;
+#if MICROSOFT_EXTENSIONS_ALLOWED
+      case stmk_microsoft_try:
+        if (sssep->in_cleanup_statement_of_microsoft_try) {
+          head_ptr = &ssp->variant.microsoft_try->cleanup_statement;
+        } else {
+          head_ptr = &ssp->variant.microsoft_try->guarded_statement;
+          in_guarded_statement_of_microsoft_try = TRUE;
+        }  /* if */
+        break;
+#endif /* MICROSOFT_EXTENSIONS_ALLOWED */
+#if CHECKING
+      default:
+        internal_error(
+             "add_statement_list: bad stmt kind in struct stmt stack");
+#endif /* CHECKING */
+    }  /* switch */
+  }  /* if */
+
+  /* See if the statement can be attached under the existing statement. */
+  if ((*head_ptr != NULL || is_list) && !statement_list_allowed) {
+    /* Sometimes, the structured statement already has a statement attached
+       to it, and it is not a statement to which a list of statements may
+       be attached.  This happens in rare cases like
+
+         if (a) b: c = 1;
+
+       i.e., the dependent statement of the "if" is labeled, and therefore
+       two dependent statements are required under the if, which only allows
+       one.  It also happens for "continue" labels.  For cases like this,
+       we create an additional block to contain the list of statements. 
+       If the dependent statement is a block (because the source dependent
+       statement is a block), that block is used.
+       A similar approach is also needed if more than one statement is
+       being appended. */
+    if (*head_ptr != NULL &&
+        (*head_ptr)->kind == (a_statement_kind)stmk_block &&
+        ((*head_ptr)->variant.block.extra_info->assoc_scope == NULL
+#if MICROSOFT_EXTENSIONS_ALLOWED
+         /* Avoid adding a new block for the continue label of a Microsoft
+            __try, because the top-level variables in the __try are visible
+            in the __except expression. */
+         || in_guarded_statement_of_microsoft_try
+#endif /* MICROSOFT_EXTENSIONS_ALLOWED */
+                                                                   ) &&
+        !block_stmt_is_cfront_dependent_stmt(*head_ptr)) {
+      /* There is an existing block from a source construct.  Find the 
+         end of its statement list, and add there.  Note that blocks that
+         contain declarations are ruled out: we don't want to add a
+         statement inside such a block.  (That's especially true in
+         C++, where the end of the block may kick off destructor calls
+         which must be done before the statement being added is executed.)
+         Also note that the top compound statement of a switch never has
+         an associated scope at this point (the scope gets added at the
+         closing brace), so it's acceptable, which is what we want. */
+      extra_block = *head_ptr;
+      temp_stmt = extra_block->variant.block.statements;
+      if (temp_stmt != NULL) {
+        while (temp_stmt->next != NULL) temp_stmt = temp_stmt->next;
+      }  /* if */
+      sssep->last_dep_statement = temp_stmt;
+      if (reachable) {
+        /* The end of the block is reachable if the new statement is
+           reachable.  This is important because continue labels are
+           always reachable. */
+        extra_block->variant.block.extra_info->end_of_block_reachable = TRUE;
+      }  /* if */
+    } else {
+      /* Create a new block to allow additional statements. */
+      extra_block = alloc_statement((a_statement_kind)stmk_block);
+      /* This doesn't get added to the source sequence list; it's not
+         in the source. */
+      extra_block->variant.block.statements = *head_ptr;
+      *head_ptr = extra_block;
+    }  /* if */
+    head_ptr = &extra_block->variant.block.statements;
+    sssep->extra_block = extra_block;
+  }  /* if */
+  /* Add the new statement to the end of the statement list for the
+     current level of the structured statement stack.  Even unreachable
+     code is kept. */
+  if (*head_ptr == NULL) {
+    /* Add the statement as the first statement on the list. */
+    *head_ptr = sp;
+  } else {
+    if (sssep->last_dep_statement == NULL) {
+      /* If the last pointer is NULL, find the last statement in the list
+         and set the pointer to it.  This is needed when switching back to
+         a statement list that already has some statements in it (e.g.,
+         after a break statement in a switch). */
+      temp_stmt = *head_ptr;
+      while (temp_stmt->next != NULL) temp_stmt = temp_stmt->next;
+      sssep->last_dep_statement = temp_stmt;
+    }  /* if */
+    sssep->last_dep_statement->next = sp;
+  }  /* if */
+  temp_stmt = sp;
+  while (temp_stmt->next != NULL) temp_stmt = temp_stmt->next;
+  sssep->last_dep_statement = temp_stmt;
+  db_exit();
+}  /* add_statement_list */
+
+
+a_statement_ptr add_statement_at_stmt_pos(a_statement_kind   kind,
+                                          a_source_position  *stmt_pos)
+/*
+Allocate a statement of the indicated kind, record the statement
+source position specified in *stmt_pos, and link it onto the end of
+the current statement sequence.
+*/
+{
+  a_statement_ptr  sp;
+
+  db_enter(5, "add_statement_at_stmt_pos");
+  /* Maintain the code reachable flag.  Labels are always reachable. */
+  if (kind == (a_statement_kind)stmk_label) set_reachable(curr_reachability);
+
+  /* Allocate the statement entry. */
+  sp = alloc_statement(kind);
+  /* Set the position from *stmt_pos. */
+  set_stmt_source_position(sp->position, *stmt_pos);
+
+  /* Append the statement. */
+  add_statement_list(sp, curr_reachability.reachable);
+
+  /* Turn off curr_reachability if the current statement is an
+     unconditional branch. */
+  if (kind == (a_statement_kind)stmk_goto   ||
+#if GNU_EXTENSIONS_ALLOWED
+      kind == (a_statement_kind)stmk_assigned_goto ||
+#endif /* GNU_EXTENSIONS_ALLOWED */
+      kind == (a_statement_kind)stmk_return) {
+    set_unreachable(curr_reachability);
+  }  /* if */
+  if (kind == (a_statement_kind)stmk_init ||
+#if REPRESENT_EMPTY_STATEMENTS_IN_IL
+      kind == (a_statement_kind)stmk_empty ||
+#endif /* REPRESENT_EMPTY_STATEMENTS_IN_IL */
+#if GENERATE_SOURCE_SEQUENCE_LISTS
+      kind == (a_statement_kind)stmk_decl ||
+#endif /* GENERATE_SOURCE_SEQUENCE_LISTS */
+      kind == (a_statement_kind)stmk_set_vla_size) {
+    /* Not an executable statement. */
+  } else {
+    /* Anything else is an executable statement.  Set a flag indicating
+       that an executable statement has been seen in the current block. */
+    struct_stmt_stack[depth_stmt_stack].any_exec_statement_seen = TRUE;
+  }  /* if */
+  db_exit();
+  return(sp);
+}  /* add_statement_at_stmt_pos */
+
+
+/*
+Call add_statement_at_stmt_pos using pos_curr_token as statement source
+position.
+*/
+#define add_statement(kind) add_statement_at_stmt_pos((kind), &pos_curr_token)
+
+
+void update_init_statement_control_flow(a_statement_ptr  sp)
+/*
+An stmk_init or stmk_set_vla_size statement is being added to the IL.  Add
+an entry to the control_flow_descr_list to point to it.  This will be part
+of the information used to diagnose transfers of control over initializing
+declarations.
+*/
+{
+  a_control_flow_descr_ptr  cfdp;
+
+  check_assertion(sp->kind == (a_statement_kind)stmk_init ||
+                  sp->kind == (a_statement_kind)stmk_vla_decl ||
+                  sp->kind == (a_statement_kind)stmk_set_vla_size);
+  cfdp = alloc_control_flow_descr((a_control_flow_descr_kind)cfdk_init);
+  cfdp->variant.init.statement = sp;
+  if (sp->kind == (a_statement_kind)stmk_init) {
+    cfdp->variant.init.variable = sp->variant.dynamic_init->variable;
+  } else if (sp->kind == (a_statement_kind)stmk_vla_decl &&
+             !sp->variant.vla.is_typedef_decl &&
+             is_vla_type(sp->variant.vla.variant.variable->type)) {
+    cfdp->variant.init.variable = sp->variant.vla.variant.variable;
+    cfdp->variant.init.is_vla_variable = TRUE;
+  }  /* if */
+  add_to_control_flow_descr_list(cfdp);
+}  /* update_init_statement_control_flow */
+
+
+#if GENERATE_SOURCE_SEQUENCE_LISTS
+
+static void decl_statement(a_boolean  marked_as_gnu_extension)
+/*
+Unless one is already active, put out an stmk_decl statement to mark the
+start of a sequence of declarations.  If marked_as_gnu_extension is TRUE,
+the __extension__ keyword was scanned just before the upcoming declaration.
+*/
+{
+  a_struct_stmt_stack_entry_ptr  sssep;
+  a_statement_ptr                sp = NULL;
+  a_source_sequence_entry_ptr    prev_ssep, ssep;
+
+  db_enter(4, "decl_statement");
+  if (!source_sequence_entries_disallowed) {
+    /* We are in a context in which source sequence entries are being
+       generated. */
+    sssep = &struct_stmt_stack[depth_stmt_stack];
+    sp = sssep->curr_decl_statement;
+    if (sp == NULL) {
+      /* This is the first of a string of one or more declarations.  Create
+         the stmk_decl pseudo statement and update the structured statement
+         stack. */
+      sp = add_statement((a_statement_kind)stmk_decl);
+      sssep->curr_decl_statement = sp;
+      /* Remember the most recently entered source sequence entry on the list
+         for the current function.  It will be used to find the source
+         sequence entry corresponding to the current declaration. */
+      prev_ssep = scope_stack[depth_scope_stack].end_of_source_sequence_list;
+    } else {
+      /* The top of the structured statement stack already points to a
+         decl-statement, meaning the current declaration is within (i.e., not
+         at the start of) a string of declarations. */
+      if (sp->source_sequence_entry != NULL) {
+        /* Normal case -- previous declaration was as expected. */
+        prev_ssep = NULL;
+      } else {
+        /* The initial declaration must not have resulted in a source sequence
+           entry's being added to the list.  Proceed as if this were the first
+           declaration. */
+        prev_ssep = scope_stack[depth_scope_stack].end_of_source_sequence_list;
+      }  /* if */
+    }  /* if */
+    /* Back up over empty source sequence entries (they may be deleted later)
+       and those that represent pragmas or macros. */
+    while (prev_ssep != NULL) {
+      an_il_entry_kind  kind = ss_entry_kind(prev_ssep);
+      if (kind == (an_il_entry_kind)iek_none ||
+#if RECORD_MACROS_IN_IL
+          kind == (an_il_entry_kind)iek_macro ||
+#endif /* RECORD_MACROS_IN_IL */
+          kind == (an_il_entry_kind)iek_pragma) {
+        prev_ssep = prev_ssep->prev;
+      } else {
+        /* We've found a source sequence entry that can help us find the
+           source sequence entry to point to from the decl statement. */
+        break;
+      }  /* if */
+    }  /* while */
+#if DEBUG
+    if (prev_ssep != NULL) {
+      if (debug_level >= 4 || db_flag_is_set("dump_decl_stmt")) {
+        fputs("before calling declaration, ss list starting at prev_ssep:\n",
+              f_debug);
+        db_ss_list(prev_ssep);
+      }  /* if */
+    }  /* if */
+#endif /* if DEBUG */
+  }  /* if */
+  /* Now process the declaration. */
+  local_declaration(marked_as_gnu_extension);
+  if (!source_sequence_entries_disallowed) {
+    /* Update the source sequence entry pointer, if required. */
+    if (sp->source_sequence_entry != NULL) {
+      /* The decl-statement already has a pointer to the source sequence entry
+         for the first declaration. */
+    } else {
+      /* In the ordinary case, prev_ssep->next is the source sequence entry
+         to which the stmk_decl statement should refer.  However, if any
+         pragmas have intervened, we advance past any that are not explicitly
+         bound to the next declaration.  Macros are also skipped -- they
+         should not be pointed to by the stmk_decl statement. */
+      if (prev_ssep == NULL) {
+        ssep = scope_stack[depth_scope_stack].source_sequence_list;
+      } else {
+        ssep = prev_ssep->next;
+      }  /* if */
+      while (ssep != NULL) {
+        if (ss_entry_kind(ssep) == (an_il_entry_kind)iek_pragma) {
+          /* The source sequence entry represents a pragma.  See if it's
+             a binds-to-next-decl pragma. */
+          a_pragma_kind  pkind = ((a_pragma_ptr)ssep->entity.ptr)->kind;
+          if (pragma_description_for_pragma_kind[(int)pkind]->
+                                                        may_bind_to_decl) {
+            /* Point the decl-statement at this source sequence entry, since
+               it is the first associated with the declaration. */
+            break;
+          } else {
+            /* It's a pragma but not a binds-to-next-decl pragma, so skip
+               past it. */
+            ssep = ssep->next;
+          }  /* if */
+        } else if (ss_entry_kind(ssep) == (an_il_entry_kind)iek_none) {
+          /* Ignore it.  It may be associated with a pragma that has not
+             yet been processed. */
+          ssep = ssep->next;
+#if RECORD_MACROS_IN_IL
+        } else if (ss_entry_kind(ssep) == (an_il_entry_kind)iek_macro) {
+          ssep = ssep->next;
+#endif /* RECORD_MACROS_IN_IL */
+        } else {
+          /* Assume this to be the source sequence entry created by the
+             declaration. */
+          break;
+        }  /* if */
+      }  /* for */
+      sp->source_sequence_entry = ssep;
+#if DEBUG
+      if (debug_level >= 4 || db_flag_is_set("dump_decl_stmt")) {
+        a_source_sequence_entry_ptr  ss_list;
+
+        if (prev_ssep != NULL) {
+          ss_list = prev_ssep;
+        } else {
+          ss_list = scope_stack[depth_scope_stack].source_sequence_list;
+        }  /* if */
+        fprintf(f_debug, "after calling declaration, ss list%s%s",
+                         prev_ssep == NULL ? "" : " starting at prev_ssep",
+                         ss_list == NULL ? " is empty, " : ":\n");
+        if (ss_list != NULL) db_ss_list(ss_list);
+        fprintf(f_debug, "decl statement points at%s",
+                           ssep == NULL ? " NULL\n" : ":\n  ");
+        if (ssep != NULL) db_source_sequence_entry(ssep);
+      }  /* if */
+#endif /* if DEBUG */
+    }  /* if */
+  }  /* if */
+  db_exit();
+}  /* decl_statement */
+
+
+/*
+If there is a currently active decl-statement, "terminate" it by removing it
+from the structured statement stack entry.
+*/
+#define wrapup_decl_statement()						\
+{ if (depth_stmt_stack != -1) {						\
+    struct_stmt_stack[depth_stmt_stack].curr_decl_statement = NULL;	\
+  }									\
+}  /* wrapup_decl_statement */
+
+
+static void stmt_update_source_sequence_entry(
+                                          a_statement_ptr              sp,
+                                          a_source_sequence_entry_ptr  ssep) {
+  if (!source_sequence_entries_disallowed) {
+    if (C_dialect == C_dialect_cplusplus) {
+      /* If the previous statement was a decl-statement, deactivate it. */
+      wrapup_decl_statement();
+    }  /* if */
+    f_update_source_sequence_list((char *)sp, iek_statement, ssep);
+  }  /* if */
+}  /* if */
+
+
+static void stmt_update_source_sequence_list(a_statement_ptr  sp)
+/*
+Allocate a source sequence entry for statement sp and add it to the list for
+the current function scope.
+*/
+{
+  if (!source_sequence_entries_disallowed) {
+    if (C_dialect == C_dialect_cplusplus) {
+      /* If the previous statement was a decl-statement, deactivate it. */
+      wrapup_decl_statement();
+    }  /* if */
+    f_update_source_sequence_list((char *)sp, iek_statement,
+                                  (a_source_sequence_entry_ptr)NULL);
+  }  /* if */
+}  /* stmt_update_source_sequence_list */
+
+#else /* !GENERATE_SOURCE_SEQUENCE_LISTS */
+
+#define decl_statement(marked_as_gnu_extension)                       \
+  local_declaration(marked_as_gnu_extension)
+#define wrapup_decl_statement()                    /* Nothing */
+#define stmt_update_source_sequence_list(sp)       /* Nothing */
+
+#endif /* GENERATE_SOURCE_SEQUENCE_LISTS */
+
+static a_statement_ptr collect_vla_dealloc_stmts(
+                                              a_control_flow_descr_ptr  start,
+                                              a_control_flow_descr_ptr  end)
+/*
+Create a list (possibly NULL) of vla-dealloc statements for each vla-decl
+statement in the current block that represents the declaration (and
+therefore allocation) of a VLA object.  The vla-decl statements are located
+by traversing the control-flow list backwards from *start to *end.
+*/
+{
+  a_control_flow_descr_ptr  cfdp, parent, end_parent, stop_at;
+  a_statement_ptr           dealloc_stmt, first = NULL, last;
+  a_boolean                 done;
+
+  db_enter(4, "collect_vla_dealloc_stmts");
+  check_assertion(vla_dealloc_statements_in_il);
+#if DEBUG
+  if (debug_level == 4) {
+    fputs("  start = ", f_debug);
+    db_cfd(start);
+    fputs("  end = ", f_debug);
+    if (end == NULL) {
+      fputs("NULL\n", f_debug);
+    } else {
+      db_cfd(end);
+    } /* if */
+  }  /* if */
+#endif /* DEBUG */
+  cfdp = start;
+  parent = cfdp->parent;
+  if (end == NULL) {
+    end = control_flow_descr_list;
+    end_parent = NULL;
+  } else {
+    end_parent = end->parent;
+  }  /* if */
+  /* Step through control-flow entries from "start" to "end", which means
+     stepping backwards.  As an optimization, blocks that are marked as
+     having no VLA variable declarations are bypassed. */
+  done = (parent == NULL);
+  while (!done) {
+    check_assertion(parent != NULL);
+    if (!parent->variant.block.any_vla_variables) {
+#if DEBUG
+      if (debug_level == 4) {
+        fputs("  skipping block (no vla vars): ", f_debug);
+        db_cfd(parent);
+      }  /* if */
+#endif /* DEBUG */
+      if (parent == end_parent) {
+        done = TRUE;
+      } else {
+        cfdp = parent;
+        if (parent == end) done = TRUE;
+        parent = parent->parent;
+      }  /* if */
+    } else {
+      if (parent == end_parent) {
+	stop_at = end;
+      } else {
+        stop_at = parent;
+      }  /* if */
+#if DEBUG
+      if (debug_level == 4) {
+        fputs("  inner loop: first entry = ", f_debug);
+        db_cfd(cfdp);
+        fputs("  stop_at = ", f_debug);
+        db_cfd(stop_at);
+      }  /* if */
+#endif /* DEBUG */
+      /* Back up from *cfdp to *stop_at, looking for VLA variable
+         declarations. */
+      while (cfdp != stop_at) {
+        if (cfdp->kind == (a_control_flow_descr_kind)cfdk_init) {
+          if (cfdp->variant.init.is_vla_variable) {
+            /* The declaration of a VLA variable has been located.  Create a
+               new statement to represent its deallocation. */
+            dealloc_stmt = alloc_statement((a_statement_kind)stmk_vla_dealloc);
+            dealloc_stmt->variant.vla_variable = cfdp->variant.init.variable;
+            /* Append it to the collected list. */
+            if (first == NULL) {
+              first = last = dealloc_stmt;
+            } else {
+              last->next = dealloc_stmt;
+              last = last->next;
+            }  /* if */
+#if DEBUG
+            if (debug_level >= 4) {
+              fputs("  adding vla-dealloc statement for \"", f_debug);
+              db_name(&dealloc_stmt->variant.vla_variable->source_corresp);
+              fputs("\"\n", f_debug);
+            }  /* if */
+#endif /* DEBUG */
+          }  /* if */
+        } else if (cfdp->kind ==
+                          (a_control_flow_descr_kind)cfdk_end_of_block) {
+          /* Skip a nested block. */
+          cfdp = cfdp->variant.start_of_block;
+#if DEBUG
+          if (debug_level == 4) {
+            fputs("  skipping nested block: ", f_debug);
+            db_cfd(cfdp);
+          }  /* if */
+#endif /* DEBUG */
+        }  /* if */
+        cfdp = cfdp->prev;
+#if DEBUG
+        if (debug_level == 4) {
+          fputs("  inner loop: next entry = ", f_debug);
+          db_cfd(cfdp);
+        }  /* if */
+#endif /* DEBUG */
+      }  /* while */
+      /* cpfe now points to the start of a block.  Keep stepping through
+         its parent block, if appropriate. */
+      if (cfdp == end) {
+        done = TRUE;
+      } else {
+        parent = cfdp->parent;
+      }  /* if */
+    }  /* if */
+  }  /* while */
+  db_exit();
+  return first;
+}  /* collect_vla_dealloc_stmts */
+
+
+static void add_vla_dealloc_stmts(a_control_flow_descr_ptr  start,
+                                  a_control_flow_descr_ptr  end,
+                                  a_boolean                 is_goto)
+/*
+Add a vla-dealloc statement to the statements list for each vla-decl
+statement in the current block that represents the declaration (and
+therefore allocation) of a VLA object.  The vla-decl statements are located
+by traversing the control-flow list backwards from *start to *end.  is_goto
+is TRUE if vla-dealloc statements are to be inserted in front of *start,
+which is a goto statement.  (It can be a goto statement even when is_goto
+is FALSE.)
+*/
+{
+  a_statement_ptr           dealloc_stmts;
+
+  db_enter(5, "add_vla_dealloc_stmts");
+  dealloc_stmts = collect_vla_dealloc_stmts(start, end);
+
+  if (dealloc_stmts == NULL) {
+    /* Nothing to do. */
+  } else if (!is_goto) {
+    /* If the deallocation point is the end of a block or a return statement,
+       the deallocation statements are just added to the end of the statements
+       list. */
+    add_statement_list(dealloc_stmts, curr_reachability.reachable);
+  } else {
+    /* If the allocation point is a goto statement, the
+       deallocation statement needs to be inserted immediately
+       before the goto.  The trick is to turn the goto into a
+       block statement with a single statement in its list
+       (namely, the goto).  One or more vla-dealloc statements can
+       then be inserted before it -- local variable insert_point
+       is used to remember the point if multiple vla-decl
+       statements are found. */
+    a_statement_ptr  block_stmt, copy_of_goto_stmt;
+    /* Save the address of the goto statement in "block_stmt".
+       It will become a block statement with the call of
+       change_statement_into_block. */
+    block_stmt = start->variant.goto_statement.ptr;
+    change_statement_into_block(block_stmt, &copy_of_goto_stmt);
+    /* Reset the control flow entry pointing at the goto statement to use the
+       new pointer. */
+    start->variant.goto_statement.ptr = copy_of_goto_stmt;
+    /* Link the deallocation statement into the block. */
+    block_stmt->variant.block.statements = dealloc_stmts;
+    /* Find the end of the list of deallocation statements to link the copied
+       goto statement after it. */
+    while (dealloc_stmts->next != NULL) {
+      dealloc_stmts = dealloc_stmts->next;
+    }  /* while */
+    dealloc_stmts->next = copy_of_goto_stmt;
+  }  /* if */
+  db_exit();
+}  /* add_vla_dealloc_stmts */
+
+
+static void add_vla_dealloc_stmts_for_block(a_control_flow_descr_ptr  cfdp)
+/*
+Add vla-dealloc statements to the end of the statements list for declarations
+of VLA objects found within the current block, between *cfdp and the beginning
+of the block to which it belongs.  This routine is typically called when
+processing the normal end of a block.
+*/
+{
+  check_assertion(end_of_control_flow_descr_list == cfdp);
+  if (cfdp->kind == (a_control_flow_descr_kind)cfdk_block) {
+    /* Empty block: no need to look for VLA object initializations. */
+  } else {
+    add_vla_dealloc_stmts(cfdp, cfdp->parent, /*is_goto=*/FALSE);
+  }  /* if */
+}  /* add_vla_dealloc_stmts_for_block */
+
+
+static a_statement_ptr collect_vla_dealloc_stmts_for_function(
+                                               a_control_flow_descr_ptr  cfdp)
+/*
+Add vla-dealloc statements for all declarations of VLA objects in currently
+active scopes.  The active scopes are located by starting with *cfdp and
+backing up through the control flow list (via the parent pointer) to the
+outermost scope of the function.  This function is typically called when
+processing a return statement (implicit or explicit).
+*/
+{
+  check_assertion(end_of_control_flow_descr_list == cfdp);
+  return collect_vla_dealloc_stmts(cfdp, control_flow_descr_list);
+}  /* collect_vla_dealloc_stmts_for_function */
+
+
+static void add_vla_dealloc_stmts_for_goto(
+                                       a_control_flow_descr_ptr  goto_cfdp,
+                                       a_control_flow_descr_ptr  label_cfdp)
+/*
+Add vla-dealloc statements needed at a goto statement.  goto_cfdp describes
+the goto, and label_cfsp describes the associated label.
+*/
+{
+  a_boolean                 forward_goto;
+  a_control_flow_descr_ptr  common_parent, outermost_noncommon_parent;
+  a_control_flow_descr_ptr  goto_parent, label_parent;
+
+  db_enter(4, "add_vla_dealloc_stmts_for_goto");
+#if DEBUG
+  if (debug_level == 4) {
+    db_cfd(goto_cfdp);
+    db_cfd(label_cfdp);
+  }  /* if */
+#endif /* DEBUG */
+  /* If the last entry on the control flow list is goto_cfdp, then the
+     label has already been defined and this is a backwards goto; otherwise
+     it's a forward goto. */
+  forward_goto = (goto_cfdp != end_of_control_flow_descr_list);
+  /* Find the common parent block (that is, the innermost block that
+     contains both the label and the goto), and the outermost noncommon
+     block, which is the block (if any) that is immediately within the
+     common parent block and that contains the label, if this is a backwards
+     goto, or the goto, if this is a forward goto.  The rationale is
+     provided below. */
+  common_parent = NULL;
+  outermost_noncommon_parent = NULL;
+  /* Step from inner scope to outer, starting with the block of the goto. */
+  for (goto_parent = goto_cfdp->parent;
+       goto_parent != NULL;
+       goto_parent = goto_parent->parent) {
+    /* Step from inner scope to outer, starting with the block of the label.
+       If this is a backwards goto, the outermost noncommon parent is reset
+       each time the inner loop is entered. */
+    if (!forward_goto) outermost_noncommon_parent = NULL;
+    for (label_parent = label_cfdp->parent;
+         label_parent != NULL;
+         label_parent = label_parent->parent) {
+      /* The first block that is common to both loops is the common parent. */
+      if (goto_parent == label_parent) {
+        common_parent = goto_parent;
+        break;
+      }  /* if */
+      if (!forward_goto) outermost_noncommon_parent = label_parent;
+    }  /* for */
+    if (common_parent != NULL) break;
+    if (forward_goto) outermost_noncommon_parent = goto_parent;
+  }  /* for */
+#if DEBUG
+  if (debug_level == 4) {
+    fputs("common_parent = ", f_debug);
+    if (common_parent == NULL) {
+      fputs("NULL\n", f_debug);
+    } else {
+      db_cfd(common_parent);
+    } /* if */
+    fputs("outermost_noncommon_parent = ", f_debug);
+    if (outermost_noncommon_parent == NULL) {
+      fputs("NULL\n", f_debug);
+    } else {
+      db_cfd(outermost_noncommon_parent);
+    } /* if */
+  }  /* if */
+#endif /* DEBUG */
+  /* There are 2 orthogonal sets of criteria for determining how to search
+     for VLAs that need to be deallocated.  There is the direction of the
+     goto (forward or backwards) and the nesting relationship: (1) the goto
+     and label are in the same scope; (2) the scope of the goto is nested
+     within the scope of the label; (3) the scope of the label is nested
+     within the scope of the goto; and (4) neither scope includes the
+     other.  The 8 situations can be pictured as follows:
+
+       forward:
+         (1)          (2)           (3)          (4)
+              |           |             |            |
+              |           ----          |            ----
+             goto            |*        goto             |*
+              |             goto        |              goto
+              |              |          ----            |
+              |           ----             |         ----
+            label         |              label       |
+                        label                        ----
+                                                        |
+                                                      label
+       backwards:
+         (1)          (2)           (3)          (4)
+              |           |             |            |
+              |           |             ----         ----
+            label       label              |            |
+              |*          |*             label        label
+              |*          ----             |            |
+              |*             |*         ----         ----
+             goto          goto         |*           |*
+                                       goto          ----
+                                                        |*
+                                                       goto
+
+     The sections marked "|*" are searched for VLA declarations for which
+     deallocation statements are inserted immediately before the goto. */
+  if (forward_goto) {
+    if (goto_cfdp->parent == common_parent) {
+      /* Forward (1) and (3): no action required. */
+    } else {
+      /* Forward (2) and (4): back up from the goto to the beginning of the
+         outermost noncommon parent. */
+      check_assertion(outermost_noncommon_parent->parent == common_parent);
+      add_vla_dealloc_stmts(goto_cfdp, outermost_noncommon_parent,
+                            /*is_goto=*/TRUE);
+    }  /* if */
+  } else {
+    if (label_cfdp->parent == common_parent) {
+      /* Backwards (1) and (2): back up from the goto to the label. */
+      add_vla_dealloc_stmts(goto_cfdp, label_cfdp, /*is_goto=*/TRUE);
+    } else {
+      /* Backwards (3) and (4): back up from the goto to the end of the
+         outermost noncommon parent. */
+      check_assertion(outermost_noncommon_parent->parent == common_parent);
+      check_assertion(outermost_noncommon_parent->
+                                  variant.block.end_of_block != NULL);
+      add_vla_dealloc_stmts(goto_cfdp,
+                            outermost_noncommon_parent->
+                              variant.block.end_of_block,
+                            /*is_goto=*/TRUE);
+    }  /* if */
+  }  /* if */
+  db_exit();
+}  /* add_vla_dealloc_stmts_for_goto */
+
+
+void set_vla_size_statement(a_vla_dimension_ptr  vdp,
+                            a_source_position    *pos)
+/*
+Generate an stmk_set_vla_size statement for a variable length array
+(represented by vdp) to indicate when (at runtime) the VLA dimension
+expression is to be evaluated to fix the size of the array.
+*/
+{
+  a_statement_ptr          vla_stmt;
+
+  vla_stmt = add_statement_at_stmt_pos((a_statement_kind)stmk_set_vla_size,
+                                       pos);
+  vla_stmt->variant.vla_dimension = vdp;
+  update_init_statement_control_flow(vla_stmt);
+}  /* set_vla_size_statement */
+
+
+void warn_if_code_is_unreachable(an_error_code      error_code,
+                                 a_source_position  *err_pos)
+/*
+If the current location in the code is unreachable, generate a warning,
+using the specified diagnostic message at the specified source position.
+*/
+{
+  if (!curr_reachability.reachable) {
+    if (!curr_reachability.suppress_unreachable_warning) {
+      pos_warning(error_code, err_pos);
+      /* Suppress the warning once it has been issued. */
+      curr_reachability.suppress_unreachable_warning = TRUE;
+    }  /* if */
+  }  /* if */
+}  /* warn_if_code_is_unreachable */
+
+
+/* 
+Generate a standard warning if the current location in the code is
+unreachable.
+*/
+#define check_for_unreachable_code()                                    \
+  warn_if_code_is_unreachable(ec_code_is_unreachable, &error_position)
+
+
+/*
+Generate a warning if the current location in the code (the top of a loop)
+is unreachable.  This generates a different message than the normal
+check_for_unreachable_code, because the bodies of loops can be reached
+via branch from the bottom.
+*/
+#define check_loop_unreachable_code()                                  \
+  warn_if_code_is_unreachable(ec_loop_not_reachable, &error_position)
+
+
+static a_label_ptr alloc_temp_label(void)
+/*
+Allocate and return a pointer to a temporary label entry.
+*/
+{
+  a_label_ptr label;
+
+  label = alloc_label();
+  add_to_labels_list(label);
+
+  return (label);
+}  /* alloc_temp_label */
+
+
+static void define_label(a_label_ptr label)
+/*
+Put out the definition for the indicated label.  If label == NULL, do nothing.
+*/
+{
+  a_statement_ptr sp;
+
+  db_enter(4, "define_label");
+  if (label != NULL) {
+    label->reachable_by_fall_through = curr_reachability.reachable;
+#if MICROSOFT_EXTENSIONS_ALLOWED
+    label->num_microsoft_trys_inside_of =
+              struct_stmt_stack[depth_stmt_stack].num_microsoft_trys_inside_of;
+#endif /* MICROSOFT_EXTENSIONS_ALLOWED */
+    sp = add_statement_at_stmt_pos((a_statement_kind)stmk_label,
+                                   &label->source_corresp.decl_position);
+    label->variant.exec_stmt = sp;
+    sp->variant.label.ptr = label;
+  }  /* if */
+  db_exit();
+}  /* define_label */
+
+
+static an_object_lifetime_ptr common_object_lifetime(
+                                              an_object_lifetime_ptr  olp1,
+                                              an_object_lifetime_ptr  olp2)
+/*
+Return the innermost olk_block or olk_block_after_label lifetime that is
+common to the parent lists of olp1 and olp2.  It is assumed that olp1 and
+olp2 appear in the same function context and therefore that the current
+function scope object lifetime, at least, appears on both ancestries.  This
+function should only be called in C++ mode.
+*/
+{
+  an_object_lifetime_ptr  olp;
+
+  db_enter(4, "common_object_lifetime");
+  if (olp1 != olp2) {
+#if DEBUG
+    if (debug_level >= 4) {
+      db_object_lifetime_stack();
+      fputs("olp1 = ", f_debug);
+      db_object_lifetime(olp1);
+      fputs("olp2 = ", f_debug);
+      db_object_lifetime(olp2);
+    }  /* if */
+#endif /* DEBUG */
+    /* The outer loop follows olp2 and its parent lifetimes. */
+    for (; olp2 != function_scope_object_lifetime;
+           olp2 = innermost_block_object_lifetime(olp2->parent_lifetime)) {
+      /* The inner loop follows olp1 and its parent lifetimes. */
+      for (olp = olp1;
+           olp != function_scope_object_lifetime;
+           olp = innermost_block_object_lifetime(olp->parent_lifetime)) {
+        if (olp == olp2) {
+          /* Found a match. */
+#if DEBUG
+          if (debug_level >= 4) {
+            fputs("common = ", f_debug);
+            db_object_lifetime(olp2);
+          }  /* if */
+#endif /* DEBUG */
+          goto done;
+        }  /* if */
+      }  /* for */
+    }  /* for */
+  }  /* if */
+done:
+
+  db_exit();
+  return olp2;
+}  /* common_object_lifetime */
+
+
+static void define_implicit_label(a_label_ptr               label,
+                                  a_control_flow_descr_ptr  goto_cfdp)
+/*
+Define the specified label, which will have been referenced by one or more
+goto statements represented by the linked list of control flow entries
+headed by goto_cfdp.
+*/
+{
+  an_object_lifetime_ptr         label_olp, *goto_olp_addr;
+  a_control_flow_descr_ptr       cfdp;
+
+  define_label(label);
+  if (!C_mode() || vla_enabled) {
+    /* Do special C++ processing -- it's not needed in C mode because it is
+       only used to support object lifetimes.  It is needed in C for
+       variable-length arrays, however. */
+    /* Create a control-flow entry to represent this label. */
+    cfdp = alloc_control_flow_descr((a_control_flow_descr_kind)cfdk_label);
+    cfdp->variant.label_statement = label->variant.exec_stmt;
+    cfdp->source_pos = pos_curr_token;
+    add_to_control_flow_descr_list(cfdp);
+  }  /* if */
+  if (!C_mode()) {
+    /* Record the innermost object lifetime as the object lifetime associated
+       with this label. */
+    label_olp = innermost_block_object_lifetime(curr_object_lifetime);
+    label->variant.exec_stmt->variant.label.lifetime = label_olp;
+    /* For each branch that has this label as a target, record in the goto
+       statement the common object lifetime (the one embracing both the label
+       and the goto). */
+    for (; goto_cfdp != NULL;
+         goto_cfdp = goto_cfdp->variant.goto_statement.prev_goto) {
+      goto_olp_addr = &goto_cfdp->variant.goto_statement.ptr->
+                                               variant.label.lifetime;
+      *goto_olp_addr = common_object_lifetime(label_olp, *goto_olp_addr);
+    }  /* for */
+  } else if (vla_enabled && vla_dealloc_statements_in_il &&
+             (label->continue_label || label->break_label)) {
+    for (; goto_cfdp != NULL;
+         goto_cfdp = goto_cfdp->variant.goto_statement.prev_goto) {
+      /* Put out vla-dealloc statements on forward gotos to this label. */
+      add_vla_dealloc_stmts_for_goto(goto_cfdp, cfdp);
+    }  /* for */
+  }  /* if */
+}  /* define_implicit_label */
+
+
+static void define_continue_label(void)
+/*
+Define the "continue" label for the current structured statement,
+if it has been used.
+*/
+{
+  a_struct_stmt_stack_entry_ptr  sssep = &struct_stmt_stack[depth_stmt_stack];
+
+  if (sssep->continue_label != NULL) {
+    define_implicit_label(sssep->continue_label, sssep->continue_statements);
+  }  /* if */
+}  /* define_continue_label */
+
+
+static void expand_struct_stmt_stack(void)
+/*
+Reallocate the structured statement stack container, copying the contents
+of the present one into the new one.  Also reset static variables defining
+the size and state of the stack:  size_struct_stmt_stack_container,
+struct_stmt_stack_container, and struct_stmt_stack.
+*/
+{
+  sizeof_t  struct_stmt_stack_offset, new_size;
+
+  /* Note that struct_stmt_stack is a pointer into the container.  This
+     allows several stacks to coexist, though only that pointed to by
+     struct_stmt_stack is currently active.  The offset computed is the
+     element count from the start of the container to the start of the
+     currently active stack. */
+  struct_stmt_stack_offset = struct_stmt_stack - struct_stmt_stack_container;
+  /* Recompute the size of the container. */
+  new_size = size_struct_stmt_stack_container +
+                                      STRUCT_STMT_STACK_INCREMENTAL_ALLOCATION;
+  /* Reallocate the container, copying the old to the new. */
+  struct_stmt_stack_container =
+                       (a_struct_stmt_stack_entry_ptr)realloc_general(
+                       (char *)struct_stmt_stack_container,
+                       (sizeof_t)(size_struct_stmt_stack_container*
+                                            sizeof(a_struct_stmt_stack_entry)),
+                       (sizeof_t)(new_size*sizeof(a_struct_stmt_stack_entry)));
+  /* Record the size of the container. */
+  size_struct_stmt_stack_container = new_size;
+  /* Recompute the address of the struct_stmt_stack.  The offset remains the
+     the same, but the address of the container has changed. */
+  struct_stmt_stack = struct_stmt_stack_container + struct_stmt_stack_offset;
+}  /* expand_struct_stmt_stack */
+
+
+/* Macro to check whether the structured statement stack is large enough to
+   accept one more entry and if it is not to reallocate it to a larger size. */
+#define ensure_struct_stmt_stack_space()                            	\
+  if ((sizeof_t)(struct_stmt_stack -					\
+		 struct_stmt_stack_container +                          \
+                 depth_stmt_stack + 1) ==                               \
+                                          size_struct_stmt_stack_container) { \
+    expand_struct_stmt_stack();                                   \
+  }  /* if */
+
+
+void new_struct_stmt_stack(a_struct_stmt_stack_state *saved_state)
+/*
+Save the state of the current structured statement stack, returning it to
+the caller, and create a new structured statement stack.  This is used to
+support function definitions nested within function definitions -- a
+possibility in C++ with member functions of local classes.  There is no
+algorithmic limit on the number of levels of nesting supported.
+*/
+{
+  /* Expand the structured statement stack if necessary. */
+  ensure_struct_stmt_stack_space();
+  saved_state->container_pos = struct_stmt_stack - struct_stmt_stack_container;
+  saved_state->depth_stmt_stack = depth_stmt_stack;
+  struct_stmt_stack = &struct_stmt_stack[depth_stmt_stack+1];
+  depth_stmt_stack = -1;
+  saved_state->code_reachability = curr_reachability;
+  saved_state->control_flow_list = control_flow_descr_list;
+  saved_state->end_of_control_flow_list = end_of_control_flow_descr_list;
+  saved_state->goto_fixup_list = goto_fixup_list;
+}  /* new_struct_stmt_stack */
+
+
+void restore_struct_stmt_stack(a_struct_stmt_stack_state *saved_state)
+/*
+Using state values returned from new_struct_stmt_stack, restore the original
+statement stack.
+*/
+{
+#if CHECKING
+  if (saved_state->container_pos < 0 ||
+      saved_state->container_pos >
+                              (a_ptrdiff)size_struct_stmt_stack_container) {
+    internal_error(
+             "restore_struct_stmt_stack: saved container_pos out of range");
+  } else if (saved_state->container_pos + saved_state->depth_stmt_stack >
+                                      (int)size_struct_stmt_stack_container) {
+    internal_error(
+          "restore_struct_stmt_stack: saved depth_stmt_stack out of range");
+  }  /* if */
+#endif /* CHECKING */  
+  struct_stmt_stack = &struct_stmt_stack_container[saved_state->container_pos];
+  depth_stmt_stack = saved_state->depth_stmt_stack;
+  curr_reachability = saved_state->code_reachability;
+  control_flow_descr_list = saved_state->control_flow_list;
+  end_of_control_flow_descr_list = saved_state->end_of_control_flow_list;
+  goto_fixup_list = saved_state->goto_fixup_list;
+}  /* restore_struct_stmt_stack */
+
+
+static void push_stmt_stack(a_struct_stmt_kind      kind,
+                            a_statement_ptr         sp,
+                            an_object_lifetime_ptr  olp)
+/*
+Push an entry onto the structured statement stack, to record that we
+are within a structured statement of the indicated kind.  sp points to
+the associated il statement.  olp (NULL unless kind is ssk_compound)
+points to an object lifetime entry that was expressly created for the
+current structured statement.
+*/
+{
+  register a_struct_stmt_stack_entry_ptr sssep;
+  a_control_flow_descr_ptr               cfdp;
+
+
+  db_enter(4, "push_stmt_stack");
+  /* Expand the structured statement stack if necessary. */
+  ensure_struct_stmt_stack_space();
+  /* Push the stack and initialize the new entry. */
+  sssep = &struct_stmt_stack[++depth_stmt_stack];
+  sssep->kind                 = kind;
+  sssep->in_else_of_if        = FALSE;
+  sssep->for_init             = FALSE;
+  sssep->is_catch_clause      = FALSE;
+#if MICROSOFT_EXTENSIONS_ALLOWED
+  sssep->in_cleanup_statement_of_microsoft_try = FALSE;
+#endif /* MICROSOFT_EXTENSIONS_ALLOWED */
+  sssep->switch_has_default_clause
+                              = FALSE;
+  sssep->rout_type_explicitly_specified
+                              = FALSE;
+  sssep->any_exec_statement_seen
+                              = FALSE;
+  sssep->label_invalidates_curr_block_object_lifetime
+                              = FALSE;
+  sssep->is_statement_expr    = FALSE;
+  sssep->statement            = sp;
+  sssep->curr_switch_clause   = NULL;
+  sssep->discarded_case_label_constants
+                              = NULL;
+  sssep->extra_block          = NULL;
+  sssep->last_dep_statement   = NULL;
+#if GENERATE_SOURCE_SEQUENCE_LISTS
+  sssep->curr_decl_statement  = NULL;
+#endif /* GENERATE_SOURCE_SEQUENCE_LISTS */
+  sssep->break_label          = NULL;
+  sssep->break_statements     = NULL;
+  sssep->continue_label       = NULL;
+  sssep->continue_statements  = NULL;
+  sssep->switch_selector_type = NULL;
+  sssep->curr_block_object_lifetime  = olp;
+  sssep->depth_of_assoc_scope        = NO_SCOPE_DEPTH;
+#if MICROSOFT_EXTENSIONS_ALLOWED
+  if (depth_stmt_stack == 0) {
+    sssep->num_microsoft_trys_inside_of = 0;
+  } else {
+    sssep->num_microsoft_trys_inside_of =
+                                       (sssep-1)->num_microsoft_trys_inside_of;
+  }  /* if */
+  if (kind == ssk_microsoft_try) sssep->num_microsoft_trys_inside_of++;
+#endif /* MICROSOFT_EXTENSIONS_ALLOWED */
+  sssep->last_switch_clause    = NULL;
+  sssep->last_const_in_last_switch_clause = NULL;
+  sssep->switch_max_case_value = NULL;
+#if DEBUG
+  if (db_flag_is_set("dump_control_flow")) {
+    db_ssse_with_indentation(kind, "pushing ");
+  }  /* if */
+#endif /* DEBUG */
+  if (kind == ssk_compound && !block_stmt_is_cfront_dependent_stmt(sp)) {
+    sssep->depth_of_assoc_scope = depth_scope_stack;
+  } else if (depth_stmt_stack > 0) {
+    /* For statements other than blocks, copy down the any_exec_statement_seen
+       flag.  It's really being maintained for the block containing this
+       non-block statement, and it gets copied back up at the end of the
+       statement. */
+    sssep->any_exec_statement_seen = sssep[-1].any_exec_statement_seen;
+  }  /* if */
+  sssep->start_reachable      = curr_reachability;
+  set_unreachable(sssep->end_reachable);  /* So far. */
+  if (kind == ssk_while || kind == ssk_do || kind == ssk_for) {
+    /* The bodies of loops are reachable in that the bottom can branch to
+       the top. */
+    set_reachable(curr_reachability);
+  } else if (kind == ssk_switch) {
+    /* The body of a switch is not reachable until a case or default label
+       appears.  However, set_unreachable is not called until after the
+       condition declaration, if any, is scanned. */
+  } else if (kind == ssk_compound) {
+    /* Represent this compound statement by adding a block entry to the
+       control_flow_descr_list. */
+    cfdp = alloc_control_flow_descr((a_control_flow_descr_kind)cfdk_block);
+    if (!C_mode()) {
+      /* Set the lifetime in the control flow entry. */
+      cfdp->variant.block.object_lifetime = olp;
+      if (depth_stmt_stack > 0) {
+        /* Special case processing for C++ mode only. */
+        a_scope_ptr  scope = scope_stack[depth_scope_stack].il_scope;
+
+        if (sssep[-1].kind == (a_struct_stmt_kind)ssk_switch) {
+          /* This block represents the block statement or compound statement
+             immediately within a switch statement.  Record the current
+             object lifetime in the ssk_switch entry, too -- it's used in
+             add_switch_clause. */
+          sssep[-1].curr_block_object_lifetime = olp;
+        } else if (sssep->depth_of_assoc_scope == NO_SCOPE_DEPTH) {
+          /* Cfront dependent statement. */
+        } else if (scope != NULL && scope->kind == (a_scope_kind)sck_block &&
+                   scope->variant.assoc_handler != NULL) {
+          /* This block represents the compound statement immediately within a
+             catch clause. */
+          cfdp->variant.block.is_catch_block = TRUE;
+          cfdp->variant.block.is_within_catch_or_try_block = TRUE;
+          sssep->is_catch_clause = TRUE;
+        } else if (sssep[-1].kind == (a_struct_stmt_kind)ssk_try_block) {
+          /* This block represents the compound statement immediately within a
+             try block statement. */
+          cfdp->variant.block.is_try_block = TRUE;
+          cfdp->variant.block.is_within_catch_or_try_block = TRUE;
+        }  /* if */
+      }  /* if */
+    }  /* if */
+#if MICROSOFT_EXTENSIONS_ALLOWED
+    /* Check for a Microsoft __try block in both C and C++ mode.  The control
+       flow entries are marked as for ordinary C++ try blocks, and the
+       diagnostic on branching into one will also be the same.   Note that
+       the guarded statement and the cleanup statement are both treated as
+       "try blocks" for the purposes of this checking. */
+    if (depth_stmt_stack > 0 &&
+        sssep[-1].kind == (a_struct_stmt_kind)ssk_microsoft_try) {
+      /* This block represents the compound statement immediately within a
+         try block statement. */
+      cfdp->variant.block.is_try_block = TRUE;
+      cfdp->variant.block.is_within_catch_or_try_block = TRUE;
+    }  /* if */
+#endif /* MICROSOFT_EXTENSIONS_ALLOWED */
+    add_to_control_flow_descr_list(cfdp);
+  }  /* if */
+  db_exit();
+}  /* push_stmt_stack */
+
+
+static void end_stmt_sequence(a_struct_stmt_stack_entry_ptr sssep)
+/*
+End a statement sequence under a structured statement, i.e., clear
+the flags used by add_statement to add statements at the end of a
+sequence.
+*/
+{
+  sssep->extra_block        = NULL;
+  sssep->last_dep_statement = NULL;
+}  /* end_stmt_sequence */
+
+
+static void start_stmt_clause(a_struct_stmt_stack_entry_ptr sssep)
+/*
+Start a new clause of a structured statement.  sssep points to the
+struct_stmt_stack entry for the structured statement (since it need not
+be the topmost one).  A call of this routine implies that the current
+position in the program can be branched to from the statement that
+begins the indicated structured statement.
+*/
+{
+  /* The start of a clause is reachable if the start of the structured
+     statement is reachable. */
+  curr_reachability = sssep->start_reachable;
+}  /* start_stmt_clause */
+
+
+static void term_stmt_clause(a_struct_stmt_stack_entry_ptr sssep)
+/*
+end the current clause of a structured statement.  sssep points to the
+struct_stmt_stack entry for the structured statement.  A call of this
+routine implies that the current position in the program branches
+to the end of the indicated structured statement.
+*/
+{
+  /* If the end of the clause is reachable, then the end of the whole
+     structured statement is reachable. */
+  merge_reachability(&curr_reachability, &sssep->end_reachable);
+  end_stmt_sequence(sssep);
+}  /* term_stmt_clause */
+
+
+static a_boolean is_true_constant_expr(an_expr_node_ptr expr)
+/*
+Return TRUE if the indicated expression has a constant value that is true.
+The safe answer, if the truth cannot be discovered, is FALSE.
+*/
+{
+  a_boolean is_true_constant = (is_constant_node(expr) &&
+                                constant_bool_value_known_at_compile_time(
+                                                     expr->variant.constant) &&
+                                !is_false_constant(expr->variant.constant));
+  return is_true_constant;
+}  /* is_true_constant_expr */
+
+
+static a_boolean is_infinite_loop(a_statement_ptr stmt)
+/*
+Return TRUE if the indicated statement is an infinite loop.  The safe answer,
+if the truth cannot be discovered, is FALSE.
+*/
+{
+  a_boolean        is_inf_loop = FALSE;
+  an_expr_node_ptr expr;
+
+  if (stmt->kind == (a_statement_kind)stmk_while ||
+      stmt->kind == (a_statement_kind)stmk_end_test_while ||
+      stmt->kind == (a_statement_kind)stmk_for) {
+    expr = stmt->expr;
+    /* In the "for" loop, the expression can be NULL and that implies an
+       infinite loop. */
+    if (expr == NULL) {
+      is_inf_loop = TRUE;
+    } else if (is_true_constant_expr(expr)) {
+      /* Loop expression is a non-zero constant: it's an infinite loop. */
+      is_inf_loop = TRUE;
+    }  /* if */
+  } /* if */
+  return(is_inf_loop);
+}  /* is_infinite_loop */
+
+
+static void terminate_curr_block_object_lifetime(
+                                      a_struct_stmt_stack_entry_ptr  sssep)
+/*
+sssep represents a compound statement that either has completed or has an
+invalidated object lifetime because of the appearance of a label statement.
+Do final processing on the object lifetime -- that is, if it is going to be
+retained in the IL, bind it to an IL entity.
+*/
+{
+  an_object_lifetime_ptr  olp;
+
+  /* Set olp to point to the object lifetime that is currently active for
+     the block associated with *sssep. */
+  olp = sssep->curr_block_object_lifetime;
+  if (olp != NULL && olp->kind == (an_object_lifetime_kind)olk_block &&
+      olp->entity.ptr == NULL && !is_useless_object_lifetime(olp)) {
+    /* olp is still unbound but it has a destructions list.  It will be
+       retained in the IL, so it needs to be bound to an IL entry -- either a
+       scope or a block. */
+#if CHECKING
+    a_statement_ptr  sp = sssep->statement;
+
+    check_assertion_str2(olp == curr_object_lifetime,
+                         "terminate_curr_block_object_lifetime:",
+                         "not at top of lifetime stack");
+    check_assertion_str2(sp->kind == (a_statement_kind)stmk_block,
+                         "terminate_curr_block_object_lifetime:",
+                         "expected a block statement");
+    check_assertion_str2(!block_stmt_is_cfront_dependent_stmt(sp),
+                         "terminate_curr_block_object_lifetime:",
+                         "cfront dependent statement not expected");
+#endif /* CHECKING */
+    /* There is a scope associated with this block; bind the lifetime
+       directly to it. */
+    (void)ensure_il_scope_exists(&scope_stack[depth_scope_stack]);
+    check_assertion_str2(olp->entity.ptr != NULL,
+                         "terminate_curr_block_object_lifetime:",
+                         "scope stack out of sync with struct stmt stack");
+  }  /* if */
+}  /* terminate_curr_block_object_lifetime */
+
+
+static void reset_curr_block_object_lifetime(an_il_entry_kind  entity_kind,
+                                             char              *entity_ptr)
+/*
+If the current structured statement stack entry represents a compound
+statement in which a label has appeared that "invalidates" the object
+lifetime of the current block, do final processing on the invalidated object
+lifetime and create a new one (of kind olk_block_after_label) to run for the
+rest of this compound statement.  This handles cases in which the label
+appears in the same block or in a nested block.  For example:
+
+    {                           // start of outer block
+      <olk_block>
+      {                         // start of inner block
+        <olk_block>
+    L:                          // "invalidates" both olk_block lifetimes
+        <olk_block_after_label>
+      }                         // resume outer block
+      <olk_block_after_label>
+    }
+
+This routine is called both at label statements and immediately after a
+structured statement terminates (i.e., in the context of the block just
+resumed).
+*/
+{
+  a_struct_stmt_stack_entry_ptr  sssep = &struct_stmt_stack[depth_stmt_stack];
+  
+  if (sssep->kind == (a_struct_stmt_kind)ssk_compound &&
+      sssep->label_invalidates_curr_block_object_lifetime) {
+    /* Do any final processing required before eclipsing the previously
+       active object lifetime with a new one. */
+    terminate_curr_block_object_lifetime(sssep);
+    /* Push the object lifetime and set the struct-stmt-stack entry to point
+       to it. */
+    push_object_lifetime(entity_kind, entity_ptr,
+                         (an_object_lifetime_kind)olk_block_after_label);
+    sssep->curr_block_object_lifetime = curr_object_lifetime;
+    sssep->label_invalidates_curr_block_object_lifetime = FALSE;
+    if (depth_stmt_stack > 0) {
+      if (sssep[-1].kind == (a_struct_stmt_kind)ssk_switch) {
+        /* sssep represents the block statement or compound statement
+           immediately within a switch statement.  Update the object lifetime
+           in the ssk_switch entry, too. */
+        sssep[-1].curr_block_object_lifetime = curr_object_lifetime;
+      }  /* if */
+    }  /* if */
+  }  /* if */
+}  /* reset_curr_block_object_lifetime */
+
+
+static void pop_stmt_stack(void)
+/*
+Pop the top entry off the structured statement stack, recording that
+a structured statement has ended.
+*/
+{
+  a_struct_stmt_stack_entry_ptr          sssep;
+  a_struct_stmt_kind                     kind;
+  a_statement_ptr                        sp;
+  a_label_ptr                            break_label;
+  a_control_flow_descr_ptr               break_statements;
+  
+  db_enter(4, "pop_stmt_stack");
+  sssep = &struct_stmt_stack[depth_stmt_stack];
+  kind = sssep->kind;
+  sp = sssep->statement;
+  /* Close the final clause of the statement, if any. */
+  if (kind != ssk_switch || sssep->curr_switch_clause != NULL) {
+    term_stmt_clause(sssep);
+  }  /* if */
+  /* Determine whether or not the code following the statement is reachable,
+     and set curr_reachability appropriately. */
+  if (kind == ssk_while || kind == ssk_for || kind == ssk_do) {
+    /* A loop. */
+    if (is_infinite_loop(sp)) {
+      /* An infinite loop.  The code after the loop is not reachable. */
+      set_unreachable(curr_reachability);
+    } else if (kind == ssk_while || kind == ssk_for) {
+      /* A top-test loop.  The code after the loop is reachable if the current
+         location is reachable or if the start of the loop is reachable. */
+      merge_reachability(&sssep->start_reachable, &curr_reachability);
+    } else {
+      /* A bottom-test loop.  The code after the loop is reachable if the
+         current location is reachable. */
+    }  /* if */
+  } else {
+    /* Non-loop statement. */
+    if (kind == ssk_switch) {
+      if (!sssep->switch_has_default_clause) {
+        /* Switch statement without a default.  If the initial statement
+           can be reached, the end can be reached. */
+        merge_reachability(&sssep->start_reachable, &sssep->end_reachable);
+      } else {
+        /* Switch statement with a default.  If the end of the default clause
+           is reachable (curr_reachability), then the end of the switch can
+           be reached. */
+        merge_reachability(&curr_reachability, &sssep->end_reachable);
+      }  /* if */
+    } else if (kind == ssk_if && sp->variant.if_stmt.else_statement == NULL &&
+               !is_true_constant_expr(sp->expr)) {
+      /* If without an else, except "if (1) ...".  If the initial statement
+         can be reached, the end can be reached. */
+      merge_reachability(&sssep->start_reachable, &sssep->end_reachable);
+    }  /* if */
+    /* The code after the statement can be reached if the end of the statement
+       can be reached. */
+    curr_reachability = sssep->end_reachable;
+  }  /* if */
+  /* If the statement just exited is a non-block, propagate the
+     any_exec_statement_seen flag upwards. */
+  if (depth_stmt_stack > 0) {
+    if (kind != ssk_compound || block_stmt_is_cfront_dependent_stmt(sp)) {
+      sssep[-1].any_exec_statement_seen = sssep->any_exec_statement_seen;
+    }  /* if */
+  }  /* if */
+  if (kind == ssk_compound) {
+    /* When this compound statement was pushed onto the statement stack, a
+       block entry was added to the control_flow_descr_list.  Now add an
+       end-of-block entry to close the block off. */
+    add_to_control_flow_descr_list(
+       alloc_control_flow_descr((a_control_flow_descr_kind)cfdk_end_of_block));
+    /* This is the end of a compound statement.  Be sure the object lifetime
+       is properly bound to an IL entry. */
+    if (sssep->curr_block_object_lifetime != curr_object_lifetime) {
+      check_assertion_str2(sssep->curr_block_object_lifetime->kind ==
+                                (an_object_lifetime_kind)olk_block_after_label,
+                           "pop_stmt_stack:",
+                           "bad kind for curr_block_object_lifetime");
+      sssep->curr_block_object_lifetime = curr_object_lifetime;
+    }  /* if */
+    terminate_curr_block_object_lifetime(sssep);
+  }  /* if */
+  break_label = sssep->break_label;
+  break_statements = sssep->break_statements;
+#if DEBUG
+  if (db_flag_is_set("dump_control_flow")) {
+    db_ssse_with_indentation(kind, "popping ");
+  }  /* if */
+#endif /* DEBUG */
+  /* Pop the stack. */
+  depth_stmt_stack--;
+  /* If the break label for this statement was referenced, generate 
+     its definition now.  This must be done after depth_stmt_stack is
+     decremented so that the label will appear outside the structured
+     statement.  It must also be done after curr_reachability has been
+     adjusted. */
+  if (break_label != NULL) {
+    check_assertion(depth_stmt_stack > -1);
+    define_implicit_label(break_label, break_statements);
+  }  /* if */
+  db_exit();
+}  /* pop_stmt_stack */
+
+
+static void asm_statement(void)
+/*
+Scan an asm statement.  This is a non-ANSI construct but it is defined in
+C++.  Its form is
+
+asm ( "string" ) ;
+
+*/
+{
+  a_statement_ptr sp;
+
+  db_enter(3, "asm_statement");
+
+  check_for_unreachable_code();
+  /* Allocate the statement. */
+  sp = add_statement((a_statement_kind)stmk_asm);
+  stmt_update_source_sequence_list(sp);
+  /* Note: process_curr_construct_pragmas is intentionally not called. */
+  sp->variant.asm_entry = asm_declaration(/*asm_decl_allowed=*/TRUE,
+                                          /*is_asm_statement=*/TRUE);
+#if EXTRA_SOURCE_POSITIONS_IN_IL
+  set_stmt_source_position(sp->end_position, curr_construct_end_position);
+#endif /* EXTRA_SOURCE_POSITIONS_IN_IL */
+  db_exit();
+}  /* asm_statement */
+
+
+static a_struct_stmt_stack_entry_ptr find_enclosing_struct_stmt(
+                                                     a_boolean find_switch,
+                                                     a_boolean find_loop)
+/*
+Search the structured statement stack from the current entry outward,
+looking for a switch statement (if find_switch is TRUE) or a loop
+statement (while, do, or for; if find_loop is TRUE).  Return a pointer
+to the first structured statement stack entry found, or NULL if none 
+was found.
+*/
+{
+  a_struct_stmt_stack_entry_ptr sssep;
+  a_struct_stmt_kind            kind;
+
+  sssep = &struct_stmt_stack[depth_stmt_stack];
+  /* Note that the loop never looks at entry [0], since that is for
+     the compound statement that defines the function. */
+  while (sssep != &struct_stmt_stack[0]) {
+    kind = sssep->kind;
+    if (find_switch && kind == ssk_switch)  goto found;
+    if (find_loop   &&(kind == ssk_while ||
+                       kind == ssk_do    ||
+                       kind == ssk_for   )) goto found;
+    /* Keeping looking at entries in the structured statement stack. */
+    sssep--;
+  }  /* while */
+  /* No structured statement matching the criteria was found. */
+  sssep = NULL;
+found:
+  return(sssep);
+}  /* find_enclosing_struct_stmt */
+
+
+static a_statement_ptr start_block_statement(a_boolean generated_statement,
+                                             a_boolean is_statement_expr)
+/*
+Do processing to begin a block or compound statement.  Return a pointer
+to the block statement.  generated_statement is TRUE if the block is
+generated, e.g., to surround a dependent statement in C++ or C99.
+is_statement_expr is TRUE if the statement is the top of a GNU C
+statement expression, ({ ... }).
+*/
+{
+  a_struct_stmt_kind      kind;
+  a_statement_ptr         block_stmt;
+
+  if (!is_statement_expr) {
+    /* Allocate a block statement and add it to the statements list. */
+    block_stmt = add_statement((a_statement_kind)stmk_block);
+  } else {
+    /* A GNU C statement expression.  Do not link the statement into
+       the current statement on the statement stack. */
+    block_stmt = alloc_statement((a_statement_kind)stmk_block);
+  }  /* if */
+  stmt_update_source_sequence_list(block_stmt);
+  if (!generated_statement) {
+    /* This is a block statement introduced by a left brace (which should be
+       the next token). */
+    /* Process any pragmas that are meant to bind to the block statement as
+       a whole. */
+    process_curr_construct_pragmas((a_symbol_ptr)NULL, block_stmt);
+  } else {
+    /* This is a dependent statement with no surrounding braces.  Since the
+       block statement is generated by the compiler, clear the position
+       field. */
+    clear_stmt_source_position(block_stmt->position);
+    /* Any pragmas that are current will bind to the statement itself, not
+       to the generated block, so don't process them yet. */
+  }  /* if */
+  if (generated_statement && cfront_2_1_mode) {
+    /* This is a dependent statement in cfront 2.1 mode, which is special
+       in that no scope is created for it, but it nevertheless has an
+       associated object lifetime: anything constructed within the
+       statement must also be destroyed therein. */
+    push_object_lifetime(iek_block,
+                         (char *)(block_stmt->variant.block.extra_info),
+                         (an_object_lifetime_kind)olk_block);
+  } else {
+    /* Push an associated scope.  This does not allocate the IL scope yet. */
+    (void)push_scope((a_scope_kind)sck_block, NO_SCOPE_NUMBER,
+                     (a_type_ptr)NULL, (a_routine_ptr)NULL);
+    /* Set appropriate flags in the scope stack entry. */
+    kind = struct_stmt_stack[depth_stmt_stack].kind;
+    if (kind == ssk_while || kind == ssk_do || kind == ssk_for) {
+      scope_stack[decl_scope_level].is_loop_scope = TRUE;
+    } else if (kind == ssk_try_block) {
+      scope_stack[decl_scope_level].is_try_block = TRUE;
+      scope_stack[decl_scope_level].within_try_block = TRUE;
+    }  /* if */
+  }  /* if */
+  /* Push an entry on the structured statement stack. */
+  push_stmt_stack(ssk_compound, block_stmt, curr_object_lifetime);
+  if (is_statement_expr) {
+    struct_stmt_stack[depth_stmt_stack].is_statement_expr = TRUE;
+  }  /* if */
+  return block_stmt;
+}  /* start_block_statement */
+
+
+static void finish_block_statement(a_statement_ptr block_stmt)
+/*
+Do processing to finish a block or compound statement.  block_stmt points to
+the block statement.
+*/
+{
+  a_scope_ptr scope_ptr;
+  a_block_ptr block = block_stmt->variant.block.extra_info;
+
+  /* Remember whether or not the end of the block is reachable.  This
+     is helpful in IL lowering. */
+  block->end_of_block_reachable = curr_reachability.reachable;
+  if (vla_enabled && vla_dealloc_statements_in_il &&
+      curr_reachability.reachable) {
+    /* Put out a vla-dealloc statement for each declaration of a VLA variable
+       in the current block. */
+    add_vla_dealloc_stmts_for_block(end_of_control_flow_descr_list);
+  }  /* if */
+  /* Pop the statement stack. */
+  pop_stmt_stack();
+  if (block_stmt_is_cfront_dependent_stmt(block_stmt)) {
+    /* cfront mode dependent statement. */
+    (void)pop_object_lifetime();
+  } else {
+    /* Store the IL scope pointer in the block.  This is usually NULL for
+       blocks with no declarations. */
+    scope_ptr = scope_stack[decl_scope_level].il_scope;
+    if (scope_ptr != NULL) {
+      block->assoc_scope = scope_ptr;
+      scope_ptr->assoc_block = block_stmt;
+    }  /* if */
+    /* Pop the name scope. */
+    pop_scope();
+  }  /* if */
+  /* If a label appeared in the context of the block that was just
+     terminated, it may be appropriate to push a new object lifetime for
+     the scope being resumed. */
+  reset_curr_block_object_lifetime((an_il_entry_kind)iek_statement,
+                                   (char *)block_stmt);
+}  /* finish_block_statement */
+
+
+static void dependent_statement(void)
+/*
+Scan the dependent statement of an if, switch, while, do-while, or for
+statement.  In C++ and C99, such a dependent statement implicitly defines
+a local scope.
+*/
+{
+  a_boolean         block_added;
+  a_statement_ptr   block;
+
+  db_enter(3, "dependent_statement");
+  /* In C++ and C99, add a block (and potential scope).  Do not do so, however,
+     if a block will be created anyway. */
+  if ((C_mode() && !c99_mode) || curr_token == tok_lbrace) {
+    block_added = FALSE;
+  } else {
+    /* Normal case (in C++ and C99): add a block and potential scope.
+       In cfront mode, the block is added but not the scope. */
+    block = start_block_statement(/*generated_statement=*/TRUE,
+                                  /*is_statement_expr=*/FALSE);
+    block_added = TRUE;
+  }  /* if */
+  /* Now process the dependent statement itself. */
+  statement(/*is_dependent_statement=*/TRUE,
+            /*marked_as_gnu_extension=*/FALSE);
+  if (block_added) {
+    finish_block_statement(block);
+#if GENERATE_SOURCE_SEQUENCE_LISTS
+    /* Add a source sequence entry marking the end of the compiler-generated
+       block that was added to surround the dependent statement. */
+    add_end_of_construct_source_sequence_entry(
+                         (char *)block, (a_byte_il_entry_kind)iek_statement);
+#endif /* GENERATE_SOURCE_SEQUENCE_LISTS */
+  }  /* if */
+  db_exit();
+}  /* dependent_statement */
+
+
+static an_expr_node_ptr start_condition_block_and_scan_declaration(
+                                                            a_statement_ptr sp)
+/*
+Start a condition block and scan the declaration for the condition.
+This involves pushing an sck_condition scope, allocating an
+enk_condition expression node, and scanning the variable declaration.
+A pointer to the expression node is returned.
+*/
+{
+  an_expr_node_ptr          node, value_expr;
+  a_variable_ptr            vp;
+  a_scope_ptr               scope;
+  a_boolean                 is_switch_expr;
+  a_control_flow_descr_ptr  cfdp;
+
+  db_enter(3, "start_condition_block_and_scan_declaration");
+  /* Push the new scope, and bind the if, switch, for, or while statement to
+     it. */
+  scope = push_scope((a_scope_kind)sck_condition, NO_SCOPE_NUMBER,
+                     (a_type_ptr)NULL, (a_routine_ptr)NULL);
+  scope->variant.assoc_statement = sp;
+  /* Add a control flow entry to represent the condition block. */
+  cfdp = alloc_control_flow_descr((a_control_flow_descr_kind)cfdk_block);
+  cfdp->source_pos = pos_curr_token;
+  cfdp->variant.block.object_lifetime = curr_object_lifetime;
+  add_to_control_flow_descr_list(cfdp);
+  /* Allocate an expression node indicating that this is a condition
+     declaration. */
+  node = alloc_expr_node((an_expr_node_kind)enk_condition);
+  node->variant.condition->scope = scope;
+  /* Scan the variable declaration.  Unless there was an error, it will have
+     been initialized. */
+  vp = condition_declaration();
+  if (vp->init_kind == (an_init_kind)initk_dynamic) {
+    node->variant.condition->dynamic_init = vp->initializer.dynamic;
+  }  /* if */
+  /* The node points to an expression that represents the value of the
+     initialized variable, converted if necessary. */
+  is_switch_expr = (sp->kind == (a_statement_kind)stmk_switch);
+  node->variant.condition->expr = value_expr =
+                           make_condition_value_expression(vp, is_switch_expr);
+  /* Copy the type of the variable expression into the condition node (since
+     all expression nodes need to have a type). */
+  node->type = value_expr->type;
+  db_exit();
+  /* Return the condition node. */
+  return node;
+}  /* start_condition_block_and_scan_declaration */
+
+
+static void finish_condition_block(void)
+/*
+Do processing required upon completion of a condition "block".
+*/
+{
+  db_enter(3, "finish_condition_block");
+  /* Terminate the control flow block that was started when the condition
+     block was started. */
+  add_to_control_flow_descr_list(
+       alloc_control_flow_descr((a_control_flow_descr_kind)cfdk_end_of_block));
+  /* Pop the sck_condition scope. */
+  pop_scope();
+  db_exit();
+}  /* finish_condition_block */
+
+
+static void scan_condition(a_statement_ptr  sp,
+                           a_boolean        *is_condition_decl)
+/*
+Scan a "condition", which is either an expression or in C++ a condition
+declaration; if the latter, set *is_condition_decl to TRUE.  This routine
+is called for if, switch, for, and while statements, but not for do-while
+statements since they are not allowed to have condition declarations even
+in C++.
+*/
+{
+  a_disambig_flag_set  flags = DFS_REAL_DECLARATOR_ALLOWED | DFS_IS_CONDITION;
+
+  if (sp->kind == (a_statement_kind)stmk_for) {
+    flags |= DFS_CONDITION_IS_FOR_STMT;
+  }  /* if */
+  if (!C_mode() && is_decl_not_expr(flags)) {
+    /* A condition declaration.  Start a scope for the variable declared in
+       the condition and scan the declaration. */
+    *is_condition_decl = TRUE;
+    sp->expr = start_condition_block_and_scan_declaration(sp);
+  } else if (sp->kind == (a_statement_kind)stmk_switch) {
+    /* Scan the controlling expression and check to see that it is integral. */
+    sp->expr = scan_integer_expression(/*is_switch_expr=*/TRUE);
+  } else {
+    /* Scan the controlling expression and check to see that it is scalar. */
+    sp->expr = scan_boolean_controlling_expression();
+  }  /* if */
+}  /* scan_condition */
+
+
+static void push_c99_statement_scope(void)
+/*
+In C99, iteration and selection statements are surrounded by an implicit
+scope.  This routine is called at the beginning of such statements,
+and pushes a generated block statement.
+*/
+{
+  if (c99_mode) {
+    (void)start_block_statement(/*generated_statement=*/TRUE,
+                                /*is_statement_expr=*/FALSE);
+    /* Move any pragmas for the statement (previously selected in
+       "statement") to the new level in the scope stack. */
+    scope_stack[depth_scope_stack].curr_construct_pragmas =
+                       scope_stack[depth_scope_stack-1].curr_construct_pragmas;
+    scope_stack[depth_scope_stack-1].curr_construct_pragmas = NULL;
+  }  /* if */
+}  /* push_c99_statement_scope */
+
+
+static void pop_c99_statement_scope(void)
+/*
+In C99, iteration and selection statements are surrounded by an implicit
+scope.  This routine is called at the end of such statements, and pops
+the generated block statement pushed by push_c99_statement_scope.
+*/
+{
+  if (c99_mode) {
+    a_statement_ptr block_stmt = struct_stmt_stack[depth_stmt_stack].statement;
+    finish_block_statement(block_stmt);
+  }  /* if */
+}  /* pop_c99_statement_scope */
+
+
+static void if_statement(void)
+/*
+Scan an "if" statement (with or without else) and add it to the current
+statement sequence.  The syntax is:
+
+3.6.4  selection-statement:
+		if ( expression ) statement
+		if ( expression ) statement else statement
+
+See also 3.6.4.1.
+*/
+{
+  a_statement_ptr               sp;
+  a_struct_stmt_stack_entry_ptr sssep;
+  a_boolean                     is_condition_decl = FALSE;
+
+  db_enter(3, "if_statement");
+
+  check_for_unreachable_code();
+  /* Push a scope in C99 mode. */
+  push_c99_statement_scope();
+  /* Allocate the statement. */
+  sp = add_statement((a_statement_kind)stmk_if);
+  stmt_update_source_sequence_list(sp);
+  /* Do processing required for any pragmas that are bound to the current
+     statement. */
+  process_curr_construct_pragmas((a_symbol_ptr)NULL, sp);
+  /* Push an entry on the structured statement stack. */
+  push_stmt_stack(ssk_if, sp, (an_object_lifetime_ptr)NULL);
+  /* Ignore the initial "if". */
+#if CHECKING
+  if (curr_token != tok_if) internal_error("if_statement: expected if");
+#endif /* CHECKING */
+  (void)get_token();
+  /* Check for and skip the opening parenthesis. */
+  (void)required_token(tok_lparen, ec_exp_lparen);
+  add_stop_token(tok_rparen);
+  /* Scan the condition, which in C++ may be a condition declaration. */
+  scan_condition(sp, &is_condition_decl);
+  /* Check for and skip the closing parenthesis. */
+  (void)required_token(tok_rparen, ec_exp_rparen);
+  remove_stop_token(tok_rparen);
+  /* Scan the "then" statement. */
+  add_stop_token(tok_else);
+  dependent_statement();
+  remove_stop_token(tok_else);
+  /* Scan "else" and another statement if they appear. */
+  if (curr_token == tok_else) {
+#if EXTRA_SOURCE_POSITIONS_IN_IL
+    set_stmt_source_position(sp->variant.if_stmt.else_position,
+                             pos_curr_token);
+#endif /* EXTRA_SOURCE_POSITIONS_IN_IL */
+    (void)get_token();
+    /* Getting the address of the struct_stmt_stack entry is done late
+       because the stack might be reallocated while scanning the contained
+       statement. */
+    sssep = &struct_stmt_stack[depth_stmt_stack];
+    term_stmt_clause(sssep);
+    sssep->in_else_of_if = TRUE;
+    start_stmt_clause(sssep);
+    dependent_statement();
+    /* Except for a case like "... else ;" (in C mode), there should always
+       be a non-NULL else-statement pointer. */
+#if REPRESENT_EMPTY_STATEMENTS_IN_IL
+    check_assertion_str(sp->variant.if_stmt.else_statement != NULL,
+                        "if_statement: else-stmt pointer is NULL");
+#else /* !REPRESENT_EMPTY_STATEMENTS_IN_IL */
+    if (sp->variant.if_stmt.else_statement == NULL &&
+        !sp->has_empty_else_clause) {
+      /* This can happen when there are errors, in C mode. */
+      check_assertion(C_mode() && total_errors != 0);
+      sp->has_empty_else_clause = TRUE;
+    }  /* if */
+#endif /* REPRESENT_EMPTY_STATEMENTS_IN_IL */
+  }  /* if */
+  /* End the condition block, if necessary. */
+  if (is_condition_decl) finish_condition_block();
+  /* Pop the structured statement stack. */
+  pop_stmt_stack();
+#if EXTRA_SOURCE_POSITIONS_IN_IL
+  set_stmt_source_position(sp->end_position, curr_construct_end_position);
+#endif /* EXTRA_SOURCE_POSITIONS_IN_IL */
+  /* Pop a scope in C99 mode. */
+  pop_c99_statement_scope();
+
+  db_exit();
+}  /* if_statement */
+
+
+static void switch_statement(void)
+/*
+Scan a "switch" statement and add it to the current statement sequence.
+The syntax is:
+
+3.6.4  selection-statement:
+		switch ( expression ) statement
+
+See also 3.6.4.2.
+*/
+{
+  a_statement_ptr                sp, body_statement;
+  a_control_flow_descr_ptr       cfdp;
+  a_struct_stmt_stack_entry_ptr  sssep;
+  a_boolean                      is_condition_decl = FALSE;
+
+  db_enter(3, "switch_statement");
+
+  check_for_unreachable_code();
+  /* Push a scope in C99 mode. */
+  push_c99_statement_scope();
+  /* Allocate the statement. */
+  sp = add_statement((a_statement_kind)stmk_switch);
+  stmt_update_source_sequence_list(sp);
+  /* Do processing required for any pragmas that are bound to the current
+     statement. */
+  process_curr_construct_pragmas((a_symbol_ptr)NULL, sp);
+  /* Push an entry on the structured statement stack. */
+  push_stmt_stack(ssk_switch, sp, (an_object_lifetime_ptr)NULL);
+  /* Add a switch block entry to the control_flow_descr_list.  The
+     corresponding end-of-entry is added at the end of this routine.  This
+     is done even though a switch statement usually involves a compound
+     statement, which could also serve as the switch block.  It's done
+     this way to handle the unusual case as well, e.g.,
+       switch (i) if (i > 0) ++i; else { int j = i; i += j; case 0:; }
+     Also, set the source position of "switch" in the entry that's
+     created. */
+  cfdp = alloc_control_flow_descr((a_control_flow_descr_kind)cfdk_block);
+  cfdp->source_pos = pos_curr_token;
+  cfdp->variant.block.is_switch_block = TRUE;
+  add_to_control_flow_descr_list(cfdp);
+  /* Ignore the initial "switch". */
+#if CHECKING
+  if (curr_token != tok_switch) {
+    internal_error("switch_statement: expected switch");
+  }  /* if */
+#endif /* CHECKING */
+  (void)get_token();
+  /* Check for and skip the opening parenthesis. */
+  (void)required_token(tok_lparen, ec_exp_lparen);
+  add_stop_token(tok_rparen);
+  /* Scan the "condition", which in C++ may be a condition declaration. */
+  scan_condition(sp, &is_condition_decl);
+  if (!is_error_node(sp->expr)) {
+    /* Issue a remark if the selector is constant. */
+    if (is_constant_node(sp->expr)) {
+      remark(ec_switch_selector_expr_is_constant);
+    }  /* if */
+  }  /* if */
+  /* Save the selector expression type for checking of the case label
+     values. */
+  sssep = &struct_stmt_stack[depth_stmt_stack];
+  sssep->switch_selector_type = sp->expr->type;
+  /* Check for and skip the closing parenthesis. */
+  (void)required_token(tok_rparen, ec_exp_rparen);
+  remove_stop_token(tok_rparen);
+  /* The body of a switch is not reachable until a case or default label
+     appears.  Note that set_unreachable should not be called until after
+     the condition declaration, if any, is scanned. */
+  set_unreachable(curr_reachability);
+  /* Scan the dependent statement. */
+  dependent_statement();
+  sssep = &struct_stmt_stack[depth_stmt_stack];
+  if (sssep->curr_switch_clause != NULL) {
+    /* We ended the switch statement inside a switch clause. */
+    if (curr_reachability.reachable) {
+      /* The final switch clause was not terminated by a break or other
+         branch statement.  Set the flag indicating that the clause ends
+         with an "implied break". */
+      sssep->curr_switch_clause->implied_break_at_end = TRUE;
+    }  /* if */
+    /* The end of the body statement is not reachable. */
+    body_statement = sp->variant.switch_stmt.body_statement;
+    if (body_statement != NULL &&
+        body_statement->kind == (a_statement_kind)stmk_block) {
+      body_statement->variant.block.extra_info->end_of_block_reachable = FALSE;
+    }  /* if */
+  }  /* if */
+  add_to_control_flow_descr_list(
+      alloc_control_flow_descr((a_control_flow_descr_kind)cfdk_end_of_block));
+  /* End the condition block, if necessary. */
+  if (is_condition_decl) finish_condition_block();
+  /* Pop the structured statement stack. */
+  pop_stmt_stack();
+  /* If a label appeared in the context of the block that was just
+     terminated, it may be appropriate to push a new object lifetime for
+     the scope being resumed. */
+  reset_curr_block_object_lifetime((an_il_entry_kind)iek_statement,
+                                   (char *)sp);
+#if EXTRA_SOURCE_POSITIONS_IN_IL
+  set_stmt_source_position(sp->end_position, curr_construct_end_position);
+#endif /* EXTRA_SOURCE_POSITIONS_IN_IL */
+  /* Pop a scope in C99 mode. */
+  pop_c99_statement_scope();
+
+  db_exit();
+}  /* switch_statement */
+
+
+static void while_statement(void)
+/*
+Scan a "while" statement and add it to the current statement sequence.
+The syntax is:
+
+3.6.5  iteration-statement:
+		while ( expression ) statement
+
+See also 3.6.5.1.
+*/
+{
+  a_statement_ptr sp;
+  a_boolean       is_condition_decl = FALSE;
+
+  db_enter(3, "while_statement");
+
+  check_loop_unreachable_code();
+  /* Push a scope in C99 mode. */
+  push_c99_statement_scope();
+  /* Allocate the statement. */
+  sp = add_statement((a_statement_kind)stmk_while);
+  stmt_update_source_sequence_list(sp);
+  /* Do processing required for any pragmas that are bound to the current
+     statement. */
+  process_curr_construct_pragmas((a_symbol_ptr)NULL, sp);
+  /* Push an entry on the structured statement stack. */
+  push_stmt_stack(ssk_while, sp, (an_object_lifetime_ptr)NULL);
+  /* Ignore the initial "while". */
+#if CHECKING
+  if (curr_token != tok_while) {
+    internal_error("while_statement: expected while");
+  }  /* if */
+#endif /* CHECKING */
+  (void)get_token();
+  /* Check for and skip the opening parenthesis. */
+  (void)required_token(tok_lparen, ec_exp_lparen);
+  add_stop_token(tok_rparen);
+  /* Scan the condition, which in C++ may be a condition declaration. */
+  scan_condition(sp, &is_condition_decl);
+  /* Check for and skip the closing parenthesis. */
+  (void)required_token(tok_rparen, ec_exp_rparen);
+  remove_stop_token(tok_rparen);
+  /* Scan the dependent statement. */
+  dependent_statement();
+  /* Define the "continue" label, if it is needed. */
+  define_continue_label();
+  /* End the condition block, if necessary. */
+  if (is_condition_decl) finish_condition_block();
+  /* Pop the structured statement stack. */
+  pop_stmt_stack();
+  /* If a label appeared in the context of the block that was just
+     terminated, it may be appropriate to push a new object lifetime for
+     the scope being resumed. */
+  reset_curr_block_object_lifetime((an_il_entry_kind)iek_statement,
+                                   (char *)sp);
+#if EXTRA_SOURCE_POSITIONS_IN_IL
+  set_stmt_source_position(sp->end_position, curr_construct_end_position);
+#endif /* EXTRA_SOURCE_POSITIONS_IN_IL */
+  /* Pop a scope in C99 mode. */
+  pop_c99_statement_scope();
+  db_exit();
+}  /* while_statement */
+
+
+static void do_statement(void)
+/*
+Scan a "do" statement and add it to the current statement sequence.
+The syntax is:
+
+3.6.5  iteration-statement:
+		do ( expression ) statement
+
+See also 3.6.5.2.
+*/
+{
+  a_statement_ptr sp;
+
+  db_enter(3, "do_statement");
+
+  check_loop_unreachable_code();
+  /* Push a scope in C99 mode. */
+  push_c99_statement_scope();
+  /* Allocate the statement. */
+  sp = add_statement((a_statement_kind)stmk_end_test_while);
+  stmt_update_source_sequence_list(sp);
+  /* Do processing required for any pragmas that are bound to the current
+     statement. */
+  process_curr_construct_pragmas((a_symbol_ptr)NULL, sp);
+  /* Push an entry on the structured statement stack. */
+  push_stmt_stack(ssk_do, sp, (an_object_lifetime_ptr)NULL);
+  /* Ignore the initial "do". */
+#if CHECKING
+  if (curr_token != tok_do) internal_error("do_statement: expected do");
+#endif /* CHECKING */
+  (void)get_token();
+  /* Scan the dependent statement. */
+  add_stop_token(tok_while);
+  dependent_statement();
+  /* Define the "continue" label, if it is needed. */
+  define_continue_label();
+  /* Check for and skip the keyword "while". */
+  (void)required_token(tok_while, ec_exp_while);
+  remove_stop_token(tok_while);
+  add_stop_token(tok_semicolon);
+  /* Check for and skip the opening parenthesis. */
+  (void)required_token(tok_lparen, ec_exp_lparen);
+  add_stop_token(tok_rparen);
+  /* Scan the controlling expression, and check to see that it is scalar. */
+  sp->expr = scan_boolean_controlling_expression();
+  /* Check for and skip the closing parenthesis. */
+  (void)required_token(tok_rparen, ec_exp_rparen);
+  remove_stop_token(tok_rparen);
+#if EXTRA_SOURCE_POSITIONS_IN_IL
+  if (curr_token == tok_semicolon) {
+    curr_construct_end_position = end_pos_curr_token;
+  }  /* if */
+  set_stmt_source_position(sp->end_position, curr_construct_end_position);
+#endif /* EXTRA_SOURCE_POSITIONS_IN_IL */
+  /* Check for and skip the semicolon. */
+  (void)required_token(tok_semicolon, ec_exp_semicolon);
+  remove_stop_token(tok_semicolon);
+  /* Pop the structured statement stack. */
+  pop_stmt_stack();
+  /* If a label appeared in the context of the block that was just
+     terminated, it may be appropriate to push a new object lifetime for
+     the scope being resumed. */
+  reset_curr_block_object_lifetime((an_il_entry_kind)iek_statement,
+                                   (char *)sp);
+  /* Pop a scope in C99 mode. */
+  pop_c99_statement_scope();
+
+  db_exit();
+}  /* do_statement */
+
+
+static void start_of_try_block(a_statement_ptr  sp)
+/*
+Do initialization for a try-block statement or a function-try-block.  The
+current token should be "try", which is consumed.
+*/
+{
+  db_enter(3, "start_of_try_block");
+  check_assertion(curr_token == tok_try);
+  /* Do processing required for any pragmas that are bound to the current
+     statement. */
+  process_curr_construct_pragmas((a_symbol_ptr)NULL, sp);
+  /* Push an entry on the structured statement stack. */
+  push_stmt_stack(ssk_try_block, sp, (an_object_lifetime_ptr)NULL);
+  if (!C_mode()) {
+    /* Push an object lifetime. */
+    push_object_lifetime(iek_try_supplement, (char *)sp->variant.try_block,
+                         (an_object_lifetime_kind)olk_try_block);
+  }  /* if */
+  current_routine_entry()->contains_try_block = TRUE;
+  if (!exceptions_enabled) {
+    /* Support for exceptions is suppressed for this compilation. */
+    pos_error(ec_no_exception_support, &pos_curr_token);
+  } else {
+    /* Exceptions are outside the "Embedded C++" subset. */
+    feature_is_not_part_of_embedded_cplusplus_subset(
+                                        &pos_curr_token,
+                                        ec_exceptions_in_embedded_cplusplus);
+  }  /* if */
+  /* Bypass "try". */
+  (void)get_token();
+  db_exit();
+}  /* start_of_try_block */
+
+
+static void try_block_statement(a_statement_ptr  sp,
+                                a_boolean        explicit_return_type)
+/*
+Scan a C++ try-block statement.  Its form is:
+
+  try compound-statement handler-seq
+
+where handler-seq is a sequence of one or more handlers of the form
+
+  catch ( exception-declaration ) compound-statement
+
+This function is also called to scan a function try block, in which case the
+"try" keyword will already have been consumed and other initialization done.
+sp points to an stmk_try_block statement when a function try block is being
+scanned but is NULL for an ordinary try-block.  explicit_return_type is TRUE
+only for function try blocks and only when the associated function was
+declared with an explicit return type.
+*/
+{
+  a_source_position  catch_pos;
+
+  db_enter(3, "try_block_statement");
+  /* Allocate the statement. */
+  if (sp != NULL) {
+    /* A function try block. */
+  } else {
+    check_for_unreachable_code();
+    sp = add_statement((a_statement_kind)stmk_try_block);
+    stmt_update_source_sequence_list(sp);
+    start_of_try_block(sp);
+  }  /* if */
+  /* "catch" is not put into the stop tokens set on purpose because the
+     guarded statement is always a compound statement.  It wouldn't do
+     any good and could cause looping on errors. */
+  /* Scan the compound statement, and save a pointer to it in the try-block
+     statement. */
+  sp->variant.try_block->statement =
+                          compound_statement(/*at_function_level=*/FALSE,
+                                             explicit_return_type,
+                                             /*is_catch_clause=*/FALSE,
+                                             /*is_statement_expr=*/FALSE);
+#if EXTRA_SOURCE_POSITIONS_IN_IL
+  set_stmt_source_position(sp->end_position, curr_construct_end_position);
+#endif /* EXTRA_SOURCE_POSITIONS_IN_IL */
+  /* The next token should be a "catch" introducing the first handler. */
+  /* Save the current token position as catch_pos before checking whether
+     it is in fact tok_catch, since the function that checks also advances
+     past it. */
+  catch_pos = pos_curr_token;
+  if (required_token(tok_catch, ec_missing_handler)) {
+    /* Loop through the (1 or more) handler declarations, adding each to
+       the linked list of handlers pointed to by sp. */
+    do {
+      term_stmt_clause(&struct_stmt_stack[depth_stmt_stack]);
+      start_stmt_clause(&struct_stmt_stack[depth_stmt_stack]);
+      handler_declaration(sp, &catch_pos);
+      /* Again, save the current token position as catch_pos before
+         checking. */
+      catch_pos = pos_curr_token;
+    } while (loop_token(tok_catch));
+  }  /* if */
+  if (!C_mode()) (void)pop_object_lifetime();
+  /* Pop the structured statement stack. */
+  pop_stmt_stack();
+
+  db_exit();
+}  /* try_block_statement */
+
+#if MICROSOFT_EXTENSIONS_ALLOWED
+
+static void microsoft_try_statement(void)
+/*
+Scan the Microsoft structured exception handling try-finally or try-except
+statement.  Its form is
+
+  __try compound-statement __finally compound-statement
+  __try compound_statement __except ( expression) compound_statement
+
+*/
+{
+  a_statement_ptr sp, block;
+
+  db_enter(3, "microsoft_try_statement");
+  check_for_unreachable_code();
+  /* Allocate the statement. */
+  sp = add_statement((a_statement_kind)stmk_microsoft_try);
+  stmt_update_source_sequence_list(sp);
+  /* Do processing required for any pragmas that are bound to the current
+     statement. */
+  process_curr_construct_pragmas((a_symbol_ptr)NULL, sp);
+  /* Push an entry on the structured statement stack. */
+  push_stmt_stack(ssk_microsoft_try, sp, (an_object_lifetime_ptr)NULL);
+#if CHECKING
+  if (curr_token != tok_microsoft_try) {
+    internal_error("microsoft_try_statement: expected __try");
+  }  /* if */
+#endif /* CHECKING */
+  /* Bypass "__try". */
+  (void)get_token();
+  /* "__except" and "__finally" are not put into the stop tokens set on
+     purpose because the guarded statement is always a compound statement.
+     It wouldn't do any good and could cause looping on errors. */
+  /* Scan the compound statement, and save a pointer to it in the try
+     statement. */
+  sp->variant.microsoft_try->guarded_statement = block =
+                          compound_statement(/*at_function_level=*/FALSE,
+                                             /*explicit_return_type=*/FALSE,
+                                             /*is_catch_clause=*/FALSE,
+                                             /*is_statement_expr=*/FALSE);
+#if EXTRA_SOURCE_POSITIONS_IN_IL
+  /* The current token should be "__except" or "__finally": */
+  sp->variant.microsoft_try->except_or_finally_position = pos_curr_token;
+#endif /* EXTRA_SOURCE_POSITIONS_IN_IL */
+  if (curr_token == tok_except) {
+    /* __except ( expression ) form. */
+    (void)get_token();
+    /* Check for and skip the opening parenthesis. */
+    (void)required_token(tok_lparen, ec_exp_lparen);
+    add_stop_token(tok_rparen);
+    /* Scan the expression and check to see that it is integral. */
+    sp->variant.microsoft_try->except_expr =
+                             scan_integer_expression(/*is_switch_expr=*/FALSE);
+    /* Check for and skip the closing parenthesis. */
+    (void)required_token(tok_rparen, ec_exp_rparen);
+    remove_stop_token(tok_rparen);
+  } else {
+    /* __finally form. */
+    (void)required_token(tok_finally, ec_exp_except_or_finally);
+  }  /* if */
+  /* Wrap up the block statement and pop the name scope.  (This was not done
+     in compound_statement because the __except expression has to be scanned
+     within the name scope belonging to the guarded statement.) */
+  finish_block_statement(block);
+  /* Define the "continue" label, if it is needed.  This is the target of
+     __leave statements. */
+  define_continue_label();
+  /* Scan the cleanup statement. */
+  term_stmt_clause(&struct_stmt_stack[depth_stmt_stack]);
+  start_stmt_clause(&struct_stmt_stack[depth_stmt_stack]);
+  struct_stmt_stack[depth_stmt_stack].
+                                  in_cleanup_statement_of_microsoft_try = TRUE;
+  sp->variant.microsoft_try->cleanup_statement =
+                          compound_statement(/*at_function_level=*/FALSE,
+                                             /*explicit_return_type=*/FALSE,
+                                             /*is_catch_clause=*/FALSE,
+                                             /*is_statement_expr=*/FALSE);
+  /* Pop the structured statement stack. */
+  pop_stmt_stack();
+
+  db_exit();
+}  /* microsoft_try_statement */
+
+#endif /* MICROSOFT_EXTENSIONS_ALLOWED */
+
+static void empty_statement(void)
+/*
+Do processing appropriate to an empty statement -- typically, just a
+semicolon.  However, this routine is also called for some error cases as
+well.
+*/
+{
+  db_enter(3, "empty_statement");
+  if (curr_token == tok_semicolon) {
+    /* Issue diagnostics on pragmas that are trying to bind to the empty
+       statement. */
+    cannot_bind_to_curr_construct();
+  } else {
+    /* Must be an error case.  Discard any pragmas that are bound to the
+       current statement. */
+    discard_curr_construct_pragmas();
+  }  /* if */
+#if REPRESENT_EMPTY_STATEMENTS_IN_IL
+  (void)add_statement((a_statement_kind)stmk_empty);
+#else /* !REPRESENT_EMPTY_STATEMENTS_IN_IL */
+  if (C_mode() && struct_stmt_stack[depth_stmt_stack].in_else_of_if) {
+    a_statement_ptr  sp;
+
+    sp = struct_stmt_stack[depth_stmt_stack].statement;
+    check_assertion(sp != NULL && sp->kind == (a_statement_kind)stmk_if);
+    if (sp->variant.if_stmt.else_statement != NULL) {
+      /* May be a label statement. */
+    } else {
+      /* We are in the else-clause of a C-mode if-statement for which no
+         block statement was generated.  The empty statement cannot just be
+         skipped over (as usual), since that would be indistinguishable in
+         the IL from an omitted else clause, and
+             if (flag) if (flag2) ; else ; else <statement>;
+         is not the same as
+             if (flag) if (flag2) ; else <statement>;
+         (In C++ mode this is not an issue, since an implicit block statement
+         is generated for the else-clause even when there is no explicit
+         compound statement.)  Mark the statement. */
+      sp->has_empty_else_clause = TRUE;
+    }  /* if */
+  }  /* if */
+#endif /* REPRESENT_EMPTY_STATEMENTS_IN_IL */
+  /* Advance past the semicolon. */
+  if (curr_token == tok_semicolon) {
+#if EXTRA_SOURCE_POSITIONS_IN_IL
+    curr_construct_end_position = end_pos_curr_token;
+#endif /* EXTRA_SOURCE_POSITIONS_IN_IL */
+    (void)get_token();
+  }  /* if */
+  db_exit();
+}  /* empty_statement */
+
+
+static void add_goto_to_continue_label(
+                                      a_struct_stmt_stack_entry_ptr sssep,
+                                      a_boolean                     is_leave,
+                                      a_statement_ptr               *goto_stmt)
+/*
+Generate a goto to the "continue" label for the indicated structured
+statement.  Generate the label if it has not been generated yet.
+sssep == NULL to indicate an error.  is_leave is TRUE to indicate a
+__leave instead of a continue.  Return a pointer to the goto statement
+in *goto_stmt.
+*/
+{
+  a_label_ptr              dest_label;
+  a_statement_ptr          sp;
+  a_control_flow_descr_ptr cfdp;
+
+  if (sssep == NULL) {
+    /* Error.  Since no continue statement is actually added to the IL,
+       treat this as an empty statement. */
+    empty_statement();
+    sp = NULL;
+  } else {
+    dest_label = sssep->continue_label;
+    if (dest_label == NULL) {
+      /* The continue label has not previously been used, so generate it. */
+      dest_label = sssep->continue_label = alloc_temp_label();
+      if (is_leave) {
+#if MICROSOFT_EXTENSIONS_ALLOWED
+        dest_label->leave_label = TRUE;
+#else /* !MICROSOFT_EXTENSIONS_ALLOWED */
+        unexpected_condition();
+#endif /* MICROSOFT_EXTENSIONS_ALLOWED */
+      } else {
+        dest_label->continue_label = TRUE;
+      }  /* if */
+    }  /* if */
+    /* Allocate the goto statement. */
+    sp = add_statement((a_statement_kind)stmk_goto);
+#if EXTRA_SOURCE_POSITIONS_IN_IL
+    curr_construct_end_position = end_pos_curr_token;
+#endif /* EXTRA_SOURCE_POSITIONS_IN_IL */
+    stmt_update_source_sequence_list(sp);
+    /* Put the destination label into the goto. */
+    sp->variant.label.ptr = dest_label;
+    if (!C_mode()) {
+      /* Set the object lifetime.  It is a provisional setting and may be
+         changed based on the lifetime of the continue label itself. */
+      sp->variant.label.lifetime =
+                         innermost_block_object_lifetime(curr_object_lifetime);
+    }  /* if */
+    if (!C_mode() || vla_enabled) {
+      /* Allocate and fill in a goto entry.  This is done in C++ mode
+         because it's needed for object lifetime management and in C mode when
+         VLA support is enabled to insert vla-dealloc statements before
+         forward gotos. */
+      cfdp = alloc_control_flow_descr((a_control_flow_descr_kind)cfdk_goto);
+      cfdp->source_pos = pos_curr_token;
+      cfdp->variant.goto_statement.ptr = sp;
+      add_to_control_flow_descr_list(cfdp);
+      cfdp->variant.goto_statement.prev_goto = sssep->continue_statements;
+      sssep->continue_statements = cfdp;
+    }  /* if */
+    /* Do processing required for any pragmas that are bound to the current
+       statement. */
+    process_curr_construct_pragmas((a_symbol_ptr)NULL, sp);
+  }  /* if */
+  *goto_stmt = sp;
+}  /* add_goto_to_continue_label */
+
+#if MICROSOFT_EXTENSIONS_ALLOWED
+
+static void leave_statement(void)
+/*
+Scan a Microsoft "__leave" statement and add it to the current statement
+sequence.  Such a statement is used to leave a try-finally.
+The syntax is:
+
+  __leave ;
+
+*/
+{
+  a_struct_stmt_stack_entry_ptr sssep;
+  a_statement_ptr               goto_stmt;
+
+  db_enter(3, "leave_statement");
+  check_for_unreachable_code();
+  /* Find an enclosing "try". */
+  sssep = &struct_stmt_stack[depth_stmt_stack];
+  /* Note that the loop never looks at entry [0], since that is for
+     the compound statement that defines the function. */
+  while (sssep != &struct_stmt_stack[0]) {
+    if (sssep->kind == ssk_microsoft_try &&
+        !sssep->in_cleanup_statement_of_microsoft_try) goto found;
+    /* Keeping looking at entries in the structured statement stack. */
+    sssep--;
+  }  /* while */
+  /* No structured statement matching the criteria was found. */
+  error(ec_leave_must_be_in_try);
+  sssep = NULL;
+found:
+  /* Add a "goto" to the continue label for the __try. */
+  add_goto_to_continue_label(sssep, /*is_leave=*/TRUE, &goto_stmt);
+  /* Ignore the initial "__leave". */
+#if CHECKING
+  if (curr_token != tok_leave) {
+    internal_error("leave_statement: expected __leave");
+  }  /* if */
+#endif /* CHECKING */
+  (void)get_token();
+#if EXTRA_SOURCE_POSITIONS_IN_IL
+  if (curr_token == tok_semicolon) {
+    curr_construct_end_position = end_pos_curr_token;
+  }  /* if */
+  if (goto_stmt != NULL) {
+    set_stmt_source_position(goto_stmt->end_position,
+                             curr_construct_end_position);
+  }  /* if */
+#endif /* EXTRA_SOURCE_POSITIONS_IN_IL */
+  /* Check for and ignore the final semicolon. */
+  (void)required_token(tok_semicolon, ec_exp_semicolon);
+  db_exit();
+}  /* leave_statement */
+
+#endif /* MICROSOFT_EXTENSIONS_ALLOWED */
+
+static void expression_statement(a_boolean  marked_as_gnu_extension)
+/*
+Scan an expression statement.  If marked_as_gnu_extension is TRUE,
+the statement was preceded by the GNU C __extension__ keyword.
+*/
+{
+  a_statement_ptr  sp;
+  an_expr_node_ptr expr;
+  a_boolean        is_statement_expr =
+                         struct_stmt_stack[depth_stmt_stack].is_statement_expr;
+
+  sp = add_statement((a_statement_kind)stmk_expr);
+  stmt_update_source_sequence_list(sp);
+  /* Do processing required for any pragmas that are bound to the current
+     statement. */
+  process_curr_construct_pragmas((a_symbol_ptr)NULL, sp);
+  /* Scan the expression. */
+  expr = scan_void_expression(/*repeated_in_loop=*/FALSE,
+                              marked_as_gnu_extension,
+                              is_statement_expr);
+  sp->expr = expr;
+  /* If the expression is a throw expression or the call of a function that
+     is known not to return, the code following is unreachable. */
+  check_reachability_following_expression(expr);
+#if EXTRA_SOURCE_POSITIONS_IN_IL
+  if (curr_token == tok_semicolon) {
+    curr_construct_end_position = end_pos_curr_token;
+  }  /* if */
+  set_stmt_source_position(sp->end_position, curr_construct_end_position);
+#endif /* EXTRA_SOURCE_POSITIONS_IN_IL */
+}  /* expression_statement */
+
+
+static void start_for_init_block(a_statement_ptr  sp)
+/*
+Start a new scope for a for-init declaration (C++ only).
+*/
+{
+  a_control_flow_descr_ptr  cfdp;
+
+  db_enter(3, "start_for_init_block");
+  /* Push a block scope to represent the name scope in which a for-init
+     declaration appears and record the IL scope in the for-loop supplement. */
+  sp->variant.for_loop.extra_info->for_init_scope = push_for_init_scope();
+  /* Add a control flow entry to represent the for-init block. */
+  cfdp = alloc_control_flow_descr((a_control_flow_descr_kind)cfdk_block);
+  cfdp->source_pos = pos_curr_token;
+  cfdp->variant.block.object_lifetime = curr_object_lifetime;
+  add_to_control_flow_descr_list(cfdp);
+  db_exit();
+}  /* start_for_init_block */
+
+
+static void finish_for_init_block(void)
+/*
+Terminate the for-init block scope.
+*/
+{
+  db_enter(3, "finish_for_init_block");
+  /* Terminate the control flow block that was started when the for-init
+     block was started. */
+  add_to_control_flow_descr_list(
+       alloc_control_flow_descr((a_control_flow_descr_kind)cfdk_end_of_block));
+  /* Pop the for-init block scope. */
+  pop_scope();
+  db_exit();
+}  /* finish_for_init_block */
+
+
+static void for_init_statement(void)
+/*
+Scan the initializing expression or, in C++ or C99, declaration of a for
+statement.
+*/
+{
+  a_struct_stmt_stack_entry_ptr sssep;
+
+  db_enter(3, "for_init_statement");
+  sssep = &struct_stmt_stack[depth_stmt_stack];
+  /* Let add_statement know this is a for_init so that the statement is
+     attached in the right place. */
+  sssep->for_init = TRUE;
+  if ((!C_mode() && is_decl_not_expr(DFS_REAL_DECLARATOR_ALLOWED)) ||
+      (c99_mode &&
+       is_decl_start(/*expr_context=*/TRUE,
+                     /*real_declarator_allowed=*/TRUE))) {
+    /* Scan a declaration (C++ or C99). */
+    /* In C99, a scope is pushed around all iteration and selection
+       statements, so it is not necessary to push another scope here. */
+    if (!c99_mode) {
+      /* C++. */
+      /* Unless the old-style scoping is required, push a block scope to
+         contain the for-init declaration.  (Old-style scoping means the
+         declaration occurs in the scope to which the for-statement itself
+         belongs, whereas the standard (6.5.3 [stmt.for], para 3) requires,
+         in effect, that the for-init declaration have its own scope, nested
+         within the containing scope.) */
+      if (!use_nonstandard_for_init_scope) {
+        start_for_init_block(sssep->statement);
+      }  /* if */
+    }  /* if */
+    decl_statement(/*marked_as_gnu_extension=*/FALSE);
+#if GENERATE_SOURCE_SEQUENCE_LISTS
+    sssep = &struct_stmt_stack[depth_stmt_stack];
+    if (sssep->curr_decl_statement != NULL) {
+      /* Add a source sequence entry marking the end of the for-init
+         declaration.  This marker is necessary in case what immediately
+         follows in the source sequence list is an entry for a
+         condition declaration. */
+      add_end_of_construct_source_sequence_entry(
+                                        (char *)sssep->curr_decl_statement,
+                                        (a_byte_il_entry_kind)iek_statement);
+    }  /* if */
+#endif /* GENERATE_SOURCE_SEQUENCE_LISTS */
+    /* Immediately deactivate the decl-statement. */
+    wrapup_decl_statement();
+  } else {
+    /* Scan an expression.  It may be omitted. */
+    if (curr_token != tok_semicolon) expression_statement(
+                                           /*marked_as_gnu_extension=*/FALSE);
+    (void)required_token(tok_semicolon, ec_exp_semicolon);
+  }  /* if */
+  /* Restore the for_init flag to its default value. */
+  sssep = &struct_stmt_stack[depth_stmt_stack];
+  sssep->for_init = FALSE;
+  /* Clear the fields that will have been updated if the for-init required
+     more than one stmk_init statement, e.g.:
+       for (int i = 0, j = 10; j > i; --j, ++i) { }    */
+  end_stmt_sequence(sssep);
+  db_exit();
+}  /* for_init_statement */
+
+
+static void for_statement(void)
+/*
+Scan a "for" statement and add it to the current statement sequence.
+The syntax is:
+
+3.6.5  iteration-statement:
+		for ( expression    ; expression    ; expression    ) statement
+                                opt             opt             opt
+
+See also 3.6.5.3.
+
+In C++ the first expression is replaced by for-init-statement, which is
+either an expression statement or a declaration statement.
+*/
+{
+  a_statement_ptr   sp;
+  a_boolean         saved_flag;
+  a_boolean         is_condition_decl = FALSE;
+
+  db_enter(3, "for_statement");
+  check_loop_unreachable_code();
+  /* Push a scope in C99 mode. */
+  push_c99_statement_scope();
+  /* Allocate the for statement. */
+  sp = add_statement((a_statement_kind)stmk_for);
+  stmt_update_source_sequence_list(sp);
+  /* Do processing required for any pragmas that are bound to the current
+     statement. */
+  process_curr_construct_pragmas((a_symbol_ptr)NULL, sp);
+  /* Push an entry on the structured statement stack. */
+  push_stmt_stack(ssk_for, sp, (an_object_lifetime_ptr)NULL);
+  /* Ignore the initial "for". */
+#if CHECKING
+  if (curr_token != tok_for) internal_error("for_statement: expected for");
+#endif /* CHECKING */
+  (void)get_token();
+  /* Check for and skip the opening parenthesis. */
+  (void)required_token(tok_lparen, ec_exp_lparen);
+  add_stop_token(tok_rparen);
+  add_stop_token(tok_semicolon);
+  /* Scan the initializing expression or declaration if it is present.  It
+     will be added to the correct place in the stmk_for entry. */
+  for_init_statement();
+  if (curr_token == tok_semicolon) {
+    /* Controlling expression was omitted. */
+  } else {
+    /* Scan the condition, which in C++ may be a condition declaration. */
+    scan_condition(sp, &is_condition_decl);
+  }  /* if */
+  (void)required_token(tok_semicolon, ec_exp_semicolon);
+  remove_stop_token(tok_semicolon);
+  /* Scan the incrementing expression if it is present. */
+  if (curr_token != tok_rparen) {
+    /* Be sure that no used-before-set warnings are issued in scanning
+       the increment expression -- after all, a variable it references could
+       be set within the body of the loop.  */
+    saved_flag = suppress_used_before_set_warnings;
+    suppress_used_before_set_warnings = TRUE;
+    sp->variant.for_loop.extra_info->increment =
+                      scan_void_expression(/*repeated_in_loop=*/TRUE,
+                                           /*marked_as_gnu_extension=*/FALSE,
+                                           /*is_statement_expr=*/FALSE);
+    /* Restore the global variable. */
+    suppress_used_before_set_warnings = saved_flag;
+  }  /* if */
+  /* Check for and skip the closing parenthesis. */
+  (void)required_token(tok_rparen, ec_exp_rparen);
+  remove_stop_token(tok_rparen);
+  /* Scan the dependent statement. */
+  dependent_statement();
+  /* Define the "continue" label, if it is needed. */
+  define_continue_label();
+  /* End the condition block, if necessary. */
+  if (is_condition_decl) finish_condition_block();
+  /* If the for-loop supplement contains a non-NULL scope pointer, it means
+     a block scope was pushed for a for-init declaration. */
+  if (sp->variant.for_loop.extra_info->for_init_scope != NULL) {
+    /* Terminate the for-init scope. */
+    finish_for_init_block();
+  }  /* if */
+  /* Pop the structured statement stack. */
+  pop_stmt_stack();
+  /* If a label appeared in the context of the block that was just
+     terminated, it may be appropriate to push a new object lifetime for
+     the scope being resumed. */
+  reset_curr_block_object_lifetime((an_il_entry_kind)iek_statement,
+                                   (char *)sp);
+#if EXTRA_SOURCE_POSITIONS_IN_IL
+  set_stmt_source_position(sp->end_position, curr_construct_end_position);
+#endif /* EXTRA_SOURCE_POSITIONS_IN_IL */
+  /* Pop a scope in C99 mode. */
+  pop_c99_statement_scope();
+  db_exit();
+}  /* for_statement */
+
+
+static void report_goto_past_init(a_control_flow_descr_ptr  start_cfdp,
+                                  a_control_flow_descr_ptr  end_cfdp,
+                                  a_source_position         *error_pos,
+                                  an_error_severity         *prev_severity)
+/*
+This routine moves from entry start_cfdp to entry end_cfdp on the
+control_flow_descr_list looking for init entries, which point to stmk_init
+statements and represent initializing declarations.  For any that are found,
+issue a diagnostic complaining about skipping over an initialization.
+*/
+{
+  a_control_flow_descr_ptr  cfdp;
+  a_variable_ptr            vp;
+
+  db_enter(4, "report_goto_past_init");
+#if DEBUG
+  if (debug_level >= 4) {
+    fprintf(f_debug, "start_cfdp = ");
+    db_cfd(start_cfdp);
+    fprintf(f_debug, "end_cfdp = ");
+    db_cfd(end_cfdp);
+  }  /* if */
+#endif /* DEBUG */
+  if (end_cfdp->parent != start_cfdp->parent) {
+    report_goto_past_init(start_cfdp, end_cfdp->parent->prev, error_pos,
+                          prev_severity);
+    start_cfdp = end_cfdp->parent->next;
+  }  /* if */
+  cfdp = start_cfdp;
+  for (cfdp = start_cfdp; ; cfdp = cfdp->next) {
+#if DEBUG
+#if CHECKING
+    if (cfdp->parent != end_cfdp->parent ||
+        cfdp->id_number > end_cfdp->id_number) {
+      if (debug_level > 0) {
+        fprintf(f_debug, "cfdp = ");
+        db_cfd_and_parents(cfdp);
+        fprintf(f_debug, "end_cfdp = ");
+        db_cfd_and_parents(end_cfdp);
+      }  /* if */
+      internal_error("report_goto_past_init: start > end or parent mismatch");
+    }  /* if */
+#endif /* CHECKING */
+#endif /* DEBUG */
+    if (cfdp->kind == (a_control_flow_descr_kind)cfdk_init) {
+      an_error_severity  severity = es_none;
+      a_type_ptr         tp;
+      a_statement_ptr    sp;
+
+      sp = cfdp->variant.init.statement;
+      vp = cfdp->variant.init.variable;
+      if (vp != NULL && !cfdp->variant.init.is_vla_variable) {
+        check_assertion(sp->kind == (a_statement_kind)stmk_init ||
+                        (C_mode() && microsoft_mode &&
+                         sp->kind == (a_statement_kind)stmk_block));
+        /* We only issue a diagnostic for jumping over an initialization of
+           an automatic variable (see [stmt.decl], para 3). */
+        if (!has_static_storage_duration(vp->storage_class)) {
+          if (C_mode()) {
+            /* Just a warning in C mode. */
+            severity = es_warning;
+          } else {
+            /* C++ mode. */
+            tp = vp->type;
+            if (is_array_type(tp)) tp = underlying_array_element_type(tp);
+            tp = skip_typerefs(tp);
+            if (is_class_struct_union_type(tp) &&
+                symbol_supplement_for_class(tp)->destructor != NULL) {
+              severity = es_error;
+            } else if (strict_ansi_mode) {
+              severity = strict_ansi_error_severity;
+            }  /* if */
+          }  /* if */
+        }  /* if */
+      } else {
+        if (sp->kind == (a_statement_kind)stmk_vla_decl) {
+          if (!sp->variant.vla.is_typedef_decl) {
+            vp = sp->variant.vla.variant.variable;
+          }  /* if */
+        } else {
+          /* Must be a stmk_set_vla_size statement. */
+          check_assertion(sp->kind == (a_statement_kind)stmk_set_vla_size);
+        }  /* if */
+        severity = es_error;
+      }  /* if */
+      if (severity != es_none) {
+        if (severity != *prev_severity) {
+          if (*prev_severity != es_none) end_error();
+          /* This is the first initializing declaration seen.  Issue the
+             header diagnostic. */
+          pos_start_diagnostic(severity, ec_branch_past_initialization,
+                               error_pos);
+          *prev_severity = severity;
+        }  /* if */
+        if (vp != NULL) {
+          /* Issue the diagnostic addendum that identifies this particular
+             variable. */
+          sym_add_diag_info(sp->kind == (a_statement_kind)stmk_vla_decl ?
+                              ec_vla_name_at_decl_position :
+                              ec_name_at_decl_position,
+                            (a_symbol_ptr)vp->source_corresp.assoc_info);
+        } else {
+          /* Diagnostic addendum that identifies the VLA declaration. */
+          a_source_position  pos;
+          set_position_from_stmt_source_position(pos, sp->position);
+          add_diag_info_with_pos_insert(ec_vla_at_decl_pos, &pos);
+        }  /* if */
+      }  /* if */
+    }  /* if */
+    if (cfdp == end_cfdp) break;
+    if (cfdp->kind == (a_control_flow_descr_kind)cfdk_block) {
+      cfdp = cfdp->variant.block.end_of_block;
+#if DEBUG
+      if (debug_level >= 4) {
+        fprintf(f_debug, "jumped over block -- cfdp = ");
+        db_cfd(cfdp);
+      }  /* if */
+#endif /* DEBUG */
+      if (cfdp == end_cfdp) break;
+    }  /* if */
+  }  /* for */
+  db_exit();
+}  /* report_goto_past_init */
+
+
+static void check_goto_and_label(a_control_flow_descr_ptr  label_cfdp,
+                                 a_control_flow_descr_ptr  goto_cfdp,
+                                 a_boolean                 is_forward)
+/*
+If is_forward is TRUE, a goto was previously recorded in goto_cfdp and now
+that the label it referenced has been encountered (represented by label_cfdp)
+we can determine whether the goto entailed jumping over an initializing
+declaration.  If is_forward is FALSE, a label was encountered previously.
+we are now at the goto, and the same determination has to be made.  This
+routine sets up the terms for scanning the control_flow_descr_list to
+diagnose the condition.
+*/
+{
+  a_control_flow_descr_ptr  cfdp, start_cfdp, common_parent;
+  an_error_severity         severity;
+  an_object_lifetime_ptr    label_olp, *goto_olp_addr;
+
+  db_enter(4, "check_goto_and_label");
+  if (is_forward && goto_cfdp->variant.goto_statement.prev_goto != NULL) {
+    /* All forward gotos to a given label are linked together by the
+       prev_goto field of the control-flow-descr entries.  Follow the list
+       up to process them in the order they appear in the program. */
+    check_goto_and_label(label_cfdp,
+                         goto_cfdp->variant.goto_statement.prev_goto,
+                         /*is_forward=*/TRUE);
+  }  /* if */
+  start_cfdp = NULL;
+#if DEBUG
+  if (debug_level >= 4) {
+    fprintf(f_debug, "checking %s jump from:  ",
+            is_forward ? "forward" : "backwards");
+    db_cfd_and_parents(goto_cfdp);
+    fprintf(f_debug, "...and jumping to:  ");
+    db_cfd_and_parents(label_cfdp);
+  }  /* if */
+#endif /* DEBUG */
+  if (check_for_branch_into_try_or_catch_block(label_cfdp, goto_cfdp)) {
+    /* Ignore the jump-over-initialization errors -- this is an illegal
+       branch into a catch clause or try block.  (The diagnostic has
+       already been issued.) */
+  } else if (label_cfdp->parent == goto_cfdp->parent) {
+    /* Label and goto are in the same block:
+
+           goto L;             // forward goto
+               : FFFFF         
+               : FFFFF
+               : FFFFF
+           L:
+               :
+           goto L;             // backwards goto
+
+       In this case the region marked "FFFFF" needs to be searched for
+       forward gotos, but backwards gotos are always allowed. */
+    if (is_forward) {
+      /* Start looking for initializing declarations at the point immediately
+         following the goto statement. */
+      start_cfdp = goto_cfdp->next;
+    }  /* if */
+  } else if (is_on_cfd_parent_list(goto_cfdp->parent, label_cfdp)) {
+    /* A goto from an outer block to a label in a nested block:
+
+           goto L;             // forward goto
+               : FFFFF
+           {     FFFFF         // start of inner block
+               : FFFFF BBBBB
+               : FFFFF BBBBB
+           L:
+               :
+           }                   // end of inner block
+           goto L;             // backwards goto
+
+       The region marked "FFFFF" is searched for forward gotos, and the
+       region marked "BBBBB" is searched for backward gotos. */
+    if (is_forward) {
+      /* Start looking for initializing declarations at the point immediately
+         following the goto statement. */
+      start_cfdp = goto_cfdp->next;
+    } else {
+      /* Start looking for initializing declarations at the top of the
+         outermost block that both contains the label and is contained by
+         the block to which the goto belongs. */
+      cfdp = label_cfdp->parent;
+      while (cfdp->parent != goto_cfdp->parent) {
+        cfdp = cfdp->parent;
+      }  /* while */
+      start_cfdp = cfdp->next;
+    }  /* if */
+  } else if (is_on_cfd_parent_list(label_cfdp->parent, goto_cfdp)) {
+    /* A goto from an inner block to a label in an outer block:
+
+           {                     // start of inner block
+             goto L;             // forward goto
+           }                     // end of inner block
+               : FFFFF
+               : FFFFF
+               : FFFFF
+           L:
+               :
+           {                     // start of inner block
+             goto L;             // backwards goto
+           }                     // end of inner block
+
+       The region marked "FFFFF" is searched for forward gotos, but
+       backwards gotos are always allowed. */
+    if (is_forward) {
+      /* Start looking for initializing declarations at the point immediately
+         following the outermost block that both contains the goto and is
+         contained by the block to which the label belongs. */
+      cfdp = goto_cfdp->parent;
+      while (cfdp->parent != label_cfdp->parent) {
+        cfdp = cfdp->parent;
+      }  /* while */
+      start_cfdp = cfdp->variant.block.end_of_block->next;
+    }  /* if */
+  } else {
+    /* goto from an inner block to a label in an inner block.
+
+           {                     // start of inner block
+             goto L;             // forward goto
+           }                     // end of inner block
+               : FFFFF
+           {     FFFFF           // start of inner block
+               : FFFFF BBBBB
+               : FFFFF BBBBB
+           L:
+               :
+           }                     // end of inner block
+
+           {                     // start of inner block
+             goto L;             // forward goto
+           }                     // end of inner block
+
+       The region marked "FFFFF" is searched for forward gotos, and the
+       region marked "BBBBB" is searched for backward gotos. */
+    /* Find the block that is the "common parent" -- the innermost block
+       containing both the goto and the label. */
+    common_parent = label_cfdp->parent;
+    while (!is_on_cfd_parent_list(common_parent, goto_cfdp->parent)) {
+      common_parent = common_parent->parent;
+    }  /* while */
+#if DEBUG
+    if (debug_level >= 4) {
+      fprintf(f_debug, " common parent = ");
+      db_cfd(common_parent);
+    }  /* if */
+#endif /* DEBUG */
+    /* For forward gotos, start looking for initializing declarations at the
+       point immediately following the outermost block that both contains the
+       goto and is immediately contained by the common parent.  For backwards
+       gotos, start looking at the top of the outermost block that both
+       contains the label and is immediately contained by the common parent. */
+    cfdp = is_forward ? goto_cfdp->parent : label_cfdp->parent;
+    check_assertion(cfdp != common_parent);
+    while (cfdp->parent != common_parent) {
+      cfdp = cfdp->parent;
+    }  /* while */
+    start_cfdp = is_forward ?
+                   cfdp->variant.block.end_of_block->next : cfdp->next;
+  }  /* if */
+  if (start_cfdp == NULL) {
+    /* No checking is required. */
+  } else {
+    /* If the above algorithm indicates starting at a block that contains
+       the label, enter that block and start at its first statement.
+       (Otherwise the search will try to skip the block.) */
+    while (start_cfdp->kind == (a_control_flow_descr_kind)cfdk_block &&
+           is_on_cfd_parent_list(start_cfdp, label_cfdp)) {
+      start_cfdp = start_cfdp->next;
+    }  /* if */
+    /* Now do the search for an initializing declaration.  On the path
+       between the starting entry, as determined above, and the entry for the
+       label.  Check the error severity to see if a diagnostic was issued, in
+       which case terminate the multi-line message. */
+    severity = es_none;
+    report_goto_past_init(start_cfdp, label_cfdp,
+                          &goto_cfdp->source_pos, &severity);
+    if (severity != es_none) end_error();
+  }  /* if */
+  if (!C_mode()) {
+    /* Find the common object lifetime containing both the goto statement and
+       the label, and update the goto statement's lifetime field to point to
+       it. */
+    label_olp = label_cfdp->variant.label_statement->variant.label.lifetime;
+    goto_olp_addr = &goto_cfdp->variant.goto_statement.ptr->
+                                                      variant.label.lifetime;
+    *goto_olp_addr = common_object_lifetime(label_olp, *goto_olp_addr);
+
+  }  /* if */
+  if (vla_enabled && vla_dealloc_statements_in_il) {
+    /* Put out vla-dealloc statements on the goto, if necessary. */
+    add_vla_dealloc_stmts_for_goto(goto_cfdp, label_cfdp);
+  }  /* if */
+  db_exit();
+}  /* check_goto_and_label */
+
+
+static void check_for_jump_over_initialization(a_statement_ptr    sp,
+                                               a_source_position  *pos)
+/*
+sp is either a label statement or a goto statement.  If this is a goto
+statement and the label it references has not yet been seen (i.e., if it
+is a "forward goto"), record some information about it for later use in
+detecting jumps over initializing declarations.  If this is a "backward goto"
+statement, issue a diagnostic if it jumps over any initializing declarations.
+If this is a label statement, check the associated forward gotos to see if
+any of them jumped over initializing declarations.  Diagnostics are put out
+at the point of the goto statement, even for forward gotos, where the
+condition is not recognized till the label statement is reached.
+*/
+{
+  a_symbol_ptr              label_sym;
+  a_control_flow_descr_ptr  label_cfdp, goto_cfdp;
+
+  db_enter(3, "check_for_jump_over_initialization");
+  check_assertion (sp->kind == (a_statement_kind)stmk_label ||
+                   sp->kind == (a_statement_kind)stmk_goto);
+  label_sym = (a_symbol_ptr)sp->variant.label.ptr->source_corresp.assoc_info;
+  if (sp->kind == (a_statement_kind)stmk_label) {
+    /* This is the definition of the label. */
+    goto_cfdp = label_sym->variant.label.assoc_control_flow_descr;
+    label_cfdp =
+            alloc_control_flow_descr((a_control_flow_descr_kind)cfdk_label);
+    label_cfdp->variant.label_statement = sp;
+    label_cfdp->source_pos = *pos;
+    add_to_control_flow_descr_list(label_cfdp);
+    label_sym->variant.label.assoc_control_flow_descr = label_cfdp;
+    if (goto_cfdp != NULL) {
+      /* There was at least one forward goto referencing this label.  For
+         each check whether it jumped over any initializing declarations. */
+      check_goto_and_label(label_cfdp, goto_cfdp, /*is_forward=*/TRUE);
+    }  /* if */
+  } else {
+    /* This is a goto to the label. */
+    /* Allocate and fill in a goto entry. */
+    goto_cfdp = alloc_control_flow_descr((a_control_flow_descr_kind)cfdk_goto);
+    goto_cfdp->source_pos = *pos;
+    goto_cfdp->variant.goto_statement.ptr = sp;
+    add_to_control_flow_descr_list(goto_cfdp);
+    if (label_sym->defined) {
+      /* This is a backwards goto -- i.e., it references a label that has
+         already been defined.  Check whether it jumps over any initializing
+         declarations.  Note that the goto entry has been added to the
+         control_flow_descr_list; once the checking has been done it is
+         taken off again, since only forward gotos need to remain on the
+         list (and then only till the label is seen). */
+      label_cfdp = label_sym->variant.label.assoc_control_flow_descr;
+      check_goto_and_label(label_cfdp, goto_cfdp, /*is_forward=*/FALSE);
+    } else {
+      /* This is a forward goto -- i.e., it references a label that has not
+         yet been defined.  Record information about it so that, when the
+         label definition is reached, a check can made whether it involves
+         jumping over any initializing declarations. */
+      goto_cfdp->variant.goto_statement.prev_goto =
+                        label_sym->variant.label.assoc_control_flow_descr;
+      label_sym->variant.label.assoc_control_flow_descr = goto_cfdp;
+    }  /* if */
+  }  /* if */
+  db_exit();
+}  /* check_for_jump_over_initialization */
+
+
+static void goto_statement(void)
+/*
+Scan a "goto" statement and add it to the current statement sequence.
+The syntax is:
+
+3.6.6  jump-statement:
+		goto identifier ;
+
+See also 3.6.6.1.
+*/
+#if GNU_EXTENSIONS_ALLOWED
+/*
+GNU allows a syntax similar to Fortran's assigned goto:
+
+	jump_statement:
+		goto * expr ;
+*/
+#endif /* GNU_EXTENSIONS_ALLOWED */
+{
+  register a_statement_ptr sp;
+  a_source_position        goto_pos;
+  a_statement_kind	   stmk;
+
+  db_enter(3, "goto_statement");
+  check_for_unreachable_code();
+  stmk = (a_statement_kind)stmk_goto;
+#if GNU_EXTENSIONS_ALLOWED
+  if (gcc_mode && next_token() == tok_star) {
+    stmk = (a_statement_kind)stmk_assigned_goto;
+    if (strict_ansi_mode) {
+      diagnostic(strict_ansi_error_severity, ec_nonstd_assigned_goto);
+    }  /* if */
+  }  /* if */
+#endif /* GNU_EXTENSIONS_ALLOWED */
+  /* Allocate the statement. */
+  sp = add_statement(stmk);
+  stmt_update_source_sequence_list(sp);
+  /* Do processing required for any pragmas that are bound to the current
+     statement. */
+  process_curr_construct_pragmas((a_symbol_ptr)NULL, sp);
+  goto_pos = pos_curr_token;
+  /* Ignore the initial "goto". */
+#if CHECKING
+  if (curr_token != tok_goto) internal_error("goto_statement: expected goto");
+#endif /* CHECKING */
+  (void)get_token();
+  add_stop_token(tok_semicolon);
+#if GNU_EXTENSIONS_ALLOWED
+  if (stmk == (a_statement_kind)stmk_assigned_goto) {
+    /* Discard the star.  */
+#if CHECKING
+    if (curr_token != tok_star) internal_error("goto_statement: expected '*'");
+#endif /* CHECKING */
+    (void)get_token();
+    /* Scan the expression following, which must have type (void *). */
+    sp->expr = scan_typed_expression(make_pointer_type(void_type()),
+				     ec_assigned_goto_requires_void_ptr);
+  } else
+#endif /* GNU_EXTENSIONS_ALLOWED */
+  /* Do not insert code here. */
+  {
+    /* Scan the label identifier. */
+    sp->variant.label.ptr = scan_label(/*is_definition=*/FALSE,
+                                       /*is_declaration=*/FALSE);
+    if (!C_mode()) {
+      /* Set the object lifetime.  It is a provisional setting and may
+	 be changed based on the lifetime of the label definition. */
+      sp->variant.label.lifetime =
+                        innermost_block_object_lifetime(curr_object_lifetime);
+    }  /* if */
+    /* If this is a forward reference to a label, record information about
+       the goto to allow diagnosis of jump-over-initialization errors.  If
+       it is backward reference, do the checking immediately. */
+    check_for_jump_over_initialization(sp, &goto_pos);
+  } /* else */
+#if EXTRA_SOURCE_POSITIONS_IN_IL
+  if (curr_token == tok_semicolon) {
+    curr_construct_end_position = end_pos_curr_token;
+  }  /* if */
+  set_stmt_source_position(sp->end_position, curr_construct_end_position);
+#endif /* EXTRA_SOURCE_POSITIONS_IN_IL */
+  /* Check for and ignore the final semicolon. */
+  (void)required_token(tok_semicolon, ec_exp_semicolon);
+  remove_stop_token(tok_semicolon);
+  db_exit();
+}  /* goto_statement */
+
+
+static void continue_statement(void)
+/*
+Scan a "continue" statement and add it to the current statement sequence.
+The syntax is:
+
+3.6.6  jump-statement:
+		continue ;
+
+See also 3.6.6.2.
+*/
+{
+  a_struct_stmt_stack_entry_ptr sssep;
+  a_statement_ptr               goto_stmt;
+
+  db_enter(3, "continue_statement");
+  check_for_unreachable_code();
+  /* See if we are within a loop body (while, do, or for) by looking at the
+     entries in the structured statement stack. */
+  sssep = find_enclosing_struct_stmt(/*find_switch=*/FALSE,
+                                     /*find_loop=*/TRUE);
+  if (sssep == NULL) {
+    /* No appropriate structured statement was found. */
+    error(ec_continue_must_be_in_loop);
+  }  /* if */
+  /* Add a "goto" to the continue label. */
+  add_goto_to_continue_label(sssep, /*is_leave=*/FALSE, &goto_stmt);
+  /* Ignore the initial "continue". */
+#if CHECKING
+  if (curr_token != tok_continue) {
+    internal_error("continue_statement: expected continue");
+  }  /* if */
+#endif /* CHECKING */
+  (void)get_token();
+#if EXTRA_SOURCE_POSITIONS_IN_IL
+  if (curr_token == tok_semicolon) {
+    curr_construct_end_position = end_pos_curr_token;
+  }  /* if */
+  if (goto_stmt != NULL) {
+    set_stmt_source_position(goto_stmt->end_position,
+                             curr_construct_end_position);
+  }  /* if */
+#endif /* EXTRA_SOURCE_POSITIONS_IN_IL */
+  /* Check for and ignore the final semicolon. */
+  (void)required_token(tok_semicolon, ec_exp_semicolon);
+  db_exit();
+}  /* continue_statement */
+
+
+static void break_statement(void)
+/*
+Scan a "break" statement and add it to the current statement sequence.
+The syntax is:
+
+3.6.6  jump-statement:
+		break ;
+
+See also 3.6.6.3.
+*/
+{
+  register a_statement_ptr      sp = 0;
+  a_struct_stmt_stack_entry_ptr sssep;
+  a_label_ptr                   dest_label;
+  a_control_flow_descr_ptr      cfdp;
+#if EXTRA_SOURCE_POSITIONS_IN_IL
+  a_stmt_source_position*	end_position_ptr = 0;
+#endif /* EXTRA_SOURCE_POSITIONS_IN_IL */
+
+  db_enter(3, "break_statement");
+  check_for_unreachable_code();
+  /* See if we are within a loop body (while, do, or for) or a switch
+     by looking at the entries in the structured statement stack. */
+  sssep = find_enclosing_struct_stmt(/*find_switch=*/TRUE,
+                                     /*find_loop=*/TRUE);
+  /* Binding a pragma to a break statement is disallowed.  This is partly
+     a consequence of how break statements are implemented -- usually no
+     explicit goto is added to the IL (so there's nothing to actually connect
+     the IL pragma entry to). */
+  cannot_bind_to_curr_construct();
+  if (sssep == NULL) {
+    /* No appropriate structured statement was found. */
+    error(ec_break_must_be_in_loop_or_switch);
+  } else {
+    if (sssep->kind == ssk_switch &&
+        sssep->curr_switch_clause != NULL &&
+        sssep->curr_switch_clause ==
+                      struct_stmt_stack[depth_stmt_stack].curr_switch_clause) {
+      /* This break statement exits a switch clause in a way that can
+         be represented implicitly as the default action at the end of
+         the clause.  No goto is required.  However, the current switch
+         clause must be ended.  Note that this special trick can be done
+         only when the break is at the top level in the case clause. */
+      set_stmt_source_position(sssep->curr_switch_clause->break_position,
+                               pos_curr_token);
+#if EXTRA_SOURCE_POSITIONS_IN_IL
+      end_position_ptr = &sssep->curr_switch_clause->break_end_position;
+#endif /* EXTRA_SOURCE_POSITIONS_IN_IL */
+      sssep->curr_switch_clause->implied_break_at_end = TRUE;
+      sssep->curr_switch_clause = NULL;
+      struct_stmt_stack[depth_stmt_stack].curr_switch_clause = NULL;
+      term_stmt_clause(sssep);
+      set_unreachable(curr_reachability);
+    } else {
+      /* This break statement exits a loop, or some part of a switch that
+         is not inside a switch clause. */
+      dest_label = sssep->break_label;
+      if (dest_label == NULL) {
+        /* The break label has not previously been used, so generate it. */
+        dest_label = sssep->break_label = alloc_temp_label();
+        dest_label->break_label = TRUE;
+      }  /* if */
+      /* Allocate the goto statement. */
+      sp = add_statement((a_statement_kind)stmk_goto);
+#if EXTRA_SOURCE_POSITIONS_IN_IL
+      end_position_ptr = &sp->end_position;
+#endif /* EXTRA_SOURCE_POSITIONS_IN_IL */
+      stmt_update_source_sequence_list(sp);
+      /* Put the destination label into the goto. */
+      sp->variant.label.ptr = dest_label;
+      if (!C_mode()) {
+        /* Set the object lifetime.  It is a provisional setting and may be
+           changed based on the lifetime of the continue label itself. */
+        sp->variant.label.lifetime =
+                        innermost_block_object_lifetime(curr_object_lifetime);
+      }  /* if */
+      if (!C_mode() || vla_enabled) {
+        /* Allocate and fill in a goto entry.  This is done in C++ mode
+           because it's needed for object lifetime management and in C mode
+           when VLA support is enabled to insert vla-dealloc statements before
+           forward gotos. */
+        cfdp = alloc_control_flow_descr((a_control_flow_descr_kind)cfdk_goto);
+        cfdp->source_pos = pos_curr_token;
+        cfdp->variant.goto_statement.ptr = sp;
+        add_to_control_flow_descr_list(cfdp);
+        cfdp->variant.goto_statement.prev_goto = sssep->break_statements;
+        sssep->break_statements = cfdp;
+      }  /* if */
+    }  /* if */
+  }  /* if */
+  /* Ignore the initial "break". */
+#if CHECKING
+  if (curr_token != tok_break) {
+    internal_error("break_statement: expected break");
+  }  /* if */
+#endif /* CHECKING */
+  (void)get_token();
+#if EXTRA_SOURCE_POSITIONS_IN_IL
+  curr_construct_end_position = end_pos_curr_token;
+  if (end_position_ptr) {
+    *end_position_ptr = end_pos_curr_token;
+  }  /* if */
+#endif /* EXTRA_SOURCE_POSITIONS_IN_IL */
+  /* Check for and ignore the final semicolon. */
+  (void)required_token(tok_semicolon, ec_exp_semicolon);
+  db_exit();
+}  /* break_statement */
+
+
+static void check_void_return_okay(a_boolean         is_implicit_return,
+				   an_expr_node_ptr  *return_expr)
+/*
+A void return (one with no expression) is being used to exit the current
+routine.  If is_implicit_return is TRUE, the return was generated as
+a consequence of falling off the end of a function; otherwise, the
+program contained an explicit return statement with no return value
+expression.  Check that a void return is okay as a way of exiting the
+current routine, and also set *return_expr to point to an expression
+if a return value is implied, or NULL if not.
+
+If the return is from "main", and main returns "int", a return value
+of 0 is created.  That is the defined behavior in C++ when control
+reaches the end of the main routine.  That behavior is also used in C,
+in which such a return is undefined.
+
+The return expression is also set for a return from a constructor.
+*/
+{
+  a_routine_ptr     rout;
+  a_type_ptr        tp;
+  a_boolean         issue_no_value_returned_diag = FALSE;
+  an_error_severity no_returned_value_severity;
+
+  *return_expr = NULL;
+  /* Disable return value optimization in a function that contains a void
+     return statement. */
+  { a_scope_stack_entry_ptr ssep= &scope_stack[depth_innermost_function_scope];
+    ssep->return_value_optimization_possible = FALSE;
+    ssep->il_scope->variant.routine.return_value_variable = NULL;
+  }
+  /* Get a pointer to the current routine entry. */
+  rout = current_routine_entry();
+  if (rout->special_kind == (a_special_function_kind)sfk_constructor) {
+    /* Constructors will not have a return expression since at the source
+       level they have no return type; however, in the IL they are
+       represented as returning the "this" parameter. */
+    *return_expr = this_param_value_expr();
+  } else {
+    /* Get the routine return type. */
+    tp = skip_typerefs(rout->type)->variant.routine.return_type;
+    /* A void return in a void function is okay.  In other kinds of functions,
+       a diagnostic may be appropriate. */
+    if (!is_void_type(tp) && !is_error_type(tp) &&
+        !is_template_param_type(tp)) {
+      /* A return without an expression in a non-void function.  Unless a
+         special case applies, this case deserves a diagnostic. */
+      issue_no_value_returned_diag = TRUE;
+      no_returned_value_severity = es_warning;
+      /* Check for a return from main. */
+      if (rout == il_header.main_routine &&
+          is_integral_type(tp) &&
+          f_skip_typerefs(tp)->variant.integer.int_kind ==
+                                                     (an_integer_kind)ik_int) {
+        /* main returning "int", so make it return 0. */
+        a_constant zero;
+        make_zero_of_proper_type(tp, &zero);
+        *return_expr = alloc_node_for_constant(&zero);
+        /* Falling off the end of "main" is a special case that merits
+           reduced diagnostics.  An explicit return from main (i.e.,
+           "main () {return;}") doesn't get special consideration. */
+        if (is_implicit_return) {
+          if (!C_mode() || c99_mode) {
+            /* In C++ and C99, falling off the end of main is fully
+               standard. */
+            issue_no_value_returned_diag = FALSE;
+          } else {
+            /* In pre-C99 C, falling off the end of main merits a remark. */
+            no_returned_value_severity = es_remark;
+          }  /* if */
+        }  /* if */
+      } else {
+        /* Not "main". */
+        /* See if the diagnostic level should be adjusted for other reasons. */
+        if (C_mode()) {
+          /* C: Issue a remark instead of a warning if the declaration
+             of the function did not have an explicit type specifier (omitting
+             the specifier implies "int", but may have been intended to mean
+             "void" in old-style C). */
+          if (!struct_stmt_stack[0].rout_type_explicitly_specified) {
+            no_returned_value_severity = es_remark;
+          }  /* if */
+        }  /* if */
+      }  /* if */
+    }  /* if */
+  }  /* if */
+  /* Output diagnostic about no value returned from non-void function
+     if necessary. */
+  if (issue_no_value_returned_diag) {
+    if (strict_ansi_mode && !C_mode()) {
+      /* In strict C++ mode, the severity may be an error. */
+      no_returned_value_severity = strict_ansi_discretionary_severity;
+    } else if (c99_mode && !microsoft_mode) {
+      /* In C99 mode a non-void function must return a value.  Just
+         give a warning if we're also in Microsoft mode. */
+      no_returned_value_severity = es_error;
+    }  /* if */
+    if ((int)no_returned_value_severity <= (int)es_warning &&
+        is_implicit_return &&
+        !curr_reachability.reachable_considering_hints) {
+      /* Suppress a non-error diagnostic if this is an implicit return and the
+         user told us this code is not reachable. */
+    } else {
+      /* Get pointer to the symbol for the function name. */
+      a_symbol_ptr function_name_symbol =
+                                 (a_symbol_ptr)rout->source_corresp.assoc_info;
+      a_symbol_locator locator;
+#if CHECKING
+      if (function_name_symbol == NULL) {
+          internal_error("check_void_return_okay: unexpected NULL assoc_info");
+      }  /* if */
+#endif /* CHECKING */
+      if (function_name_symbol->is_error) {
+        make_locator_for_symbol(function_name_symbol, &locator);
+      }  /* if */
+      if (!(function_name_symbol->is_error &&
+            looks_like_ctor_or_dtor(&locator))) {
+        sym_diagnostic(no_returned_value_severity,
+                       is_implicit_return ?
+                         ec_implicit_return_from_non_void_function :
+                         ec_no_value_returned_in_non_void_function,
+                       function_name_symbol);
+      }  /* if */
+    }  /* if */
+  }  /* if */
+}  /* check_void_return_okay */
+
+
+static void return_statement(void)
+/*
+Scan a "return" statement and add it to the current statement sequence.
+The syntax is:
+
+3.6.6  jump-statement:
+		return expression    ;
+                                 opt
+
+See also 3.6.6.4.
+*/
+{
+  a_statement_ptr    sp, vla_dealloc_stmts = NULL;
+  an_expr_node_ptr   return_expr;
+  a_dynamic_init_ptr dip = NULL;
+  a_routine_ptr      rout;
+  a_type_ptr         return_type;
+  a_boolean          microsoft_C_mode_void_return = FALSE, expr_present,
+                       return_stmt_allowed = TRUE;
+  a_source_position  return_pos;
+#if GENERATE_SOURCE_SEQUENCE_LISTS
+  a_source_sequence_entry_ptr
+                     src_seq_entry = NULL;
+#endif /* GENERATE_SOURCE_SEQUENCE_LISTS */
+
+  db_enter(3, "return_statement");
+  check_for_unreachable_code();
+  /* Ignore the initial "return". */
+#if CHECKING
+  if (curr_token != tok_return) {
+    internal_error("return_statement: expected return");
+  }  /* if */
+#endif /* CHECKING */
+  /* Save the position of the beginning of the return statement. */
+  return_pos = pos_curr_token;
+#if EXTRA_SOURCE_POSITIONS_IN_IL
+  curr_construct_end_position = end_pos_curr_token;
+#endif /* EXTRA_SOURCE_POSITIONS_IN_IL */
+  if (vla_enabled && vla_dealloc_statements_in_il &&
+      curr_reachability.reachable) {
+    /* Put out a vla-dealloc statement for each declaration of a VLA variable
+       in the currently active blocks of the function. */
+    vla_dealloc_stmts = collect_vla_dealloc_stmts_for_function(
+                                              end_of_control_flow_descr_list);
+  }  /* if */
+  (void)get_token();
+  add_stop_token(tok_semicolon);
+  /* Get a pointer to the current routine entry, and its return type. */
+  rout = current_routine_entry();
+  return_type = skip_typerefs(rout->type)->variant.routine.return_type;
+  /* See if there is an expression after "return". */
+  expr_present = (curr_token != tok_semicolon);
+  if (rout->special_kind == (a_special_function_kind)sfk_constructor &&
+      depth_stmt_stack > 0 && 
+      struct_stmt_stack[0].kind == ssk_try_block &&
+      struct_stmt_stack[1].is_catch_clause) {
+    /* This is a return statement inside a handler of a function try block
+       of a constructor. */
+    pos_error(ec_return_from_ctor_function_try_block_handler, &return_pos);
+    discard_curr_construct_pragmas();
+    return_type = error_type();
+    return_stmt_allowed = FALSE;
+  } else {
+    /* See if the optional expression is present. */
+    if (!expr_present) {
+      /* The expression is missing. */
+      check_void_return_okay(/*is_implicit_return=*/FALSE, &return_expr);
+    } else {
+      /* The expression is present. */
+      if (rout->special_kind == (a_special_function_kind)sfk_constructor ||
+          rout->special_kind == (a_special_function_kind)sfk_destructor) {
+        /* Constructors and destructors may not return a value (ARM 6.6.3). */
+        error(ec_value_returned_in_constructor);
+        return_type = error_type();
+      } else if (is_void_type(return_type) ||
+                 is_template_param_type(return_type)) {
+        /* A void function may return a void expression in C++, but not in C.
+           Microsoft C allows an expression of any type.  cfront 2.1 allows
+           a void expression.  cfront 3.0 does not allow any expression. */
+        if (C_mode()) {
+          if (microsoft_mode || gcc_mode) {
+            /* In Microsoft and GNU C modes a return statement in a void
+               function may have the form "return expr;".  For this case the
+               return statement is allocated later so that the expression can
+               be put out first as a freestanding expression statement.  This
+               feature is standard in C++, and the rewrite in that case is
+               handled by IL lowering. */
+            check_assertion(is_void_type(return_type));
+            if (!gcc_mode) {
+              /* In GNU C mode a warning is issued only if the return
+                 expression doesn't have void type (done in
+                 scan_return_expression). */
+              warning(ec_value_returned_in_void_function);
+            }  /* if */
+            microsoft_C_mode_void_return = TRUE;
+          } else {
+            /* Other C modes.  An expression is not allowed. */
+            error(ec_value_returned_in_void_function);
+            return_type = error_type();
+          }  /* if */
+        } else {
+          /* C++ modes. */
+          if (cfront_3_0_mode ||
+              (microsoft_mode && microsoft_version <= 1200)) {
+            /* cfront 3.0 does not allow an expression. */
+            /* Neither does Microsoft C++ mode for MSVC++ 6.0 and earlier. */
+            error(ec_value_returned_in_void_function);
+            return_type = error_type();
+          }  /* if */
+        }  /* if */
+      }  /* if */
+    }  /* if */
+  }  /* if */
+#if GENERATE_SOURCE_SEQUENCE_LISTS
+  if (return_stmt_allowed) {
+    src_seq_entry = add_empty_source_sequence_entry();
+  }  /* if */
+#endif /* GENERATE_SOURCE_SEQUENCE_LISTS */
+  if (expr_present) {
+    /* Scan the return expression and convert it to the function type. */
+    return_expr = scan_return_expression(return_type,
+                                         ec_bad_return_value_type,
+                                         &dip);
+  }  /* if */
+  if (vla_dealloc_stmts != NULL) {
+    /* Insert the deallocation statements, but the return expression must be
+       evaluated first if it is not invariant. */
+    check_assertion(C_mode() && dip == NULL);
+    if (return_expr != NULL &&
+        !is_invariant_expr(return_expr, /*vars_can_change=*/TRUE)) {
+      /* Evaluate the return expression in a temporary and return that
+         temporary. */
+      a_statement_ptr  eval = add_statement((a_statement_kind)stmk_expr);
+      if (is_void_type(return_type)) {
+        /* No temporary is needed: just evaluate the expression. */
+        eval->expr = return_expr;
+        return_expr = NULL;
+      } else {
+        a_variable_ptr    tmp_var = alloc_temporary_variable(return_type);
+        an_expr_node_ptr  lhs = var_lvalue_expr(tmp_var);
+        eval->expr = make_assignment_expr(
+                          lhs, which_binary_operator(tok_assign, return_type),
+                          return_expr);
+        eval->expr->result_is_not_used = TRUE;
+        return_expr = var_rvalue_expr(tmp_var);
+      }  /* if */
+    }  /* if */
+    add_statement_list(vla_dealloc_stmts, curr_reachability.reachable);
+  }  /* if */
+  if (!return_stmt_allowed) {
+    sp = NULL;
+  } else if (microsoft_C_mode_void_return) {
+    /* Microsoft or GNU C mode.  A warning was already issued above. Put out
+       the expression statement holding the return expression.  The return
+       statement will come a little later. */
+    sp = add_statement((a_statement_kind)stmk_expr);
+  } else {
+    /* Allocate the return statement. */
+    sp = add_statement_at_stmt_pos((a_statement_kind)stmk_return,
+         &return_pos);
+#if GENERATE_SOURCE_SEQUENCE_LISTS
+    stmt_update_source_sequence_entry(sp, src_seq_entry);
+#endif /* GENERATE_SOURCE_SEQUENCE_LISTS */
+  }  /* if */
+  if (sp != NULL) {
+    /* Do processing required for any pragmas that are bound to the current
+       statement. */
+    process_curr_construct_pragmas((a_symbol_ptr)NULL, sp);
+    /* Put the expression into the statement. */
+    sp->expr = return_expr;
+    if (!microsoft_C_mode_void_return) {
+      sp->variant.return_dynamic_init = dip;
+    } else {
+      /* The Microsoft/GNU C compatibility case: "return expr" in a void
+         function.  The statement already put out is an expression statement.
+         Follow it now by a return statement with a null expression. */
+      sp = add_statement_at_stmt_pos((a_statement_kind)stmk_return,
+                                     &return_pos);
+#if GENERATE_SOURCE_SEQUENCE_LISTS
+      stmt_update_source_sequence_entry(sp, src_seq_entry);
+#endif /* GENERATE_SOURCE_SEQUENCE_LISTS */
+    }  /* if */
+  }  /* if */
+#if EXTRA_SOURCE_POSITIONS_IN_IL
+  if (curr_token == tok_semicolon) {
+    curr_construct_end_position = end_pos_curr_token;
+  }  /* if */
+  if (sp != NULL) {
+    set_stmt_source_position(sp->end_position, curr_construct_end_position);
+  }  /* if */
+#endif /* EXTRA_SOURCE_POSITIONS_IN_IL */
+  /* Check for and ignore the final semicolon. */
+  (void)required_token(tok_semicolon, ec_exp_semicolon);
+  remove_stop_token(tok_semicolon);
+  db_exit();
+}  /* return_statement */
+
+#if EXTRA_SOURCE_POSITIONS_IN_IL
+
+#if !GNU_EXTENSIONS_ALLOWED
+/* ARGSUSED */ /* <-- range_end not always used. */
+#endif /* !GNU_EXTENSIONS_ALLOWED */
+static void record_switch_case_entry(a_switch_clause_ptr  clause,
+                                     a_constant_ptr       constant,
+                                     a_constant_ptr       range_end,
+                                     a_source_position    *keyword_position,
+                                     a_source_position    *colon_position)
+/*
+Record the details of a switch case entry in a switch clause.  constant is the
+constant selected by the case (NULL for the default case).  keyword_position
+is the position of the "case" or "default" position, and colon_position is the
+position of the colon.
+*/
+{
+  a_switch_case_entry_ptr  pos_info = alloc_switch_case_entry();
+
+  pos_info->constant = constant;
+#if GNU_EXTENSIONS_ALLOWED
+  pos_info->range_end = range_end;
+#endif /* GNU_EXTENSIONS_ALLOWED */
+  pos_info->keyword_position = *keyword_position;
+  pos_info->colon_position = *colon_position;
+  if (clause->case_positions == NULL) {
+    /* First (perhaps only) case in this clause. */
+    clause->case_positions = pos_info;
+  } else {
+    /* Append at the end of the list. */
+    a_switch_case_entry_ptr  last = clause->case_positions;
+    while (last->next != NULL) { last = last->next; }
+    last->next = pos_info;
+  }  /* if */
+}  /* record_switch_case_entry */
+
+#endif /* EXTRA_SOURCE_POSITIONS_IN_IL */
+
+#if !EXTRA_SOURCE_POSITIONS_IN_IL || !GNU_EXTENSIONS_ALLOWED
+/* ARGSUSED */ /* <-- range_end, keyword_position and colon_position not
+                  always used. */
+#endif /* !EXTRA_SOURCE_POSITIONS_IN_IL || !GNU_EXTENSIONS_ALLOWED */
+static void add_switch_clause(a_struct_stmt_stack_entry_ptr sssep,
+                              a_constant_ptr                constant_ptr,
+                              a_constant_ptr                range_end,
+                              a_source_position             *keyword_position,
+                              a_source_position             *colon_position,
+                              a_source_position             *label_position,
+                              a_boolean                     *already_diagnosed)
+/*
+Begin a clause of the switch statement associated with the structured
+statement stack entry pointed to by sssep, for the case value indicated
+by *constant_ptr.  constant_ptr is NULL to indicate the default label.
+*range_end represents the end of a GNU C case range (NULL if this is not
+the first entry of a range).  label_position indicates the source position
+of the label.  keyword_position describes the position of the "case" or
+"default" keyword and colon_position locates the corresponding following
+colon.  If *already_diagnosed is TRUE, diagnostics are inhibited; conversely,
+when a diagnostic is issued, it is set to TRUE.  This is useful to avoid
+redundant diagnostics in case ranges (GNU C mode only).
+*/
+{
+  a_switch_clause_ptr scp;
+  a_constant_ptr      cp, prev_cp;
+  a_boolean           can_add_to_curr_clause, new_largest_case;
+  a_boolean           label_directly_in_switch;
+  a_statement_ptr     clause_stmts;
+  a_reachability_summary
+                      prev_reachability, save_reachability;
+  a_struct_stmt_stack_entry_ptr
+                      top_sssep = &struct_stmt_stack[depth_stmt_stack];
+
+  db_enter(4, "add_switch_clause");
+
+  check_assertion(constant_ptr == NULL || is_error_constant(constant_ptr) ||
+                  constant_ptr->kind == (a_constant_repr_kind)ck_integer ||
+                  constant_ptr->kind ==
+                                     (a_constant_repr_kind)ck_template_param);
+  /* Set any_exec_statement_seen manually.  Normally, it is set when a
+     statement is added to the IL, but case labels don't have an associated
+     IL statement. */
+  top_sssep->any_exec_statement_seen = TRUE;
+  new_largest_case = FALSE;
+  if (constant_ptr == NULL || !is_error_constant(constant_ptr)) {
+    if (constant_ptr != NULL &&
+        constant_ptr->kind != (a_constant_repr_kind)ck_template_param) {
+      /* Keep track of the maximum value seen to speed up the test if the
+         values are generally in ascending order. */
+      if (sssep->switch_max_case_value == NULL ||
+          cmp_integer_constants(constant_ptr,
+                                sssep->switch_max_case_value) > 0) {
+        /* New maximum value, no check for duplicate needed. */
+        sssep->switch_max_case_value = constant_ptr;
+        new_largest_case = TRUE;
+      }  /* if */
+    }  /* if */
+    /* Loop through the switch clauses to see if the constant (or default)
+       has already appeared.  This doesn't have to be done if the constant
+       is known to be larger than all constants that have appeared
+       previously. */
+    if (!new_largest_case) {
+      a_boolean err = FALSE;
+      for (scp = sssep->statement->variant.switch_stmt.clause_list;
+           scp != NULL;
+           scp = scp->next) {
+        if (constant_ptr == NULL) {
+          if (scp->constant_list == NULL) {
+            /* "default" appears more than once. */
+            if (!*already_diagnosed) {
+              pos_error(ec_default_label_appears_more_than_once,
+                        label_position);
+              *already_diagnosed = TRUE;
+            }  /* if */
+            err = TRUE;
+            break;
+          }  /* if */
+        } else {
+          /* Check the list of constants in this clause to see if the new
+             constant appears on it. */
+          cp = scp->constant_list;
+          if (cp == NULL) {
+            /* This case clause includes a default label.  If any other
+               values were explicitly specified, they were discarded, so find
+               them on another list. */
+            cp = sssep->discarded_case_label_constants;
+          }  /* if */
+          for (; cp != NULL; cp = cp->next) {
+            if (!is_error_constant(cp) &&
+                cp->kind != (a_constant_repr_kind)ck_template_param) {
+              check_assertion(cp->kind == (a_constant_repr_kind)ck_integer);
+              if (eq_constants(cp, constant_ptr)) {
+                if (!*already_diagnosed) {
+                  pos_error(ec_case_label_appears_more_than_once,
+                            label_position);
+                  *already_diagnosed = TRUE;
+                }  /* if */
+                err = TRUE;
+                break;
+              }  /* if */
+            }  /* if */
+          }  /* for */
+        }  /* if */
+      }  /* for */
+      if (err) {
+        /* An error case; use an error constant instead. */
+        constant_ptr = alloc_constant((a_constant_repr_kind)ck_error);
+        set_error_constant(constant_ptr);
+      }  /* if */
+    }  /* if */
+  }  /* if */
+  /* There is a strange case in switches, where case labels appear within
+     a structured statement nested within the switch, rather than directly
+     within the switch itself, as in
+
+     n = count / 8;
+     switch (count % 8) {
+       do { 
+                 *a++ = *b++;
+         case 7: *a++ = *b++;
+         case 6: *a++ = *b++;
+         case 5: *a++ = *b++;
+         case 4: *a++ = *b++;
+         case 3: *a++ = *b++;
+         case 2: *a++ = *b++;
+         case 1: *a++ = *b++;
+         case 0: ;
+       } while (--n >= 0);
+     }
+
+     (This is known as "Duff's device", after Tom Duff.)  For this case,
+     the il switch clauses contain gotos to the proper labels within the
+     inner loop, rather than containing the code itself directly.  Note
+     that it is normal for a compound statement to be the body of the
+     switch, and we take care not to consider that case to be unusual.
+     See add_statement for special code in adding code to a switch
+     statement. */
+  if (top_sssep == sssep) {
+    /* The label appears immediately in the switch statement.  This can occur
+       in C mode, since no block is implicitly inserted for a case like this:
+         switch (x) case 1: ...
+    */
+    check_assertion(C_mode());
+    label_directly_in_switch = TRUE;
+  } else if (is_primary_block_of_switch_statement(top_sssep)) {
+    /* The label appears in the compound statement that is immediately within
+       the switch statement -- either this sort of case, as it is represented
+       in C++ mode,
+         switch (x) case 1: ...
+       or where a top-level compound statement is explicit in the source:
+         switch (x) { case 1: ... }
+    */
+    check_assertion(top_sssep-1 == sssep);
+    label_directly_in_switch = TRUE;
+  } else {
+    /* Unusual case -- the label does not appear at the top level of the
+       switch statement. */
+    label_directly_in_switch = FALSE;
+  }  /* if */
+              
+  /* The value does not appear already, and therefore it is okay to proceed
+     and add it.  First, we try to see if the new value can just be added
+     to the existing current clause for this switch, as when case labels
+     appear next to one another:
+
+       case 1:
+       case 2:
+       default:
+
+     The current clause can be used if no code has yet been added to it.
+     However, this really means "no meaningful code": labels are ignored,
+     and for the "Duff's device" case above, the goto into the inner
+     statement is ignored. */
+  can_add_to_curr_clause = FALSE;
+  if ((scp = top_sssep->curr_switch_clause) != NULL) {
+    /* There is a current switch clause, so perhaps it can be reused. */
+    clause_stmts = scp->statements;
+    /* If this is a "Duff's device" case, follow the goto. */
+    if (!label_directly_in_switch &&
+        clause_stmts != NULL &&
+        clause_stmts->kind == (a_statement_kind)stmk_goto) {
+      clause_stmts = clause_stmts->variant.label.ptr->variant.exec_stmt;
+    }  /* if */
+    /* Ignore any number of labels at this point. */
+    while (clause_stmts != NULL &&
+           clause_stmts->kind == (a_statement_kind)stmk_label) {
+      clause_stmts = clause_stmts->next;
+    }  /* while */
+    /* If there is no code at the end of this list, then the clause can
+       be reused. */
+    can_add_to_curr_clause = (clause_stmts == NULL);
+  }  /* if */
+  if (!can_add_to_curr_clause) {
+    /* The new value cannot be added to the current switch clause; a new
+       clause must be created, and the new value added to it. */
+    scp = alloc_switch_clause();
+    if (sssep->last_switch_clause == NULL) {
+      sssep->statement->variant.switch_stmt.clause_list = scp;
+    } else {
+      sssep->last_switch_clause->next = scp;
+    }  /* if */
+    /* Remember the last switch clause.  Note that last_switch_clause differs
+       from curr_switch_clause in that curr_switch_clause gets cleared at
+       the end of the clause (e.g., a "break"), but last_switch_clause does
+       not. */
+    sssep->last_switch_clause = scp;
+    sssep->last_const_in_last_switch_clause = NULL;
+#if GENERATE_SOURCE_SEQUENCE_LISTS
+    /* Add a source sequence entry for the switch clause. */
+    add_to_source_sequence_list((char *)scp,
+                                (an_il_entry_kind)iek_switch_clause);
+#endif /* GENERATE_SOURCE_SEQUENCE_LISTS */
+  }  /* if */
+  /* Add the new value to the (new?) current switch clause.  For the
+     default case, this just means setting the constant_list to NULL;
+     for valued cases, it means inserting the value at the right spot
+     on the list. */
+  if (constant_ptr == NULL) {
+    /* The current label is "default".  Any other constants that have already
+       been specified for the current clause, if any, are redundant and are
+       discarded from the IL; however, they are saved in order to report
+       errors. */
+    if (scp->constant_list != NULL) {
+      check_assertion(sssep->discarded_case_label_constants == NULL);
+      sssep->discarded_case_label_constants = scp->constant_list;
+      /* Set the constant pointer to NULL in the switch clause entry to
+         indicate that the clause includes a default label. */
+      scp->constant_list = NULL;
+    }  /* if */
+    set_stmt_source_position(scp->default_position, *label_position);
+  } else if (can_add_to_curr_clause && scp->constant_list == NULL) {
+    /* The clause includes the default case (since constant_list is
+       NULL), so specifying any other case-labels following "default" is
+       redundant.  Put the constant onto the discarded constants list. */
+    constant_ptr->next = sssep->discarded_case_label_constants;
+    sssep->discarded_case_label_constants = constant_ptr;
+  } else {
+    /* Add a case value at the right spot on the list of constants. */
+    /* Add at the end if this constant is the biggest seen so far. */
+    a_boolean add_at_end = new_largest_case;
+    if (is_error_constant(constant_ptr)) {
+      /* Add an error constant at the end of the list. */
+      add_at_end = TRUE;
+    } else {
+      check_assertion(
+          constant_ptr->kind == (a_constant_repr_kind)ck_integer ||
+          constant_ptr->kind == (a_constant_repr_kind)ck_template_param);
+    }  /* if */
+    if (add_at_end) {
+      /* Add at the end of the existing list. */
+      prev_cp = sssep->last_const_in_last_switch_clause;
+      cp = NULL;
+    } else if (constant_ptr->kind == (a_constant_repr_kind)ck_template_param) {
+      /* A template dependent constant: accumulate them at the start of the
+         list.  (Their mutual ordering does not matter.) */
+      prev_cp = NULL;
+      cp = scp->constant_list;
+    } else {
+      /* Find the right spot for insertion. */
+      for (prev_cp = NULL, cp = scp->constant_list;
+           cp != NULL;
+           prev_cp = cp, cp = cp->next) {
+        /* Stop when an error constant is seen (they are accumulated at the
+           end of the list) or when the value exceeds that of the constant
+           being added.  (Skip any template dependent constants that might
+           have been accumulated at the start of the list.) */
+        if (cp->kind != (a_constant_repr_kind)ck_template_param &&
+            (is_error_constant(cp) ||
+             cmp_integer_constants(cp, constant_ptr) > 0)) break;
+      }  /* for */
+    }  /* if */
+    /* Insert after prev_cp (in front of the constant that stopped the
+       loop). */
+    if (prev_cp == NULL) {
+      scp->constant_list = constant_ptr;
+    } else {
+      prev_cp->next = constant_ptr;
+    }  /* if */
+    constant_ptr->next = cp;
+    if (cp == NULL) {
+      /* Remember the last constant on the list. */
+      sssep->last_const_in_last_switch_clause = constant_ptr;
+    }  /* if */
+  }  /* if */
+#if EXTRA_SOURCE_POSITIONS_IN_IL
+  if (keyword_position != NULL) {
+    /* Record extra info about the position of the case and default labels.
+       Unlike the constants themselves, this information is recorded in the
+       order of source positions. */
+    record_switch_case_entry(scp, constant_ptr, range_end,
+                             keyword_position, colon_position);
+  }  /* if */
+#endif /* EXTRA_SOURCE_POSITIONS_IN_IL */
+  if (can_add_to_curr_clause) {
+    /* For the case where the value could be added to the current clause, we
+       have nothing further to do. */
+  } else {
+    /* Start a new clause. */
+    a_label_ptr               label = NULL;
+    a_statement_ptr           goto_stmt;
+    a_control_flow_descr_ptr  goto_cfdp = NULL;
+
+    if (!label_directly_in_switch || curr_reachability.reachable) {
+      /* If label_directly_in_switch is FALSE, i.e., when the destination is
+         inside a structured statement nested within the switch, we create a
+         goto that is in the switch clause and transfers control to the proper
+         point in the nested statement. */
+      /* If label_directly_in_switch is TRUE, this is the normal case: the
+         clause statements will be attached to the switch clause directly.
+         Since the clause is reachable, there was a previous switch clause
+         that flows into this one, so generate a goto from there. */
+      /* Save reachability information on the flow-in. */
+      prev_reachability = curr_reachability;
+      label = alloc_temp_label();
+      if (label_directly_in_switch) {
+        goto_stmt = add_statement((a_statement_kind)stmk_goto);
+        label->case_fallthrough_label = TRUE;
+      } else {
+        goto_stmt = alloc_statement((a_statement_kind)stmk_goto);
+        set_stmt_source_position(goto_stmt->position, *label_position);
+        scp->statements = goto_stmt;
+      }  /* if */
+      goto_stmt->variant.label.ptr = label;
+      if (!C_mode()) {
+        /* Set the object lifetime for the goto statement.  Note: the goto
+           belongs to the object lifetime for the switch statement itself,
+           which may be different from the current object lifetime when
+           label_directly_in_switch is FALSE.  Note that if the lifetime
+           assigned here later turns out to be useless, the goto will be
+           updated (see fixup_curr_block_labels_and_gotos). */
+        check_assertion_str2(label_directly_in_switch ?
+                               (sssep->curr_block_object_lifetime ==
+                                                    curr_object_lifetime) :
+                               (sssep->curr_block_object_lifetime != NULL),
+                             "add_switch_clause: bad lifetime in struct",
+                             "stmt stack entry for switch statement");
+        goto_stmt->variant.label.lifetime = sssep->curr_block_object_lifetime;
+        /* Create a control flow entry for this goto statement.  Note that it
+           isn't needed in C mode, since it's only used for tracking and
+           promoting object lifetimes. */
+        goto_cfdp =
+               alloc_control_flow_descr((a_control_flow_descr_kind)cfdk_goto);
+        goto_cfdp->source_pos = pos_curr_token;
+        goto_cfdp->variant.goto_statement.ptr = goto_stmt;
+        add_to_control_flow_descr_list(goto_cfdp);
+      }  /* if */
+    }  /* if */
+    /* Note that it is not appropriate to terminate the previous
+       switch clause, if any, by calling term_stmt_clause.  Only a
+       break really terminates a switch clause; other cases are
+       flow-ins. */
+    /* Activate the new switch clause.  If the case label is directly in the
+       switch, also change curr_switch_clause in the switch entry so that code
+       will be added there. */
+    top_sssep->curr_switch_clause = scp;
+    if (label_directly_in_switch) {
+      sssep->curr_switch_clause = scp;
+      end_stmt_sequence(sssep);
+    }  /* if */
+    /* Represent this case label by adding an entry to the
+       control_flow_descr_list. */
+    add_to_control_flow_descr_list(
+        alloc_control_flow_descr((a_control_flow_descr_kind)cfdk_case_label));
+    /* Start a new clause. */
+    start_stmt_clause(sssep);
+    if (label != NULL) {
+      /* Define the label if a goto was generated above.  Since we generated
+         this label, we can do a better job of maintaining the reachability
+         than is done by the low-level routines. */
+      save_reachability = curr_reachability;
+      define_implicit_label(label, goto_cfdp);
+      curr_reachability = save_reachability;
+      merge_reachability(&prev_reachability, &curr_reachability);
+    }  /* if */
+    if (!C_mode()) {
+      /* Create a block-after-label lifetime. */
+      char              *entity_ptr;
+      an_il_entry_kind  entity_kind;
+
+      if (label_directly_in_switch) {
+        /* When the case clause is "top level", make the new lifetime point
+           to the switch clause. */
+        entity_kind = (an_il_entry_kind)iek_switch_clause;
+        entity_ptr = (char *)scp;
+      } else {
+        /* Otherwise, make it point to the label statement. */
+        entity_kind = (an_il_entry_kind)iek_statement;
+        entity_ptr = (char *)label->variant.exec_stmt;
+      }  /* if */
+      push_object_lifetime(entity_kind, entity_ptr,
+                         (an_object_lifetime_kind)olk_block_after_label);
+      if (top_sssep->kind == (a_struct_stmt_kind)ssk_compound) {
+        /* If the current structured statement is a compound statement,
+           update its curr_block_object_lifetime; */
+        top_sssep->curr_block_object_lifetime = curr_object_lifetime;
+      }  /* if */
+      if (label_directly_in_switch) {
+        /* Update the object lifetime in the ssk_switch entry. */
+        sssep->curr_block_object_lifetime = curr_object_lifetime;
+      }  /* if */
+    }  /* if */
+  }  /* if */
+  db_exit();
+}  /* add_switch_clause */
+
+
+static a_constant_ptr scan_case_label_constant(
+                                         a_struct_stmt_stack_entry_ptr  sssep)
+/*
+Scan the constant in a case label.  Sssep should point to the enclosing switch
+entry on the statement stack; NULL indicates an error.  This routine is also
+called to scan the second constant in a GNU C case range.
+*/
+{
+  a_constant_ptr     constant_ptr = NULL;
+  a_constant         constant;
+  a_source_position  label_position;
+  a_boolean          did_not_fold;
+
+  label_position = pos_curr_token;
+  /* Scan the constant expression. */
+#if MICROSOFT_EXTENSIONS_ALLOWED
+  if (microsoft_mode) {
+    /* MSVC++ allows things like (void *)1 as case label constants. */
+    scan_microsoft_case_label_constant_expression(&constant);
+  } else
+#endif /* MICROSOFT_EXTENSIONS_ALLOWED */
+  /* Do not insert code here. */
+  {
+    scan_integral_constant_expression(&constant);
+  }  /* if */
+  if (is_error_constant(&constant)) {
+    /* Error; constant_ptr is left NULL. */
+  } else {
+#if CHECKING
+    if (constant.kind != (a_constant_repr_kind)ck_integer &&
+        constant.kind != (a_constant_repr_kind)ck_template_param) {
+      internal_error("case_label: case value not int");
+    }  /* if */
+#endif /* CHECKING */
+    /* Change the constant to the type of the selector expression.  This
+       can cause an error if the selector type is "int" and the case
+       label value is in the "long" range. */
+    if (sssep != NULL) {
+#if RECORD_CONSTANT_EXPRESSIONS_IN_IL
+      an_expr_node_ptr expr = constant.expr;
+      if (expr == NULL &&
+          !identical_types(constant.type, sssep->switch_selector_type)) {
+        /* Record the original constant as the expression the converted
+           constant came from. */
+        expr = alloc_node_for_constant(&constant);
+#if EXTRA_SOURCE_POSITIONS_IN_IL
+        expr->expr_range.start = label_position;
+        expr->expr_range.end   = curr_construct_end_position;
+#endif /* EXTRA_SOURCE_POSITIONS_IN_IL */
+      }  /* if */
+#endif /* RECORD_CONSTANT_EXPRESSIONS_IN_IL */
+      type_change_constant(&constant, sssep->switch_selector_type,
+                           /*is_implicit_cast=*/TRUE,
+                           /*constant_context=*/TRUE,
+                           /*evaluated_context=*/TRUE,
+                           /*fold_constant_addr_exprs=*/TRUE,
+                           /*is_reinterpret_cast=*/FALSE,
+                           /*maintain_expression=*/TRUE,
+                           &did_not_fold, &error_position);
+      check_assertion(!did_not_fold);
+#if RECORD_CONSTANT_EXPRESSIONS_IN_IL
+      constant.expr = expr;
+#endif /* RECORD_CONSTANT_EXPRESSIONS_IN_IL */
+    }  /* if */
+    /* Allocate a copy of the case constant. */
+    constant_ptr = alloc_unshared_constant(&constant);
+    constant_ptr->source_corresp.decl_position = label_position;
+  }  /* if */
+
+  return constant_ptr;
+}  /* scan_case_label_constant */
+
+
+static void case_label(void)
+/*
+Scan a case label definition.  The syntax is:
+
+3.6.1  labeled_statement
+		case constant-expression : statement
+
+*/
+{
+  a_struct_stmt_stack_entry_ptr sssep;
+  a_constant_ptr                constant_ptr;
+  a_constant_ptr                range_end = NULL;
+#if EXTRA_SOURCE_POSITIONS_IN_IL
+  a_source_position             case_position;
+#endif /* EXTRA_SOURCE_POSITIONS_IN_IL */
+  a_source_position             ellipsis_position;
+  a_boolean                     already_diagnosed = FALSE;
+
+  db_enter(4, "case_label");
+
+  wrapup_decl_statement();
+  add_stop_token(tok_colon);
+  /* See if we are within a switch body by looking at the entries in
+     the structured statement stack. */
+  sssep = find_enclosing_struct_stmt(/*find_switch=*/TRUE,
+                                     /*find_loop=*/FALSE);
+  if (sssep == NULL) {
+    /* We are not inside a switch statement. */
+    error(ec_case_label_must_be_in_switch);
+  }  /* if */
+  /* Ignore the initial "case". */
+#if CHECKING
+  if (curr_token != tok_case) internal_error("case_label: expected case");
+#endif /* CHECKING */
+#if EXTRA_SOURCE_POSITIONS_IN_IL
+  case_position = pos_curr_token;
+#endif /* EXTRA_SOURCE_POSITIONS_IN_IL */
+  (void)get_token();
+  constant_ptr = scan_case_label_constant(sssep);
+  if (gcc_mode && curr_token == tok_ellipsis) {
+    /* This is a GNU C case range. E.g.: case 'a' ... 'z': */
+    /* Skip the ellipsis. */
+    ellipsis_position = pos_curr_token;
+    (void)get_token();
+    range_end = scan_case_label_constant(sssep);
+    /* Check that *range_end > *constant_ptr. */
+    if (range_end != NULL &&
+        cmp_integer_constants(constant_ptr, range_end) > 0) {
+      error(ec_invalid_case_range);
+      range_end = NULL;
+    }  /* if */
+  }  /* if */
+  if (sssep != NULL) {
+    if (constant_ptr != NULL) {
+      /* Add the proper switch clause. */
+#if EXTRA_SOURCE_POSITIONS_IN_IL
+      add_switch_clause(sssep, constant_ptr, range_end,
+                        &case_position, &pos_curr_token,
+                        &constant_ptr->source_corresp.decl_position,
+                        &already_diagnosed);
+#else /* !EXTRA_SOURCE_POSITIONS_IN_IL */
+      add_switch_clause(sssep, constant_ptr, (a_constant_ptr)NULL,
+                        (a_source_position_ptr)NULL,
+                        (a_source_position_ptr)NULL,
+                        &constant_ptr->source_corresp.decl_position,
+                        &already_diagnosed);
+#endif /* EXTRA_SOURCE_POSITIONS_IN_IL */
+      if (range_end != NULL &&
+          cmp_integer_constants(constant_ptr, range_end) < 0) {
+        /* Add clauses for each integer constant value between *constant_ptr
+           and *range_end. */
+        a_constant  in_between;
+        copy_constant(constant_ptr, &in_between);
+        in_between.source_corresp.decl_position = null_source_position;
+        incr_integer_value(&in_between.variant.integer_value);
+        while (cmp_integer_constants(&in_between, range_end) < 0) {
+          add_switch_clause(sssep, alloc_unshared_constant(&in_between),
+                            (a_constant_ptr)NULL,
+                            (a_source_position_ptr)NULL,
+                            (a_source_position_ptr)NULL,
+                            &ellipsis_position,
+                            &already_diagnosed);
+          incr_integer_value(&in_between.variant.integer_value);
+        }  /* while */
+        range_end->source_corresp.decl_position = null_source_position;
+        add_switch_clause(sssep, range_end, (a_constant_ptr)NULL,
+                          (a_source_position_ptr)NULL,
+                          (a_source_position_ptr)NULL,
+                          &range_end->source_corresp.decl_position,
+                          &already_diagnosed);
+      }  /* if */
+    } else {
+      /* Make code reachable if the switch is reachable for the error case. */
+      start_stmt_clause(sssep);
+    }  /* if */
+  } else {
+    /* Make code reachable for the error case. */
+    set_reachable(curr_reachability);
+  }  /* if */
+#if EXTRA_SOURCE_POSITIONS_IN_IL
+  curr_construct_end_position = end_pos_curr_token;
+#endif /* EXTRA_SOURCE_POSITIONS_IN_IL */
+  /* Check for and ignore the final colon. */
+  (void)required_token(tok_colon, ec_exp_colon);
+  remove_stop_token(tok_colon);
+  db_exit();
+}  /* case_label */
+
+
+static void default_label(void)
+/*
+Scan a default case label definition.  The syntax is:
+
+3.6.1  labeled_statement
+		default : statement
+
+*/
+{
+  a_struct_stmt_stack_entry_ptr sssep;
+  a_source_position             label_position;
+
+  db_enter(4, "default_label");
+
+  wrapup_decl_statement();
+  label_position = pos_curr_token;
+  /* Ignore the initial "default". */
+#if CHECKING
+  if (curr_token != tok_default) {
+    internal_error("default_label: expected default");
+  }  /* if */
+#endif /* CHECKING */
+  (void)get_token();
+#if EXTRA_SOURCE_POSITIONS_IN_IL
+  curr_construct_end_position = end_pos_curr_token;
+#endif /* EXTRA_SOURCE_POSITIONS_IN_IL */
+  /* See if we are within a switch body by looking at the entries in
+     the structured statement stack. */
+  sssep = find_enclosing_struct_stmt(/*find_switch=*/TRUE,
+                                     /*find_loop=*/FALSE);
+  if (sssep != NULL) {
+    a_boolean  already_diagnosed = FALSE;
+    /* Found the proper enclosing switch statement. */
+    sssep->switch_has_default_clause = TRUE;
+#if EXTRA_SOURCE_POSITIONS_IN_IL
+    add_switch_clause(sssep, (a_constant_ptr)NULL, (a_constant_ptr)NULL,
+                      &label_position, &pos_curr_token,
+                      &label_position, &already_diagnosed);
+#else /* !EXTRA_SOURCE_POSITIONS_IN_IL */
+    add_switch_clause(sssep, (a_constant_ptr)NULL, (a_constant_ptr)NULL,
+                      (a_source_position_ptr)NULL,
+                      (a_source_position_ptr)NULL,
+                      &label_position, &already_diagnosed);
+#endif /* EXTRA_SOURCE_POSITIONS_IN_IL */
+  }  else {
+    /* We are not inside a switch statement. */
+    pos_error(ec_default_label_must_be_in_switch, &label_position);
+    set_reachable(curr_reachability);
+  }  /* if */
+  /* Check for and ignore the final colon. */
+  (void)required_token(tok_colon, ec_exp_colon);
+  db_exit();
+}  /* default_label */
+
+
+static void statement(a_boolean is_dependent_statement,
+                      a_boolean marked_as_gnu_extension)
+/*
+Scan a statement.  Add it to the current statement sequence.
+is_dependent_statement is TRUE if the statement is a dependent
+statement (of an "if", etc.).  If marked_as_gnu_extension is TRUE,
+this statement was preceded by the GNU keyword __extension__.
+*/
+{
+  a_label_ptr      label;
+  a_boolean        prev_was_label = FALSE;
+  a_boolean        get_another_statement;
+
+  db_enter(3, "statement");
+
+rescan_statement:
+  get_another_statement = FALSE;
+  /* Move cached #pragma declarations (if any) to the current scope stack
+     entry so they can be examined and acted upon in subsequent processing.
+     If we have already scanned a label, any pragmas between the label and
+     the statement may be added to the existing list.  Otherwise, the
+     list is expected to have been cleared. */
+  if (select_curr_construct_pragmas(/*add_to_list=*/prev_was_label)) {
+    /* If a lint-style "notreached" comment was detected, suppress the
+       warning on unreachable code. */
+    check_lint_notreached_state();
+  }  /* if */
+  switch(curr_token) {
+    case tok_semicolon:
+      /* Empty statement (part of expression-statement, 3.6.3). */
+      empty_statement();
+      break;
+    case tok_lbrace:
+      /* Compound statement (3.6.2). */
+      (void)compound_statement(/*at_function_level=*/FALSE,
+                               /*explicit_return_type=*/FALSE,
+                               /*is_catch_clause=*/FALSE,
+                               /*is_statement_expr=*/FALSE);
+      break;
+    case tok_if:
+      /* If statement (3.6.4). */
+      if_statement();
+      break;
+    case tok_switch:
+      /* Switch statement (3.6.4). */
+      switch_statement();
+      break;
+    case tok_while:
+      /* While statement (3.6.5). */
+      while_statement();
+      break;
+    case tok_do:
+      /* do .. while statement (3.6.5). */
+      do_statement();
+      break;
+    case tok_for:
+      /* For statement (3.6.5). */
+      for_statement();
+      break;
+    case tok_goto:
+      /* Goto statement (3.6.6). */
+      goto_statement();
+      break;
+    case tok_continue:
+      /* Continue statement (3.6.6). */
+      continue_statement();
+      break;
+    case tok_break:
+      /* Break statement (3.6.6). */
+      break_statement();
+      break;
+    case tok_return:
+      /* Return statement (3.6.6). */
+      return_statement();
+      break;
+    case tok_asm:
+    case tok_microsoft_asm:
+      /* Asm "declaration" (ARM 7.3) or Microsoft mode asm block. */
+      asm_statement();
+      break;
+    case tok_try:
+      /* C++ try block. */
+      try_block_statement((a_statement_ptr)NULL,
+                          /*explicit_return_type=*/FALSE);
+      break;
+#if MICROSOFT_EXTENSIONS_ALLOWED
+    case tok_microsoft_try:
+      /* Microsoft try-finally or try-except statement. */
+      microsoft_try_statement();
+      break;
+    case tok_leave:
+      /* Microsoft __leave. */
+      leave_statement();
+      break;
+#endif /* MICROSOFT_EXTENSIONS_ALLOWED */
+    case tok_case:
+      /* Case label (3.6.1). */
+      case_label();
+      prev_was_label = TRUE;
+      get_another_statement = TRUE;
+      break;
+    case tok_default:
+      /* Default label (3.6.1). */
+      default_label();
+      prev_was_label = TRUE;
+      get_another_statement = TRUE;
+      break;
+    case tok_identifier:
+      /* Identifier.  Make sure that the identifier is a simple identifier
+         (i.e., not a C++ qualified name, template-id or operator name).
+         A simple identifier is probably the start of an expression-statement,
+         but first we must check to see if it is a label definition
+         by looking to see if the next token is a colon. */
+      if (!locator_for_curr_id.is_qualified_name &&
+          !locator_for_curr_id.is_template_id &&
+          !locator_for_curr_id.is_conversion_name &&
+          !locator_for_curr_id.is_operator_name &&
+          !is_error_locator(locator_for_curr_id) &&
+          next_token() == tok_colon) {
+        /* This is a label definition. */
+        wrapup_decl_statement();
+        /* Scan the label identifier, and enter it into the symbol table
+           if needed. */
+        label = scan_label(/*is_definition=*/TRUE, /*is_declaration=*/FALSE);
+        /* See if the label has already been defined. */
+        if (label->variant.exec_stmt != NULL) {
+          sym_error(ec_already_defined,
+                    (a_symbol_ptr)label->source_corresp.assoc_info);
+          set_reachable(curr_reachability);
+        } else {
+          /* The label has not previously been declared, so put out the
+             definition. */
+          define_label(label);
+          stmt_update_source_sequence_list(label->variant.exec_stmt);
+#if EXTRA_SOURCE_POSITIONS_IN_IL
+          check_assertion(curr_token == tok_colon);
+          curr_construct_end_position = end_pos_curr_token;
+          set_stmt_source_position(label->variant.exec_stmt->end_position,
+                                   curr_construct_end_position);
+#endif /* EXTRA_SOURCE_POSITIONS_IN_IL */
+          if (!C_mode()) {
+            /* Record the innermost object lifetime that this label is part
+               of.  If that lifetime turns out to be "useless," the label
+               lifetime will be updated later.  See
+               fixup_curr_block_labels_and_gotos. */
+            label->variant.exec_stmt->variant.label.lifetime =
+                                                          curr_object_lifetime;
+          }  /* if */
+          /* If there have been forward gotos referencing this label, check
+             whether any have jumped over initializing declarations. */
+          check_for_jump_over_initialization(label->variant.exec_stmt,
+                                             &label->
+                                                source_corresp.decl_position);
+          check_assertion(depth_innermost_function_scope > 0);
+          scope_stack[depth_innermost_function_scope].last_label_decl_seq =
+                   ((a_symbol_ptr)label->source_corresp.assoc_info)->decl_seq;
+          if (!C_mode()) {
+            a_struct_stmt_stack_entry_ptr  sssep;
+
+            /* Flag all enclosing blocks to "invalidate" their currently active
+               object lifetimes. */
+            sssep = &struct_stmt_stack[depth_stmt_stack];
+            for (; sssep >= struct_stmt_stack; --sssep) {
+              if (sssep->kind == (a_struct_stmt_kind)ssk_compound) {
+                sssep->label_invalidates_curr_block_object_lifetime = TRUE;
+                if (sssep->is_catch_clause) {
+                  /* Don't propagate the invalidation flag out of a catch
+                     clause. */
+                  break;
+                }  /* if */
+              } else if (sssep->kind == (a_struct_stmt_kind)ssk_try_block) {
+                /* Don't propagate the invalidation flag out of a try block. */
+                break;
+              }  /* if */
+            }  /* for */
+            /* Create an object lifetime to run from this point to the end of
+               the current scope.  It's needed to handle backwards gotos to
+               the current label. */
+            reset_curr_block_object_lifetime((an_il_entry_kind)iek_statement,
+                                             (char *)label->variant.exec_stmt);
+          }  /* if */
+        }  /* if */
+#if CHECKING
+        if (curr_token != tok_colon) {
+          internal_error("statement: expected colon");
+        }  /* if */
+#endif /* CHECKING */
+        (void)get_token();
+        prev_was_label = TRUE;
+        get_another_statement = TRUE;
+        break;
+      }  /* if */
+      /* Other cases are expression statements. */
+      goto expr_statement;
+    case tok_rbrace:
+      /* Right brace where the start of a statement was expected. */
+      if (prev_was_label) {
+        /* When a label definition precedes a "}", let it by as an
+           extension, with a warning (at least) in all modes. */
+        if (strict_ansi_mode) {
+          diagnostic(strict_ansi_error_severity, ec_exp_statement);
+        } else {
+          warning(ec_exp_statement);
+        }  /* if */
+        /* Issue a diagnostic on trying to bind a pragma to the current
+           statement. */
+        cannot_bind_to_curr_construct();
+        break;
+      }  /* if */
+      /* FALLTHROUGH */
+    case tok_else:
+    case tok_catch:
+#if MICROSOFT_EXTENSIONS_ALLOWED
+    case tok_except:
+    case tok_finally:
+#endif /* MICROSOFT_EXTENSIONS_ALLOWED */
+      /* Tokens that figure in statements but do not begin them; issue an
+         "expected a statement" error. */
+      /* If you add tokens to this list, and they could possibly be in the
+         stop tokens set (e.g., tok_else), add them also to the code in
+         compound_statement that removes these things from the stop tokens
+         set when entering a compound statement.  Otherwise, it would be
+         possible to loop on an error. */
+      /* Flush to the next statement. */
+      add_stop_token(tok_semicolon);
+      add_stop_token(tok_rbrace);
+      syntax_error(ec_exp_statement);
+      remove_stop_token(tok_semicolon);
+      remove_stop_token(tok_rbrace);
+      empty_statement();
+      break;
+    default:
+expr_statement:
+      /* An expression statement or a declaration.  Declarations can be
+         interspersed among executable statements in C++ and C99,
+         but only the C++ case is handled here; in C99, a declaration
+         is not a statement but rather something that can appear
+         intermixed with statements within a compound-statement.
+         See compound_statement. */
+      if (!marked_as_gnu_extension && curr_token == tok_extension) {
+        marked_as_gnu_extension = TRUE;
+        (void)get_token();
+      }  /* if */
+      if (!C_mode() &&
+          (curr_token == tok_using || curr_token == tok_namespace ||
+           is_decl_not_expr(DFS_REAL_DECLARATOR_ALLOWED))) {
+        /* Scan a declaration (C++ only). */
+        if (any_cfront_mode() && is_dependent_statement) {
+          /* In cfront mode, a dependent statement is not allowed to be a
+             declaration. */
+          error(ec_dependent_stmt_is_declaration);
+        }  /* if */
+        decl_statement(marked_as_gnu_extension);
+      } else if (C_mode() &&
+                 (is_dependent_statement || prev_was_label) &&
+                 is_decl_start(/*expr_context=*/TRUE,
+                               /*real_declarator_allowed=*/TRUE)) {
+        /* In C mode, do a special test to give a better error message
+           when a declaration is used as a dependent statement, e.g.,
+             if (i) int j;
+           or for a labeled declaration, e.g.,
+             lab: int j;
+        */
+        if (is_dependent_statement) {
+          error(ec_dependent_stmt_is_declaration);
+        } else if (c99_mode) {
+          /* A labeled statement is not allowed in C99 mode (the syntax
+             doesn't allow it), but we allow it in default mode. */
+          diagnostic(strict_ansi_mode ? strict_ansi_discretionary_severity :
+                                        es_warning,
+                     ec_labeled_declaration);
+        } else {
+          /* A labeled declaration in pre-C99 C. */
+          error(ec_labeled_declaration);
+        }  /* if */
+        decl_statement(marked_as_gnu_extension);
+      } else {
+        /* An expression-statement. */
+        add_stop_token(tok_semicolon);
+        check_for_unreachable_code();
+        expression_statement(marked_as_gnu_extension);
+        (void)required_token(tok_semicolon, ec_exp_semicolon);
+        remove_stop_token(tok_semicolon);
+      }  /* if */
+      break;
+  }  /* switch */
+  /* Loop if we just got a label and not an actual statement. */
+  if (get_another_statement) goto rescan_statement;
+
+  db_exit();
+}  /* statement */
+
+
+static void local_label_declaration(a_boolean  is_statement_expr)
+/*
+Scan a GNU C local label declaration of the form:
+	__label__ l1, l2, ..., ln;
+Normally, they should only appear at the beginning of a statement expression.
+*/
+{
+  check_assertion(gcc_mode && curr_token == tok_identifier);
+  if (!is_statement_expr) {
+    warning(ec_local_labels_only_in_statement_expressions);
+  }  /* if */
+  (void)get_token();
+  (void)ensure_il_scope_exists(&scope_stack[decl_scope_level]);
+  add_stop_token(tok_semicolon);
+  do {
+    if (curr_token != tok_identifier) {
+      syntax_error(ec_exp_identifier);
+      break;
+    } else {
+      /* Scan the label declaration.  An error will be issued if this is a
+         duplicate declaration. */
+      (void)scan_label(/*is_definition=*/FALSE, /*is_declaration=*/TRUE);
+    }  /* if */
+  } while (loop_token(tok_comma));
+  (void)required_token(tok_semicolon, ec_exp_semicolon);
+  remove_stop_token(tok_semicolon);
+}  /* local_label_declaration */
+
+
+a_statement_ptr compound_statement(a_boolean  at_function_level,
+                                   a_boolean  explicit_return_type,
+                                   a_boolean  is_catch_clause,
+                                   a_boolean  is_statement_expr)
+/*
+Scan a compound-statement.  The syntax is
+
+3.6.2  compound-statement
+		{ declaration-list    statement-list   }
+                                  opt               opt
+3.6.2  statement-list
+		statement
+		statement-list statement
+
+Return a pointer to the statement created.
+
+at_function_level is TRUE if this compound-statement is the body of a
+function (rather than an enclosed block).  In that case, the closing "}"
+is not swallowed by this routine.  This is unusual, but desirable in
+that it gets any error messages (like those for unresolved labels) to 
+come out on the closing "}".  If is_catch_clause is TRUE this is being called
+to scan the body of an exception handler.  The scope stack has already been
+pushed, but otherwise this is handled like an ordinary block (except that
+branching into it is disallowed).  If is_statement_expr is TRUE, this
+compound statement is the statement in a GNU C statement expression,
+e.g., ({ ... }).
+*/
+{
+  a_statement_ptr            block;
+  a_boolean                  any_statements = FALSE;
+  a_token_set_array_element  old_else_stop_token_value;
+  a_boolean                  is_function_try_block = FALSE;
+
+  db_enter (3, "compound_statement");
+
+  /* Allocate the statement block. */
+  if (at_function_level) {
+    /* Block for a function. */
+    set_reachable(curr_reachability);
+    control_flow_descr_list = end_of_control_flow_descr_list = NULL;
+    goto_fixup_list = NULL;
+    block = alloc_statement((a_statement_kind)stmk_block);
+    block->variant.block.extra_info->end_of_block_reachable = FALSE;
+    set_stmt_source_position(block->position, pos_curr_token);
+    stmt_update_source_sequence_list(block);
+    /* Clear statement stack just to be careful. */
+    depth_stmt_stack = -1;
+    /* Push an entry on the structured statement stack. */
+    push_stmt_stack(ssk_compound, block, curr_object_lifetime);
+  } else if (is_catch_clause) {
+    block = alloc_statement((a_statement_kind)stmk_block);
+    set_stmt_source_position(block->position, pos_curr_token);
+    stmt_update_source_sequence_list(block);
+    /* Issue diagnostics on pragmas that are trying to bind to the catch
+       clause. */
+    cannot_bind_to_curr_construct();
+    /* Push an entry on the structured statement stack. */
+    push_stmt_stack(ssk_compound, block,
+                    innermost_block_object_lifetime(curr_object_lifetime));
+  } else {
+    /* Block nested within a function.  Link it onto the current statement
+       sequence. */
+    if (depth_stmt_stack == 0 &&
+        struct_stmt_stack[0].kind == (a_struct_stmt_kind)ssk_try_block) {
+      /* Since the top-level entry on the structured statement stack is a
+         try block (rather than a block), this must be a function try block.
+         In most ways this has to be treated just like an ordinary top-level
+         block of a function. */
+      is_function_try_block = TRUE;
+    }  /* if */
+    /* Note that there is no check for unreachable code.  It's probably too
+       draconian to warn about an unreachable open brace if (say) there
+       is a label right afterwards. */
+    block = start_block_statement(/*generated_statement=*/FALSE,
+                                  is_statement_expr);
+  }  /* if */
+  /* Record in the statement stack entry whether the routine was declared
+     with an explicit return type. */
+  if (explicit_return_type) {
+    struct_stmt_stack[depth_stmt_stack].rout_type_explicitly_specified = TRUE;
+  }  /* if */
+  if (at_function_level || is_function_try_block) {
+    if (vla_enabled) {
+      /* Generate an stmk_set_vla_size for each vla_dimension appearing in
+         function scope.  At this point, the list will include only
+         declarations that appeared in the function prototype.  (All other
+         cases are handled in array_declarator when the VLA is parsed.) */
+      a_vla_dimension_ptr      vdp;
+
+      check_assertion(decl_scope_level == depth_innermost_function_scope);
+      vdp = scope_stack[decl_scope_level].il_scope->vla_dimensions;
+      for (; vdp != NULL; vdp = vdp->next) {
+        set_vla_size_statement(vdp, &pos_curr_token);
+      }  /* for */
+    }  /* if */
+  }  /* if */
+  /* Clear the entry for "else" in the stop tokens set.  Without this,
+     an else encountered where a statement is expected could cause an
+     error recovery loop. */
+  old_else_stop_token_value =
+                      curr_stop_token_stack_entry->stop_tokens[(int)tok_else];
+  curr_stop_token_stack_entry->stop_tokens[(int)tok_else] = 0;
+  /* Skip over the opening brace.  Note that this is NOT an internal error
+     check; when a compound statement is the body of a function, it's
+     required. */
+  add_stop_token(tok_rbrace);
+  (void)required_token(tok_lbrace, ec_exp_lbrace);
+  /* This is the only place within a compound statement where C99 predefined
+     pragmas are permitted. */
+  if (c99_mode) check_for_stdc_pragmas();
+  /* It is also the only place where a GNU C local label can be declared.
+     Normally, such labels should only appear in statement expressions. */
+  while (gcc_mode && curr_token == tok_identifier &&
+         strcmp("__label__",
+                locator_for_curr_id.symbol_header->identifier) == 0) {
+    local_label_declaration(is_statement_expr);
+  }  /* if */
+
+  /* Scan the sequence of statements. */
+  while (curr_token != tok_rbrace && curr_token != tok_end_of_source) {
+    if (!C_mode()) {
+      /* In C++ mode, where declarations can be interspersed with
+         executable statements, statement() handles declarations, too. */
+      statement(/*is_dependent_statement=*/FALSE,
+                /*marked_as_gnu_extension=*/FALSE);
+    } else {
+      /* In C mode the declarations are expected to appear first.  Note that
+         label statements may look like the start of a declaration, so we
+         have to check for ident followed by ":".  In C99 mode, declarations
+         may be interspersed with statements. */
+      a_boolean  marked_as_gnu_extension = FALSE;
+      if (curr_token == tok_extension) {
+        marked_as_gnu_extension = TRUE;
+        (void)get_token();
+      }  /* if */
+      if ((curr_token != tok_identifier || next_token() != tok_colon) &&
+          is_decl_start(/*expr_context=*/TRUE,
+                        /*real_declarator_allowed=*/TRUE)) {
+        /* Scan a declaration.  In pre-C99 C, these must all be at the
+           beginning of the block. */
+        if (!c99_mode && any_statements) {
+          error(ec_declaration_after_statements);
+          /* Special error-recovery trick: this tries to deal with mismatched
+             braces, in the case where a "}" is missing and thus there appears
+             to be an extra "{".  If we are at function level, and the next
+             thing appears to be a declaration rather than a statement,
+             and it's not indented, assume a "}" and exit the compound
+             statement. */
+          if (at_function_level && pos_curr_token.column == 1) break;
+        }  /* if */
+        (void)select_curr_construct_pragmas(/*add_to_list=*/FALSE);
+        decl_statement(marked_as_gnu_extension);
+      } else {
+        wrapup_decl_statement();
+        /* Scan a statement. */
+        any_statements = TRUE;
+        statement(/*is_dependent_statement=*/FALSE, marked_as_gnu_extension);
+      }  /* if */
+    }  /* if */
+  }  /* while */
+
+  wrapup_decl_statement();
+  /* Move cached #pragma declarations (if any) to the current scope stack
+     entry.  This is needed for lint "notreached" comments, and also, if this
+     is the top level block of the function, so that they can be examined
+     and acted upon in processing the implicit return. */
+  if (select_curr_construct_pragmas(/*add_to_list=*/FALSE)) {
+    /* Check for a lint-style "notreached" comment -- it will affect
+       diagnostics in check_void_return_okay. */
+    check_lint_notreached_state();
+    /* Issue diagnostics on pragmas that are trying to bind to the closing
+       right brace of a compound statement or to an implicit return. */
+    cannot_bind_to_curr_construct();
+  }  /* if */
+  if (curr_reachability.reachable) {
+    a_boolean        implicit_return = FALSE;
+    a_boolean        implicit_rethrow = FALSE;
+    a_statement_ptr  sp;
+
+    if (at_function_level || is_function_try_block) {
+      /* Falling off the end of a function in reachable code. */
+      implicit_return = TRUE;
+    } else if (is_catch_clause && depth_stmt_stack == 1 && 
+               struct_stmt_stack[0].kind == ssk_try_block) {
+      /* Handler for a function try block. */
+      /* Falling off the end of a handler of a function try block for a
+         constructor or destructor produces an implicit rethrow; for other
+         functions it produces an implicit return (15.3 paragraph 16).
+         Microsoft Visual C++ 7.0 implements function try blocks, but
+         not this aspect of it. */
+      a_routine_ptr  rp = current_routine_entry();
+      if (!microsoft_bugs &&
+          (rp->special_kind == (a_special_function_kind)sfk_constructor ||
+           rp->special_kind == (a_special_function_kind)sfk_destructor)) {
+        implicit_rethrow = TRUE;
+      } else {
+        implicit_return = TRUE;
+      }  /* if */
+    }  /* if */
+    if (implicit_return) {
+      /* Check that a void return (one returning no value) is compatible
+         with the current function (i.e., the current function should also
+         have type void), and add a return with no expression. */
+      an_expr_node_ptr return_expr;
+
+      if (vla_enabled && vla_dealloc_statements_in_il) {
+        /* Put out a vla-dealloc statement for each declaration of a VLA
+           variable in the currently active blocks of the function. */
+        a_statement_ptr  vla_dealloc_stmts =
+                            collect_vla_dealloc_stmts_for_function(
+                                              end_of_control_flow_descr_list);
+        if (vla_dealloc_stmts != NULL) {
+          add_statement_list(vla_dealloc_stmts, curr_reachability.reachable);
+        }  /* if */
+      }  /* if */
+      /* Make sure that a void return is acceptable here.  If this is the main
+         routine, generate an implicit return value, if possible. */
+      check_void_return_okay(/*is_implicit_return=*/TRUE, &return_expr);
+      /* The statement is not allocated earlier because we don't want it to
+         affect the reachability information.  The source position on the
+         statement is null to indicate that it is compiler generated. */
+      sp = add_statement_at_stmt_pos((a_statement_kind)stmk_return,
+                                     &null_source_position);
+      /* Insert an implied return value if there is one. */
+      sp->expr = return_expr;
+    } else if (implicit_rethrow) {
+      /* Generate a rethrow.  The source position is null to indicate that
+         the statement is compiler generated. */
+      sp = add_statement_at_stmt_pos((a_statement_kind)stmk_expr,
+                                     &null_source_position);
+      sp->expr = alloc_expr_node((an_expr_node_kind)enk_throw);
+      /* There is no throw expression (i.e., this is a rethrow), so discard
+         the throw supplement. */
+      sp->expr->variant.throw_info = NULL;
+      sp->expr->type = void_type();
+      set_expr_result_not_used(sp->expr);
+      set_unreachable(curr_reachability);
+    }  /* if */
+  }  /* if */
+  /* Process pragmas associated with the closing brace before the current
+     scope is popped.  (Note: process_curr_token_pragmas must be called after
+     calling select_curr_construct_pragmas and before calling pop_scope.) */
+  process_curr_token_pragmas();
+  if (at_function_level) {
+    /* Pop the statement stack. */
+    pop_stmt_stack();
+    /* Clear statement stack just to be careful. */
+    depth_stmt_stack = -1;
+  } else {
+    /* Block/compound statement rather than function. */
+#if MICROSOFT_EXTENSIONS_ALLOWED
+    /* Don't pop the name scope here if this is the end of the guarded
+       statement of a Microsoft __try statement.  It will be done after the
+       __except expression, if any, is processed. */
+    check_assertion(depth_stmt_stack >= 1);
+    if (struct_stmt_stack[depth_stmt_stack-1].kind != ssk_microsoft_try ||
+        struct_stmt_stack[depth_stmt_stack-1].
+                                  in_cleanup_statement_of_microsoft_try)
+#endif /* MICROSOFT_EXTENSIONS_ALLOWED */
+    /* Do not insert code here */
+    {
+      finish_block_statement(block);
+    }  /* if */
+  }  /* if */
+
+  /* Restore the entry for "else" in the stop tokens set (see comment
+     above). */
+  curr_stop_token_stack_entry->stop_tokens[(int)tok_else] =
+                                                    old_else_stop_token_value;
+  /* Remember the sequence number of the current token, which is expected
+     to be the closing brace. */
+  set_stmt_source_position(block->variant.block.extra_info->final_position,
+                           pos_curr_token);
+#if GENERATE_SOURCE_SEQUENCE_LISTS
+  /* Add a source sequence entry marking the end of the block. */
+  add_end_of_construct_source_sequence_entry(
+                           (char *)block, (a_byte_il_entry_kind)iek_statement);
+#endif /* GENERATE_SOURCE_SEQUENCE_LISTS */
+#if EXTRA_SOURCE_POSITIONS_IN_IL
+  set_stmt_source_position(block->end_position, end_pos_curr_token);
+  curr_construct_end_position = end_pos_curr_token;
+#endif /* EXTRA_SOURCE_POSITIONS_IN_IL */
+  if (at_function_level) {
+    /* The "}" is left for the caller (scan_function_body) to handle. */
+  } else {
+    /* Check for the closing "}". */
+    (void)required_token(tok_rbrace, ec_exp_rbrace);
+  }  /* if */
+  remove_stop_token(tok_rbrace);
+#if DEBUG
+  if (debug_level >= 3 ||
+      (at_function_level && db_flag_is_set("dump_stmts"))) {
+    int  how_deep = 3;
+    fputs("terminating compound statement for ", f_debug);
+    if (at_function_level) {
+      db_scope(scope_stack[depth_scope_stack].il_scope);
+      fputs("\n", f_debug);
+      /* If debug_level is less than 3, then this display is triggered by
+         the "dump_stmts" flag; do a full display of the statements in the
+         function. */
+      if (debug_level < 3) how_deep = 100;
+    }  /* if */
+    db_statement_list(block, /*indent=*/0, "", how_deep);
+  }  /* if */
+#endif /* DEBUG */
+  db_exit();
+  return block;
+}  /* compound_statement */
+
+
+void start_of_function_try_block(void)
+/*
+Do initialization required for scanning the body of a function try block.
+Note that this is done independently of function_try_block, since
+ctor-initializers may have to be processed (in scan_function_body); that's
+done before function_try_block is called, but the object-lifetime for the
+function try block has to have been established first.
+*/
+{
+  a_statement_ptr           sp;
+  a_control_flow_descr_ptr  cfdp;
+
+  db_enter(3, "start_of_function_try_block");
+  /* Some of this is identical to initializations done for function blocks
+     in compound_statement. */
+  set_reachable(curr_reachability);
+  control_flow_descr_list = end_of_control_flow_descr_list = NULL;
+  goto_fixup_list = NULL;
+  /* Clear statement stack just to be careful. */
+  depth_stmt_stack = -1;
+  /* The function try block (including its catch clauses) is contained
+     within a block entry in the control_flow_descr_list. */
+  cfdp = alloc_control_flow_descr((a_control_flow_descr_kind)cfdk_block);
+  cfdp->variant.block.is_function_try_block = TRUE;
+  /* Set the lifetime in the control flow entry. */
+  cfdp->variant.block.object_lifetime = curr_object_lifetime;
+  add_to_control_flow_descr_list(cfdp);
+  sp = alloc_statement((a_statement_kind)stmk_try_block);
+  sp->variant.try_block->is_function_try_block = TRUE;
+  /* Record position information: */
+  set_stmt_source_position(sp->position, pos_curr_token);
+  stmt_update_source_sequence_list(sp);
+  /* Do additional initialization generic to scanning a try statement. */
+  start_of_try_block(sp);
+  db_exit();
+}  /* start_of_function_try_block */
+
+
+a_statement_ptr function_try_block(a_boolean  explicit_return_type)
+
+/*
+Scan a function try block.  The "try" token will already have been consumed,
+ctor-initializers will have been scanned, and the current token should be
+the left brace.  Moreover, initialization for scanning the function body will
+have been done.  This routine (along with try_block_statement which it calls)
+is in effect a wrapper around compound_statement.
+*/
+{
+  a_statement_ptr  sp;
+
+  db_enter(3, "function_try_block");
+  check_assertion(depth_stmt_stack == 0 &&
+                  struct_stmt_stack[0].kind ==
+                                 (a_struct_stmt_kind)ssk_try_block);
+  sp = struct_stmt_stack[depth_stmt_stack].statement;
+  try_block_statement(sp, explicit_return_type);
+  /* Terminate the control flow block for the function try block. */
+  add_to_control_flow_descr_list(
+     alloc_control_flow_descr((a_control_flow_descr_kind)cfdk_end_of_block));
+#if DEBUG
+  if (debug_level >= 3 || db_flag_is_set("dump_stmts")) {
+    int  how_deep = 3;
+    fputs("terminating compound statement for ", f_debug);
+    db_scope(scope_stack[depth_scope_stack].il_scope);
+    fputs("\n", f_debug);
+    /* If debug_level is less than 3, then this display is triggered by
+       the "dump_stmts" flag; do a full display of the statements in the
+       function. */
+    if (debug_level < 3) how_deep = 100;
+    db_statement_list(sp, /*indent=*/0, "", how_deep);
+  }  /* if */
+#endif /* DEBUG */
+  db_exit();
+  return sp;
+}  /* function_try_block */
+
+
+void wrapup_control_flow_processing(a_scope_ptr  scope_ptr)
+/*
+scope_ptr is identifies the function scope that is just now being popped.
+The corresponding compound statement has just been processed -- complete the
+processing pertaining to its control flow list.  This routine is called after
+compound statement is complete (i.e., from pop_scope) because the object
+lifetime for the function has to be popped from the object lifetime stack
+before the fixup can be done for pointers in goto and label statements.
+*/
+{
+  a_control_flow_descr_ptr  cfdp, next_cfdp;
+
+  if (control_flow_descr_list != NULL) {
+    if (!C_mode()) {
+      if (scope_ptr->lifetime == NULL) {
+        /* The function scope lifetime was eliminated, so be sure it is
+           not pointed to by any goto or label statements. */
+        /* The gotos were removed from the control_flow_descr_list but have
+           been saved on a fixup list. */
+        for (cfdp = goto_fixup_list; cfdp != NULL; cfdp = next_cfdp) {
+          next_cfdp = cfdp->next;
+          cfdp->variant.goto_statement.ptr->variant.label.lifetime = NULL;
+          free_control_flow_descr(cfdp);
+        }  /* for */
+        goto_fixup_list = NULL;
+        /* The labels are still on the control_flow_descr_list. */
+        for (cfdp = control_flow_descr_list; cfdp != NULL; cfdp = cfdp->next) {
+          if (cfdp->kind == (a_control_flow_descr_kind)cfdk_label) {
+            cfdp->variant.label_statement->variant.label.lifetime = NULL;
+          } else if (cfdp->kind == (a_control_flow_descr_kind)cfdk_goto) {
+            cfdp->variant.goto_statement.ptr->variant.label.lifetime = NULL;
+          }  /* if */
+        }  /* for */
+      }  /* if */
+    }  /* if */
+    remove_list_of_control_flow_descrs(control_flow_descr_list,
+                                       end_of_control_flow_descr_list);
+    control_flow_descr_list = end_of_control_flow_descr_list = NULL;
+  }  /* if */
+}  /* wrapup_control_flow_processing */
+
+
+#if DEBUG
+unsigned long show_statements_space_used(void)
+/*
+Display and return the amount of space used for various statements tables.
+*/
+{
+  unsigned long num, size, total, grand_total = 0;
+
+  db_space_used_header("Statements table use:");
+  db_space_used_general("struct stmt stack", size_struct_stmt_stack_container,
+                        a_struct_stmt_stack_entry);
+  db_space_used_lost("control flow descrs", avail_control_flow_descrs,
+                     num_control_flow_descrs_allocated,
+                     a_control_flow_descr);
+
+  db_space_used_total();
+
+  return (grand_total);
+}  /* show_statements_space_used */
+#endif /* DEBUG */
+
+
+void statements_one_time_init(void)
+/*
+One-time initialization for statements.c static variables.
+*/
+{
+  /* Save variables that are needed for precompiled headers */
+  if (precompiled_header_processing_required) {
+    static a_pch_saved_variable saved_vars[] = {
+      pch_saved_var_array_elem(avail_control_flow_descrs),
+#if DEBUG
+      pch_saved_var_array_elem(num_control_flow_descrs_allocated),
+#endif /* if DEBUG */
+      pch_saved_var_array_terminating_elem()
+    };
+    register_pch_saved_variables(saved_vars);
+  }  /* if */
+  register_trans_unit_variable(control_flow_descr_list);
+  register_trans_unit_variable(end_of_control_flow_descr_list);
+  register_trans_unit_variable(struct_stmt_stack);
+  register_trans_unit_variable(depth_stmt_stack);
+  register_trans_unit_variable(struct_stmt_stack_container);
+  register_trans_unit_variable(size_struct_stmt_stack_container);
+  register_trans_unit_variable(curr_reachability);
+  register_trans_unit_variable(goto_fixup_list);
+}  /* statements_one_time_init */
+
+
+void statements_trans_unit_init(void)
+/*
+Initialize static variables related to statement processing.  These must
+be repeated for every (primary or secondary) translation unit.
+*/
+{
+  control_flow_descr_list = NULL;
+  end_of_control_flow_descr_list = NULL;
+  goto_fixup_list = NULL;
+  /* Initialize some global variables declared in statements.h. */
+  struct_stmt_stack = NULL;
+  depth_stmt_stack = -1;
+  /* Initialize static variables. */
+  struct_stmt_stack_container = NULL;
+  size_struct_stmt_stack_container = 0;
+}  /* statements_trans_unit_init */
+
+
+void statements_init(void)
+/*
+Initialize static variables related to statement processing.  This is done as
+a subroutine (rather than relying on static initialization) so that it
+can be redone to compile more than one source file in a single invocation
+of the front end.
+*/
+{
+  avail_control_flow_descrs = NULL;
+#if DEBUG
+  num_control_flow_descrs_allocated = 0;
+#endif /* DEBUG */
+}  /* statements_init */
+
+
+/******************************************************************************
+*                                                             \  ___  /       *
+*                                                               /   \         *
+* Edison Design Group C++/C Front End                        - | \^/ | -      *
+*                                                               \   /         *
+* Proprietary information of Edison Design Group Inc.         /  | |  \       *
+* Copyright 1988-1992 Edison Design Group Inc.                   [_]          *
+*                                                                             *
+******************************************************************************/
