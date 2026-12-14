@@ -99,4 +99,41 @@
  */
 #define	KVA_PIPE_TABLE		0xFD100000u	/* S574: NPIPE pipe slots */
 
+/*
+ * S574 item 9: per-page free bitmap.  One bit per tracked physical page,
+ * 1 = on the free list.  128 MB / 4 KiB = 32768 pages -> 4 KiB; a 4 GB
+ * guest needs 128 KiB (32 pages), so the window sits in the same free gap
+ * between the pipe table (0xFD100000, 33 KB) and the next fixed window.
+ *
+ * Gap check against every row above (i386 map):
+ *   KSTACK      0xFC000000 + 16 MB  -> ends 0xFD000000
+ *   FD_SLOT     0xFD000000 + 512 KB -> ends 0xFD080000
+ *   PIPE_TABLE  0xFD100000 + 33 KB   -> ends ~0xFD109000
+ *   FREE_BITMAP 0xFD400000 + 128 KB -> ends 0xFD420000
+ *   PAGE_REF   0xFEC00000 + 2 MB    -> ends 0xFEE00000
+ *   KTHREAD    0xFEF00000
+ * The range 0xFD420000..0xFEF00000 carries no other window; 128 KiB fits.
+ *
+ * Alignment note: pmap_as_kern_map() only opens a fresh page-directory
+ * entry at a 4 MB boundary; a non-aligned base reuses the PDE of an earlier
+ * window, and that PDE may not exist yet when this table is mapped early in
+ * main().  The bitmap base is therefore 4 MB aligned (0xFD400000) so it
+ * opens its own PDE, exactly like FD_SLOT and PAGE_REF.
+ * It does not touch the kheap/uheap/mmap split: those are heap/mmap budget
+ * pools sized by mem_plan.c, not fixed kernel table VAs.  The bitmap, like
+ * the COW refcount table and the pipe table above, takes its backing pages
+ * from the bump pool and is mapped here by kern_table_alloc().
+ * 中文：S574 第 9 项：每页 1 bit 的空闲位图。1 表示该页在空闲链表上。
+ * 128MB/4KiB=32768 页 -> 4KiB；4GB guest 需 128KiB（32 页）。逐行核对上方
+ * i386 窗口：KSTACK 止于 0xFD000000，FD_SLOT 止于 0xFD080000，管道表止于
+ * ~0xFD109000，位图 0xFD400000+128KiB 止于 0xFD420000，其后直到 PAGE_REF
+ * (0xFEC00000) / TCB 池 (0xFEF00000) 再无别的窗口。对齐说明：
+ * pmap_as_kern_map() 只在 4MB 边界新建 PDE；非对齐基址会复用早先窗口的 PDE，
+ * 而该 PDE 在 main() 早期建表时可能尚未存在。故位图基址按 4MB 对齐
+ * (0xFD400000)，自建 PDE，与 FD_SLOT、PAGE_REF 一致。kheap/uheap/mmap 是
+ * mem_plan.c 的堆/mmap 预算池，不是固定内核表 VA；位图从 bump 池取物理页、
+ * 由 kern_table_alloc() 映射到此固定 VA。
+ */
+#define	KVA_FREE_BITMAP	0xFD400000u	/* S574 item 9: 1 bit/page, up to 128 KiB, 4 MB aligned */
+
 #endif /* !_MACHINE_KVA_H_ */

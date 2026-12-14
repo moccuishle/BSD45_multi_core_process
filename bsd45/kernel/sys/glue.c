@@ -697,6 +697,7 @@ main(vm_offset_t firstaddr)
 	extern int Maxmem, physmem;
 	extern void page_alloc_set_floor(unsigned);
 	extern void page_ref_init(void);
+	extern void page_free_bitmap_init(void);
 
 	/*
 	 * The bump allocator must start *after* this image.  locore passes the
@@ -728,6 +729,16 @@ main(vm_offset_t firstaddr)
 	 * 数的页。
 	 */
 	page_ref_init();
+
+	/*
+	 * S574 item 9: per-page free bitmap.  After the refcount table so the
+	 * bitmap's own backing pages are already accounted for; before any user
+	 * alloc/free path can run, so a repeated release or a second enqueue
+	 * is recognised from the first call.
+	 * 中文：每页空闲位图。排在引用表之后、任何用户分配释放路径之前，
+	 * 重复释放与二次入链从第一次调用起就能被认出来。
+	 */
+	page_free_bitmap_init();
 
 	/*
 	 * Layout guard: the scratch mapping pages (0xFE300000.., see
