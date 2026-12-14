@@ -101,6 +101,20 @@
 #define	WUNTRACED	2
 #define	MAXARG		128
 #define	MAXENV		64
+/*
+ * Longest single argv/envp string execve() accepts, and the kernel buffer
+ * the strings are copied into.  The old limit was a flat 128 bytes per
+ * string, which rejected any exec whose command line carried a long path:
+ * the in-guest gcc 2.3.3 builds its linker line from -L/usr/lib/gcc-lib/
+ * i386-.../2.3.3, so `gcc foo.c -o foo` died with "cannot exec /usr/bin/ld:
+ * Bad address" (EFAULT) before ld ever ran.  S574/port: 128 -> 512 per
+ * string, 8 KB -> 16 KB of argument buffer.
+ * 中文：单条 argv/envp 字符串上限与参数缓冲。原实现硬限 128 字节/串，
+ * 带长路径的命令行（客机 gcc 2.3.3 的 -L.../gcc-lib/... 链接行）会被判
+ * EFAULT，表现为 "cannot exec /usr/bin/ld: Bad address"。
+ */
+#define	EXEC_STRMAX	512
+#define	EXEC_ARGBUF	16384
 
 /* 4.4BSD errno values we return */
 #define	EPERM		1

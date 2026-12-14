@@ -309,7 +309,7 @@ exec_image(const char *path, unsigned uargv, unsigned uenvp, struct sysregs *r)
 	unsigned len;
 	unsigned pd, entry, esp, oldpd;
 	char *argv[MAXARG], *envp[MAXENV];
-	static char argbuf[8192];
+	static char argbuf[EXEC_ARGBUF];
 	int argc = 0, envc = 0;
 	unsigned p, n;
 	char *b = argbuf;
@@ -344,9 +344,9 @@ exec_image(const char *path, unsigned uargv, unsigned uenvp, struct sysregs *r)
 
 	if (uargv != 0) {
 		while (argc < MAXARG && user_word(uargv, &p) == 0 && p != 0) {
-			if (b + 128 > argbuf + sizeof(argbuf))
+			if (b + EXEC_STRMAX > argbuf + sizeof(argbuf))
 				break;
-			n = user_str(p, b, 128);
+			n = user_str(p, b, EXEC_STRMAX);
 			if ((int)n < 0)
 				return (-EFAULT);
 			argv[argc++] = b;
@@ -370,9 +370,9 @@ exec_image(const char *path, unsigned uargv, unsigned uenvp, struct sysregs *r)
 	 */
 	if (uenvp != 0) {
 		while (envc < MAXENV && user_word(uenvp, &p) == 0 && p != 0) {
-			if (b + 128 > argbuf + sizeof(argbuf))
+			if (b + EXEC_STRMAX > argbuf + sizeof(argbuf))
 				break;
-			n = user_str(p, b, 128);
+			n = user_str(p, b, EXEC_STRMAX);
 			if ((int)n < 0)
 				return (-EFAULT);
 			envp[envc++] = b;

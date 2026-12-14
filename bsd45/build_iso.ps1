@@ -292,6 +292,14 @@ if (Test-Path $ovl) {
         }
     }
 }
+# S574: the guest needs headers to compile anything non-trivial (make, the
+# SSCLI port).  The libc header tree is staged straight into the ISO root so
+# the repository keeps a single copy of the 4.4BSD sources.
+# 中文：客机要编真程序就得有头文件，这里把 libc 的头文件树直接铺进 ISO 根目录。
+$ginc = Join-Path $isodir "usr\include"
+& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $ws "tools\stage_guest_headers.ps1") -Dest $ginc -Arch $Arch
+if ($LASTEXITCODE -ne 0) { throw "stage_guest_headers.ps1 failed" }
+
 # xorriso -o overwrites an existing ISO, so no pre-delete is needed.
 
 $mkArgs = @()
