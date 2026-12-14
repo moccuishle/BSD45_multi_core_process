@@ -147,4 +147,12 @@ mem_report(void)
 	printf("mem: S574 oom %d tlb-pinned %d as-deferred %d reclaimed %d leaked %d\n",
 	    page_diag_oom, page_diag_tlb_pin, as_diag_deferred,
 	    as_diag_reclaimed, as_diag_leak);
+	{
+		/* S574 E2: static kernel-heap usage snapshot (sys/stubs.c arena). */
+		unsigned ku, kh, kf;
+		extern void malloc_stats(unsigned *, unsigned *, unsigned *);
+
+		malloc_stats(&ku, &kh, &kf);
+		printf("mem: kheap used %u high %u failures %u\n", ku, kh, kf);
+	}
 }
