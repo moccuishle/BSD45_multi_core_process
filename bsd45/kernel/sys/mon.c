@@ -86,6 +86,8 @@ extern int Maxmem, physmem;
 extern void start_userland(const char *script);
 extern void start_prog(const char *path, const char *script);
 extern char etext[], edata[], end[];
+/* S574 item 9: rejected double-free / second-enqueue counter. */
+extern unsigned page_diag_df;
 
 static char line[128];
 
@@ -363,6 +365,111 @@ cmd_map(void)
 	printf("ok\n");
 }
 
+/*
+ * S574 item 9: targeted free-bitmap cases.
+ *
+ * `bmdfree <pa>` injects one page_free() call on a chosen physical address
+ * and prints the allocator counters before/after, so a repeated release can
+ * be observed from the monitor serial log.
+ *
+ * `bmdtest` runs the two cases in-kernel:
+ *   positive: alloc -> legit free -> free the same PA again.  The second
+ *     release must be rejected by the bitmap: df +1, but freed/inuse do not
+ *     move again.
+ *   negative:  alloc -> free -> alloc -> free, no repeated release.  df must
+ *     stay flat, proving a legitimate release is not misjudged.
+ * 中文：空闲位图针对性用例。bmdfree <pa> 对指定物理地址注入一次 page_free，
+ * 打印前后分配器计数。bmdtest 内核内跑两组：正例 分配→合法释放→同 PA 再释放，
+ * 第二次必须被位图拒绝（df +1，freed/inuse 不再变）；负例 分配→释放→再分配
+ * →再释放，df 必须持平，证明合法释放不被误判。
+ */
+static void
+bm_snapshot(unsigned *a, unsigned *f, unsigned *i, unsigned *df)
+{
+
+	vfs_page_stats(a, f, i);
+	*df = page_diag_df;
+}
+
+static void
+cmd_bmdfree(const char *arg)
+{
+	unsigned pa, a0, f0, i0, df0, a1, f1, i1, df1;
+
+	if (parsehex(arg, &pa) == 0) {
+		printf("usage: bmdfree <hex-pa>\n");
+		return;
+	}
+	bm_snapshot(&a0, &f0, &i0, &df0);
+	vfs_page_free(pa);
+	bm_snapshot(&a1, &f1, &i1, &df1);
+	printf("bmdfree: pa %x alloc %u->%u freed %u->%u inuse %u->%u df %u->%u\n",
+	    pa, a0, a1, f0, f1, i0, i1, df0, df1);
+}
+
+static void
+cmd_bmdtest(void)
+{
+	unsigned a0, f0, i0, df0;
+	unsigned a1, f1, i1, df1;
+	unsigned a2, f2, i2, df2;
+	unsigned pa, pb, pc;
+	int ok = 1;
+
+	bm_snapshot(&a0, &f0, &i0, &df0);
+
+	pa = vfs_page_alloc();
+	if (pa == 0) {
+		printf("bmdtest: FAIL alloc\n");
+		return;
+	}
+	vfs_page_free(pa);			/* legitimate release */
+	bm_snapshot(&a1, &f1, &i1, &df1);
+	vfs_page_free(pa);			/* repeated release: must be rejected */
+	bm_snapshot(&a2, &f2, &i2, &df2);
+
+	printf("bmdtest: after legit free  : alloc %u freed %u inuse %u df %u\n",
+	    a1, f1, i1, df1);
+	printf("bmdtest: after second free : alloc %u freed %u inuse %u df %u\n",
+	    a2, f2, i2, df2);
+
+	if (df2 != df1 + 1) {
+		printf("bmdtest: FAIL df not +1 on repeat (%u->%u)\n", df1, df2);
+		ok = 0;
+	}
+	if (f2 != f1) {
+		printf("bmdtest: FAIL freed grew on reject (%u->%u)\n", f1, f2);
+		ok = 0;
+	}
+	if (i2 != i1) {
+		printf("bmdtest: FAIL inuse moved on reject (%u->%u)\n", i1, i2);
+		ok = 0;
+	}
+
+	/* Negative cycle: no frame is released twice. */
+	pb = vfs_page_alloc();
+	if (pb == 0) {
+		printf("bmdtest: FAIL neg alloc\n");
+		return;
+	}
+	vfs_page_free(pb);
+	pc = vfs_page_alloc();
+	if (pc == 0) {
+		vfs_page_free(pb);
+		printf("bmdtest: FAIL neg alloc 2\n");
+		return;
+	}
+	vfs_page_free(pc);
+	if (page_diag_df != df2) {
+		printf("bmdtest: FAIL legit cycle raised df (%u->%u)\n",
+		    df2, page_diag_df);
+		ok = 0;
+	}
+	printf("bmdtest: negative cycle df %u->%u (alloc %u freed %u inuse %u)\n",
+	    df2, page_diag_df, a0, f0, i0);
+	printf(ok ? "bmdtest: PASS\n" : "bmdtest: FAIL\n");
+}
+
 /* 中文：通过键盘控制器复位重启系统，失败时以三重故障兜底 */
 /* EN: Reboot the system via the keyboard controller, falling back to a triple fault if that
  * fails
@@ -506,6 +613,7 @@ monitor(void)
 			    "      zcomp  zcomptest\n"
 			    "      aio  aiotest\n"
 			    "      wtest\n"
+		    "      bmdtest  bmdfree <pa>  (S574 item 9: free-page double-free bitmap)\n"
 			    "      memplan            (128MB..24GB memory policy table)\n"
 			    "      install  disk      (ISO -> virtual disk install)\n"
 			    "      panictest          (S439: panic with console_lock held)\n"
@@ -827,6 +935,10 @@ monitor(void)
 			cow_print();
 		else if (!strcmp(line, "wtest"))
 			cmd_wtest();
+		else if (!strcmp(line, "bmdtest"))
+			cmd_bmdtest();
+		else if (!strncmp(line, "bmdfree", 7))
+			cmd_bmdfree(line + 7);
 		else if (!strncmp(line, "pte", 3))
 			cmd_pte(line + 3);
 		else if (!strcmp(line, "usermode"))

@@ -364,7 +364,13 @@
  */
 #define	PAGE_REF_VA	KVA_PAGE_REF	/* S411: 2 MB window: 2 B/page -> 4 GB */
 #define	PAGE_REF_MAX	(2u * 1024 * 1024 / 2)	/* entries, not bytes */
-#define	PAGE_BITMAP_VA	KVA_FREE_BITMAP	/* S574 item 9: 1 bit/page free bitmap */
+/* S574 item 9: 1 bit/page free bitmap.  Ports without a dedicated window
+ * leave KVA_FREE_BITMAP undefined; the init then maps nothing and the
+ * accessors treat every frame as allocated (no false double-free). */
+#ifndef KVA_FREE_BITMAP
+#define	KVA_FREE_BITMAP	0u
+#endif
+#define	PAGE_BITMAP_VA	KVA_FREE_BITMAP
 
 #define	CD_IMAGE_VA	KVA_CD_IMAGE	/* kernel window for a file read from CD */
 #define	in_fault	(in_fault_cpu[cpu_id()])

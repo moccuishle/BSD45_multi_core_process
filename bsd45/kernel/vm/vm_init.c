@@ -68,6 +68,15 @@ page_free_bitmap_init(void)
 {
 	unsigned pages, bytes;
 
+	/* Port without a dedicated bitmap window (KVA_FREE_BITMAP == 0): leave
+	 * the table pointer NULL.  The accessors then read every frame as
+	 * allocated and drop writes, so no legitimate release can be misjudged. */
+	if (PAGE_BITMAP_VA == 0u) {
+		page_free_bm = 0;
+		page_bm_pages = 0;
+		printf("usermode: free bitmap disabled (no window on this port)\n");
+		return;
+	}
 	pages = (physmem > 0) ? (unsigned)physmem : (0x4000000u >> 12);
 	if (pages > PAGE_REF_MAX)
 		pages = PAGE_REF_MAX;

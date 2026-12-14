@@ -1532,6 +1532,13 @@ vfs_cache_report(char *buf, unsigned len)
 	o = app_num(buf, o, len, pfree);
 	o = app_str(buf, o, len, " inuse ");
 	o = app_num(buf, o, len, pinuse);
+	/* S574 item 9: rejected double-free / second-enqueue attempts. */
+	{
+		extern unsigned page_diag_df;
+
+		o = app_str(buf, o, len, " df ");
+		o = app_num(buf, o, len, page_diag_df);
+	}
 	o = app_str(buf, o, len, "\n");
 	/* S557: 池级在用页数，探针每次都能读到，用来指认 inuse 的增长落在哪个池 */
 	{

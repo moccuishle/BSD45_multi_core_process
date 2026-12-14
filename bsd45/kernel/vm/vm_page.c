@@ -316,6 +316,7 @@ page_alloc(void)
 	page_nalloc++;
 	page_ninuse++;
 	page_ref_set(pa, 1);
+	bm_free_clear(pa);	/* S574 item 9: bump frame starts allocated */
 	qspin_unlock(&page_lock);
 	return (pa);
 }
@@ -346,39 +347,6 @@ page_free(unsigned pa)
 	 */
 	if (pa < 0x100000) {
 		page_low_report("free", pa, __builtin_return_address(0));
-		return;
-	}
-	/*
-	 * S574 item 9: free bitmap duplicate check.  The frame already shows as
-	 * free in the bitmap, which means one of two things happened:
-	 *   - a legal release was followed by another free of the same PA
-	 *     ("double free");
-	 *   - an already-free frame still sitting on the list was enqueued a
-	 *     second time ("second enqueue").
-	 * Why we can only reject, not fix: the free-list link lives in the first
-	 * word of the freed frame.  A second push would splice that same word in
-	 * twice, so the LIFO list would cycle or merge and every later alloc/free
-	 * would walk a corrupted list.  This allocator keeps no per-node ownership
-	 * record, so there is no safe way to detach the existing list entry; the
-	 * only correct action is to count the attempt, leave the existing list
-	 * and bit untouched, and return without enqueuing.  Do not call
-	 * page_ref_set() here either: the frame already reads free in the ref
-	 * table (or is untracked), and touching it would only add a second write
-	 * to a frame we do not own for this release.
-	 * 中文：位图重复检查。帧已被标记为空闲，只可能是两种形态之一：合法释放后
-	 * 又对同一 PA 释放一次（double free）；或仍在链表上的已空闲页被二次入链。
-	 * 为什么只能拒绝不能修：链表链接字就放在被释放帧的首字里，第二次入链会
-	 * 把同一个链接字挂两次，LIFO 链表成环/合并，之后每次分配释放都会踩坏链表。
-	 * 分配器不保存逐节点归属记录，没有安全办法摘出已有表项；只能计数、保持
-	 * 现有链表与位不变、不入链。这里也不要改引用计数表——该帧本来就已读为空闲
-	 * （或未跟踪），再写一次只是在不属于本次释放的帧上多落一笔。
-	 */
-	if (bm_free_test(pa)) {
-		page_diag_df++;
-		printf("page: double-free/second-enqueue pa %x pid %d tid %d cpu %d pc %p\n",
-		    pa, cur != 0 ? cur->uk_pid : -1,
-		    cur_thread != 0 ? cur_thread->t_tid : -1, cpu_id(),
-		    __builtin_return_address(0));
 		return;
 	}
 	/* S7.8.5.7: never give a kernel page table back to the pool */
@@ -436,7 +404,61 @@ page_free(unsigned pa)
 			break;
 		}
 	}
+	/*
+	 * S574 item 9: free bitmap duplicate check, inside the same page_lock
+	 * critical section that splices the list below.  The frame already shows
+	 * as free in the bitmap, which means one of two things happened:
+	 *   - a legal release was followed by another free of the same PA
+	 *     ("double free");
+	 *   - an already-free frame still sitting on the list was enqueued a
+	 *     second time ("second enqueue").
+	 *
+	 * Locking decision: test and set live under page_lock together with the
+	 * list mutation, so two CPUs freeing the same frame serialize here: the
+	 * first enqueuer sets the bit, the second sees it set and is rejected.
+	 * No new lock is taken and the existing outer -> page_lock order
+	 * (bio/tmpfs/pc -> page_lock, see the comments in those files) is
+	 * unchanged.  The rejection counter is bumped under the lock; the
+	 * diagnostic line is printed after releasing it, so a spinlock is never
+	 * held across console output.
+	 *
+	 * Why we can only reject, not fix: the free-list link lives in the first
+	 * word of the freed frame.  A second push would splice that same word in
+	 * twice, so the LIFO list would cycle or merge and every later alloc/free
+	 * would walk a corrupted list.  This allocator keeps no per-node ownership
+	 * record, so there is no safe way to detach the existing list entry; the
+	 * only correct action is to count the attempt, leave the existing list
+	 * and bit untouched, and return without enqueuing.  Do not call
+	 * page_ref_set() here either: the frame already reads free in the ref
+	 * table (or is untracked), and touching it would only add a second write
+	 * to a frame we do not own for this release.
+	 *
+	 * Residual race: a free racing an allocation of the same PA is an
+	 * ownership problem the refcount path (page_put) already guards; the
+	 * bitmap does not attempt to arbitrate that.  A free that arrives while
+	 * the frame is legitimately allocated reads bit 0 and is accepted, so
+	 * the bitmap never turns a legal release into a false double-free.
+	 * 中文：位图重复检查，与下方链表挂接同在 page_lock 临界区内。帧已置空闲只
+	 * 可能是：合法释放后又对同一 PA 释放一次（double free）；或仍在链上的帧被
+	 * 二次入链。加锁判断：查位与位置同在 page_lock 下、与链表变更串行，两核同释
+	 * 一帧时先入链者置位，后到者见位已置被拒。不新增锁，既有 外层 -> page_lock
+	 * 锁序不变。拒绝计数在锁内加，诊断行在解锁后打印，自旋锁不跨控制台输出。
+	 * 只能拒绝不能修：链表链接字在被释帧首字，二次挂接会把同一链接字挂两次，
+	 * LIFO 链表成环/合并；分配器不存逐节点归属记录，无法安全摘出旧表项，只能
+	 * 计数、链表与位不动、不入链，也不改引用计数表。残余：与分配竞态的同一 PA
+	 * 释放属引用计数路径已负责的归属问题，位图不做仲裁；合法分配态的帧读位 0
+	 * 被接受，不会误判正常释放。
+	 */
 	qspin_lock(&page_lock);
+	if (bm_free_test(pa)) {
+		page_diag_df++;
+		qspin_unlock(&page_lock);
+		printf("page: double-free/second-enqueue pa %x pid %d tid %d cpu %d pc %p\n",
+		    pa, cur != 0 ? cur->uk_pid : -1,
+		    cur_thread != 0 ? cur_thread->t_tid : -1, cpu_id(),
+		    __builtin_return_address(0));
+		return;
+	}
 	p = (unsigned *)pmap_as_kmap(pa);
 	*p = page_free_list;
 	page_free_list = pa;
