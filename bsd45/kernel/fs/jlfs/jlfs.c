@@ -12,6 +12,7 @@
 #include <sys/param.h>
 #include <sys/systm.h>
 #include <sys/types.h>
+#include <sys/malloc.h>
 
 #include "ata.h"
 #include "vfs.h"
@@ -78,9 +79,37 @@ static unsigned f_ipg, f_inopb, f_nindir, f_fsbtodb, f_size, f_csaddr;
 static unsigned f_fragmap, f_cgsize;
 static int f_mounted;
 /* One CG block holds the inode bitmap (ipg bits) and the fragment bitmap
- * (fs_size bits).  32 KiB covers the 64 MiB install image (17 KiB) and still
- * leaves the kernel image clear of the 0xFE300000 scratch window. */
-static unsigned char f_cg[17920];
+ * (fs_size bits).  It used to be a 17,920-byte static array, sized for the
+ * 64 MiB install image (16,384-byte fragment bitmap), and anything bigger was
+ * refused at mount:
+ *
+ *     cgsize = 64 + ipg/8 + fs_size/4096
+ *
+ * A 64 MiB cap cannot carry the SSCLI 2.0 tree (122 MB) plus a build tree, so
+ * the bitmap has to grow - but *not* in .bss: the note above explains that
+ * kernel .bss decides atdevbase, and the layout guard in glue.c panics as soon
+ * as the 1 MB device window reaches KVA_SCRATCH_BASE, with only tens of KB of
+ * slack.  Growing this array to 512 KiB statically did exactly that
+ * ("panic: device window .. overlaps scratch .." on the next boot).
+ *
+ * So the bitmap is allocated from the kernel heap at mount time and sized to
+ * the geometry read from the superblock.  JLFS_CGMAX is the largest geometry
+ * accepted, which bounds the allocation: 2 GiB of image needs 512 KiB of
+ * bitmap.
+ */
+/* 中文：一个 CG 块装着 inode 位图（ipg 位）与碎片位图（fs_size 位）。它原来是 17,920
+ * 字节的静态数组，按 64 MiB 安装镜像（碎片位图 16,384 字节）算的，更大的盘挂载时
+ * 直接拒绝：
+ *     cgsize = 64 + ipg/8 + fs_size/4096
+ * 64 MiB 上限装不下 SSCLI 2.0 的 122 MB 源码加构建树，位图必须变大——但**不能**放在
+ * .bss 里：上面的注释已经说明内核 .bss 决定 atdevbase，一旦 1 MB 设备窗口顶到
+ * KVA_SCRATCH_BASE，glue.c 的布局护栏立刻 panic，余量只有几十 KB。把它静态改成
+ * 512 KiB 正好踩了这个坑（下一次启动就 "panic: device window .. overlaps scratch .."）。
+ * 因此位图改为挂载时从内核堆按超级块里的几何参数分配。JLFS_CGMAX 是接受的最大几何，
+ * 也就限定了这次分配的上界：2 GiB 镜像需要 512 KiB 位图。 */
+#define	JLFS_CGMAX	524288
+
+static unsigned char *f_cg;
 
 static struct vnode jlfs_rootv;
 
@@ -245,9 +274,23 @@ jlfs_mount(void)
     f_cgsize = (f_cgsize + SECSZ - 1) & ~(SECSZ - 1);
     if (cssize > f_cgsize)
         f_cgsize = (cssize + SECSZ - 1) & ~(SECSZ - 1);
-    if (f_cgsize > sizeof(f_cg)) {
+    if (f_cgsize > JLFS_CGMAX) {
         printf("jlfs: cg too large (%u bytes)\n", f_cgsize);
         return (-1);
+    }
+    /*
+     * Allocated, not static: see the JLFS_CGMAX note above.  Mount runs once
+     * per boot and never unmounts, so the block is kept for the kernel's
+     * lifetime and never freed.
+     * 中文：这里用分配而不是静态数组（见上方 JLFS_CGMAX 说明）。每次启动只挂载一次、
+     * 不会卸载，所以这块内存跟随内核生命周期，不释放。
+     */
+    if (f_cg == 0) {
+        f_cg = malloc((unsigned long)f_cgsize, M_TEMP, M_WAITOK);
+        if (f_cg == 0) {
+            printf("jlfs: cannot allocate %u-byte cg block\n", f_cgsize);
+            return (-1);
+        }
     }
     /* load the cylinder-group block; if no JLFS bitmap, reconstruct it */
     if (ata_read(frag_to_sec(f_csaddr), f_cgsize / SECSZ, f_cg) < 0) {
@@ -377,6 +420,8 @@ jlfs_readfile(const unsigned char din[INOSIZE], unsigned off, void *buf,
 /* ------------------------------------------------------------------ */
 static int cg_flush(void)
 {
+    if (f_cg == 0)
+        return (-1);
     return (ata_write(frag_to_sec(f_csaddr), f_cgsize / SECSZ, f_cg) == 0 ? 0 : -1);
 }
 

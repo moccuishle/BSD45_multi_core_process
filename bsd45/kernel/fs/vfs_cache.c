@@ -31,7 +31,16 @@ extern unsigned strlen(const char *);
 
 #define	NCACHE		64
 #define	NCHASH		32
-#define	NC_NAMELEN	48
+/*
+ * Longest name the cache will remember.  Names that do not fit are simply not
+ * cached (the guards below compare against this), so raising it only saves
+ * lookups: it must stay >= VFS_NAMELEN or SSCLI's 52-character file names
+ * would be re-resolved by the backend on every open.
+ */
+/* 中文：缓存能记住的最长名字。放不下的名字不缓存（下面的守卫按此比较），所以调大只是
+ * 省掉重复查找：必须 >= VFS_NAMELEN，否则 SSCLI 那些 52 字符文件名每次 open 都要重新
+ * 进后端解析。 */
+#define	NC_NAMELEN	((VFS_NAMELEN) + 8)
 
 /* 作用：内核名称缓存的哈希/LRU条目（教学简化版） */
 struct ncent {

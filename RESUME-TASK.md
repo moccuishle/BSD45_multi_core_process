@@ -420,6 +420,15 @@ git worktree add ..\wt-d -b s574d origin/s574d    # D: pagecache + 父子退出�
 
 ### 一、当前状态（2026-12-15）
 
+- **SSCLI 2.0 移植（S575，进行中）**：在客机内编译，不用宿主交叉编译。
+  阶段 A（客机可写盘 + 源码入客机）已完成并验证：源码打成 512 MiB JLFS
+  镜像挂为主通道主盘，客机里是 `/mnt/sscli`（8266 文件 / 122 MB，可读可写），
+  52 字符文件名能打开，`/bin/make` 在同一镜像里仍正常。同时修掉三个真问题：
+  单段名字上限 48→`VFS_NAMELEN 96`、JLFS 位图改内核堆分配（静态 512 KiB 会
+  顶穿 `atdevbase` 触发布局 panic）、`mkjlfs.ps1` 的 inode 表不再钉死在 frag 64。
+  全量 26 套仍是 25 PASSED / 0 FAILED / 1 SKIP。详见
+  [`bsd45/docs/sscli-port.md`](bsd45/docs/sscli-port.md)。
+  下一步：客机内先编 PAL（C，gcc 2.3.3 能吃），再客机内自举 gcc 2.95.3 拿 C++ 前端。
 - 客户机构建链：S561 → S567 连续七步打通（脚本能力、`execve` 透传环境、
   编译 73/73、JLFS 目录三处 bug、链接、启动、`mkfs.jlfs`、Ubuntu/bash 对齐）；
   流程文档见 [`docs/in-guest-kernel-build.md`](docs/in-guest-kernel-build.md)。
@@ -465,6 +474,10 @@ git worktree add ..\wt-d -b s574d origin/s574d    # D: pagecache + 父子退出�
 
 ### 二、下一步
 
+0. **SSCLI 移植（当前活跃）**：阶段 A 已封板，阶段 B 是在客机内编 PAL——
+   `powershell -File tools\mk_sscli_jlfs.ps1` 出盘、`tools\boot_disk.ps1 -Hda build\sscli.jlfs`
+   进客机、`cd /mnt/sscli/pal/unix && /bin/make`。风险与判据见
+   [`bsd45/docs/sscli-port.md`](bsd45/docs/sscli-port.md)。
 1. 按上方 “★ S574” 节继续（**唯一入口，开头有草稿分支表**）：wait4、管道、
    aio/ipc/`sig_stop` 审计、第 6 项延迟回收都已封板并通过 OOM + 千轮 soak +
    全量 26 套（**现基线 25 PASSED / 0 FAILED / 1 SKIP**）。剩下 A–E 五项在

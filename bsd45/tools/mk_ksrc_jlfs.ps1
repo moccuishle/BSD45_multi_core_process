@@ -49,10 +49,14 @@ Get-ChildItem -LiteralPath $SrcRoot -Recurse -File -Force | Sort-Object FullName
     if ($full -match '\\\.git\\') { return }
     $rel = $full.Substring($SrcRoot.Length).TrimStart('\', '/') -replace '\\', '/'
     $leaf = Split-Path $full -Leaf
-    # vfs_namei() keeps one component in a 48-byte buffer, and the guest path
-    # buffer is 256 bytes; refuse rather than silently lose a file.
-    if ($leaf.Length -ge 48) { throw "component too long for the guest: $rel" }
-    if (($Dest.Length + 1 + $rel.Length) -ge 128) { throw "path too long for the guest: $rel" }
+    # vfs_namei() keeps one component in a VFS_NAMELEN (96) byte buffer, and
+    # vfs_lookup_parent() splits the directory part into 128 bytes.  SSCLI 2.0
+    # has 52-character file names and 98-character relative paths, both inside
+    # those limits, so the same packer carries either tree.
+    # 中文：vfs_namei() 每段名字放在 VFS_NAMELEN（96）字节缓冲里，vfs_lookup_parent()
+    # 的目录部分放在 128 字节里。SSCLI 2.0 有 52 字符文件名与 98 字符相对路径，都在限内。
+    if ($leaf.Length -ge 95) { throw "component too long for the guest: $rel" }
+    if (($Dest.Length + 1 + $rel.Length) -ge 120) { throw "path too long for the guest: $rel" }
     [void]$lines.Add('/' + $Dest + '/' + $rel + '=' + $full)
     $bytes += $_.Length
 }
@@ -64,8 +68,8 @@ foreach ($e in $Extra) {
     $gd = $Matches[1]; $hs = $Matches[2]
     if (!(Test-Path -LiteralPath $hs)) { throw "extra file not found: $hs" }
     $leaf = Split-Path $gd -Leaf
-    if ($leaf.Length -ge 48) { throw "component too long for the guest: $gd" }
-    if ($gd.Length -ge 128) { throw "path too long for the guest: $gd" }
+    if ($leaf.Length -ge 95) { throw "component too long for the guest: $gd" }
+    if ($gd.Length -ge 120) { throw "path too long for the guest: $gd" }
     [void]$lines.Add($gd + '=' + (Resolve-Path -LiteralPath $hs).Path)
     $bytes += (Get-Item -LiteralPath $hs).Length
 }

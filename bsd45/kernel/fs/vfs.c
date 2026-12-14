@@ -1059,7 +1059,7 @@ vfs_namei(const char *path, struct vnode **vpp)
 		return (0);
 	}
 	for (;;) {
-		char name[48];
+		char name[VFS_NAMELEN];
 		const char *slash = p;
 		int n, neg;
 		struct vnode *next, *canon;
@@ -1220,7 +1220,7 @@ vfs_lookup_parent(const char *path, struct vnode **dvp, char *name)
 		dir[n] = 0;
 	}
 	n = strlen(slash + 1);
-	if (n == 0 || n >= 48)
+	if (n == 0 || n >= VFS_NAMELEN)
 		return (-ENOENT);
 	bcopy(slash + 1, name, n + 1);
 	return (vfs_namei(dir, dvp));
@@ -1236,7 +1236,7 @@ int
 vfs_create(const char *path, int isdir, struct vnode **vpp)
 {
 	struct vnode *dv;
-	char name[48];
+	char name[VFS_NAMELEN];
 	int rv;
 
 	rv = vfs_lookup_parent(path, &dv, name);
@@ -1288,7 +1288,7 @@ int
 vfs_remove(const char *path, int isdir)
 {
 	struct vnode *dv;
-	char name[48];
+	char name[VFS_NAMELEN];
 	int rv;
 
 	rv = vfs_lookup_parent(path, &dv, name);
@@ -1316,7 +1316,7 @@ int
 vfs_rename(const char *oldpath, const char *newpath)
 {
 	struct vnode *odv, *ndv;
-	char oname[48], nname[48];
+	char oname[VFS_NAMELEN], nname[VFS_NAMELEN];
 	int rv;
 
 	rv = vfs_lookup_parent(oldpath, &odv, oname);

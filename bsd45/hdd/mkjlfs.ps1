@@ -297,15 +297,20 @@ $ncg = 1
 $fpg = $totalFrags
 
 # 固定布局（以 frag 为单位）
-$iblkno      = 64
-$inode_frags = [int]($ipg / $INOPB) * $FRAG
-$dblkno      = $iblkno + $inode_frags
 $csaddr      = 24
 # CG 块：64B 头 + inode 位图((ipg+7)/8) + 碎片位图((totalFrags+7)/8)，按 512B 对齐
 $fragmap = 64 + [int][math]::Ceiling($ipg / 8)
 $fragmap = [int]([math]::Ceiling($fragmap / 8) * 8)
 if ($fragmap -lt 128) { $fragmap = 128 }
 $cgSize = [int]([math]::Ceiling(($fragmap + [math]::Ceiling($totalFrags / 8)) / 512) * 512)
+# 布局顺序：csaddr(24 frag) → CG 块 → inode 表 → 数据区。inode 表跟在 CG 块之后
+# 而不是固定 64 frag：碎片位图随镜像变大，512 MiB 盘的 CG 块有 133,632 B，塞不进
+# 12,288–32,768 B 这段。64 MiB 老镜像的 CG 块只有 16,640 B，算出来仍是 64 frag，
+# 与旧布局逐字节一致。内核从超级块的 fs_iblkno/fs_csaddr 读布局，无需改动。
+# 中文：见上；大镜像把 inode 表顺延到 CG 块之后即可。
+$iblkno      = [int]([math]::Ceiling((($csaddr * $DEV_BSIZE) + $cgSize) / $BSIZE) * $FRAG)
+$inode_frags = [int]($ipg / $INOPB) * $FRAG
+$dblkno      = $iblkno + $inode_frags
 if (($csaddr * $DEV_BSIZE + $cgSize) -gt ($iblkno * $DEV_BSIZE)) {
     [Console]::Error.WriteLine("mkjlfs.ps1: CG block ($cgSize B) does not fit before iblkno $iblkno")
     exit 2

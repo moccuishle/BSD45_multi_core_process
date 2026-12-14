@@ -426,7 +426,7 @@ static void
 cmd_vstress(void)
 {
 	struct vnode *vp, *dv;
-	char path[32], name[48], buf[64];
+	char path[32], name[VFS_NAMELEN], buf[64];
 	int i, ok;
 
 	show_vstat("before");

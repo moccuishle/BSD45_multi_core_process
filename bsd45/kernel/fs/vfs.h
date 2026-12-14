@@ -198,6 +198,21 @@ int	tmpfs_is_vnode(struct vnode *vp);
 #define	VFS_ROOT_FFS	1
 #define	VFS_ROOT_TMPFS	2
 #define	VFS_ROOT_JLFS	3
+
+/*
+ * One path component, NUL included.  The name cache and the per-component
+ * buffers in vfs_namei()/vfs_lookup_parent() used 48 bytes, which is enough
+ * for 8.3 DOS names and for the kernel sources, but SSCLI 2.0 ships file
+ * names up to 52 characters ("codeparameterdeclarationexpressioncollection.cs"),
+ * so those files simply could not be opened.  Total path length is still
+ * bounded by the 256-byte kstr buffer, and no filesystem limit shrinks:
+ * JLFS/FFS store d_namlen as u16, ISO9660 level 1 only ever yields 8.3.
+ */
+/* 中文：单个路径组件（含 NUL）。名字缓存与 vfs_namei()/vfs_lookup_parent() 的每段缓冲
+ * 原为 48 字节，够 8.3 短名与内核源码，但 SSCLI 2.0 有 52 字符的文件名，那些文件根本
+ * 打不开。整条路径长度仍受 256 字节 kstr 缓冲约束，文件系统侧不受影响：JLFS/FFS 的
+ * d_namlen 是 u16，ISO9660 level 1 只可能给出 8.3 名。 */
+#define	VFS_NAMELEN	96
 void	vfs_set_root_source(int);
 int	vfs_root_source(void);
 
