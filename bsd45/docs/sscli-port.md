@@ -84,93 +84,136 @@ hello from a makefile: 20 + 22 = 42 (argc=1)  # 同一次启动里 /bin/make 仍
 
 ---
 
-## 阶段 B：客机内构建 PAL（下一步）
+## 阶段 B：客机内构建 PAL（已完成，S575-B）
 
 `pal/unix` 是 C 源码，是整棵 SSCLI 里唯一能直接用客机 gcc 2.3.3 编译的部分，
 也是验证"make + gcc 能处理真实工程规模"的最小闭环。
 
-判据：
-- 客机内 `cd /mnt/sscli/pal/unix && /bin/make`（先按客机现实改 makefile）；
-- 产出 `librotor_pal.a`，`ar t` 能列出目标文件；
-- 全程无宿主参与，日志留在 `build/`。
+结果：**44 个 PAL C 对象在客机内全部编过**，`/usr/bin/ar -rc` + `ranlib` 产出
+`librotor_pal.a`，客机内 `/usr/bin/ar t` 列出 44 个成员。全程无宿主编译参与，
+日志在 `build/pal*.log`。
+
+这一阶段真正修掉的 bug（都是日志定位，不是猜）：
+
+- **`ar` 归档失败 `temporary file: No space left on device`**：`ar` 重写归档时把
+  临时文件落在 `/tmp/ar.XXXXXX`，而客机 `/tmp` 是 16 节点 x 64 KiB 的玩具 tmpfs。
+  4.4BSD `ar` 认 `TMPDIR`，给 `makefile.bsd45` 的归档行加 `TMPDIR=/mnt/tmp` 后一次过。
+- **`_SC_* undeclared`**：`build_sh.ps1` 的 `Prepare-Headers` 有"`errno.h` 已存在
+  就 return"的早退，`build/incu` 里的旧 `unistd.h` 一直生效（编译用 `-nostdinc`）。
+  改成按最新头文件 mtime 与 `.stamp` 比较。
+- **`siginfo_t` / `si_addr` 缺失**：`HAVE_SIGINFO_T 0` 时 PAL 把 `siginfo_t` 退化成
+  `void *`。补 4.4BSD-Lite2 的 `union sigval` + 真 `siginfo_t`（含 `si_addr`）+
+  `SA_SIGINFO`，`struct sigaction` 改成 `union {__sa_handler; __sa_sigaction;}`
+  + 宏 —— **布局逐字节不变**，与内核头仍 ABI 一致。
+- **`context.h:141 parse error before '*'`**：该头用 `siginfo_t` 却不包含
+  `<signal.h>`，而 `exception/signal.c` 是先 `context.h` 后 `<signal.h>`；让头自包含。
+
+另补齐的客机 C 库缺口：`pthread_key_*` / `pthread_rwlock_*`（rwlock 用 mutex 伪装，
+读者串行）、`dlfcn.h`、`syslog.h`、`ucontext.h`（`mc_*` 12+1 字段）、
+`sys/ucontext.h`、`sys/vmparam.h`、`MAP_FAILED`、`tzname`、`copysign`、`timegm`、
+6 个 4.4BSD 缺失的 `_SC_*`。
 
 已知风险：1993 年的 gcc 2.3.3 不支持 C99（`//` 注释、声明与语句混排、
 `inline`、`long long`、变长数组），PAL 里 2005 年的代码会撞上；处理办法是
 逐条改成 C89，而不是放宽工具链。
 
-## 阶段 C：C++ 前端 —— 路线已改为 cfront 3.0.3 优先（S575-C，2026-12-15 决定）
+## 阶段 C：C++ 前端 —— 主线改为 EDG 3.0（2002 tag）客机内自举（S575-C，2026-12-15 决定）
 
-**这条是路线变更，不是补充说明。** 原来的计划是"客机内自举 gcc 2.95.3 拿到
-`cc1plus`"，现在改为：
+**路线变更（定稿）**：放弃"客机内自举 gcc 2.95.3"，改用 **EDG 3.0**
+（tag `3.0`，2002-05-09，commit `cafd8bd`）作为 C++ 前端。理由不是偏好，是实测：
+**它的源码是 C 写的，严格 C89 干净，客机的 gcc 2.3.3 直接就能编。**
 
-| 目标 | 用的编译器 | 理由 |
+| 环节 | 用什么 | 状态 |
 |---|---|---|
-| PAL 的 5 个 C++ 模块 | **cfront 3.0.3** | 老式 C++，cfront 够用，且 cfront 3.0.3 的**预翻译 C 源码就在仓库里**，用客机 gcc 2.3.3 直接编，分钟级 |
-| `clr/` 本体 | gcc 2.95.3（保留） | 用了 namespace / 异常 / RTTI，cfront 3.0.3 根本不支持 |
+| C 编译器 | 客机自带 gcc 2.3.3 | 已可用（阶段 B 用它编过 44 个 PAL 对象） |
+| C++ 前端 | **EDG 3.0**（`src/*.c` 59 个文件，C89） | 主线，宿主语法验证已 59/59 通过，客机内编译待做 |
+| C++ 到机器码 | EDG 的 C 生成后端（`c_gen_be.c`）先翻成 C，再由 gcc 2.3.3 编 | 主线 |
+| gcc 2.95.3 自举 | —— | **放弃**（用户 2026-12-15 拍板） |
+| cfront 3.0.3 | 只在 EDG 3.0 卡住时兜底 PAL 的 5 个 `.cpp` | 降为备选 |
 
-### 为什么可以这么改：cfront 3.0.3 的预翻译 C 源码已经在仓库里
+### 为什么 EDG 3.0 能行，而 2026 年开源的最新版不行
 
-`rootfs_overlay/usr/C++ 3.0.3/source/src` 下有 **33 个 `.c` + 16 个 `.h` +
-1 个 `.y`（`parse.y`），共 1.2 MB**：`alloc.c dcl.c dcl2.c dcl3.c dcl4.c del.c
-discrim.c Bits.c Block.h cfront.h` 这些。这是 cfront 3.0.3 发行包里"用 cfront
-自己翻译成 C"的那一份，所以**不需要先有一个 C++ 编译器来引导**，客机的 gcc
-2.3.3 就能编。旁边还有 `incl-master`（头文件）、`Munch`（生成静态构造/析构
-表）、`libSC`、`tools`。
+同一家公司、同一份代码，隔了 24 年，方言完全相反：
 
-注意：**不能靠 ISO 里那份**。ISO 用 `-iso-level 1` 打包，`C++ 3.0.3` 这种带
-空格和加号的目录名会被压成 8.3，且深于 6 层的目录直接丢弃（构建日志里有
-`mkisofs: Directories too deep ... ignored`）。必须用
-`tools/mk_sscli_jlfs.ps1 -ExtraTree` 打进 JLFS 盘，保持真名。
+| | EDG 3.0（2002-05-09，tag `3.0`） | EDG 最新版（2026-09-30 开源） |
+|---|---|---|
+| `src/*.c` | 59 个，27.8 万行，15.4 MB | 75 个，81.7 MB |
+| `namespace` | **0** | 75 / 75 文件 |
+| `class` / `template<` | **0** / **0** | 0 / 40 |
+| `try` / `catch` / `throw` | **0** | 有 |
+| `typeid` / `dynamic_cast` / `static_cast` 家族 | **0** | 有 |
+| `bool` / `inline` / `new` / `::` | **0** | 有 |
+| 构建要求 | 任意 C89 编译器 | g++ >= 5.2.0（C++14） |
 
-### cfront 3.0.3 的能力边界（1992 年实现，比 C++98 标准早六年）
+统计方法：先剥掉注释与字符串再匹配（脚本 `work/edg30/analyze.py`）。原始文本里
+`delete` 有 219 次命中，全部落在注释里（"deletes the file" 之类）；`//` 在 26 个
+文件里出现，也都在注释或字符串内 —— 剥完即为 0。
 
-支持：类、单/多重继承、虚函数、运算符重载、模板、引用、`const`、重载。
-不支持：**命名空间、异常（try/catch/throw）、RTTI（dynamic_cast/typeid）、
-`static_cast`/`const_cast`/`reinterpret_cast`、`bool` 关键字、STL**。
+### 硬证据：严格 C89 语法检查 59 / 59 通过
 
-### 为什么它编不了整个 SSCLI：源码实测统计
+用宿主 gcc 16.2.0 当"替身检查器"，`-std=c89 -pedantic-errors`（任何 C99 特性一律判
+error），逐个文件 `-fsyntax-only`：
 
-用 `static_cast<|const_cast<|reinterpret_cast<|dynamic_cast<`、
-`try {`/`catch (`、`^namespace \w+` 三个模式扫源码，命中文件数：
+```
+C89(EDG_WIN32=0): files=59  bad=0  errors=0
+命令: gcc -std=c89 -pedantic-errors -DEDG_WIN32=0 -fsyntax-only -I probe probe\X.c
+```
 
-| 代码区 | 文件数 | 用 try/catch | 用新式转型 | 用 namespace |
-|---|---|---|---|---|
-| `clr/src/vm` | 427 | **80** | **43** | 6 |
-| `clr/src/inc` | 154 | 5 | 11 | 2 |
-| `pal/unix` 的 `.cpp` | 5 | **0** | **0** | **0** |
+过程中只暴露两处真实的移植点（都已改）：
 
-只 try/catch 一项就有 80 个文件，cfront 3.0.3 完全没有异常机制 —— 所以
-**`clr/` 不能交给 cfront，这条没有替代方案**，gcc 2.95.3 仍然必须做。
+1. `defines.h` 与 `host_envir.h` 重复定义 `IGNORE_CARRIAGE_RETURN_IN_SOURCE` ——
+   删掉 `defines.h` 里那一行；
+2. `TYPE_FOR_AN_INTEGER_VALUE` / `TYPE_FOR_A_SIGNED_INTEGER_VALUE` 用了
+   `unsigned long long` / `long long` —— C89 与 gcc 2.3.3 都没有，降为
+   `unsigned long` / `long`。
 
-### 但 PAL 的 5 个 C++ 模块正好是 cfront 的菜
+另外那个 `#error MSVC_IS_GENERATED_CODE_TARGET and GCC_IS_GENERATED_CODE_TARGET
+may not both be TRUE` 是**宿主 MinGW 的假警报**（`EDG_WIN32` 自动为真 + `__GNUC__`
+为真）。客机上 `EDG_WIN32` 为假，本来不会触发；检查时加 `-DEDG_WIN32=0` 即归零。
 
-`pal/unix` 只有 5 个 `.cpp`，就是阶段 B 里为"只有 C 前端"而排除掉的那 5 个：
+### 为什么这条路线优于自举 gcc 2.95.3
 
-| 文件 | try/catch | template | bool | 新式转型 |
-|---|---|---|---|---|
-| `debug.cpp` | 0 | 0 | 0 | 0 |
-| `cpp_exceptions.cpp` | 0 | 0 | 0 | 0 |
-| `module.cpp` | 0 | 0 | 0 | 0 |
-| `modulename.cpp` | 0 | 0 | 0 | 0 |
-| `virtual.cpp` | 0 | 0 | 0 | 0 |
+| | 自举 gcc 2.95.3 | EDG 3.0 直接编 |
+|---|---|---|
+| 前置 | 要先用 C 编译器假装成 C++ 编译器（靠 `cp/*.c` 是 C 绕开鸡生蛋） | 只要 C89 编译器，客机已有 |
+| 工作量 | 三级自举 + 3–6 小时机时 + 大量 1999 年 GCC 的宿主适配 | 循环编 59 个 C 文件 + 配一份 `defines.h` |
+| 失败模式 | autoconf 2.13、`fixinc`、`libstdc++` 在 4.4BSD 上坑极多 | 纯 C89、无构建系统 |
+| 产出 | C++98 编译器 | C++98 前端 + C 后端（EDG 3.0 实现的正是 C++98 时代方言） |
+| 后续升级 | 想上 C++20 还要再来三级 | 换新版前端即可（前提是先有 C++14 编译器） |
 
-一个都没用到 cfront 缺的东西。这 5 个一进归档，`librotor_pal.a` 就从"只有 C"
-变成完整 PAL，阶段 B 之后的链接验证才有意义。
+### 客机内落地步骤
 
-### 判据与交付
+1. 把 `compiler-3.0/{src,include_c++,include_c99,lib_src,util}` 打进 JLFS（必须
+   真名；ISO 走 `-iso-level 1`，深层目录会被直接丢弃）；
+2. 客机内 `cd /mnt/edg/src`，用 `/usr/bin/gcc -c` 配一份 C89 的 `defines.h` preset
+   编出前端目标文件；
+3. 链接成 `edg`，先编一个 `hello.cpp`，确认能吐出 C；
+4. 把吐出的 C 交给 gcc 2.3.3 编成 `a.out` 并跑起来 —— 这是"客机内 C++ 闭环"的判据；
+5. 拿 `clr/src/vm` 的真实文件试（它用 namespace / 异常 / RTTI，正是 EDG 3.0 的菜）。
 
-1. 客机内用 gcc 2.3.3 编出**能在客机跑的 `cfront` 可执行文件**（含 `Munch`、
-   `parse.y` 用客机 `yacc` 生成），并编一个含 class + 构造函数 + 虚函数的小
-   `.c` 文件，产出可运行的 `a.out`；
-2. `pal/unix` 的 5 个 `.cpp` 进 `librotor_pal.a`，`nm` 能看到 `PAL_*` 的
-   C++ 侧符号；
-3. 明确结论：哪些 C++ 模块 cfront 拿下、哪些留给 gcc 2.95.3。
+### 风险与待验证项（不猜，逐条列清）
 
-备选来源（用户提供）：<https://softwarepreservation.computerhistory.org>
-——计算机历史博物馆的软件保存站，有各代 cfront 与旧 Unix 源码，作为卡住时的
-对拍参考，不替代上面的主路径。
+- **未验证**：`lib_src`（自带 C++ 运行库）与 `util`（prelinker、`eccp.sh` 等）在
+  4.4BSD 上是否必需、能否编过；
+- **未验证**：C 后端吐出的 C 是 ANSI C 还是 K&R（开关 `C_GEN_BE_GENERATES_ANSI_C`
+  存在，说明可切），gcc 2.3.3 吃不吃；
+- **未验证**：链接期需要哪些符号（`src` 里是否有 `main`、驱动怎么起）；
+- 整数字面量的内部表示降为 32 位（4.4BSD/i386 无 64 位整型），大常量要另行处理；
+- `defines.h` 里 `EDG_WIN32`、`EDG_UNIX`、字节序、`PTR_SIZE` 等平台开关要按
+  4.4BSD/i386 配 —— 这是主要手工活。
 
-### 阶段 C 补充：EDG 前端已开源（2026-09-30），但它救不了自举这一步
+### 链接（本节判断的全部依据）
+
+| 用途 | 链接 |
+|---|---|
+| 2002 tag（本次路线） | <https://github.com/edgcpp/compiler/tree/3.0> |
+| 源码仓库 | <https://github.com/edgcpp/compiler> |
+| 最新版构建要求（对比用） | <https://github.com/edgcpp/compiler/blob/main/BUILD.md> |
+| 项目主页 / 过渡说明 | <https://edgcpp.org/> 、<https://edgcpp.org/announcement/> |
+| C++ Alliance 接收说明 | <https://cppalliance.org/newsmedia/video-gallery/saving-four-decades-of-c-compiler-engineering/> |
+| 旧 C++/cfront 源码 | <https://softwarepreservation.computerhistory.org> |
+
+### 附录 A：2026 年最新版 EDG 与 cfront 的判定（历史论证，S575-C 前两轮）
 
 用户提供的线索：Edison Design Group 的 C/C++ 前端已于 2026-09-30 公开源码
 （Apache-2.0 + LLVM exception，由 C++ Alliance 做非营利托管）。这是一件真事，
@@ -206,10 +249,9 @@ discrim.c Bits.c Block.h cfront.h` 这些。这是 cfront 3.0.3 发行包里"用
 成 C"的直译式架构没有接口可接。所以"参考 EDG 源码给 cfront 补 namespace /
 异常 / RTTI"在工程上等于重写，不是移植。
 
-净结论：**主路径不变 —— 客机内自举 gcc 2.95.3 拿 C++98，cfront 3.0.3 只负责
-PAL 那 5 个 `.cpp`。** EDG 记录为两件事：① 阶段 C 之后"升级到 C++20"的长期
-路线（路线 C）；② 若客机内路线彻底失败，宿主侧用它的 C 后端做兜底翻译
-（路线 B，需用户明确同意打破"客机内编译"这条约束）。
+净结论（当时的判断，**已被本节开头的 EDG 3.0 路线取代**）：最新版 EDG 进不了客机，
+cfront 3.0.3 只能兜底 PAL 的 5 个 `.cpp`。这两条判断只对"最新版 EDG"和"cfront"
+成立；EDG **3.0** 是另一份代码（纯 C89），不走这一套结论。
 
 #### 实测证据：EDG 源码到底需要什么方言（2026-12-15，本机 clone 后统计）
 
@@ -241,11 +283,11 @@ cfront 吃 1992 年的 C++、吐 C；EDG 吃 C++14、吐 C 或 IL。两者之间
 编译器 —— `cp/*.c` 是 C 代码，客机的 gcc 2.3.3 能直接编，不需要先有 C++。
 这就是 Rotor 官方在 FreeBSD 上用的组合，也是这条链里唯一不需要"鸡生蛋"的一环。
 
-## 阶段 D：构建 CLR 与 mscorlib（仍需 gcc 2.95.3）
+## 阶段 D：构建 CLR 与 mscorlib（C++ 走 EDG 3.0 翻 C）
 
-`clr/src` 的 C++ 编译 + `bcl` 的 C# 用刚编出的 `csc` 自举。多轮，预计 8–12
-小时机时，含至少两轮失败重试。前置条件是阶段 C 里的 gcc 2.95.3 那条路走通
-（cfront 3.0.3 只解决 PAL 的 C++ 模块，`clr/` 进不来）。
+`clr/src` 的 C++ 先用阶段 C 的 EDG 3.0 翻成 C，再由客机 gcc 2.3.3 编；`bcl` 的
+C# 用刚编出的 `csc` 自举。多轮，预计 8–12 小时机时，含至少两轮失败重试。
+前置条件是阶段 C 的 EDG 3.0 在客机内链接成功并能吐出可编译的 C。
 
 ## 明确不做
 

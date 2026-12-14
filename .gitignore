@@ -64,3 +64,8 @@ bsd45/tools/hostbin/
 bsd45/rootfs_overlay/usr/src/*
 !bsd45/rootfs_overlay/usr/src/make/
 bsd45/third_party/
+
+# ---- downloaded compiler trees (reference only, never committed) ----
+edg/
+edg30/
+bsd45/work-d/

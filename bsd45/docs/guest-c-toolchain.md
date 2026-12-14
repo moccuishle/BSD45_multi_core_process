@@ -13,7 +13,7 @@
 | `cpp` / `cc1` / `ccom` | 预处理与 C 前端 |
 | `as` / `ld` / `ar` / `ranlib` | 汇编、链接、归档 |
 | `yacc` / `flex` | 语法工具（客机内自举用得上） |
-| `cfront10/121/20` | 前标准 C++，不支持 namespace/exception，SSCLI 用不了（`clr/` 用不了；PAL 的 5 个 `.cpp` 可以，见 `sscli-port.md` 阶段 C） |
+| `cfront10/121/20` | 前标准 C++，不支持 namespace/exception，`clr/` 用不了；PAL 的 5 个 `.cpp` 可以。**已降为备选**——主线改 EDG 3.0，见 `sscli-port.md` 阶段 C |
 
 **没有** `cc1plus`/`g++`、`make`、`perl`、`tar`。因此需要一个 BSD45 自己的 make。
 
@@ -72,5 +72,6 @@
 
 ## 5. 下一步（SSCLI 本体）
 
-- 缺 C++ 前端是硬约束：客机只有 cfront（前标准 C++），SSCLI 的 `clr/` 用 namespace/exception。**路线已于 2026-12-15 改为 cfront 3.0.3 优先**（详见 [`sscli-port.md`](sscli-port.md) 阶段 C）：PAL 的 5 个 `.cpp` 交给 cfront 3.0.3（它的预翻译 C 源码 `rootfs_overlay/usr/C++ 3.0.3/source/src` 可直接用客机 gcc 2.3.3 编，分钟级），`clr/` 本体仍然只能在客机内自举 gcc 2.95.3（SSCLI 官方 FreeBSD 4.x 组合），需要数小时 QEMU 机时与数百 MB 可写盘。
+- 缺 C++ 前端曾是硬约束：客机只有 cfront（前标准 C++），SSCLI 的 `clr/` 用 namespace/exception。**路线已于 2026-12-15 定稿为 EDG 3.0（2002 tag）客机内自举**（详见 [`sscli-port.md`](sscli-port.md) 阶段 C）：EDG 3.0 的 `src/*.c` 是**纯 C89**（59 个文件，剥注释后 namespace/class/template/异常/RTTI/新式转型全为 0，宿主严格 C89 检查 59/59 通过），客机 gcc 2.3.3 可直接编译，再用它自带的 C 生成后端把 C++ 翻成 C 交回 gcc 2.3.3。
+- **gcc 2.95.3 自举已放弃**（用户 2026-12-15 拍板）：它是 1999 年的 autoconf 2.13 + `fixinc` + `libstdc++` 三级自举，在 4.4BSD 上坑多、耗 3–6 小时机时，而 EDG 3.0 用一个循环编 59 个 C 文件即可。cfront 3.0.3 降为备选（仅兜底 PAL 的 5 个 `.cpp`）。
 - live CD 的 `/` 是 iso9660 只读、`/tmp` 是 tmpfs，没有持久可写盘；116 MB 源码整树又不能塞进 64 MiB JLFS。需要先解决"源码怎么进客机 + 可写盘"。
