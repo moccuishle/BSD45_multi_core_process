@@ -102,36 +102,50 @@
 > 由 `arch/<port>/` 实现。方案以整体可靠达到约 80% 为先，不为局部极端边界
 > 无限重构；每修一项必须带针对性回归。
 
-**▶ 新机器从这里开始（2026-12-15 状态）**
+**▶ 新机器从这里开始（2026-12-15 收工状态）**
 
-主线已推进到 `cb8257f`（A 项已合入），内核 `build\bsd45.elf` sha256
-`4D3BE92…AD84`，全量 26 套 **25 PASSED / 0 FAILED / 1 SKIP**。
-**A 项已封板**（见下方“S574 第 A 项”）；剩下 B/C/D/E 四项 2026-12-15 起由
-子 agent 在 `wt-b`/`wt-c`/`wt-d`/`wt-e` 四个工作树并发推进，草稿仍在
-`s574b`/`s574c`/`s574d` 上（E 从 `main` 开新分支），合并前必须逐项走完四件套：
+**A–E 五件套全部封板并合入 `main`（`d6cc005`）**，内核
+`build\bsd45.elf` sha256 `9DAA473…E673`，合并树上重跑全量 26 套
+**25 PASSED / 0 FAILED / 1 SKIP**，OOM 2/2、千轮 soak 17/17 也都在合并树上复验过。
 
-| 项 | 分支 | 状态（2026-12-15） | 缺什么 |
+| 项 | 分支 | 状态 | 关键证据 |
 |---|---|---|---|
-| A `sig_stop` 重复报告停止 | `s574a` → **已合入 main `cb8257f`** | 编译、`/bin/vmlife sigstop`、shell 作业控制联调、OOM 2/2、千轮 soak 17/17、26 套 25/0/1 全部通过 | —— |
-| B 延迟回收队列满降级 | `s574b` | 草稿（`asnodrain` 开关 + `as_diag_qfull`），子 agent 在 `wt-b` 推进中 | 编译；`asnodrain 1` 下把 `as_pending[32]` 真填满、确认 `as-qfull:` 与不崩；`asnodrain 0` 恢复 |
-| C 第 9 项双重释放位图 | `s574c` | 草稿（`page_free_bm` + `page_diag_df`），子 agent 在 `wt-c` 推进中 | 编译；`KVA_FREE_BITMAP` 与 128 MB 规划冲突待验；`page_put()` 二次入链判定待补；注入用例（正例+负例）待写 |
-| D pagecache 淘汰 + 父子退出排列 | `s574d` | 草稿（`libexec/pglife.c` 只到 `test_evict_clean()`），子 agent 在 `wt-d` 推进中 | 编译；父子排列/多轮 refs 基线用例待写并跑通 |
-| E 工作线程槽越界 + 堆压力 | 新建 `s574e` | 子 agent 在 `wt-e` 从零开始 | 线程槽越界正例 + `kmalloc` 堆压力/碎片用例 |
+| A `sig_stop` 重复报告停止 | `s574a` | 合入 `cb8257f` | `vmlife sigstop` PASS；shell `kill -STOP` 后 `jobs` 不空转 |
+| B 延迟回收队列满降级 | `s574b` | 合入 `ff7826f` | `asfill 40` → `pending 32 leaked 8 qfull 8` 且 8 行 `as-qfull:`；恢复后 `reclaimed 32` |
+| C 第 9 项双重释放位图 | `s574c` | 合入 `abc4dbf` | 启动打印 `free bitmap 32735 pages at fd400000`；`bmdtest: PASS`（正例+负例） |
+| D pagecache 淘汰 + 父子退出排列 | `s574d` | 合入 `5cd46b4` | `pglife:` 全项 PASS（evict-clean/dirty、6 轮 refs 1113、3 轮 shared 1129、4 个退出排列） |
+| E 工作线程槽越界 + 堆压力 | `s574e` | 合入 `d6cc005` | `thrslot PASS (SIGSEGV 11, neighbour stacks intact)`；`kmallocstress PASS (used 0->0, high 259056, exhaust NULL 65)` |
 
-**恢复动作（按顺序，别跳）**
+**S574 五件套到此结束。** 下一轮如果还要继续压这一块，建议从“页表页与 PD 的
+双重释放注入”“`kmalloc` 64–128 KiB 区间的碎片长期行为”“pagecache 在高负载下的
+淘汰顺序”这三条里挑，别回头重做已经封板的项。
 
-1. `git fetch` 两个远端，`git worktree add ..\wt-x -b s574x origin/s574x` 取对应草稿。
-2. 每个分支先 `build_kernel.ps1`，编过再谈别的；草稿大概率有编译错（尤其 C）。
-3. 每项验收一律四件套：**针对性用户态用例 + OOM 2/2 + 千轮 soak + 全量 26 套**。
-   门禁口径 `SUMMARY pass 25 fail 0 skip 1`（新增套件另计）。千轮 soak 要排队跑，
-   多 agent 同时压 CPU 会让 17 个检查点失真。
-4. 一项验完再合一项，`cherry-pick` 到 `main` 后重跑门禁；不许几个分支一起合。
-5. 2026-12-15 的 worktree 在 `C:\Users\Administrator\Desktop\wt-{a,b,c,d,e}`
-   （分支已推送，worktree 本身不可搬；新机器忽略即可）。
-6. 本地测试脚手架不入库，需要时从旧 worktree 复制：`build\drive.ps1`（按命令
-   逐条带延时驱动串口，适合交互 shell）、`build\regress.ps1`（串行 26 套，
-   打印 `SUMMARY pass X fail Y skip Z`）。soak 用 `tools\soak_p1.ps1 -Loops 1000
-   -Smp 8 -Mem 1024`，python 用 `C:\Users\Administrator\.workbuddy\binaries\python\versions\3.13.12`。
+**下次开工的动作（按顺序，别跳）**
+
+1. `git fetch` 两个远端，确认 `main` = `d6cc005`；分支 `s574a`–`s574e` 保留作历史。
+2. 新项一律 `git worktree add ..\wt-x -b <新分支> origin/main`，不要复用旧 worktree。
+3. 每项验收仍是四件套：**针对性用例 + OOM 2/2 + 千轮 soak + 全量 26 套**，
+   门禁口径 `SUMMARY pass 25 fail 0 skip 1`。soak 要排队跑。
+4. **构建必须看退出码 + 内核 sha256 变了没有**（见下面“踩过的坑”），
+   `build_iso.ps1` 只打包，不保证内核新。
+5. 本地测试脚手架不入库，需要时从旧 worktree 复制：`build\drive.ps1`（按命令
+   逐条带延时驱动串口，适合交互 shell / monitor 注入）、`build\regress.ps1`
+   （串行 26 套，打印 `SUMMARY pass X fail Y skip Z`）。soak 用
+   `tools\soak_p1.ps1 -Loops 1000 -Smp 8 -Mem 1024`，python 用
+   `C:\Users\Administrator\.workbuddy\binaries\python\versions\3.13.12`。
+
+**踩过的坑（2026-12-15，务必记住）**
+
+- **cherry-pick 会静默丢补丁**：`s574c`/`s574b` 都基于旧基线，`git cherry-pick`
+  只把冲突块装进树，干净可应用的 hunk 反而丢了，于是 `build_kernel.ps1` 报
+  `FAIL xxx.o`，但 `bsd45.elf` 还是旧的、`build_iso.ps1` 照常出 ISO —— 门禁会
+  在旧内核上“通过”。正确做法：用 `git merge --no-ff` 做真三方合并，合完逐文件
+  `git diff <分支> -- <文件>` 必须为空（或只差别的项的改动），并且**启动日志里
+  必须看到本项的痕迹**（`free bitmap` / `as-qfull` / `pglife:` / `thrslot`）。
+- **`tlbfail N` 的注入次数要大于 `NASFREE`（32）**，否则后面的释放当场成功、
+  根本走不到队列满（第一次用 30 就得到 `qfull 0` 的假阴性）。
+- 四个 agent 同机抢 16 核会把千轮 soak 的 `noprompt`/计数拖停（B 和 E 各吃过
+  一次），soak 一律串行跑。
 
 **S574 第 A 项：`sig_stop` 重复报告（2026-12-15 封板，已合入 main）**
 
@@ -349,23 +363,21 @@
 
 **下次恢复顺序（唯一路径，不要再找别的入口）**
 
-0. 先读本节开头的「▶ 新机器从这里开始」表：A 已封板合入 `main`（`cb8257f`）；
-   剩下 B/C/D/E 由子 agent 在 `wt-b`/`wt-c`/`wt-d`/`wt-e` 推进（B/C/D 草稿在
-   `s574b`–`s574d`，E 从 `main` 开新分支）。那张表就是唯一待办清单。
-1. 顺序按 **B → C → D → E**：B 只差把 `asnodrain 1` 下的队列填满实测；C 还要验
-   KVA 窗口、补 `page_put()` 判定和注入用例；D 要补父子排列用例；E 从零开始。
-   **一项验完再合一项**，`cherry-pick` 到 `main` 后重跑门禁，不许几个分支一起合。
+0. 先读本节开头的「▶ 新机器从这里开始」表：**A–E 已全部封板合入 `main`
+   （`d6cc005`）**，那张表同时是“这轮做完了什么”的记录。要继续压这一块，从
+   表下面给的三个候选方向（页表页/PD 双重释放注入、`kmalloc` 64–128 KiB 碎片、
+   pagecache 高负载淘汰顺序）里挑一项，别回头重做已封板的项。
+1. 新项一律从 `main` 开新分支：`git worktree add ..\wt-x -b <新分支> origin/main`。
 2. 每项都要走完四件套才算完成：**编过 → 针对性用户态用例 → OOM 2/2 → 千轮 soak
    → 全量 26 套**（`SUMMARY pass 25 fail 0 skip 1`，新增套件另计）。
-3. 用例必须能自己造出并发/竞态形态（`pipemr`/`pipemw`/`sig_stop`/`pglife` 就是模板）——
-   规则 R4 是被这种用例当场抓出来的，纯推理没抓到。
-4. **第 6 项已封板**，不要改回"超时就泄漏"。往 `as_pending[]` 加任何状态都要重跑
-   注入 + OOM + 千轮 soak；顺手可把 `as_deferred`/`as_reclaimed` 纳入 soak 检查点断言
-   （现在只打印不判定）。
+3. 用例必须能自己造出并发/竞态形态（`pipemr`/`pipemw`/`sigstop`/`pglife`/
+   `thrslot`/`asfill` 就是模板）——规则 R4 是被这种用例当场抓出来的，纯推理没抓到。
+4. **第 6 项与 B 项已封板**，不要改回“超时就泄漏”、也不要把 `as-qfull:` 的降级
+   悄悄去掉。往 `as_pending[]` 加任何状态都要重跑注入 + OOM + 千轮 soak。
 5. 基线口径：**25 PASSED / 0 FAILED / 1 SKIP**（`test_ipl` 是 SKIP，别当成 PASS，
    也别再引用 19/7 或 24/2）。
-5. 最终的 1000 圈 soak 已在 2026-12-14 的最终 ISO 上通过一次；之后再改内核
-   必须重跑，并保留 30、60……510 秒的 `ps`/`vmstat`/`date` 实测记录。
+6. 合并与验证的红线见本节前面“踩过的坑”：真三方合并 + 逐文件 diff + 构建退出码
+   + 内核 sha256 + 启动日志痕迹，缺一条就可能拿旧内核的绿灯当证据。
 
 **Windows 恢复命令**
 
@@ -411,16 +423,15 @@ git worktree add ..\wt-d -b s574d origin/s574d    # D: pagecache + 父子退出�
 - 客户机构建链：S561 → S567 连续七步打通（脚本能力、`execve` 透传环境、
   编译 73/73、JLFS 目录三处 bug、链接、启动、`mkfs.jlfs`、Ubuntu/bash 对齐）；
   流程文档见 [`docs/in-guest-kernel-build.md`](docs/in-guest-kernel-build.md)。
-- 当前唯一恢复任务：上方 “★ S574” 节。第 3 项票据/批量屏障已实现并通过
-  正常路径和故障注入；第 5 项已覆盖主要缺页、页表、exec 和 CD 窗口分配，
-  但不是全部 OOM 路径；第 6 项延迟回收已实现并验证（注入 + OOM + 千轮 soak
-  + 全量 26 套无回归）；**第 A 项 `sig_stop` 重复报告已封板并合入 `main`
-  `cb8257f`**（2026-12-15）。
-- **2026-12-15 起的分工**：主线 `main` = A 项合入后的 `cb8257f`，内核
-  sha256 `4D3BE92…AD84`，26 套 25/0/1。剩下 B/C/D/E 由子 agent 在
-  `wt-b`/`wt-c`/`wt-d`/`wt-e` 四个工作树并发推进（B/C/D 草稿在
-  `s574b`/`s574c`/`s574d`，E 从 `main` 开新分支），每项验完由 MainAgent
-  逐项 cherry-pick，合并前要重跑门禁。细节见 ★ S574 开头的表。
+- 当前唯一恢复任务：上方 “★ S574” 节。**A–E 五件套 2026-12-15 全部封板并合入
+  `main` `d6cc005`**：第 3 项票据/批量屏障、第 5 项主要缺页/页表/exec/CD 窗口、
+  第 6 项延迟回收、`sig_stop` 重复报告、延迟回收队列满降级、第 9 项双重释放
+  位图、pagecache 淘汰与父子退出排列、工作线程槽越界与内核堆压力。
+- 合并树状态：内核 `build\bsd45.elf` sha256 `9DAA473…E673`，全量 26 套
+  **25 PASSED / 0 FAILED / 1 SKIP**（`test_ipl` 恒 SKIP），OOM 2/2
+  （`failures 0->8`、`0->9`，`as-leaked 0`），千轮 soak 17/17。
+- 分支 `s574a`–`s574e` 保留作历史与复现；worktree `wt-a`–`wt-e` 在
+  `C:\Users\Administrator\Desktop\` 下（不可搬机器，新机器忽略）。
 - **阻塞/唤醒协议已封板（2026-12-14）**：wait4 的幻影返回（`got 7`）与
   rdstress 挂死是同一条规则的两个半边，规则写成
   [`bsd45/docs/block-wake-protocol.md`](bsd45/docs/block-wake-protocol.md)。
