@@ -11,6 +11,10 @@
 	.type	_start,@function
 	.align	16
 _start:
+	/* __progname = basename(argv[0]); err(3) prints it as the prefix. */
+	movq	8(%rsp), %rdi		/* argv[0] */
+	call	__bsd45_setprogname
+
 	movq	(%rsp), %rdi		/* argc */
 	leaq	8(%rsp), %rsi		/* argv */
 	leaq	16(%rsp,%rdi,8), %rdx	/* envp = rsp + 8 + 8*(argc+1) */

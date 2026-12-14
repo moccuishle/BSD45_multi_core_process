@@ -27,7 +27,9 @@ param(
     [int]$Ipg = 16384,
     [string]$Dest = "/sscli",
     # Extra "guestpath=hostpath" entries, e.g. a build driver script.
-    [string[]]$Extra = @()
+    [string[]]$Extra = @(),
+    # Extra whole trees, "guestdir=hostdir" (e.g. the C89-converted PAL copy).
+    [string[]]$ExtraTree = @()
 )
 $ErrorActionPreference = "Stop"
 $ws = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
@@ -42,6 +44,27 @@ $argv = @(
     "-Src", $Src, "-Dest", $Dest, "-Out", $Out,
     "-Size", "$Size", "-Ipg", "$Ipg"
 )
-foreach ($e in $Extra) { $argv += @("-Extra", $e) }
-& powershell @argv
-exit $LASTEXITCODE
+# -File only binds a parameter once, so the extras go through small list files
+# (one "guestpath=hostpath" per line) that the packer reads back.
+$extraFile = ""
+$treeFile = ""
+try {
+    if ($Extra.Count -gt 0) {
+        $extraFile = Join-Path ([IO.Path]::GetTempPath()) ("sscli-extra-" + $PID + ".txt")
+        [IO.File]::WriteAllLines($extraFile, [string[]]$Extra, (New-Object System.Text.UTF8Encoding($false)))
+        $argv += @("-ExtraFile", $extraFile)
+    }
+    if ($ExtraTree.Count -gt 0) {
+        $treeFile = Join-Path ([IO.Path]::GetTempPath()) ("sscli-tree-" + $PID + ".txt")
+        [IO.File]::WriteAllLines($treeFile, [string[]]$ExtraTree, (New-Object System.Text.UTF8Encoding($false)))
+        $argv += @("-TreeFile", $treeFile)
+    }
+    & powershell @argv
+    exit $LASTEXITCODE
+} finally {
+    foreach ($f in @($extraFile, $treeFile)) {
+        if ($f -and (Test-Path -LiteralPath $f)) {
+            Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue
+        }
+    }
+}

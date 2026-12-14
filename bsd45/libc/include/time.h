@@ -57,6 +57,16 @@ time_t time __P((time_t *));
 
 #ifndef _ANSI_SOURCE
 void tzset __P((void));
+/*
+ * POSIX requires these to be visible: tzname[2] holds the standard and
+ * daylight abbreviations after tzset().  libc's tzset() already fills them in
+ * (src/lib/gen/tzset.c), but the header never declared the array, so anything
+ * portable -- SSCLI's PAL misc/time.c:189 -- failed with "`tzname' undeclared".
+ * 中文：POSIX 要求这两个符号可见：tzset() 之后 tzname[2] 存标准时与夏令时的
+ * 缩写。libc 的 tzset()（src/lib/gen/tzset.c）早就在填这个数组，但头文件一直
+ * 没声明，于是可移植代码（SSCLI PAL 的 misc/time.c:189）报 `tzname' 未声明。
+ */
+extern char *tzname[2];
 #endif /* not ANSI */
 
 #if !defined(_ANSI_SOURCE) && !defined(_POSIX_SOURCE)

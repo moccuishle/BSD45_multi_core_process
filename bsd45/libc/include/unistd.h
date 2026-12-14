@@ -147,6 +147,27 @@ pid_t	 vfork __P((void));
 extern char *suboptarg;			/* getsubopt(3) external variable */
 int	 getsubopt __P((char **, char * const *, char **));
 #endif /* !_POSIX_SOURCE */
+
+/*
+ * sysconf(3) names that 4.4BSD never had.  <sys/unistd.h> already carries the
+ * POSIX1 set (_SC_ARG_MAX .. _SC_TZNAME_MAX, 1..27) -- do NOT redefine those,
+ * the numbers differ and a redefinition silently hands callers the wrong
+ * question.  Only the POSIX2/XSI names below are missing, and they start at 28
+ * to stay clear of the existing block.
+ * 中文：4.4BSD 没有的 sysconf(3) 名字。<sys/unistd.h> 已经有 POSIX1 那一套
+ * （_SC_ARG_MAX.._SC_TZNAME_MAX，值 1..27），**不要重复定义**：两处编号不同，
+ * 重定义会让调用方问到错误的问题。这里只补缺失的 POSIX2/XSI 名字，从 28 起
+ * 编号，避开已有区间。
+ */
+#define	_SC_PAGESIZE		28
+#define	_SC_PAGE_SIZE		_SC_PAGESIZE
+#define	_SC_NPROCESSORS_CONF	29
+#define	_SC_NPROCESSORS_ONLN	30
+#define	_SC_PHYS_PAGES		31
+#define	_SC_AVPHYS_PAGES	32
+#define	_SC_ATEXIT_MAX		33
+#define	_SC_IOV_MAX		34
+
 __END_DECLS
 
 #endif /* !_UNISTD_H_ */

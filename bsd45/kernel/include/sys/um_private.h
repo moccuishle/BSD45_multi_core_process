@@ -108,12 +108,18 @@
  * the in-guest gcc 2.3.3 builds its linker line from -L/usr/lib/gcc-lib/
  * i386-.../2.3.3, so `gcc foo.c -o foo` died with "cannot exec /usr/bin/ld:
  * Bad address" (EFAULT) before ld ever ran.  S574/port: 128 -> 512 per
- * string, 8 KB -> 16 KB of argument buffer.
+ * string, 8 KB -> 16 KB of argument buffer.  S575-B: 512 -> 4096, because a
+ * build recipe runs through `sh -c "..."` as ONE argument and `ar -rc
+ * librotor_pal.a obj/... 62 objects` is a ~1.8 KB string; at 512 the child
+ * shell could not even exec (make reported "Error 127").
  * 中文：单条 argv/envp 字符串上限与参数缓冲。原实现硬限 128 字节/串，
  * 带长路径的命令行（客机 gcc 2.3.3 的 -L.../gcc-lib/... 链接行）会被判
- * EFAULT，表现为 "cannot exec /usr/bin/ld: Bad address"。
+ * EFAULT，表现为 "cannot exec /usr/bin/ld: Bad address"。S575-B 再把单串
+ * 上限从 512 提到 4096：构建配方是整条交给 `sh -c "..."` 的一个参数，
+ * `ar -rc librotor_pal.a obj/...` 带 62 个目标约 1.8 KB，512 时子 shell
+ * 根本 exec 不了，make 只报 "Error 127"。
  */
-#define	EXEC_STRMAX	512
+#define	EXEC_STRMAX	4096
 #define	EXEC_ARGBUF	16384
 
 /* 4.4BSD errno values we return */

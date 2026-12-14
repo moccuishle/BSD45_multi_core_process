@@ -23,6 +23,8 @@ param(
     [int]$CpuCount = 4,
     [int]$BootTimeoutSec = 60,
     [string]$Log = "",
+    [string]$Done = "",
+    [int]$DoneTimeoutMs = 3600000,
     [int]$Tail = 60
 )
 $ErrorActionPreference = "Stop"
@@ -68,13 +70,24 @@ $stream.ReadTimeout = 500
 $sb = New-Object System.Text.StringBuilder
 $buf = New-Object byte[] 8192
 
+$script:LastFlush = Get-Date
+function FlushLog {
+    if (-not $Log) { return }
+    try { Set-Content -LiteralPath $Log -Value $sb.ToString() -Encoding UTF8 } catch { }
+    $script:LastFlush = Get-Date
+}
 function Pump([int]$ms) {
     $end = (Get-Date).AddMilliseconds($ms)
     while ((Get-Date) -lt $end) {
         try {
             if ($stream.DataAvailable) {
                 $n = $stream.Read($buf, 0, $buf.Length)
-                if ($n -gt 0) { [void]$sb.Append([Text.Encoding]::ASCII.GetString($buf, 0, $n)) }
+                if ($n -gt 0) {
+                    [void]$sb.Append([Text.Encoding]::ASCII.GetString($buf, 0, $n))
+                    # Flush as we go so a long build can be watched from another
+                    # process instead of only appearing when the VM exits.
+                    if (((Get-Date) - $script:LastFlush).TotalSeconds -gt 2) { FlushLog }
+                }
             } else { Start-Sleep -Milliseconds 40 }
         } catch { Start-Sleep -Milliseconds 40 }
     }
@@ -110,6 +123,12 @@ try {
         }
         Send $cmd
         Pump $delay
+    }
+    # -Done lets a long command (a whole build) end the run when it really ends
+    # instead of burning the rest of a fixed delay.
+    if ($Done) {
+        if (-not (WaitText $Done $DoneTimeoutMs)) { throw "timeout waiting for `"$Done`"" }
+        Pump 800
     }
     Pump 700
 } catch {

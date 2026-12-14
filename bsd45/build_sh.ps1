@@ -80,7 +80,21 @@ function Prepare-Headers {
     $mach = "i386"
     if ($Arch -eq "amd64") { $mach = "amd64" }
     Copy-Item (Join-Path $incs "machine\$mach\float.h") "$incu\float.h" -Force
-    if (Test-Path (Join-Path $incu "errno.h")) { return }
+    # The staged view is what -nostdinc actually compiles against, so it has to
+    # track the source tree.  A plain "errno.h already exists, we're done" test
+    # left a stale unistd.h in place, and the next constant added to it failed
+    # with "undeclared (first use in this function)" while the source looked
+    # perfectly correct.  Compare the newest header mtime against a stamp.
+    # 中文：staging 视图就是 -nostdinc 下真正被编译的头文件，必须跟着源树走。
+    # 原来"errno.h 已存在就返回"会让上次留下的旧 unistd.h 一直生效，新加的常量
+    # 报 undeclared，而源码看起来完全正确。改成拿最新头文件时间戳比对 stamp。
+    $stamp = Join-Path $incu ".stamp"
+    $newest = Get-ChildItem $incs -Recurse -File -Filter *.h |
+        Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+    if ((Test-Path -LiteralPath $stamp) -and $newest) {
+        $prev = [string](Get-Content -LiteralPath $stamp -Raw)
+        if ($prev.Trim() -eq $newest.LastWriteTimeUtc.Ticks.ToString()) { return }
+    }
     Write-Step "preparing libc header view"
     New-Item -ItemType Directory -Force -Path "$incu\sys", "$incu\machine", "$incu\net" | Out-Null
     Get-ChildItem $incs -File -Filter *.h | Copy-Item -Destination $incu -Force
@@ -101,6 +115,9 @@ function Prepare-Headers {
         Copy-Item (Join-Path $incs "machine\hp300\float.h") "$incu\machine\float.h" -Force
     }
     Copy-Item (Join-Path $incs "sys\termios.h") "$incu\termios.h" -Force
+    if ($newest) {
+        Set-Content -LiteralPath $stamp -Value $newest.LastWriteTimeUtc.Ticks -Encoding ascii
+    }
 }
 Prepare-Headers
 

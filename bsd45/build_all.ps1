@@ -2,11 +2,19 @@
 param(
     [switch]$NoSh,      # keep the small built-in sh instead of the 4.5BSD one
     [switch]$Unicode,   # build kernel strings as UTF-16 instead of ASCII
-    [string]$Arch = "i386"   # i386 only; every other port needs build_all.sh
+    [string]$Arch = "i386",  # i386 only; every other port needs build_all.sh
+    [int]$Jobs = 0      # parallel compiler processes; 0 = every logical CPU
 )
 
 $ErrorActionPreference = "Stop"
 $ws = Split-Path -Parent $MyInvocation.MyCommand.Path
+. (Join-Path $ws "tools-find.ps1")
+if ($Jobs -gt 0) { $env:BSD45_JOBS = "$Jobs" }
+# Every step below compiles through Invoke-CompileBatch, which runs one gcc per
+# source file up to this degree.  Say it out loud: a silent default of "one at a
+# time" is what made the userland build feel slow in the first place.
+Write-Host ("== parallel build degree: {0} (logical CPUs: {1})" -f `
+    (Get-BuildJobs), [Environment]::ProcessorCount)
 
 function Invoke-Step([string]$script, [string[]]$extra = @()) {
     $args = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $ws $script)) + $extra

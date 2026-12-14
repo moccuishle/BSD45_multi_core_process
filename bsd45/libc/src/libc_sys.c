@@ -31,6 +31,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
+#include <stdio.h>
 
 #define	SYS_exit	1
 #define	SYS_fork	2
@@ -92,6 +93,31 @@
 int	errno;
 char	**environ;
 char	*__progname = "sh";
+
+/*
+ * S575-B: set __progname from argv[0].  It used to be a hard-coded "sh", and
+ * nothing ever replaced it, so every diagnostic in the guest was prefixed
+ * "sh:" -- `ar` reporting a missing member looked like the shell complaining
+ * and sent me hunting for a shell bug that did not exist.  crt0 calls this
+ * before main().
+ * 中文：用 argv[0] 设置 __progname。它原来是硬编码的 "sh" 且从未被覆盖，
+ * 于是客机里所有诊断信息都带 "sh:" 前缀——`ar` 报成员缺失看起来像 shell 在
+ * 抱怨，白查了半天 shell。现在由 crt0 在 main() 之前调用本函数。
+ */
+void
+__bsd45_setprogname(const char *argv0)
+{
+	const char *p, *base;
+
+	if (argv0 == 0 || *argv0 == 0)
+		return;
+	base = argv0;
+	for (p = argv0; *p != 0; p++)
+		if (*p == '/')
+			base = p + 1;
+	if (*base != 0)
+		__progname = (char *)base;
+}
 
 static int
 syscall_rv(int r)
@@ -734,6 +760,106 @@ getpagesize(void)
 	return (4096);
 }
 
+/*
+ * copysign(3) and timegm(3): 4.4BSD's libm/libc never shipped them (timegm is
+ * new in BSD 4.4-Lite2 only on some platforms), but portable code -- SSCLI's
+ * PAL cruntime/finite.c and file/filetime.c -- needs both, and PAL's configure
+ * probes would have turned them on for a modern libc.  Implemented here rather
+ * than patching PAL, so anything else that needs them gets them too.
+ * 中文：copysign(3) 与 timegm(3)。4.4BSD 的 libm/libc 都没有提供（timegm 只在
+ * 部分平台的 4.4BSD-Lite2 里出现），但可移植代码要用——SSCLI PAL 的
+ * cruntime/finite.c 和 file/filetime.c 就是。这里在 libc 里补上，而不是去改
+ * PAL 源码，别的东西需要时也能用。
+ */
+double
+copysign(double x, double y)
+{
+	union {
+		double d;
+		struct { unsigned lo, hi; } w;
+	} ux, uy;
+
+	ux.d = x;
+	uy.d = y;
+	/* little-endian: hi word holds sign and exponent */
+	ux.w.hi = (ux.w.hi & 0x7fffffff) | (uy.w.hi & 0x80000000);
+	return (ux.d);
+}
+
+/* Days since 1970-01-01 for a proleptic Gregorian date (Howard Hinnant's
+ * days_from_civil, integer-only so no floating point rounding is involved). */
+static long
+days_from_civil(int y, unsigned m, unsigned d)
+{
+	long era;
+	unsigned yoe, doy, doe;
+	int yy = y - (m <= 2);
+
+	era = (yy >= 0 ? yy : yy - 399) / 400;
+	yoe = (unsigned)(yy - era * 400);
+	doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+	doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+	return (era * 146097L + (long)doe - 719468L);
+}
+
+time_t
+timegm(struct tm *tm)
+{
+	long days;
+	time_t t;
+
+	days = days_from_civil(tm->tm_year + 1900, (unsigned)(tm->tm_mon + 1),
+	    (unsigned)tm->tm_mday);
+	t = (time_t)days * 86400 + tm->tm_hour * 3600 + tm->tm_min * 60 +
+	    tm->tm_sec;
+	return (t);
+}
+
+/*
+ * sysconf(3).  4.4BSD implements it on top of sysctl(); this kernel has no
+ * sysctl and the guest libc never shipped sysconf.c, so portable code that
+ * asks for the page size or the CPU count (SSCLI's PAL misc/sysinfo.c is one)
+ * would not even compile.  Answer only what the kernel really knows; the rest
+ * returns -1 with EINVAL, which is what POSIX prescribes for "no such limit".
+ * 中文：sysconf(3)。4.4BSD 是用 sysctl() 实现的，本内核没有 sysctl，客机 libc
+ * 也一直没编 sysconf.c，于是问页大小/CPU 数的可移植代码（SSCLI PAL 的
+ * misc/sysinfo.c 就是）连编译都过不了。这里只回答内核确实知道的项，其余按
+ * POSIX 返回 -1 并置 EINVAL（表示"没有这个限制"）。
+ */
+long
+sysconf(int name)
+{
+
+	switch (name) {
+	case _SC_PAGESIZE:			/* == _SC_PAGE_SIZE alias */
+		return (getpagesize());
+	case _SC_CLK_TCK:
+		return (100);			/* kernel clock: HZ = 100 */
+	case _SC_NPROCESSORS_CONF:
+	case _SC_NPROCESSORS_ONLN:
+		return (1);			/* SMP_ENABLE is 0 in this build */
+	case _SC_OPEN_MAX:
+		return (64);			/* userland fd slots per process */
+	case _SC_ARG_MAX:
+		return (4096 - 8 * 64);		/* one argument page */
+	case _SC_CHILD_MAX:
+		return (64);
+	case _SC_IOV_MAX:
+		return (16);
+	case _SC_ATEXIT_MAX:
+		return (32);
+	case _SC_JOB_CONTROL:
+		return (0);			/* no job control in this sh */
+	case _SC_SAVED_IDS:
+		return (0);
+	case _SC_VERSION:
+		return (198808L);		/* POSIX.1-1988 */
+	default:
+		errno = EINVAL;
+		return (-1);
+	}
+}
+
 void
 __main(void)
 {
@@ -982,4 +1108,89 @@ mergesort(void *base, size_t nmemb, size_t size,
 
 	qsort(base, nmemb, size, cmp);
 	return (0);
+}
+
+/*
+ * dlfcn stubs.  BSD45 has no shared libraries (HAVE_DYLIBS 0 in the SSCLI
+ * config), so a call here means the port took a path it never should have:
+ * report it through dlerror() instead of pretending to succeed.
+ * ???dlfcn ??BSD45 ??????SSCLI ??? HAVE_DYLIBS ? 0??????
+ * ??????????????? dlerror() ????????????
+ */
+static const char dlerr_nodl[] = "dynamic loading is not supported on BSD45";
+
+void *
+dlopen(const char *file, int mode)
+{
+
+	(void)file; (void)mode;
+	return (0);
+}
+
+int
+dlclose(void *handle)
+{
+
+	(void)handle;
+	return (-1);
+}
+
+void *
+dlsym(void *handle, const char *name)
+{
+
+	(void)handle; (void)name;
+	return (0);
+}
+
+char *
+dlerror(void)
+{
+
+	return ((char *)dlerr_nodl);
+}
+
+/*
+ * syslog(3) has no daemon to talk to; write to stderr so a diagnostic is not
+ * lost.  openlog()/closelog() only remember the tag.
+ * ???syslog(3) ???????????? stderr??????????
+ * openlog()/closelog() ??????
+ */
+static const char *syslog_tag = "bsd45";
+
+void
+openlog(const char *ident, int logopt, int facility)
+{
+
+	(void)logopt; (void)facility;
+	if (ident != 0)
+		syslog_tag = ident;
+}
+
+void
+closelog(void)
+{
+
+	syslog_tag = "bsd45";
+}
+
+int
+setlogmask(int mask)
+{
+
+	return (mask);
+}
+
+void
+syslog(int pri, const char *fmt, ...)
+{
+
+	va_list ap;
+
+	(void)pri;
+	fprintf(stderr, "%s: ", syslog_tag);
+	va_start(ap, fmt);
+	vfprintf(stderr, fmt, ap);
+	va_end(ap);
+	fputc('\n', stderr);
 }

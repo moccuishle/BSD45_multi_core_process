@@ -23,7 +23,14 @@ param(
     # Extra files for the image, one "guestpath=hostpath" per entry, e.g.
     #   -Extra "/usr/src/build_kernel_guest.sh=build_kernel_guest.sh"
     # The guest-side build script is not part of kernel/, so it needs a way in.
-    [string[]]$Extra = @()
+    [string[]]$Extra = @(),
+    # Same entries, one per line, for callers that reach this script through
+    # "powershell -File": -File binds each parameter once, so a string[] cannot
+    # be passed that way (comma-joined text arrives as one literal string).
+    [string]$ExtraFile = "",
+    # Extra whole trees, one "guestdir=hostdir" per line.  Same -File caveat as
+    # -ExtraFile: a list file instead of a string[].
+    [string]$TreeFile = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -38,32 +45,69 @@ if (!(Test-Path $MKJLFS)) { throw "mkjlfs.ps1 not found: $MKJLFS" }
 $SrcRoot = (Resolve-Path $Src).Path.TrimEnd('\', '/')
 if ($Dest.StartsWith('/')) { $Dest = $Dest.Substring(1) }
 
-# One "dest=src" line per file.  kernel/ maps onto the image's /usr/src/sys,
-# so kernel/sys/kern_exec.c becomes /usr/src/sys/sys/kern_exec.c.
 $spec = Join-Path ([IO.Path]::GetTempPath()) ("ksrc-spec-" + $PID + ".txt")
 $lines = New-Object System.Collections.ArrayList
 $bytes = [long]0
-Get-ChildItem -LiteralPath $SrcRoot -Recurse -File -Force | Sort-Object FullName | ForEach-Object {
-    $full = $_.FullName
-    if ($full -match '\\legacy\\') { return }
-    if ($full -match '\\\.git\\') { return }
-    $rel = $full.Substring($SrcRoot.Length).TrimStart('\', '/') -replace '\\', '/'
-    $leaf = Split-Path $full -Leaf
-    # vfs_namei() keeps one component in a VFS_NAMELEN (96) byte buffer, and
-    # vfs_lookup_parent() splits the directory part into 128 bytes.  SSCLI 2.0
-    # has 52-character file names and 98-character relative paths, both inside
-    # those limits, so the same packer carries either tree.
-    # 中文：vfs_namei() 每段名字放在 VFS_NAMELEN（96）字节缓冲里，vfs_lookup_parent()
-    # 的目录部分放在 128 字节里。SSCLI 2.0 有 52 字符文件名与 98 字符相对路径，都在限内。
-    if ($leaf.Length -ge 95) { throw "component too long for the guest: $rel" }
-    if (($Dest.Length + 1 + $rel.Length) -ge 120) { throw "path too long for the guest: $rel" }
-    [void]$lines.Add('/' + $Dest + '/' + $rel + '=' + $full)
-    $bytes += $_.Length
+
+# One "dest=src" line per file.  kernel/ maps onto the image's /usr/src/sys,
+# so kernel/sys/kern_exec.c becomes /usr/src/sys/sys/kern_exec.c.
+#
+# A single image often needs more than one tree (the SSCLI sources at /sscli
+# plus the C89-converted copy at /sscli/pal-c89), so the walk is a function and
+# -TreeFile adds further "guestdir=hostdir" lines to the same spec.
+function Add-Tree {
+    param([string]$GuestDir, [string]$HostDir)
+    if (!(Test-Path -LiteralPath $HostDir)) { throw "tree not found: $HostDir" }
+    $root = (Resolve-Path -LiteralPath $HostDir).Path.TrimEnd('\', '/')
+    $gd = $GuestDir
+    if ($gd.StartsWith('/')) { $gd = $gd.Substring(1) }
+    $gd = $gd.TrimEnd('/')
+    $count = 0
+    Get-ChildItem -LiteralPath $root -Recurse -File -Force | Sort-Object FullName | ForEach-Object {
+        $full = $_.FullName
+        if ($full -match '\\legacy\\') { return }
+        if ($full -match '\\\.git\\') { return }
+        $rel = $full.Substring($root.Length).TrimStart('\', '/') -replace '\\', '/'
+        $leaf = Split-Path $full -Leaf
+        # vfs_namei() keeps one component in a VFS_NAMELEN (96) byte buffer, and
+        # vfs_lookup_parent() splits the directory part into 128 bytes.  SSCLI 2.0
+        # has 52-character file names and 98-character relative paths, both inside
+        # those limits, so the same packer carries either tree.
+        # 中文：vfs_namei() 每段名字放在 VFS_NAMELEN（96）字节缓冲里，vfs_lookup_parent()
+        # 的目录部分放在 128 字节里。SSCLI 2.0 有 52 字符文件名与 98 字符相对路径，都在限内。
+        if ($leaf.Length -ge 95) { throw "component too long for the guest: $rel" }
+        if (($gd.Length + 1 + $rel.Length) -ge 120) { throw "path too long for the guest: $rel" }
+        $destPath = if ($gd) { '/' + $gd + '/' + $rel } else { '/' + $rel }
+        [void]$lines.Add($destPath + '=' + $full)
+        $script:bytes += $_.Length
+        $count++
+    }
+    if ($count -eq 0) { throw "no files under $HostDir" }
+    Write-Host ("  tree /{0}: {1} files" -f $gd, $count)
+}
+
+Add-Tree -GuestDir $Dest -HostDir $SrcRoot
+
+if ($TreeFile) {
+    if (!(Test-Path -LiteralPath $TreeFile)) { throw "tree list not found: $TreeFile" }
+    foreach ($line in [IO.File]::ReadAllLines($TreeFile)) {
+        $t = $line.Trim()
+        if ($t -eq '' -or $t.StartsWith('#')) { continue }
+        $ix = $t.IndexOf('=')
+        if ($ix -lt 1) { throw "bad tree entry (want guestdir=hostdir): $t" }
+        Add-Tree -GuestDir $t.Substring(0, $ix) -HostDir $t.Substring($ix + 1)
+    }
 }
 if ($lines.Count -eq 0) { throw "no source files under $SrcRoot" }
 
 # Extra files (guest build script etc.) ride along in the same image.
-foreach ($e in $Extra) {
+$extraEntries = @($Extra)
+if ($ExtraFile) {
+    if (!(Test-Path -LiteralPath $ExtraFile)) { throw "extra list not found: $ExtraFile" }
+    $extraEntries += @([IO.File]::ReadAllLines($ExtraFile) |
+        ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' -and -not $_.StartsWith('#') })
+}
+foreach ($e in $extraEntries) {
     if ($e -notmatch '^(/[^=]*)=(.+)$') { throw "bad -Extra entry (want /guest/path=host\path): $e" }
     $gd = $Matches[1]; $hs = $Matches[2]
     if (!(Test-Path -LiteralPath $hs)) { throw "extra file not found: $hs" }

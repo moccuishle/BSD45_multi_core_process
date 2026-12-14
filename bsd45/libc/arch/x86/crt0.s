@@ -8,6 +8,11 @@
 	.text
 	.globl	_start
 _start:
+	/* __progname = basename(argv[0]); err(3) prints it as the prefix. */
+	pushl	4(%esp)
+	call	___bsd45_setprogname
+	addl	$4, %esp
+
 	movl	(%esp), %eax		/* argc */
 	leal	4(%esp), %ecx		/* argv */
 	leal	8(%esp,%eax,4), %edx	/* envp */

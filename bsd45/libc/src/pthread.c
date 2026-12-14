@@ -345,3 +345,132 @@ pthread_cond_destroy(pthread_cond_t *c)
 		return (-1);
 	return (0);
 }
+
+/*
+ * Thread-specific data keys.
+ *
+ * SSCLI's PAL needs pthread_key_* to build (dbgmsg.c keeps the per-thread
+ * ENTRY indent there, thread.h declares one per thread object).  Real TLS
+ * needs a per-thread slot in the thread start record and a way for the kernel
+ * to hand it back on thread_self(); that is not in the ABI this libc sits on
+ * yet, so these four calls share ONE process-wide table.
+ *
+ * Consequence, stated plainly: two threads that use the same key overwrite
+ * each other's value.  That is fine for the PAL's debug indent and fatal for
+ * anything that stores CLR state per thread, so this MUST be replaced with
+ * real per-thread storage before the CLR itself runs on multiple threads.
+ * ???????????PAL ? dbgmsg.c???? ENTRY ???? thread.h
+ * ??? pthread_key_*????????????? TLS ??????????
+ * ??????????? thread_self() ?????????? ABI ????
+ * ????????????????
+ *
+ * ????????????? key ??????? PAL ?????????
+ * ???????? CLR ???????????CLR ????????????
+ * ?????????????
+ */
+static void	*key_value[PTHREAD_KEYS_MAX];
+static void	(*key_destructor[PTHREAD_KEYS_MAX])(void *);
+static int	key_used[PTHREAD_KEYS_MAX];
+
+int
+pthread_key_create(pthread_key_t *key, void (*destructor)(void *))
+{
+	int i;
+
+	if (key == 0)
+		return (-1);
+	for (i = 0; i < PTHREAD_KEYS_MAX; i++) {
+		if (!key_used[i]) {
+			key_used[i] = 1;
+			key_value[i] = 0;
+			key_destructor[i] = destructor;
+			*key = i;
+			return (0);
+		}
+	}
+	return (-1);
+}
+
+int
+pthread_key_delete(pthread_key_t key)
+{
+	if (key < 0 || key >= PTHREAD_KEYS_MAX || !key_used[key])
+		return (-1);
+	key_used[key] = 0;
+	key_value[key] = 0;
+	key_destructor[key] = 0;
+	return (0);
+}
+
+void *
+pthread_getspecific(pthread_key_t key)
+{
+	if (key < 0 || key >= PTHREAD_KEYS_MAX || !key_used[key])
+		return (0);
+	return (key_value[key]);
+}
+
+int
+pthread_setspecific(pthread_key_t key, const void *value)
+{
+	if (key < 0 || key >= PTHREAD_KEYS_MAX || !key_used[key])
+		return (-1);
+	key_value[key] = (void *)value;
+	return (0);
+}
+
+/*
+ * Reader/writer locks, implemented as a plain mutex.  Correct but not
+ * concurrent: readers serialise.  Fine for the PAL's code-page table, which is
+ * read once at startup; documented here so nobody assumes read parallelism.
+ * ?????????????????????????????????? PAL
+ * ???????????????????????????????
+ */
+int
+pthread_rwlock_init(pthread_rwlock_t *rw, const void *attr)
+{
+
+	return (pthread_mutex_init(rw, attr));
+}
+
+int
+pthread_rwlock_destroy(pthread_rwlock_t *rw)
+{
+
+	return (pthread_mutex_destroy(rw));
+}
+
+int
+pthread_rwlock_rdlock(pthread_rwlock_t *rw)
+{
+
+	return (pthread_mutex_lock(rw));
+}
+
+int
+pthread_rwlock_wrlock(pthread_rwlock_t *rw)
+{
+
+	return (pthread_mutex_lock(rw));
+}
+
+int
+pthread_rwlock_unlock(pthread_rwlock_t *rw)
+{
+
+	return (pthread_mutex_unlock(rw));
+}
+
+int
+pthread_rwlock_tryrdlock(pthread_rwlock_t *rw)
+{
+
+	return (pthread_mutex_trylock(rw));
+}
+
+int
+pthread_rwlock_trywrlock(pthread_rwlock_t *rw)
+{
+
+	return (pthread_mutex_trylock(rw));
+}

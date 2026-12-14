@@ -391,6 +391,35 @@ exec_image(const char *path, unsigned uargv, unsigned uenvp, struct sysregs *r)
 		if (!seen)
 			envp[envc++] = "PATH=/bin:/sbin";
 	}
+	/*
+	 * build_args() lays the strings and the pointer block out in ONE page
+	 * mapped at USER_ARG_PAGE and writes them with plain stores.  Nothing
+	 * checked the total length, so a long enough command line walked off the
+	 * end of that page and scribbled on whatever followed it in the page
+	 * allocator.  Refuse it with E2BIG instead: a build recipe that wraps
+	 * `gcc ...` or `ar ...` in one shell string is a legitimate long argv,
+	 * but about 4 KB is all this layout can hold.
+	 * 中文：build_args() 把字符串和指针块都放在 USER_ARG_PAGE 这一页里，用
+	 * 普通写指令直接写。原来不检查总长度，命令行够长就会越过该页末尾，写到
+	 * 页分配器给别人的内存上。现在超长直接返回 E2BIG：构建配方把整条
+	 * `gcc ...`/`ar ...` 塞进一个 shell 字符串是完全正常的长 argv，但这套
+	 * 布局最多只能容纳约 4 KB。
+	 */
+	{
+		unsigned need = (1 + argc + 1 + envc + 1) *
+		    hal_exec_ptr_size();
+		int i;
+
+		for (i = 0; i < argc; i++)
+			need += strlen(argv[i]) + 1;
+		for (i = 0; i < envc; i++)
+			need += strlen(envp[i]) + 1;
+		if (need > PAGE_SIZE) {
+			printf("execve %s: argv too long (%u > %u)\n",
+			    path, need, PAGE_SIZE);
+			return (-E2BIG);
+		}
+	}
 
 	pd = build_image(img, len, &entry, argv, argc, envp, envc, &esp);
 	if (pd == 0) {

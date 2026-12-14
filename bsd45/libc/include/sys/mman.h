@@ -33,6 +33,16 @@
  */
 #define	MAP_FILE	0x0000	/* map from file (default) */
 #define	MAP_ANON	0x1000	/* allocated from memory, swap space */
+/*
+ * mmap() failure value.  4.4BSD never spelled it out (callers compared against
+ * (void *)-1 by hand); POSIX and every modern program -- including SSCLI's PAL
+ * map/map.c:860 -- use MAP_FAILED.
+ * 中文：mmap() 的失败返回值。4.4BSD 没有给它起名（调用方自己比较 (void *)-1），
+ * POSIX 以及包括 SSCLI PAL 的 map/map.c:860 在内的现代代码都用 MAP_FAILED。
+ */
+#ifndef	MAP_FAILED
+#define	MAP_FAILED	((void *)-1)
+#endif
 
 /*
  * Advice to madvise

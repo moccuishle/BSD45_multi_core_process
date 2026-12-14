@@ -48,6 +48,40 @@ int	pthread_cond_wait(pthread_cond_t *c, pthread_mutex_t *m);
 int	pthread_cond_signal(pthread_cond_t *c);
 int	pthread_cond_broadcast(pthread_cond_t *c);
 int	pthread_cond_destroy(pthread_cond_t *c);
+/*
+ * Thread-specific data keys.  SSCLI's PAL reaches for pthread_key_create() in
+ * dbgmsg.c (per-thread ENTRY indent) and in thread.h, so the type has to exist
+ * for the port to compile at all.  The implementation in pthread.c is a single
+ * process-wide table, not真 per-thread storage: see the note there.
+ * 中文：线程私有数据键。SSCLI 的 PAL 在 dbgmsg.c（每线程 ENTRY 缩进）和
+ * thread.h 里都要 pthread_key_create()，没有这个类型移植根本编不过。
+ * pthread.c 里的实现是一张进程内共享表，并非真正的每线程存储，见那里的说明。
+ */
+typedef int pthread_key_t;
+int	pthread_key_create(pthread_key_t *key, void (*destructor)(void *));
+int	pthread_key_delete(pthread_key_t key);
+void   *pthread_getspecific(pthread_key_t key);
+int	pthread_setspecific(pthread_key_t key, const void *value);
+#define	PTHREAD_KEYS_MAX 64
+/*
+ * Reader/writer locks.  SSCLI's PAL locale code guards its code-page table with
+ * one (include/pal/locale.h picks the CP_MAPPING shape from
+ * HAVE_PTHREAD_RWLOCK_T), and a shared library would only need the API to
+ * exist.  The implementation in pthread.c is a mutex in disguise: correct, just
+ * without reader concurrency.
+ * 中文：读写锁。SSCLI PAL 的 locale 代码用它保护码页表（include/pal/locale.h
+ * 依据 HAVE_PTHREAD_RWLOCK_T 选择 CP_MAPPING 的形态），共享库只需要这套 API
+ * 存在。pthread.c 里的实现本质是一个互斥锁：语义正确，只是没有读并发。
+ */
+typedef pthread_mutex_t pthread_rwlock_t;
+#define	PTHREAD_RWLOCK_INITIALIZER	{ 0 }
+int	pthread_rwlock_init(pthread_rwlock_t *rw, const void *attr);
+int	pthread_rwlock_destroy(pthread_rwlock_t *rw);
+int	pthread_rwlock_rdlock(pthread_rwlock_t *rw);
+int	pthread_rwlock_wrlock(pthread_rwlock_t *rw);
+int	pthread_rwlock_unlock(pthread_rwlock_t *rw);
+int	pthread_rwlock_tryrdlock(pthread_rwlock_t *rw);
+int	pthread_rwlock_trywrlock(pthread_rwlock_t *rw);
 /* scheduling: 0 = lowest, 19 = highest */
 int	sched_setprio(int prio);
 int	sched_getprio(void);

@@ -1954,7 +1954,16 @@ handle_line(char *line, const char *file)
 		return;
 	if (strncmp(p, "define ", 7) == 0)
 		return;		/* multi-line defines are not used by SSCLI */
-	/* find first ':' and '=' at depth 0 */
+	/*
+	 * Find the first ':' and the first '=' at depth 0.  ':' does not count
+	 * when it starts a ":=" assignment (that is an assignment, not a rule).
+	 *
+	 * The '=' test must not exclude a ':'/'+'/'?' in front of it: those are
+	 * exactly the ":=", "+=" and "?=" assignment forms, and skipping them
+	 * here left eqpos at -1, so every such line was reported as
+	 * "missing separator".  do_assign() is told which form it is by looking
+	 * at the same character.
+	 */
 	colonpos = -1;
 	eqpos = -1;
 	depth = 0;
@@ -1966,9 +1975,7 @@ handle_line(char *line, const char *file)
 		else if (depth == 0) {
 			if (p[i] == ':' && p[i + 1] != '=' && colonpos < 0)
 				colonpos = i;
-			else if (p[i] == '=' && (i == 0 || (p[i - 1] != ':' &&
-			    p[i - 1] != '?' && p[i - 1] != '+')) &&
-			    eqpos < 0)
+			else if (p[i] == '=' && eqpos < 0)
 				eqpos = i;
 		}
 	}
