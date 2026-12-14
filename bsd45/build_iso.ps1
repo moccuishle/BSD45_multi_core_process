@@ -225,6 +225,8 @@ $mmb = Join-Path $ud "mmaptest.elf"
 if (Test-Path $mmb) { Copy-Item $mmb "$isodir\bin\MMAPTEST.ELF" -Force }
 $vlb = Join-Path $ud "vmlife.elf"
 if (Test-Path $vlb) { Copy-Item $vlb "$isodir\bin\VMLIFE.ELF" -Force }
+$pgb = Join-Path $ud "pglife.elf"
+if (Test-Path $pgb) { Copy-Item $pgb "$isodir\bin\PGLIFE.ELF" -Force }
 $ppb = Join-Path $ud "pthpreempt.elf"
 if (Test-Path $ppb) { Copy-Item $ppb "$isodir\bin\PTHPRE.ELF" -Force }
 $stb = Join-Path $ud "schedtest.elf"
