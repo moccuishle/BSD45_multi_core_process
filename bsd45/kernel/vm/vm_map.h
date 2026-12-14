@@ -237,8 +237,12 @@ int		 vm_map_submap __P((vm_map_t,
 unsigned switch_pd_for(struct process *p);
 int free_address_space(unsigned pdpa, const char *tag);
 int as_pending_count(void);
+/* S574-B: run one safe point now and return how many were reclaimed. */
+int as_pending_drain(void);
 /* S574-B: monitor experiment switch; nonzero holds the drain back. */
 extern volatile int as_drain_off;
+/* S574-B: monitor experiment helper; N injected address-space releases. */
+int as_fill_queue(int n);
 unsigned user_pd_create(void);
 int user_map(unsigned pdpa, unsigned va, unsigned pa);
 int user_copy_noswitch(unsigned pdpa, unsigned va, void *kbuf, unsigned n, int touser);

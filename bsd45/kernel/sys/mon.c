@@ -40,7 +40,12 @@ extern int install_to_disk(void);
 extern void malloc_stats(unsigned *, unsigned *, unsigned *);
 /* S574-B: deferred-reclaim drain experiment switch (defined in vm_map.c). */
 extern volatile int as_drain_off;
+extern int as_fill_queue(int n);
 extern int as_pending_count(void);
+extern int as_pending_drain(void);
+extern unsigned as_diag_qfull;
+extern unsigned as_diag_reclaimed;
+extern unsigned as_diag_leak;
 
 static void
 cmd_kmalloctest(void)
@@ -513,7 +518,7 @@ monitor(void)
 			    "      install  disk      (ISO -> virtual disk install)\n"
 			    "      panictest          (S439: panic with console_lock held)\n"
 			    "      panicsmp           (S7.8.3: panic while other CPUs print)\n"
-			    "      tlbfail N  asnodrain 0|1   (S574 VM diag injection)\n");
+			    "      tlbfail N  asnodrain 0|1  asfill N  asdrain  (S574 VM diag)\n");
 		else if (!strncmp(line, "tlbfail", 7)) {
 			const char *q = line + 7;
 			unsigned n = 0;
@@ -546,8 +551,41 @@ monitor(void)
 				q++;
 			}
 			as_drain_off = (n != 0);
-			printf("asnodrain: deferred drain %s, pending %d\n",
-			    as_drain_off ? "OFF" : "ON", as_pending_count());
+			printf("asnodrain: deferred drain %s, pending %d qfull %u\n",
+			    as_drain_off ? "OFF" : "ON", as_pending_count(),
+			    as_diag_qfull);
+		}
+		else if (!strncmp(line, "asfill", 6)) {
+			/*
+			 * S574-B: drive N address-space releases through the normal
+			 * deferred-reclaim path.  With `tlbfail N` armed and the drain
+			 * held off, the first NASFREE land in the queue and the rest
+			 * take the full-queue fallback ("as-qfull:").
+			 * 中文：制造 N 次地址空间释放；配合 asnodrain/tlbfail 就能把
+			 * 队列真填满并打到队列满降级路径。
+			 */
+			const char *q = line + 6;
+			unsigned n = 0;
+
+			while (*q == ' ' || *q == '\t')
+				q++;
+			while (*q >= '0' && *q <= '9') {
+				n = n * 10 + (unsigned)(*q - '0');
+				q++;
+			}
+			(void)as_fill_queue((int)n);
+		}
+		else if (!strcmp(line, "asdrain")) {
+			/*
+			 * S574-B: force one safe point and report what it reclaimed.
+			 * 中文：强制一个安全点，报告本次回收了多少。
+			 */
+			unsigned r = (unsigned)as_pending_drain();
+
+			printf("asdrain: reclaimed %u this pass, pending %d "
+			    "total-reclaimed %u leaked %u qfull %u\n", r,
+			    as_pending_count(), as_diag_reclaimed, as_diag_leak,
+			    as_diag_qfull);
 		}
 		else if (!strcmp(line, "mem"))
 			cmd_mem();
