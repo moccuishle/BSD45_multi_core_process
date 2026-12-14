@@ -53,6 +53,9 @@
    「▶ 新机器从这里开始」表，列出剩下 A–E 五项各自在哪个草稿分支、写了什么、
    还缺什么；后面才是 1–9 项的历史状态与验收判据。**不要另找入口。** 最近交付一行一个（完整正文见 TASKDETAILS）：
 
+   - **S574 第 A 项：`sig_stop` 重复报告**（`uk_p_stopreported`；恢复/强杀/新停止
+     清位），`/bin/vmlife sigstop` + shell `jobs` 联调 + OOM 2/2 + 千轮 soak 17/17
+     + 26 套 25/0/1，已合入 main `cb8257f`（2026-12-15）
    - [S574 阻塞/唤醒协议](bsd45/docs/block-wake-protocol.md) — 四条规则
      R1/R2/R3/R4；wait4 幻影返回 + rdstress 唤醒早于发布 + 管道多读者/多写者；
      千轮 soak 17/17、OOM、`pipemr`/`pipemw`（2026-12-14 两遍）
@@ -99,30 +102,68 @@
 > 由 `arch/<port>/` 实现。方案以整体可靠达到约 80% 为先，不为局部极端边界
 > 无限重构；每修一项必须带针对性回归。
 
-**▶ 新机器从这里开始（2026-12-14 收工时的真实状态）**
+**▶ 新机器从这里开始（2026-12-15 状态）**
 
-主线已封板：`main` = `2449e94`（`f32d43a` 的 triage + 一张进度看板），内核
-`build\bsd45.elf` sha256 `2068493…C6C`，全量 26 套 **25 PASSED / 0 FAILED / 1 SKIP**。
-剩下 4 项**只在草稿分支上，一行都没编译过**，已经从旧机器推到两个远端，新机器
-`git fetch` 就能拿到：
+主线已推进到 `cb8257f`（A 项已合入），内核 `build\bsd45.elf` sha256
+`4D3BE92…AD84`，全量 26 套 **25 PASSED / 0 FAILED / 1 SKIP**。
+**A 项已封板**（见下方“S574 第 A 项”）；剩下 B/C/D/E 四项 2026-12-15 起由
+子 agent 在 `wt-b`/`wt-c`/`wt-d`/`wt-e` 四个工作树并发推进，草稿仍在
+`s574b`/`s574c`/`s574d` 上（E 从 `main` 开新分支），合并前必须逐项走完四件套：
 
-| 项 | 分支 | 草稿 commit | 里面已经写了什么 | 缺什么 |
-|---|---|---|---|---|
-| A `sig_stop` 重复报告停止 | `s574a` | `5ac816f` | `struct process` 加 `uk_p_stopreported`；`wait4_reap()` 报过就置位、再扫到 `continue`；`sig_stop()` 新停止清位、`sig_send()` 的 SIGCONT/SIGKILL 与 `sig_deliver()` 恢复路径清位；`vmlife.c` 新增 `sig_stop` 用例（pipe/fork/kill SIGSTOP → wait4 WUNTRACED 只报一次 → `WUNTRACED\|WNOHANG` 复查必须 0 → SIGCONT → 收尸） | **没编译、没跑过**。要 `build_kernel.ps1` + `build_sh.ps1 -Target sh`（vmlife 在 `$tools` 里）+ 跑 `/bin/vmlife sig_stop`，再和 `userland/src/bin/sh/jobs.c` 的 `waitproc` 循环联调（真把子进程 SIGSTOP 一次，`jobs` 不许空转） |
-| B 延迟回收队列满降级 | `s574b` | `ec60284` | monitor 新增 `asnodrain 0\|1` 开关（`as_drain_off`）；`as_diag_qfull` 计数；`vm_map.c/vm_meter.c/vfs.c/vm_page.c` 配套打印 | **没编译**。要 `asnodrain 1` 后连续制造 AS 释放把 `as_pending[32]` 填满、确认走 `as_diag_leak++` 且不崩；测完 `asnodrain 0`，并确认只在诊断构建里可用 |
-| C 第 9 项双重释放位图 | `s574c` | `98f3251` | `vm_init.c/vm_init.h` 新增 `page_free_bm` 位图（1=在空闲链上）与 `page_diag_df`；`KVA` 新窗口（i386 `kva.h`）；`vm_page.c` 78 行接入 `page_alloc/page_free`；`glue.c` 启动调用 | **没编译、没设计完**：位图窗口的 KVA 是否与 128 MB 内存规划冲突没验过；`page_free()` 二次入链与 `page_put()` 路径的判定还没补完 |
-| D pagecache 淘汰 + 父子退出排列 | `s574d` | `90cda78` | 新增 `libexec/pglife.c`（tmpfs 预热 → evict-clean 读回校验 → fork/父子退出排列的多阶段探针，`pglife:` 前缀输出）；`build_sh.ps1` 的 `$tools` 与 `build_iso.ps1` 已把它接进构建与 ISO | **没编译、用例没跑通**；`pglife.c` 只到 `test_evict_clean()`，父子排列（父先 munmap/退出、子先退出、多轮 refs 基线）还没写 |
-| E 工作线程槽越界 + 堆压力 | `s574e` | 无（空分支） | —— | 完全没开始 |
+| 项 | 分支 | 状态（2026-12-15） | 缺什么 |
+|---|---|---|---|
+| A `sig_stop` 重复报告停止 | `s574a` → **已合入 main `cb8257f`** | 编译、`/bin/vmlife sigstop`、shell 作业控制联调、OOM 2/2、千轮 soak 17/17、26 套 25/0/1 全部通过 | —— |
+| B 延迟回收队列满降级 | `s574b` | 草稿（`asnodrain` 开关 + `as_diag_qfull`），子 agent 在 `wt-b` 推进中 | 编译；`asnodrain 1` 下把 `as_pending[32]` 真填满、确认 `as-qfull:` 与不崩；`asnodrain 0` 恢复 |
+| C 第 9 项双重释放位图 | `s574c` | 草稿（`page_free_bm` + `page_diag_df`），子 agent 在 `wt-c` 推进中 | 编译；`KVA_FREE_BITMAP` 与 128 MB 规划冲突待验；`page_put()` 二次入链判定待补；注入用例（正例+负例）待写 |
+| D pagecache 淘汰 + 父子退出排列 | `s574d` | 草稿（`libexec/pglife.c` 只到 `test_evict_clean()`），子 agent 在 `wt-d` 推进中 | 编译；父子排列/多轮 refs 基线用例待写并跑通 |
+| E 工作线程槽越界 + 堆压力 | 新建 `s574e` | 子 agent 在 `wt-e` 从零开始 | 线程槽越界正例 + `kmalloc` 堆压力/碎片用例 |
 
 **恢复动作（按顺序，别跳）**
 
-1. `git fetch` 两个远端，`git checkout -b s574a origin/s574a`（或 `git worktree add`）。
+1. `git fetch` 两个远端，`git worktree add ..\wt-x -b s574x origin/s574x` 取对应草稿。
 2. 每个分支先 `build_kernel.ps1`，编过再谈别的；草稿大概率有编译错（尤其 C）。
 3. 每项验收一律四件套：**针对性用户态用例 + OOM 2/2 + 千轮 soak + 全量 26 套**。
-   门禁口径 `SUMMARY pass 25 fail 0 skip 1`（新增套件另计）。
+   门禁口径 `SUMMARY pass 25 fail 0 skip 1`（新增套件另计）。千轮 soak 要排队跑，
+   多 agent 同时压 CPU 会让 17 个检查点失真。
 4. 一项验完再合一项，`cherry-pick` 到 `main` 后重跑门禁；不许几个分支一起合。
-5. 旧机器上这些分支的 worktree 在 `C:\Users\Administrator\Desktop\work-s574\{a,b,c,d,e}`
+5. 2026-12-15 的 worktree 在 `C:\Users\Administrator\Desktop\wt-{a,b,c,d,e}`
    （分支已推送，worktree 本身不可搬；新机器忽略即可）。
+6. 本地测试脚手架不入库，需要时从旧 worktree 复制：`build\drive.ps1`（按命令
+   逐条带延时驱动串口，适合交互 shell）、`build\regress.ps1`（串行 26 套，
+   打印 `SUMMARY pass X fail Y skip Z`）。soak 用 `tools\soak_p1.ps1 -Loops 1000
+   -Smp 8 -Mem 1024`，python 用 `C:\Users\Administrator\.workbuddy\binaries\python\versions\3.13.12`。
+
+**S574 第 A 项：`sig_stop` 重复报告（2026-12-15 封板，已合入 main）**
+
+- **问题**：`wait4_reap()` 的 WUNTRACED 扫描每次都把同一个 `P_STOPPED` 子进程
+  再报一次，于是带 WUNTRACED 的父进程拿不到阻塞语义、一直拿到同一个 pid；
+  ash 的非阻塞回收循环（`showjobs()` 里的 `dowait(0)`）在一个停止的后台作业上空转。
+- **改法**：`kprocess.h` 新增 `uk_p_stopreported`（槽位由 `proc_alloc()` 清零）；
+  `wait4_reap()` 交出停止状态时置位、再次扫描到就 `continue`；`sig_send()` 的
+  SIGCONT/SIGKILL、`sig_deliver()` 恢复路径、`sig_stop()` 每次新停止都清位，
+  所以“同一个进程以后再停一次”仍能再报一次。`libexec/vmlife.c` 新增 `sigstop`
+  用例（pipe 阻塞子进程 → SIGSTOP → WUNTRACED 只取到一次 → `WUNTRACED|WNOHANG`
+  必须 0 → SIGCONT + 喂管道 → 干净收尸）。
+- **证据 1（用例）**：`/bin/vmlife sigstop` → `sigstop PASS (one stop report, clean exit)`。
+- **证据 2（shell 联调）**：交互 sh 里 `/bin/sleep 30 &` 后 `kill -STOP 2`，
+  `jobs` 每次只打一行 `SIGSTOP`、提示符立刻回来、随后 `/bin/date` 正常执行
+  （旧代码这里会空转）。
+- **证据 3（OOM 2/2）**：`vm: first runtime OOM allocation failure`，
+  `failures 0 -> 9`、`0 -> 8`，12 个子进程按序回收，shell 存活并跑通 `ps`/`vmstat`/`date`。
+- **证据 4（千轮 soak）**：8 核 / 1024 MB、586 s、5184 条命令，
+  `pthread 1000/1000`、`aiotest 1000/1000`、**17/17 检查点（30–510 s）**、
+  `TRAP=0 user_fault=0 triple_fault=0 STACK OVERFLOW=0 no prompt=0`、
+  17 次 `vmstat` 全 `as-leaked 0 as-deferred 0 reclaimed 0 pending 0`、`[user exit 0]`。
+  日志 `wt-a/bsd45/build/s574a-soak-20261215-015042.{log,checks}`（未入库）。
+- **证据 5（全量 26 套）**：25 PASSED / 0 FAILED / 1 SKIP（`test_ipl` 是 SKIP）；
+  cherry-pick 到 `main` 后重建，内核 sha256 与分支逐字节相同
+  （`4D3BE92F4146EA0355773EB503603B83338EDAE29B04C61F2345BB17850CAD84`），
+  门禁在 `main` 上重跑一致。
+- 改动文件：`kernel/include/sys/kprocess.h`、`kernel/sys/kern_exit.c`、
+  `kernel/sys/kern_sig.c`、`libexec/vmlife.c`。
+- **顺带记下的既有事实（不是本轮引入）**：后台子进程要等父进程阻塞/让出才第一次
+  被调度（`/bin/sleep 30 &` 的 `execve` 行会晚到，直到 shell 去等下一个前台命令）；
+  `init` 是 `exec` 成 sh 的，所以 sh 的 pid 是 1、第一个子进程是 2。
 
 **截至 S573 的九项状态**
 
@@ -308,13 +349,12 @@
 
 **下次恢复顺序（唯一路径，不要再找别的入口）**
 
-0. 先读本节开头的「▶ 新机器从这里开始」表：剩下 A–E 五项里，A/B/C/D 的草稿在
-   `s574a`–`s574d` 四个分支上（已推双远端），**一行都没编译过**；E 完全没开始。
-   这张表就是唯一待办清单。
-1. 顺序按 A → B → C → D → E：A 最接近完成（内核标记 + `vmlife sig_stop` 用例都写了，
-   只差编译验证与 `jobs.c` 联调），B 只差把 `asnodrain 1` 下的队列填满实测，
-   C/D 还要补设计与用例，E 从零开始。**一项验完再合一项**，`cherry-pick` 到 `main`
-   后重跑门禁，不许几个分支一起合。
+0. 先读本节开头的「▶ 新机器从这里开始」表：A 已封板合入 `main`（`cb8257f`）；
+   剩下 B/C/D/E 由子 agent 在 `wt-b`/`wt-c`/`wt-d`/`wt-e` 推进（B/C/D 草稿在
+   `s574b`–`s574d`，E 从 `main` 开新分支）。那张表就是唯一待办清单。
+1. 顺序按 **B → C → D → E**：B 只差把 `asnodrain 1` 下的队列填满实测；C 还要验
+   KVA 窗口、补 `page_put()` 判定和注入用例；D 要补父子排列用例；E 从零开始。
+   **一项验完再合一项**，`cherry-pick` 到 `main` 后重跑门禁，不许几个分支一起合。
 2. 每项都要走完四件套才算完成：**编过 → 针对性用户态用例 → OOM 2/2 → 千轮 soak
    → 全量 26 套**（`SUMMARY pass 25 fail 0 skip 1`，新增套件另计）。
 3. 用例必须能自己造出并发/竞态形态（`pipemr`/`pipemw`/`sig_stop`/`pglife` 就是模板）——
@@ -366,7 +406,7 @@ git worktree add ..\wt-d -b s574d origin/s574d    # D: pagecache + 父子退出�
 每个 worktree 里先 `build_kernel.ps1`；编过之后再跑用户态用例——
 **这些草稿一行都没验证过**，别把里面的注释当成已完成的事实。
 
-### 一、当前状态（2026-12-14）
+### 一、当前状态（2026-12-15）
 
 - 客户机构建链：S561 → S567 连续七步打通（脚本能力、`execve` 透传环境、
   编译 73/73、JLFS 目录三处 bug、链接、启动、`mkfs.jlfs`、Ubuntu/bash 对齐）；
@@ -374,12 +414,13 @@ git worktree add ..\wt-d -b s574d origin/s574d    # D: pagecache + 父子退出�
 - 当前唯一恢复任务：上方 “★ S574” 节。第 3 项票据/批量屏障已实现并通过
   正常路径和故障注入；第 5 项已覆盖主要缺页、页表、exec 和 CD 窗口分配，
   但不是全部 OOM 路径；第 6 项延迟回收已实现并验证（注入 + OOM + 千轮 soak
-  + 全量 26 套无回归）。
-- **2026-12-14 收工时的待办形态**：主线 `main` = `2449e94`，26 套 25/0/1。
-  剩下 5 项（`sig_stop` 重复报告、延迟回收队列满、第 9 项双重释放位图、
-  pagecache 淘汰/父子退出排列、工作线程槽越界与堆压力）停了子 agent，
-  A–D 的草稿分别留在 `s574a`/`s574b`/`s574c`/`s574d` 分支（双远端都有）、
-  **未编译未验证**，E 为空。细节与恢复动作见 ★ S574 开头的表。
+  + 全量 26 套无回归）；**第 A 项 `sig_stop` 重复报告已封板并合入 `main`
+  `cb8257f`**（2026-12-15）。
+- **2026-12-15 起的分工**：主线 `main` = A 项合入后的 `cb8257f`，内核
+  sha256 `4D3BE92…AD84`，26 套 25/0/1。剩下 B/C/D/E 由子 agent 在
+  `wt-b`/`wt-c`/`wt-d`/`wt-e` 四个工作树并发推进（B/C/D 草稿在
+  `s574b`/`s574c`/`s574d`，E 从 `main` 开新分支），每项验完由 MainAgent
+  逐项 cherry-pick，合并前要重跑门禁。细节见 ★ S574 开头的表。
 - **阻塞/唤醒协议已封板（2026-12-14）**：wait4 的幻影返回（`got 7`）与
   rdstress 挂死是同一条规则的两个半边，规则写成
   [`bsd45/docs/block-wake-protocol.md`](bsd45/docs/block-wake-protocol.md)。
