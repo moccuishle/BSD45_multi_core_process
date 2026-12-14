@@ -98,21 +98,83 @@ hello from a makefile: 20 + 22 = 42 (argc=1)  # 同一次启动里 /bin/make 仍
 `inline`、`long long`、变长数组），PAL 里 2005 年的代码会撞上；处理办法是
 逐条改成 C89，而不是放宽工具链。
 
-## 阶段 C：客机内拿到 C++ 前端（决定 CLR 能否编译）
+## 阶段 C：C++ 前端 —— 路线已改为 cfront 3.0.3 优先（S575-C，2026-12-15 决定）
 
-`clr/` 是 C++，用了 namespace / 异常 / 模板；客机只有 cfront 1.0/1.2/2.0
-（前标准 C++，这些全不支持），也没有 `cc1plus`。所以 CLR 本体在此之前的
-任何"编译成功"都不可信。
+**这条是路线变更，不是补充说明。** 原来的计划是"客机内自举 gcc 2.95.3 拿到
+`cc1plus`"，现在改为：
 
-唯一可行路线：**客机内自举 gcc 2.95.3**（SSCLI 官方 FreeBSD 4.x 组合）——
-它的 C++ 前端 `cp/*.c` 还是用 C 写的，可以用客机的 gcc 2.3.3 + `/bin/make`
-编译出来。需要数小时 QEMU 机时和数百 MB 盘（512 MiB 盘现在有 415 MB 余量，
-必要时把 `-Size` 提到 1 GiB，内核已支持）。
+| 目标 | 用的编译器 | 理由 |
+|---|---|---|
+| PAL 的 5 个 C++ 模块 | **cfront 3.0.3** | 老式 C++，cfront 够用，且 cfront 3.0.3 的**预翻译 C 源码就在仓库里**，用客机 gcc 2.3.3 直接编，分钟级 |
+| `clr/` 本体 | gcc 2.95.3（保留） | 用了 namespace / 异常 / RTTI，cfront 3.0.3 根本不支持 |
 
-## 阶段 D：构建 CLR 与 mscorlib
+### 为什么可以这么改：cfront 3.0.3 的预翻译 C 源码已经在仓库里
+
+`rootfs_overlay/usr/C++ 3.0.3/source/src` 下有 **33 个 `.c` + 16 个 `.h` +
+1 个 `.y`（`parse.y`），共 1.2 MB**：`alloc.c dcl.c dcl2.c dcl3.c dcl4.c del.c
+discrim.c Bits.c Block.h cfront.h` 这些。这是 cfront 3.0.3 发行包里"用 cfront
+自己翻译成 C"的那一份，所以**不需要先有一个 C++ 编译器来引导**，客机的 gcc
+2.3.3 就能编。旁边还有 `incl-master`（头文件）、`Munch`（生成静态构造/析构
+表）、`libSC`、`tools`。
+
+注意：**不能靠 ISO 里那份**。ISO 用 `-iso-level 1` 打包，`C++ 3.0.3` 这种带
+空格和加号的目录名会被压成 8.3，且深于 6 层的目录直接丢弃（构建日志里有
+`mkisofs: Directories too deep ... ignored`）。必须用
+`tools/mk_sscli_jlfs.ps1 -ExtraTree` 打进 JLFS 盘，保持真名。
+
+### cfront 3.0.3 的能力边界（1992 年实现，比 C++98 标准早六年）
+
+支持：类、单/多重继承、虚函数、运算符重载、模板、引用、`const`、重载。
+不支持：**命名空间、异常（try/catch/throw）、RTTI（dynamic_cast/typeid）、
+`static_cast`/`const_cast`/`reinterpret_cast`、`bool` 关键字、STL**。
+
+### 为什么它编不了整个 SSCLI：源码实测统计
+
+用 `static_cast<|const_cast<|reinterpret_cast<|dynamic_cast<`、
+`try {`/`catch (`、`^namespace \w+` 三个模式扫源码，命中文件数：
+
+| 代码区 | 文件数 | 用 try/catch | 用新式转型 | 用 namespace |
+|---|---|---|---|---|
+| `clr/src/vm` | 427 | **80** | **43** | 6 |
+| `clr/src/inc` | 154 | 5 | 11 | 2 |
+| `pal/unix` 的 `.cpp` | 5 | **0** | **0** | **0** |
+
+只 try/catch 一项就有 80 个文件，cfront 3.0.3 完全没有异常机制 —— 所以
+**`clr/` 不能交给 cfront，这条没有替代方案**，gcc 2.95.3 仍然必须做。
+
+### 但 PAL 的 5 个 C++ 模块正好是 cfront 的菜
+
+`pal/unix` 只有 5 个 `.cpp`，就是阶段 B 里为"只有 C 前端"而排除掉的那 5 个：
+
+| 文件 | try/catch | template | bool | 新式转型 |
+|---|---|---|---|---|
+| `debug.cpp` | 0 | 0 | 0 | 0 |
+| `cpp_exceptions.cpp` | 0 | 0 | 0 | 0 |
+| `module.cpp` | 0 | 0 | 0 | 0 |
+| `modulename.cpp` | 0 | 0 | 0 | 0 |
+| `virtual.cpp` | 0 | 0 | 0 | 0 |
+
+一个都没用到 cfront 缺的东西。这 5 个一进归档，`librotor_pal.a` 就从"只有 C"
+变成完整 PAL，阶段 B 之后的链接验证才有意义。
+
+### 判据与交付
+
+1. 客机内用 gcc 2.3.3 编出**能在客机跑的 `cfront` 可执行文件**（含 `Munch`、
+   `parse.y` 用客机 `yacc` 生成），并编一个含 class + 构造函数 + 虚函数的小
+   `.c` 文件，产出可运行的 `a.out`；
+2. `pal/unix` 的 5 个 `.cpp` 进 `librotor_pal.a`，`nm` 能看到 `PAL_*` 的
+   C++ 侧符号；
+3. 明确结论：哪些 C++ 模块 cfront 拿下、哪些留给 gcc 2.95.3。
+
+备选来源（用户提供）：<https://softwarepreservation.computerhistory.org>
+——计算机历史博物馆的软件保存站，有各代 cfront 与旧 Unix 源码，作为卡住时的
+对拍参考，不替代上面的主路径。
+
+## 阶段 D：构建 CLR 与 mscorlib（仍需 gcc 2.95.3）
 
 `clr/src` 的 C++ 编译 + `bcl` 的 C# 用刚编出的 `csc` 自举。多轮，预计 8–12
-小时机时，含至少两轮失败重试。
+小时机时，含至少两轮失败重试。前置条件是阶段 C 里的 gcc 2.95.3 那条路走通
+（cfront 3.0.3 只解决 PAL 的 C++ 模块，`clr/` 进不来）。
 
 ## 明确不做
 
