@@ -940,7 +940,7 @@ extern unsigned page_diag_pt_free;
 extern unsigned page_diag_kstack, page_diag_cd, page_diag_kern, page_diag_aio;
 extern unsigned page_diag_bad_ref, page_diag_bad_free;
 extern unsigned page_diag_tlb_pin, as_diag_deferred, as_diag_reclaimed;
-extern unsigned as_diag_leak, page_diag_oom, page_runtime_ready;
+extern unsigned as_diag_leak, as_diag_qfull, page_diag_oom, page_runtime_ready;
 extern unsigned short *page_ref;
 extern unsigned page_ref_pages;
 /* S574 item 9: free bitmap (1 bit/page) and rejected double-free counter. */

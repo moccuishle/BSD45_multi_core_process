@@ -9,6 +9,7 @@
 #include <sys/errno.h>
 #include <fcntl.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <signal.h>
 #include <unistd.h>
@@ -659,6 +660,53 @@ test_sig_stop(void)
 		printf("vmlife: sigstop PASS (one stop report, clean exit)\n");
 }
 
+/*
+ * S574-B: address-space free burst.
+ *
+ * Every child that exits passes through proc_exit() -> free_address_space(),
+ * i.e. exactly one address-space release per iteration.  With the monitor's
+ * `asnodrain 1` + `tlbfail N` injections in place each of those releases
+ * fails its TLB barrier and is pushed onto the 32-entry deferred-reclaim
+ * queue; once the queue is full the "as-qfull:" fallback is taken for real.
+ * This probe exists only to drive that path from a controlled experiment; no
+ * normal test uses it.
+ * 中文：每次子进程退出都走一次 free_address_space()；配合 monitor 的
+ * asnodrain/tlbfail 注入，可以把 32 深的待回收队列真填满、打到队列满降级
+ * 路径。只给受控试验用，常规测试不调用。
+ */
+static void
+test_asfree(int n)
+{
+	pid_t pid;
+	char *p;
+	int i, made = 0;
+
+	if (n <= 0)
+		n = 1;
+	printf("vmlife: asfree start n %d\n", n);
+	for (i = 0; i < n; i++) {
+		pid = fork();
+		if (pid < 0) {
+			printf("vmlife: asfree fork FAIL at %d\n", i);
+			failures++;
+			return;
+		}
+		if (pid == 0) {
+			/* Touch one private page so the AS is not trivially empty. */
+			p = (char *)mmap((caddr_t)0, 4096,
+			    PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE,
+			    -1, (off_t)0);
+			if (p != (char *)-1)
+				p[0] = 'A';
+			_exit(0);
+		}
+		if (wait_child(pid) < 0)
+			return;
+		made++;
+	}
+	printf("vmlife: asfree done %d\n", made);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -668,6 +716,8 @@ main(int argc, char **argv)
 		test_stack_guard();
 	} else if (argc > 1 && strcmp(argv[1], "oom") == 0) {
 		test_oom_survival();
+	} else if (argc > 1 && strcmp(argv[1], "asfree") == 0) {
+		test_asfree(argc > 2 ? atoi(argv[2]) : 40);
 	} else if (argc > 1 && strcmp(argv[1], "pipemr") == 0) {
 		test_pipe_multireader();
 	} else if (argc > 1 && strcmp(argv[1], "pipemw") == 0) {

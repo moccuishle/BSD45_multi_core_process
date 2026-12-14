@@ -95,6 +95,8 @@ unsigned page_diag_kstack, page_diag_cd, page_diag_kern, page_diag_aio;
 /* S572: invalid/double releases are quarantined, never put on the free list. */
 unsigned page_diag_bad_ref, page_diag_bad_free;
 unsigned page_diag_tlb_pin, as_diag_deferred, as_diag_reclaimed, as_diag_leak;
+/* S574-B: address spaces dropped because the deferred-reclaim queue was full. */
+unsigned as_diag_qfull;
 
 
 /* 中文：把物理地址换算为 COW 引用计数表索引，超出表覆盖范围返回 0 */

@@ -144,7 +144,7 @@ mem_report(void)
 	    page_diag_pt, page_diag_pt_free);
 	printf("mem: pools kstack %d cd %d kern %d aio %d\n",
 	    page_diag_kstack, page_diag_cd, page_diag_kern, page_diag_aio);
-	printf("mem: S574 oom %d tlb-pinned %d as-deferred %d reclaimed %d leaked %d\n",
+	printf("mem: S574 oom %d tlb-pinned %d as-deferred %d reclaimed %d leaked %d qfull %d\n",
 	    page_diag_oom, page_diag_tlb_pin, as_diag_deferred,
-	    as_diag_reclaimed, as_diag_leak);
+	    as_diag_reclaimed, as_diag_leak, as_diag_qfull);
 }
