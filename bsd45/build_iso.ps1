@@ -282,10 +282,21 @@ if (Test-Path $ovl) {
         # that restrict Remove-Item).
         if ($_.Name -eq ".keep") { return }
         if ($_.PSIsContainer) {
-            Copy-Item $_.FullName "$isodir\$($_.Name)" -Recurse -Force
+            # S574: merge the directory's contents instead of copying the
+            # directory itself.  /bin and /sbin already exist by now (they were
+            # filled with SH.ELF & friends above), and Copy-Item of a directory
+            # whose destination exists creates a nested copy - that is how
+            # rootfs_overlay/bin/make ended up at /bin/bin/make and never became
+            # runnable in the guest.
+            # 中文：这里要把目录内容合并进去，不能复制目录本身。/bin、/sbin 此时
+            # 已经存在，Copy-Item 会把目录复制成嵌套的 /bin/bin，make 就是这样
+            # 掉进 /bin/bin 里、客机里找不到的。
+            $dst = Join-Path $isodir $_.Name
+            if (!(Test-Path $dst)) { New-Item -ItemType Directory -Force -Path $dst | Out-Null }
+            Copy-Item (Join-Path $_.FullName "*") $dst -Recurse -Force
             # nested .keep placeholders: rename in place (empty files, harmless
             # but keep them out of the ISO name space) without deleting.
-            Get-ChildItem "$isodir\$($_.Name)" -Recurse -Filter ".keep" -Force -ErrorAction SilentlyContinue |
+            Get-ChildItem $dst -Recurse -Filter ".keep" -Force -ErrorAction SilentlyContinue |
                 ForEach-Object { Rename-Item $_.FullName ".keep.skip" -Force -ErrorAction SilentlyContinue }
         } else {
             Copy-Item $_.FullName "$isodir\$($_.Name)" -Force

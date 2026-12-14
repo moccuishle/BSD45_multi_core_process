@@ -61,6 +61,6 @@ bsd45/tools/bsdsrc/
 bsd45/tools/hostbin/
 
 # ---- third-party source trees staged into the guest (SSCLI 2.0 etc.) ----
-bsd45/rootfs_overlay/usr/src/
+bsd45/rootfs_overlay/usr/src/*
 !bsd45/rootfs_overlay/usr/src/make/
 bsd45/third_party/
