@@ -170,6 +170,47 @@ discrim.c Bits.c Block.h cfront.h` 这些。这是 cfront 3.0.3 发行包里"用
 ——计算机历史博物馆的软件保存站，有各代 cfront 与旧 Unix 源码，作为卡住时的
 对拍参考，不替代上面的主路径。
 
+### 阶段 C 补充：EDG 前端已开源（2026-09-30），但它救不了自举这一步
+
+用户提供的线索：Edison Design Group 的 C/C++ 前端已于 2026-09-30 公开源码
+（Apache-2.0 + LLVM exception，由 C++ Alliance 做非营利托管）。这是一件真事，
+也确实和我们相关，但**它不能替代 gcc 2.95.3 自举**，原因写在它的构建要求里。
+
+链接（全部为本节判断的依据）：
+
+| 用途 | 链接 |
+|---|---|
+| 源码仓库 | <https://github.com/edgcpp/compiler> |
+| 项目主页 / 过渡说明 | <https://edgcpp.org/> 、<https://edgcpp.org/announcement/> |
+| **构建要求（关键证据）** | <https://github.com/edgcpp/compiler/blob/main/BUILD.md> |
+| README（含 C 后端说明） | <https://github.com/edgcpp/compiler/blob/main/README.md> |
+| C++ Alliance 的接收说明 | <https://cppalliance.org/newsmedia/video-gallery/saving-four-decades-of-c-compiler-engineering/> |
+| 社区关于 "TinyCC → EDG → GCC" 自举链的讨论 | <https://logs.guix.gnu.org/bootstrappable/2026-10-01.log> |
+| 旧 C++/cfront 源码 | <https://softwarepreservation.computerhistory.org> |
+
+`BUILD.md` 原文要求（不是转述）：Python 3.6+、CMake 3.19+，以及
+**g++ 5.2.0 / clang 3.4 / MSVC 2017 或更新**；最省事的构建方式是
+`g++ -std=c++14 *.c`。README 同时说明它自带 **C 代码生成后端**、C++ 源码
+转换后端、prelinker、IL 读写工具、demangler。
+
+于是三条路线，逐条判定：
+
+| 路线 | 前置条件 | 是否满足"客机内编译"硬约束 | 结论 |
+|---|---|---|---|
+| **A. 客机内直接用 EDG 替掉 gcc 2.95.3** | 客机内先有 C++14 编译器（g++ ≥ 5.2） | 不成立 | **不可行**：客机现在连 C++98 都没有，这是"鸡生蛋"，EDG 比 gcc 2.95.3 要求更高，不是更低 |
+| **B. 宿主跑 EDG，把 CLR 的 C++ 翻成 C，再进客机用 gcc 2.3.3 编** | 宿主有 C++14 工具链（本机 msys2 就有） | **不成立**（前端在 Windows 跑） | 只能作为"客机内实在走不通"时的兜底，且要先验证 EDG 产出的 C 是什么方言——多半用到 C99/C11，客机 gcc 2.3.3 未必吃得下 |
+| **C. 等客机有了 gcc 4.x，再在客机内构建 EDG** | gcc 2.95.3 → gcc 3.4 → gcc 4.x 三级自举完成后 | 成立 | **可行但滞后**：这是"以后把 C++ 从 C++98 升到 C++20"的升级路线，不是现在这一关的解法 |
+
+另外要澄清一件常被误解的事：**EDG 不是"可以摘出来补进 cfront 的模块"**。它是
+独立完整的前端（自己的符号表与中间表示），与 cfront 3.0.3 那种"边解析边翻译
+成 C"的直译式架构没有接口可接。所以"参考 EDG 源码给 cfront 补 namespace /
+异常 / RTTI"在工程上等于重写，不是移植。
+
+净结论：**主路径不变 —— 客机内自举 gcc 2.95.3 拿 C++98，cfront 3.0.3 只负责
+PAL 那 5 个 `.cpp`。** EDG 记录为两件事：① 阶段 C 之后"升级到 C++20"的长期
+路线（路线 C）；② 若客机内路线彻底失败，宿主侧用它的 C 后端做兜底翻译
+（路线 B，需用户明确同意打破"客机内编译"这条约束）。
+
 ## 阶段 D：构建 CLR 与 mscorlib（仍需 gcc 2.95.3）
 
 `clr/src` 的 C++ 编译 + `bcl` 的 C# 用刚编出的 `csc` 自举。多轮，预计 8–12
