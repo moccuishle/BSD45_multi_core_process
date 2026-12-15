@@ -48,6 +48,19 @@ $env:GIT_SSH_COMMAND = '"C:/Users/Administrator/.workbuddy/binaries/PortableGit/
 | D | `clr/` + `bcl` 构建，`csc` 编 `hello.cs` | 未开始 |
 
 **下一步：用 `cfe` 编 `hello.cpp`（namespace + 异常 + 模板）→ C → gcc → `a.out`（§4.3 判据）。**
+（2026-12-16 进展：`hello.cpp`（namespace，`N::add(1,2)`）已过：`cfe --gen_c_file_name=hello.int.c hello.cpp`
+→ gcc 2.3.3 编 hello.int.c + `void _main(){}` stub → 运行退出码 0。注意生成 C 的文件名必须以 `.int.c`
+结尾（`GEN_C_FILE_SUFFIX`，否则 `cfe` 报 `invalid C output file`），生成的 main 开头会调 `_main()`
+（EDG lib_src/main.c 的 `_main` 负责静态构造，目前用 stub 顶着，还没编 lib_src）。）
+
+**2026-12-16 重大 bug（已修）：stderr 全丢 → cfe 静默退出 4。** 宿主（i686-w64-mingw32-gcc -m32）
+和客机（gcc 2.3.3）对齐 `off_t`（long long）不同：宿主 struct FILE = 104 字节，客机 = 100 字节
+（fpos_t/off_t 尾部对齐差 4）。客机程序里 `&__sF[2]` 偏 8 字节 → `fprintf(stderr, ...)` 把坏 FILE
+交给 libc，返回 -1 什么都不打；cfe 所有诊断走 stderr，所以 `--version` 也只看到退出码 4。
+修法：`libc/include/stdio.h` 的 FILE 末尾加 `char _bsd45_pad[4];`（两边都 104）。**以后凡是
+带 long long 的公共 struct 都要确认宿主/客机 sizeof 一致。** 修后重建 libc + ISO + edg.jlfs，
+客机重新编 cfe（`EDG30_COMPILE_DONE` / `EDG30_LINK_DONE` / `EDGDONE rc=0`），`cfe --version`
+打印 "Edison Design Group C/C++ Front End, version 3.0"。诊断日志：probe-18/19/20/21.log。
 
 补充（2026-12-16，阶段 C 过程里补的 libc 缺口，均已入库）：
 - `libc/include/malloc.h` 新建（只声明 `valloc`）；`libc/include/sys/dirent.h` 加 `_SYS_DIRENT_H_` guard；

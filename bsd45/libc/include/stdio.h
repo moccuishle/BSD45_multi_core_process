@@ -144,6 +144,20 @@ typedef	struct __sFILE {
 	volatile int _lock;	/* 0 free, 1 held */
 	volatile int _lockown;	/* holder's thread id */
 	volatile int _lockdepth;/* recursive acquire count */
+	/*
+	 * BSD45: sizeof(FILE) must be identical for the host-built libc
+	 * (i686-w64-mingw32-gcc -m32 -std=gnu89) and for guest-built programs
+	 * (gcc 2.3.3).  _offset is an off_t (quad_t = long long): the host
+	 * ABI aligns it to 8 so the struct ends up 104 bytes, while gcc 2.3.3
+	 * aligns it to 4 and the struct is 100.  That 4-byte stride mismatch
+	 * put &__sF[2] 8 bytes off in guest code, so fprintf(stderr, ...)
+	 * handed libc a bogus FILE and printed nothing (r=-1); EDG's cfe
+	 * therefore exited with RC_CATASTROPHE and no diagnostic at all.
+	 * The explicit pad makes both compilers produce 104.
+	 * 中文：这个 pad 让宿主和客机算出的 sizeof(FILE) 都是 104（差在
+	 * off_t 的对齐：宿主 8、gcc 2.3.3 为 4）。
+	 */
+	char	_bsd45_pad[4];
 } FILE;
 
 __BEGIN_DECLS
