@@ -3,6 +3,7 @@
  * 由 usermode.c 按 4.5BSD 模块拆分，逻辑与拆分前逐行等价。
  */
 #include <sys/um_private.h>
+#include <sys/kdebug.h>
 
 /* static forward declarations (same file only) */
 static int wait4_reap(struct process *self, int want, unsigned statusp, int options, struct sysregs *r);
@@ -381,7 +382,7 @@ proc_exit(int code)
 		 * 起来监视器就没了，否则 soak 结束时的 switch 计数只能靠"CPU0
 		 * 第一次空转"去猜。§7.7 的 A/B 对比用的正是这些数字。
 		 */
-		if (smp_enabled && ncpu > 1)
+		if (debug_kernel && smp_enabled && ncpu > 1)
 			smp_print();
 		for (;;)
 			hal_cpu_halt();

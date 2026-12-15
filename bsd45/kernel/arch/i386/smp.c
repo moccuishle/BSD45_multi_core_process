@@ -596,7 +596,7 @@ spin_lock(struct spinlock *lk)
 		 * 探针：永不释放的锁会把每个需要它的核卡死（且关中断），整机静默、
 		 * 什么日志都没有。这里把持有者打出来，而不是在黑暗里无限自旋。
 		 */
-		if (++spins == 20000000) {
+		if (++spins == 200000000) {
 			/*
 			 * Never print twice: if the wedged lock *is* the console
 			 * lock, the printf below would recurse into this same
@@ -611,7 +611,7 @@ spin_lock(struct spinlock *lk)
 			}
 			spins = 0;
 		}
-		__asm __volatile("pause");	/* spin hint */
+		__asm __volatile("nop");	/* spin hint: QEMU TCG */
 	}
 }
 
@@ -807,7 +807,7 @@ qspin_lock(struct qspinlock *lk)
 			    "(recursive or too deep)\n", me, lk);
 		}
 		for (;;)
-			__asm __volatile("pause");
+			__asm __volatile("nop");
 	}
 	n = &qspin_nodes[idx];
 	/*
@@ -873,7 +873,7 @@ qspin_lock(struct qspinlock *lk)
 		 * contended lock never gets near 20M pauses.
 		 * 探针：与 spin_lock() 同理，永不释放的锁会变成 7 个静默的核。
 		 */
-		if (++spins == 20000000) {
+		if (++spins == 200000000) {
 			if (!qs_stuck) {
 				struct kthread *ct = cur_proc_kthread();
 
@@ -888,7 +888,7 @@ qspin_lock(struct qspinlock *lk)
 			}
 			spins = 0;
 		}
-		__asm __volatile("pause");
+		__asm __volatile("nop");
 	}
 	qs_spins += spins;
 	lk->ql_node = idx;
@@ -965,7 +965,7 @@ qspin_unlock(struct qspinlock *lk)
 		}
 		qs_waitsucc++;
 		while ((next = n->qn_next) < 0)
-			__asm __volatile("pause");
+			__asm __volatile("nop");
 	}
 	/*
 	 * Direct handoff: clear the successor's flag.  It is the only core
@@ -1598,10 +1598,44 @@ pit_counter(void)
 	return ((hi << 8) | lo);
 }
 
+/*
+ * Wait for one PIT channel-0 reload edge.
+ *
+ * Mode 2 counts DOWN from the divisor to 1 and reloads; consecutive reads
+ * normally satisfy cur <= prev.  A reload makes cur jump from ~1 to the
+ * divisor, so cur > prev is the edge.  The old calibration accumulated
+ * (prev - cur) & 0xffff and treated that jump as +53607 counts, which made
+ * the "10 ms" loop exit after a random fraction of a PIT period.  The
+ * measured LAPIC period then came out up to 46x too small, so the AP LAPIC
+ * timer fired thousands of times per second; the tick handler outlasted the
+ * period and every iret to ring 3 was interrupted before one instruction
+ * completed - user threads froze at whatever instruction they were executing
+ * (the visible symptom: cc1 stuck on fldz/fmuls in atof("0")).  Detect the
+ * reload edge properly and measure one whole PIT period instead.
+ * 中文：等一个 PIT 通道 0 重载沿。模式 2 从除数递减到 1 后重载，相邻读通常 cur<=prev；
+ * 重载时 cur 从约 1 跳到除数，即 cur>prev。旧校准把这一跳按 (prev-cur)&0xffff 算成
+ * +53607，循环会在一个 PIT 周期的随机一小段后退出，LAPIC 周期被测小到 1/46，
+ * 定时器每秒触发数千次；tick 处理时间超过周期后每次 iret 到 ring3 还没执行一条
+ * 指令就再次被打断，用户线程冻结在当前指令（现象就是 cc1 卡在 atof("0") 的
+ * fldz/fmuls）。这里改为正确检测重载沿，测量完整一个 PIT 周期。
+ */
+static void
+pit_wait_wrap(void)
+{
+	unsigned prev = pit_counter(), cur;
+
+	for (;;) {
+		cur = pit_counter();
+		if (cur > prev)
+			return;
+		prev = cur;
+	}
+}
+
 unsigned
 lapic_timer_calibrate(void)
 {
-	unsigned div, prev, cur, acc, c0, c1;
+	unsigned c0, c1, t0, t1;
 
 	if (lapic_va == 0)
 		return (0);
@@ -1609,32 +1643,20 @@ lapic_timer_calibrate(void)
 	lapic_write(LAPIC_LVT_TIMER, 0x10000);	/* masked: no interrupt */
 	lapic_write(LAPIC_TIMER_INIT, 0xffffffffu);
 
-	div = PIT_CAL_FREQ / 100;		/* one 100 Hz tick, in PIT counts */
-	/* Wait for a reload edge so the accumulation below starts clean. */
-	prev = pit_counter();
-	while ((cur = pit_counter()) == prev)
-		;
-	prev = cur;
+	/* One full PIT period (10 ms at 100 Hz) between two reload edges. */
+	pit_wait_wrap();
 	c0 = lapic_read(LAPIC_TIMER_CUR);
-	{
-		unsigned t0 = hal_rdtsc();
-
-		for (acc = 0; acc < div;) {
-			cur = pit_counter();
-			acc += (prev - cur) & 0xffff;	/* mode 2 counts down and wraps */
-			prev = cur;
-		}
-		/*
-		 * S440: the same 10 ms of PIT time gives the TSC rate the IPI
-		 * timeout needs.  Measured here because this is the only place
-		 * that has a trusted wall-clock reference and runs with
-		 * interrupts off.
-		 * 中文：同样这 10ms PIT 时间顺带量出 TSC 速率，供 IPI 超时用。
-		 * 选在这里是因为全树只有这里既有可信的墙钟参考、又关着中断。
-		 */
-		tsc_per_ms = (hal_rdtsc() - t0) / 10u;
-	}
+	t0 = hal_rdtsc();
+	pit_wait_wrap();
 	c1 = lapic_read(LAPIC_TIMER_CUR);
+	t1 = hal_rdtsc();
+	/*
+	 * S440: the same 10 ms of PIT time gives the TSC rate the IPI timeout
+	 * needs.  Measured here because this is the only place that has a
+	 * trusted wall-clock reference and runs with interrupts off.
+	 * 中文：同样这 10ms PIT 时间顺带量出 TSC 速率，供 IPI 超时用。
+	 */
+	tsc_per_ms = (t1 - t0) / 10u;
 
 	lapic_write(LAPIC_LVT_TIMER, 0x10000);
 	lapic_write(LAPIC_TIMER_INIT, 0);

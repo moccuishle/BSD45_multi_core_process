@@ -10,6 +10,7 @@
  */
 #include <sys/param.h>
 #include <sys/systm.h>
+#include <sys/kdebug.h>
 #include <sys/errno.h>
 #include <sys/smp.h>
 #include <sys/platform.h>		/* S512: hal_pmap_pte_frame() */
@@ -72,9 +73,10 @@ tmpfs_map_print(const char *tag, struct tmpfs_map_snap *s)
 	if (tmpfs_map_probe_hits >= 16)
 		return;
 	tmpfs_map_probe_hits++;
-	printf("tmpfs: %s node %d pa %x va %x pteframe %x size %u %s\n",
-	    tag, s->node, s->pa, s->va, s->pte, s->size,
-	    s->pte == s->pa ? "same-page" : "REPOINTED");
+	if (debug_kernel)
+		printf("tmpfs: %s node %d pa %x va %x pteframe %x size %u %s\n",
+		    tag, s->node, s->pa, s->va, s->pte, s->size,
+		    s->pte == s->pa ? "same-page" : "REPOINTED");
 }
 
 #define	TMPFS_MAXNODES	16

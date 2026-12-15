@@ -108,9 +108,9 @@ _cpu_sti:
  * forbids.  The pair must stay a single routine: an interrupt arriving
  * between an sti and a hlt would otherwise be serviced and then the CPU
  * would sleep through the following tick.
- * S432：调度器空闲循环原先在 kernel/sys/usermode.c 里内联 `sti; hlt`，
- * 违反 asmble.md。两者必须成对且不可分割——若中断落在 sti 与 hlt 之间，
- * 处理完就会一直睡到再下一个时钟。
+ * S432??????????? kernel/sys/usermode.c ??? `sti; hlt`?
+ * ?? asmble.md??????????????????? sti ? hlt ???
+ * ????????????????
  */
 	.globl	_cpu_idle
 	.align	4
@@ -256,8 +256,14 @@ _npx_set_control:
 	.text
 	.globl	_cpu_relax
 	.align	4
+/*
+ * S474: QEMU TCG turns a guest PAUSE into a helper/halt-style exit.
+ * Callers such as ipi_wait_tickets() spin with interrupts off, so halting
+ * here wedges that vCPU until an event that can never be delivered.
+ * Use a plain nop as the spin hint on this port (same change as smp.c).
+ */
 _cpu_relax:
-	pause
+	nop
 	ret
 
 	.globl	_cpu_wbinvd

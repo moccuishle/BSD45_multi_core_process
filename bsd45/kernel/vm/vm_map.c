@@ -288,7 +288,7 @@ free_as_now(unsigned pdpa, const char *tag)
 	 * 也就是它还在跑时地址空间就被释放了。这里打印调用者与受害者，
 	 * 下次 soak 直接给出凶手，不必再靠推断。
 	 */
-	printf("free_address_space %x tag %s cur pd %x pid %d\n",
+	KDEBUG("free_address_space %x tag %s cur pd %x pid %d\n",
 	    pdpa, tag, cur != 0 ? cur->uk_pd : 0,
 	    cur != 0 ? cur->uk_pid : -1);
 

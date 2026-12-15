@@ -6,11 +6,12 @@
 `buildall` / `makefile.in` 只用到 make 的一个规矩子集，所以这里直接对着 BSD45
 的 libc 把那个子集实现出来。
 
-- 源码：`bsd45/libexec/usr.bin/make/make.c`（纯 C89，纯 ASCII，客机自己的 gcc 也能编；
+- 源码：`bsd45/rootfs_overlay/usr/make/make.c`（纯 C89，纯 ASCII，客机自己的 gcc 也能编；
   打包后客机里只有自测工程 `test/`，源码本身不进 ISO）
 - 二进制：`/bin/make`（由 `bsd45/tools/build_make.ps1` 交叉链接后放进
   `rootfs_overlay/bin/make`，打包进 ISO 与 JLFS rootfs）
-- 自测工程：`/usr/src/make/test/`（仓库内 `bsd45/rootfs_overlay/usr/src/make/test/`）
+- 自测工程：`/usr/make/test/`（仓库内 `bsd45/rootfs_overlay/usr/make/test/`；另有 ISO 探针工程
+  `bsd45/rootfs_overlay/usr/src/make/test/`，客机内路径 `/usr/src/make/test/`）
 
 ## 用法
 

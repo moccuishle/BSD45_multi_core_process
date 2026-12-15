@@ -70,3 +70,6 @@ bsd45/third_party/
 /edg30/
 /bsd45/work-d/
 /edg_tags/
+
+# ---- local SSCLI 2.0 source tree (175 MB, unpacked from Desktop zip; not stored in git) ----
+bsd45/rootfs_overlay/usr/shared-source-cli-2.0-master/

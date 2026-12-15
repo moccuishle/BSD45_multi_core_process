@@ -40,16 +40,31 @@ This is the version for BSD45 (4.4BSD-Lite2, i386, gcc 2.3.3, strict C89).
 #define TARG_BIT_FIELD_CONTAINER_SIZE (-1)
 #define ALLOW_NON_INT_BIT_FIELD_BASE_TYPE_IN_GENERATED_C TRUE
 
-#define LONG_LONG_ALLOWED 0
+/* BSD45: guest gcc 2.3.3 does accept `long long` (probe-24: compiles and runs),
+   and the libc headers (int64_t, quad_t, off_t) need it in C++ mode. */
+#define LONG_LONG_ALLOWED 1
 #define INTEGER_VALUE_REPR_IS_A_HOST_INTEGER 1
-#define TYPE_FOR_AN_INTEGER_VALUE unsigned long
-#define TYPE_FOR_A_SIGNED_INTEGER_VALUE long
-#define PRINTF_FORMAT_FOR_SIGNED_INTEGER_VALUE   "%ld"
-#define PRINTF_FORMAT_FOR_UNSIGNED_INTEGER_VALUE "%lu"
-#define PRINTF_FORMAT_FOR_HEX_INTEGER_VALUE      "%lx"
-#define MAX_INTEGER_VALUE 2147483647L
+#define TYPE_FOR_AN_INTEGER_VALUE unsigned long long
+#define TYPE_FOR_A_SIGNED_INTEGER_VALUE long long
+#define PRINTF_FORMAT_FOR_SIGNED_INTEGER_VALUE   "%qd"
+#define PRINTF_FORMAT_FOR_UNSIGNED_INTEGER_VALUE "%qu"
+#define PRINTF_FORMAT_FOR_HEX_INTEGER_VALUE      "%qx"
+#define MAX_INTEGER_VALUE 9223372036854775807LL
 #define MIN_INTEGER_VALUE (-MAX_INTEGER_VALUE-1)
-#define MAX_UNSIGNED_INTEGER_VALUE 4294967295UL
+#define MAX_UNSIGNED_INTEGER_VALUE 18446744073709551615ULL
+
+/* BSD45: C++98 feature defaults for the C-generating back end (the upstream
+   default is FALSE unless a C++-generating back end is used).  Without this
+   every try/catch/throw and every throw() spec is rejected with
+   "support for exception handling is disabled". */
+#define DEFAULT_EXCEPTIONS_ENABLED TRUE
+
+/* BSD45: host float math must use double + libc strtod().  The long double
+   host path goes through sscanf("%Lf")/sprintf("%Le"), and BSD45 libc's
+   long double formatting turns every literal like 0.0 into "floating
+   constant is out of range". */
+#define USE_LONG_DOUBLE_FOR_HOST_FP_VALUE 0
+#define LONG_DOUBLE_AS_DOUBLE_IN_GENERATED_C FALSE
 
 
 /******************************************************************************

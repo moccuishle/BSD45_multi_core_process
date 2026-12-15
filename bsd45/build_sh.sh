@@ -492,7 +492,7 @@ if [ "$target" = "sh" ]; then
 	# rmdir / fdbench / cpubench were missing here; the PS build compiles them,
 	# and build_iso.ps1 ships them as RMDIR / FDBENCH / CPUBENCH on the ISO.
 	tools=(echo ls cat mkdir rmdir kill sleep rm cp mv wc grep head tail df mount
-	       ps uname true false date vmstat mmaptest subtest pthread schedtest
+	       ps uname kdebug true false date vmstat mmaptest subtest pthread schedtest
 	       pthpreempt pthmain aiotest rdstress uring spin cowtest crash badptr ipctest
 	       proctest fdbench cpubench mkfs.jlfs)
 	for tool in "${tools[@]}"; do

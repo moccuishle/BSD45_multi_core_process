@@ -8,6 +8,9 @@
 /* static forward declarations (same file only) */
 static int path_arg(unsigned uptr, char *buf, unsigned len);
 
+/* S575: runtime KDEBUG switch, default from compile-time DEBUG_KERNEL. */
+int	debug_kernel = DEBUG_KERNEL;
+
 
 /* --------------------------------------------------------------- syscalls */
 /* Absolutize a path argument once, here in the syscall layer. */
@@ -1636,6 +1639,15 @@ bsd45_syscall(struct sysregs *r)
 		tf_ret(r) = (unsigned)(cur_thread != 0 ?
 		    sched_effective_prio(cur_thread) : PRI_NORMAL);
 		break;
+	case 448: {			/* kdebug(on): toggle KDEBUG prints (arg -1 = query) */
+		int mode = (int)tf_arg1(r);
+		int old = debug_kernel;
+
+		if (mode == 0 || mode == 1)
+			debug_kernel = mode;
+		tf_ret(r) = (unsigned)old;
+		break;
+	}
 	case 451: {			/* tgkill(tid, sig) - thread-directed */
 		int tid = (int)tf_arg1(r), sig = (int)tf_arg2(r);
 		struct kthread *t;

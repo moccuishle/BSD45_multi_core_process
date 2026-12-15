@@ -186,3 +186,5 @@
 #define	SYS_shmctl	229
 #define	SYS_shmdt	230
 #define	SYS_shmget	231
+/* BSD45 extension: kdebug(on) -> previous state; -1 queries */
+#define	SYS_kdebug	448

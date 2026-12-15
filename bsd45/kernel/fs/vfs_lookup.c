@@ -83,13 +83,29 @@ open_resolve(const char *path, int flags, struct vnode **vpp)
 	 * 就是空操作，enter() 不是。
 	 */
 	int held = smp_bkl_held();
+	int took = 0;
 
-	if (nobkl && held)
+	/*
+	 * open(2) is dispatched on the BKL-free path, so `held' can be 0 here.
+	 * On a backend with its own locking (ISO9660/tmpfs) the walk runs
+	 * unlocked (nobkl).  On JLFS/FFS it must run inside the BKL even when
+	 * the caller came in without it: otherwise parallel opens corrupt the
+	 * backend's static buffers and see ENOENT for files that exist.  Take
+	 * the BKL for the walk and drop it again before returning to the
+	 * bkl-free dispatcher (which will not call smp_bkl_exit()).
+	 */
+	if (!nobkl && !held) {
+		smp_bkl_enter();
+		took = 1;
+	} else if (nobkl && held) {
 		smp_bkl_drop();
+	}
 	rv = vfs_namei(path, &vp);
 	if (rv < 0 && (flags & O_CREAT))
 		rv = vfs_create(path, 0, &vp);
-	if (nobkl && held)
+	if (took)
+		smp_bkl_drop();
+	else if (nobkl && held)
 		smp_bkl_enter();
 	if (rv < 0)
 		return (rv);

@@ -13,6 +13,7 @@
 #include <sys/param.h>
 #include <sys/systm.h>
 #include <sys/types.h>
+#include <sys/smp.h>
 
 #include "arch/io.h"
 #include <ata.h>
@@ -56,6 +57,21 @@
 
 static int ata_found = 0;
 static unsigned ata_nsectors = 0;	/* capacity from IDENTIFY (LBA28) */
+
+/*
+ * SMP: one lock for the whole primary IDE channel.  A PIO command is an
+ * ordered sequence of writes to the shared task file (features, LBA, drive,
+ * command), polling STATUS, then 256 word reads/writes.  Two CPUs doing that
+ * at once interleave their register writes: one sees DRQ/ERR left by the
+ * other, calls ata_setup_lba() which fails, then ata_recover() resets the
+ * channel under the first CPU's feet and eventually marks the disk lost
+ * ("ata_read: setup failed ... ata: disk lost after error recovery").
+ * read(2) runs with the BKL dropped (page-cache fills), so the disk is
+ * reached from several CPUs concurrently; this lock has to be in the driver.
+ * Recursive because ata_recover() calls ata_reset()/ata_probe() while the
+ * outer command still holds the channel.
+ */
+static struct qspinlock ata_lock = { 0, -1, -1, 0, QSPIN_RECURSIVE };
 
 /* 中文：连续四次虚拟读取状态寄存器，使 ATA 设备在两次写操作之间稳定下来。 */
 /* EN: Four dummy status reads to let the ATA device settle between writes. */
@@ -125,8 +141,8 @@ ata_select(void)
 /* EN: Detect a plain ATA hard disk on primary master via IDENTIFY DEVICE. Returns 0 and caches
  * capacity if present, else -1.
  */
-int
-ata_probe(void)
+static int
+ata_probe_locked(void)
 {
 	unsigned short id[256];
 	int i, st;
@@ -173,6 +189,17 @@ ata_probe(void)
 	return (0);
 }
 
+int
+ata_probe(void)
+{
+	int r;
+
+	qspin_lock(&ata_lock);
+	r = ata_probe_locked();
+	qspin_unlock(&ata_lock);
+	return (r);
+}
+
 /* 中文：对 ATA 通道执行软件复位（SRST），清除 ATAPI IDENTIFY PACKET 遗留的 ERR/ABRT 与 DRQ
  * 状态，避免后续 PIO 写被 QEMU 以 ERR=0x04 中止。
  */
@@ -185,6 +212,7 @@ ata_reset(void)
 {
 	int i;
 
+	qspin_lock(&ata_lock);
 	hal_outb(ATA_CTL, 0x04);		/* SRST, nIEN */
 	for (i = 0; i < 1000; i++)
 		(void)hal_inb(ATA_IO + ATA_STATUS);
@@ -192,6 +220,7 @@ ata_reset(void)
 	for (i = 0; i < 1000; i++)
 		(void)hal_inb(ATA_IO + ATA_STATUS);
 	ata_found = 0;
+	qspin_unlock(&ata_lock);
 }
 
 /* 中文：若 ata_probe() 已检测到磁盘则返回非零值。 */
@@ -249,8 +278,8 @@ ata_setup_lba(unsigned lba, int nsec)
 /* EN: Read nsec 512-byte sectors starting at lba into buf; 0 on success, -1 on error. One
  * sector per command keeps the PIO loop simple.
  */
-int
-ata_read(unsigned lba, unsigned nsec, void *buf)
+static int
+ata_read_locked(unsigned lba, unsigned nsec, void *buf)
 {
 	unsigned char *p = buf;
 	unsigned n;
@@ -301,6 +330,17 @@ ata_read(unsigned lba, unsigned nsec, void *buf)
 	return (0);
 }
 
+int
+ata_read(unsigned lba, unsigned nsec, void *buf)
+{
+	int r;
+
+	qspin_lock(&ata_lock);
+	r = ata_read_locked(lba, nsec, buf);
+	qspin_unlock(&ata_lock);
+	return (r);
+}
+
 /* 中文：轮询状态寄存器，等待 BSY 清零且 DRQ 置位（或出现 ERR）；数据就绪返回 0，出错返回 -1。 */
 /* EN: Wait until BSY clears and DRQ sets (or ERR), polling STATUS. Returns 0 ready-for-data,
  * -1 error.
@@ -339,8 +379,8 @@ ata_wait_complete(void)
 
 /* 中文：从 buf 写入 nsec 个 512 字节扇区到从 lba 开始的位置；成功返回 0，出错返回 -1。 */
 /* EN: Write nsec 512-byte sectors from buf starting at lba; 0 on success, -1 on error. */
-int
-ata_write(unsigned lba, unsigned nsec, const void *buf)
+static int
+ata_write_locked(unsigned lba, unsigned nsec, const void *buf)
 {
 	const unsigned char *p = buf;
 	unsigned n;
@@ -399,4 +439,15 @@ ata_write(unsigned lba, unsigned nsec, const void *buf)
 		p += 512;
 	}
 	return (0);
+}
+
+int
+ata_write(unsigned lba, unsigned nsec, const void *buf)
+{
+	int r;
+
+	qspin_lock(&ata_lock);
+	r = ata_write_locked(lba, nsec, buf);
+	qspin_unlock(&ata_lock);
+	return (r);
 }

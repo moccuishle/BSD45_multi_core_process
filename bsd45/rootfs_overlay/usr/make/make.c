@@ -2039,7 +2039,10 @@ run_makefile(const char *path)
 			cont = 0;
 			if (raw.len > 0 && pl[raw.len - 1] == '\\') {
 				cont = 1;
-				pl[raw.len - 1] = '\0';
+				/* drop the backslash from the byte count too: leaving
+				 * raw.len unchanged copied the NUL into line[], which cut
+				 * the logical line short after the first physical line. */
+				pl[--raw.len] = '\0';
 			}
 			if (len == 0)
 				line_recipe = (raw.len > 0 && pl[0] == '\t');

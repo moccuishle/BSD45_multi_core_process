@@ -25,6 +25,7 @@
 
 #include <sys/param.h>
 #include <sys/systm.h>
+#include <sys/kdebug.h>
 #include <sys/types.h>
 #include <sys/kprocess.h>
 #include <sys/user.h>

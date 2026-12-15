@@ -273,6 +273,17 @@ syscall_bkl_free(unsigned n)
 	 * 而同一轮 98.98% 的系统调用本来就不碰 BKL。
 	 */
 	case 444:		/* thread_yield */
+	/*
+	 * thread_self(443) reads only this CPU's current pointers
+	 * (sc_cur/sc_curthread are CPU-local; t_tid and uk_pid never change
+	 * while the thread is running).  libc's stdio calls it twice on every
+	 * flockfile/funlockfile, so behind the BKL the compiler's stdio traffic
+	 * became a flood of machine-wide lock round-trips: a 4-CPU make -j4 log
+	 * showed "bkl: sys 443 acquires 657324" out of ~688k acquisitions,
+	 * and CPUs 1-3 sat spinning on smp_bkl_lock.  It is a pure read like
+	 * getpid and needs no BKL.
+	 */
+	case 443:		/* thread_self */
 		return (1);
 	default:
 		return (0);
@@ -328,7 +339,9 @@ syscall_bkl_free_path(unsigned n, struct sysregs *r)
 	 * 改为逐槽后 mode 0 进一步到 3.47 s。当年的满核悬崖来自下游锁，
 	 * 不是"拆 BKL"本身。
 	 */
-	if (n == 5 || n == 6)		/* open / close */
+	if (n == 5)			/* open: walk is BKL-free only on ISO/tmpfs */
+		return (vfs_namei_bklfree());
+	if (n == 6)			/* close */
 		return (1);
 	if (n != 3 && n != 4)		/* read / write */
 		return (0);

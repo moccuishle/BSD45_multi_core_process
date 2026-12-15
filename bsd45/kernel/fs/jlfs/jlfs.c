@@ -35,16 +35,16 @@ extern struct vnode *vn_alloc(void);
 #define IFREG       0100000
 #define MAXNAMLEN   255
 #define DIRSIZ(n)   (((n) + 8 + 3) & ~3)
-/* 目录数据在多块里：一个目录的字节数上限（3 块 = 12 KiB，约 600 项）。
- * 旧实现只允许单块 4 KiB（约 204 项），gcc-2.3.3 源码顶层 301 项（5920 B）
- * / config 346 项（6564 B）装不下。
+/* ????????????????????3 ? = 12 KiB?? 600 ???
+ * ???????? 4 KiB?? 204 ???gcc-2.3.3 ???? 301 ??5920 B?
+ * / config 346 ??6564 B?????
  *
- * 缓冲区数量是硬约束：内核镜像的 .bss 决定 atdevbase，glue.c 在设备窗口
- * （atdevbase..+1MB）撞上 KVA_SCRATCH_BASE 时直接 panic，余量只有几十 KB。
- * 原来每个目录函数各有一个 4 KiB 静态缓冲区（共 7 份 = 28 KiB）；改成整个
- * 文件共用两份 12 KiB 后总 BSS 反而少 4 KiB，容量却翻了三倍。这些函数之间
- * 没有嵌套调用（缓冲区 load 之后只在本目录内扫描/写回），互斥粒度与
- * 原来的“每个函数一份静态缓冲区”相同。 */
+ * ??????????????? .bss ?? atdevbase?glue.c ?????
+ * ?atdevbase..+1MB??? KVA_SCRATCH_BASE ??? panic??????? KB?
+ * ???????????? 4 KiB ??????? 7 ? = 28 KiB??????
+ * ?????? 12 KiB ?? BSS ??? 4 KiB???????????????
+ * ?????????? load ??????????/?????????
+ * ??????????????????? */
 #define JLFS_DIRBUF 12288
 
 static unsigned char jlfs_dirbuf[JLFS_DIRBUF];
@@ -97,16 +97,16 @@ static int f_mounted;
  * accepted, which bounds the allocation: 2 GiB of image needs 512 KiB of
  * bitmap.
  */
-/* 中文：一个 CG 块装着 inode 位图（ipg 位）与碎片位图（fs_size 位）。它原来是 17,920
- * 字节的静态数组，按 64 MiB 安装镜像（碎片位图 16,384 字节）算的，更大的盘挂载时
- * 直接拒绝：
+/* ????? CG ??? inode ???ipg ????????fs_size ??????? 17,920
+ * ????????? 64 MiB ????????? 16,384 ?????????????
+ * ?????
  *     cgsize = 64 + ipg/8 + fs_size/4096
- * 64 MiB 上限装不下 SSCLI 2.0 的 122 MB 源码加构建树，位图必须变大——但**不能**放在
- * .bss 里：上面的注释已经说明内核 .bss 决定 atdevbase，一旦 1 MB 设备窗口顶到
- * KVA_SCRATCH_BASE，glue.c 的布局护栏立刻 panic，余量只有几十 KB。把它静态改成
- * 512 KiB 正好踩了这个坑（下一次启动就 "panic: device window .. overlaps scratch .."）。
- * 因此位图改为挂载时从内核堆按超级块里的几何参数分配。JLFS_CGMAX 是接受的最大几何，
- * 也就限定了这次分配的上界：2 GiB 镜像需要 512 KiB 位图。 */
+ * 64 MiB ????? SSCLI 2.0 ? 122 MB ????????????????**??**??
+ * .bss ????????????? .bss ?? atdevbase??? 1 MB ??????
+ * KVA_SCRATCH_BASE?glue.c ??????? panic??????? KB???????
+ * 512 KiB ?????????????? "panic: device window .. overlaps scratch .."??
+ * ??????????????????????????JLFS_CGMAX ?????????
+ * ?????????????2 GiB ???? 512 KiB ??? */
 #define	JLFS_CGMAX	524288
 
 static unsigned char *f_cg;
@@ -116,8 +116,38 @@ static struct vnode jlfs_rootv;
 static int jlfs_inode(unsigned ino, unsigned char din[INOSIZE]);
 static int cg_flush(void);
 static void cg_rebuild(void);
-static int cg_flush(void);
-static void cg_rebuild(void);
+static void cg_mark_dirty(unsigned off, unsigned len);
+
+/*
+ * S475: the cylinder group is ~67 KiB on the 256 MiB image (131 sectors,
+ * cgsize = 64 + inode bitmap + one bit per 512-byte fragment).  cg_flush()
+ * used to write the *whole* block on every single block/inode allocation,
+ * so writing one 4 KiB block of a .o file also wrote 67 KiB of bitmap:
+ * 16x write amplification on the ATA PIO path, with ata_lock held across
+ * all 131 sector transfers.  Other CPUs spinning for ata_lock while holding
+ * the BKL produced "spin: lock 0xfe1a1bb0 stuck" and 3 billion spin
+ * iterations in a 4-CPU make -j4.
+ *
+ * The bitmap is already cached in f_cg.  Track which 512-byte sectors were
+ * actually modified and flush only those: an allocation touches one byte of
+ * the fragment bitmap, so the steady-state flush is one sector, not 131.
+ * The on-disk bitmap stays up to date after every alloc/free, so there is no
+ * deferred-durability window.
+ */
+static unsigned char cg_dirty_bits[JLFS_CGMAX / (SECSZ * 8)];
+
+static void
+cg_mark_dirty(unsigned off, unsigned len)
+{
+    unsigned s, e, ns = f_cgsize / SECSZ;
+
+    if (len == 0)
+        return;
+    s = off / SECSZ;
+    e = (off + len - 1) / SECSZ;
+    for (; s <= e && s < ns; s++)
+        cg_dirty_bits[s >> 3] |= (1u << (s & 7));
+}
 
 /* ---------- little-endian helpers ---------- */
 static unsigned
@@ -282,8 +312,8 @@ jlfs_mount(void)
      * Allocated, not static: see the JLFS_CGMAX note above.  Mount runs once
      * per boot and never unmounts, so the block is kept for the kernel's
      * lifetime and never freed.
-     * 中文：这里用分配而不是静态数组（见上方 JLFS_CGMAX 说明）。每次启动只挂载一次、
-     * 不会卸载，所以这块内存跟随内核生命周期，不释放。
+     * ??????????????????? JLFS_CGMAX ??????????????
+     * ????????????????????????
      */
     if (f_cg == 0) {
         f_cg = malloc((unsigned long)f_cgsize, M_TEMP, M_WAITOK);
@@ -317,7 +347,14 @@ static int
 jlfs_inode(unsigned ino, unsigned char din[INOSIZE])
 {
     unsigned frag, sec, off;
-    static unsigned char secbuf[SECSZ];
+    /*
+     * SMP: local, not static.  read(2) drops the BKL and fills the page
+     * cache from several CPUs at once, so two jlfs_inode() calls really do
+     * run concurrently; a shared sector buffer lets one CPU's ata_read()
+     * overwrite the other's sector between the read and the bcopy, handing
+     * back another inode's dinode ("No such file or directory" storm).
+     */
+    unsigned char secbuf[SECSZ];
 
     if (ino == 0 || ino > f_ipg)
         return (-1);
@@ -342,7 +379,7 @@ static int
 jlfs_putinode(unsigned ino, const unsigned char din[INOSIZE])
 {
     unsigned frag, sec, off;
-    static unsigned char buf[SECSZ];
+    unsigned char buf[SECSZ];
 
     if (ino == 0 || ino > f_ipg)
         return (-1);
@@ -418,11 +455,25 @@ jlfs_readfile(const unsigned char din[INOSIZE], unsigned off, void *buf,
 /* ------------------------------------------------------------------ */
 /* bitmap management                                                   */
 /* ------------------------------------------------------------------ */
-static int cg_flush(void)
+static int
+cg_flush(void)
 {
+    unsigned s, ns;
+    int r = 0;
+
     if (f_cg == 0)
         return (-1);
-    return (ata_write(frag_to_sec(f_csaddr), f_cgsize / SECSZ, f_cg) == 0 ? 0 : -1);
+    ns = f_cgsize / SECSZ;
+    for (s = 0; s < ns; s++) {
+        if (!(cg_dirty_bits[s >> 3] & (1u << (s & 7))))
+            continue;
+        cg_dirty_bits[s >> 3] &= ~(1u << (s & 7));
+        if (ata_write(frag_to_sec(f_csaddr) + s, 1, f_cg + s * SECSZ) != 0) {
+            cg_dirty_bits[s >> 3] |= (1u << (s & 7));
+            r = -1;
+        }
+    }
+    return (r);
 }
 
 static void
@@ -478,6 +529,7 @@ cg_rebuild(void)
             }
         }
     }
+    cg_mark_dirty(0, f_cgsize);
     cg_flush();
 }
 
@@ -490,6 +542,7 @@ cg_alloc_inode(void)
         unsigned mask = 1u << ((ino - 1) % 8);
         if ((*b & mask) == 0) {
             *b |= mask;
+            cg_mark_dirty(CG_INOMAP + (ino - 1) / 8, 1);
             cg_flush();
             return (ino);
         }
@@ -501,6 +554,7 @@ static void
 cg_free_inode(unsigned ino)
 {
     f_cg[CG_INOMAP + (ino - 1) / 8] &= ~(1u << ((ino - 1) % 8));
+    cg_mark_dirty(CG_INOMAP + (ino - 1) / 8, 1);
     cg_flush();
 }
 
@@ -518,6 +572,8 @@ cg_alloc_block(void)
         if (ok) {
             for (i = 0; i < f_frag; i++)
                 f_cg[f_fragmap + (frag + i) / 8] |= (1u << ((frag + i) % 8));
+            cg_mark_dirty(f_fragmap + frag / 8,
+                ((frag + f_frag - 1) / 8) - (frag / 8) + 1);
             cg_flush();
             return (frag);
         }
@@ -532,6 +588,8 @@ cg_free_block(unsigned frag)
     if (frag == 0) return;
     for (i = 0; i < f_frag; i++)
         f_cg[f_fragmap + (frag + i) / 8] &= ~(1u << ((frag + i) % 8));
+    cg_mark_dirty(f_fragmap + frag / 8,
+        ((frag + f_frag - 1) / 8) - (frag / 8) + 1);
     cg_flush();
 }
 
@@ -652,8 +710,13 @@ jlfs_writefile(unsigned char din[INOSIZE], unsigned off, const void *buf,
             unsigned n = SECSZ - (boff % SECSZ);
             if (n > chunk) n = chunk;
             if (n > len - done) n = len - done;
-            /* read-modify-write: preserve untouched bytes in the sector */
-            if (jlfs_readsector(sec, secbuf) < 0) return (-1);
+            /* read-modify-write only when the write does not cover the
+             * whole sector; a full-sector store replaces it outright and
+             * saves one ATA PIO read per sector (as/cc1 write .o files in
+             * large aligned chunks). */
+            if (n != SECSZ || (boff % SECSZ) != 0) {
+                if (jlfs_readsector(sec, secbuf) < 0) return (-1);
+            }
             bcopy(in + done, secbuf + (boff % SECSZ), n);
             if (jlfs_writesector(sec, secbuf) < 0) return (-1);
             done += n; boff += n; chunk -= n; sec++;
@@ -980,7 +1043,7 @@ jlfs_readraw_op(struct vnode *vp, unsigned off, void *buf, unsigned len)
     unsigned char din[INOSIZE];
     if (vp->type == VDIR) return (-EISDIR);
     if (jlfs_inode(vp->lba, din) < 0) return (-EIO);
-    return (jlfs_readfile(din, off, buf, len) < 0 ? -EIO : 0);
+    { int rv = jlfs_readfile(din, off, buf, len); return (rv < 0 ? -EIO : rv); }
 }
 
 static int

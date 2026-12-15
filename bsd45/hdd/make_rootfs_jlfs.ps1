@@ -123,6 +123,8 @@ Get-ChildItem -LiteralPath $ovRoot -Recurse -File -Force | Sort-Object FullName 
     # 运行态内容，客机里从 JLFS 数据盘挂到 /mnt/edg30 使用。塞进 64 MiB 的 rootfs
     # 会直接把 payload 顶穿（实测 71 MB > 64 MB），所以这里整棵跳过。
     if ($rel -match '^usr/edg30/') { return }
+    # shared-source-cli-2.0-master (SSCLI 2.0 sources, 175 MB) is repository material:/n    # it cannot fit the 64 MiB rootfs and is delivered on its own JLFS data disk.
+    if ($rel -match '^usr/shared-source-cli-2\.0-master/') { return }
     # usr/C++ 3.0.3 是 cfront 3.0.3 的参考源码树（已出局，见 docs/sscli-port.md），
     # 同样只作仓库资料。它在 ISO 里还会被 -iso-level 1 压成 8.3 并丢掉深层目录，
     # 留着只会白占 1 MB 把 rootfs 顶过 kernel LBA 上限。

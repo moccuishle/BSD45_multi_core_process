@@ -3,6 +3,7 @@
  * 由 usermode.c 按 4.5BSD 模块拆分，逻辑与拆分前逐行等价。
  */
 #include <sys/um_private.h>
+#include <sys/kdebug.h>
 
 /* static forward declarations (same file only) */
 static void sched_release_prev(void);
@@ -1461,7 +1462,7 @@ proc_sched(void)
 			 * counts only differ if user threads really ran on
 			 * more than one CPU.
 			 */
-			if (!idle_reported) {
+			if (debug_kernel && !idle_reported) {
 				idle_reported = 1;
 				if (cid == 0)
 					smp_print();

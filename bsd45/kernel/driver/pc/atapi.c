@@ -9,6 +9,7 @@
 #include <sys/param.h>
 #include <sys/systm.h>
 #include <sys/types.h>
+#include <sys/smp.h>
 
 #include "atapi.h"
 #include "arch/io.h"
@@ -41,6 +42,15 @@ static int	atapi_io;	/* I/O base of the channel in use */
 static int	atapi_ctl;
 static int	atapi_slave;	/* 0 = master, 1 = slave */
 static int	atapi_unit = -1;
+
+/*
+ * SMP: the ATAPI channel is a shared set of task-file registers with the
+ * same PIO sequence as ata.c, and it is reachable concurrently from
+ * exec/read page-cache fills (the BKL is dropped around those).  Serialize
+ * every command that touches the channel with one recursive lock; probe and
+ * read/capacity/inquiry are the public entry points.
+ */
+static struct qspinlock atapi_lock = { 0, -1, -1, 0, QSPIN_RECURSIVE };
 
 /* EN: Short PIO settling delay: issues four dummy hal_inb() reads of the ATA status register
  * at atapi_io + ATA_STATUS, giving the drive time to update status.
@@ -177,8 +187,8 @@ atapi_packet(const unsigned char *cdb, void *buf, unsigned bytes)
 /* 中文：依次对主通道主盘/从盘、次通道主盘/从盘调 probe_one()；首次命中时把 (atapi_io << 4) |
  * atapi_slave 存入 atapi_unit 并返回 0，全部失败返回 -1。
  */
-int
-atapi_probe(void)
+static int
+atapi_probe_locked(void)
 {
 
 	if (probe_one(PRIMARY_IO, PRIMARY_CTL, 0) == 0 ||
@@ -189,6 +199,17 @@ atapi_probe(void)
 		return (0);
 	}
 	return (-1);
+}
+
+int
+atapi_probe(void)
+{
+	int r;
+
+	qspin_lock(&atapi_lock);
+	r = atapi_probe_locked();
+	qspin_unlock(&atapi_lock);
+	return (r);
 }
 
 /* EN: Returns true (1) when atapi_unit >= 0, i.e. atapi_probe() already found a device; it
@@ -206,8 +227,8 @@ atapi_present(void)
  * into consecutive buf positions; returns 0 when all arrive, -1 on no device or any failure.
  */
 /* 中文：从逻辑块 lba 起读 nsec 个 2048 字节扇区，每扇发一条 READ(12) 包命令依次写入 buf；全部成功返回 0，无设备或任一次失败返回 -1。 */
-int
-atapi_read(unsigned lba, unsigned nsec, void *buf)
+static int
+atapi_read_locked(unsigned lba, unsigned nsec, void *buf)
 {
 	unsigned char cdb[12];
 	unsigned char *bp = buf;
@@ -244,12 +265,23 @@ atapi_read(unsigned lba, unsigned nsec, void *buf)
 	return (0);
 }
 
+int
+atapi_read(unsigned lba, unsigned nsec, void *buf)
+{
+	int r;
+
+	qspin_lock(&atapi_lock);
+	r = atapi_read_locked(lba, nsec, buf);
+	qspin_unlock(&atapi_lock);
+	return (r);
+}
+
 /* EN: Issues READ CAPACITY (0x25) into an 8-byte buffer and returns the big-endian last LBA in
  * *lastlba; returns -1 if the packet command fails.
  */
 /* 中文：发 READ CAPACITY(0x25) 命令到 8 字节缓冲区，把大端序的最后一个 LBA 写入 *lastlba；包命令失败返回 -1。 */
-int
-atapi_capacity(unsigned *lastlba)
+static int
+atapi_capacity_locked(unsigned *lastlba)
 {
 	unsigned char cdb[12];
 	unsigned char data[8];
@@ -262,12 +294,23 @@ atapi_capacity(unsigned *lastlba)
 	return (0);
 }
 
+int
+atapi_capacity(unsigned *lastlba)
+{
+	int r;
+
+	qspin_lock(&atapi_lock);
+	r = atapi_capacity_locked(lastlba);
+	qspin_unlock(&atapi_lock);
+	return (r);
+}
+
 /* EN: Issues INQUIRY (0x12) for 36 bytes, copies the 8-byte vendor and 16-byte product fields
  * out with NULs turned into spaces and terminators added; -1 on failure.
  */
 /* 中文：发 INQUIRY(0x12) 取 36 字节，将 8 字节厂商与 16 字节产品名拷出，NUL 换成空格并补结束符；失败返回 -1。 */
-int
-atapi_inquiry(char *vendor, char *product)
+static int
+atapi_inquiry_locked(char *vendor, char *product)
 {
 	unsigned char cdb[12];
 	unsigned char data[36];
@@ -285,4 +328,15 @@ atapi_inquiry(char *vendor, char *product)
 		product[i] = data[16 + i] ? data[16 + i] : ' ';
 	product[16] = 0;
 	return (0);
+}
+
+int
+atapi_inquiry(char *vendor, char *product)
+{
+	int r;
+
+	qspin_lock(&atapi_lock);
+	r = atapi_inquiry_locked(vendor, product);
+	qspin_unlock(&atapi_lock);
+	return (r);
 }

@@ -198,6 +198,9 @@ $psb = Join-Path $ud "ps.elf"
 if (Test-Path $psb) { Copy-Item $psb "$isodir\bin\PS.ELF" -Force }
 $unb = Join-Path $ud "uname.elf"
 if (Test-Path $unb) { Copy-Item $unb "$isodir\bin\UNAME.ELF" -Force }
+# S575: runtime switch for kernel KDEBUG prints.
+$kdb = Join-Path $ud "kdebug.elf"
+if (Test-Path $kdb) { Copy-Item $kdb "$isodir\bin\KDEBUG.ELF" -Force }
 $trb = Join-Path $ud "true.elf"
 if (Test-Path $trb) { Copy-Item $trb "$isodir\bin\TRUE.ELF" -Force }
 $flb = Join-Path $ud "false.elf"
@@ -306,7 +309,7 @@ if (Test-Path $ovl) {
             # 中文：usr/edg30 只是仓库资料，客机从数据盘读它，
             # 不进 ISO —— 否则 ISO 会顶穿 kernel LBA 上限。
             $skipSub = @()
-            if ($_.Name -eq "usr") { $skipSub = @("edg30") }
+            if ($_.Name -eq "usr") { $skipSub = @("edg30", "shared-source-cli-2.0-master") }
             Get-ChildItem $_.FullName -Force | ForEach-Object {
                 if ($_.Name -eq ".keep") { return }
                 if ($skipSub -contains $_.Name) { return }

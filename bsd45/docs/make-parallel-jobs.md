@@ -8,9 +8,9 @@
 
 **改动文件**
 
-- 源码：`libexec/usr.bin/make/make.c`（打包后客机内路径 `/usr/src/make/make.c`，
+- 源码：`rootfs_overlay/usr/make/make.c`（打包后客机内路径 `/usr/src/make/make.c`，
   纯 C89、纯 ASCII）。
-- 文档：`libexec/usr.bin/make/README.md`；本报告 `docs/make-parallel-jobs.md`。
+- 文档：`rootfs_overlay/usr/make/README.md`；本报告 `docs/make-parallel-jobs.md`。
 - 测试夹具：`rootfs_overlay/usr/src/make/test/`（`hello.c`、`util.c`、`makefile`、
   `oo.mk`）。
 
@@ -218,8 +218,8 @@ ls: /tmp/k-ok
 
 | 路径 | 说明 |
 | --- | --- |
-| `libexec/usr.bin/make/make.c` | 并行调度器实现 |
-| `libexec/usr.bin/make/README.md` | `-j` 语义与并行语义小节 |
+| `rootfs_overlay/usr/make/make.c` | 并行调度器实现 |
+| `rootfs_overlay/usr/make/README.md` | `-j` 语义与并行语义小节 |
 | `rootfs_overlay/usr/src/make/test/` | 自测与顺序依赖夹具 |
 | `build/par-j4-selftest.log` | `-j4` 自测串口存档（剥离调试输出后的干净版本） |
 | `build/par-j1-selftest.log` | `-j1` 自测串口存档（串行基线对照） |

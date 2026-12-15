@@ -22,7 +22,7 @@ $env:PATH = $bin + ";" + $env:PATH
 $GCC = "$bin\gcc.exe"; $LD = "$bin\ld.exe"; $OC = "$bin\objcopy.exe"
 foreach ($t in @($GCC, $LD, $OC)) { if (!(Test-Path $t)) { throw "missing $t" } }
 
-$src   = Join-Path $ws "libexec\usr.bin\make\make.c"
+$src   = Join-Path $ws "rootfs_overlay\usr\make\make.c"
 $incu  = Join-Path $ws "build\incu"
 $shobj = Join-Path $ws "build\shobj"
 if (!(Test-Path $src))  { throw "missing $src" }
@@ -49,11 +49,16 @@ if ($LASTEXITCODE) { throw "compile make.c failed" }
 # The libc subset that the guest linker gets as part of the userland set.
 $keep = '^(lc_|crt0\.o$|syscall\.o$|libc_sys\.o$|ctype_table\.o$|' +
         'histedit_stub\.o$|chkstk_ms\.o$|jmp\.o$|pthread_asm\.o$|pthread_lib\.o$)'
+# Pass short relative paths: 119 absolute paths overflow an internal mingw ld
+# buffer under Windows PowerShell (exit 0xC0000409) even though bash accepts it.
 $libobjs = @(Get-ChildItem $shobj -Filter *.o | Where-Object { $_.Name -match $keep } |
-             ForEach-Object { $_.FullName })
+             ForEach-Object { "build\shobj\" + $_.Name })
 if (!$libobjs.Count) { throw "no libc objects in $shobj" }
 Write-Host ("linking against {0} libc objects" -f $libobjs.Count)
-& $LD -m i386pe -Ttext 0x08048000 -e _start --subsystem console -o $pe $obj @libobjs
+Push-Location $ws
+try {
+    & $LD -m i386pe -Ttext 0x08048000 -e _start --subsystem console -o out\userland\make.pe out\userland\make.o @libobjs
+} finally { Pop-Location }
 if ($LASTEXITCODE) { throw "link make failed" }
 & $OC -O elf32-i386 -R .idata -R .reloc $pe $elf
 if ($LASTEXITCODE) { throw "objcopy make failed" }

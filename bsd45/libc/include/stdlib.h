@@ -16,7 +16,10 @@ typedef	_BSD_SIZE_T_	size_t;
 #ifndef _ANSI_SOURCE
 typedef	_BSD_WCHAR_T_	rune_t;
 #endif
+#ifndef __cplusplus
+/* wchar_t is a built-in type in C++; the typedef would collide there. */
 typedef	_BSD_WCHAR_T_	wchar_t;
+#endif
 #undef	_BSD_WCHAR_T_
 #endif
 

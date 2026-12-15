@@ -31,7 +31,7 @@
 
 ## 3. BSD45 make
 
-源码：`rootfs_overlay/usr/src/make/make.c`（单文件 C89、纯 ASCII，约 2200 行）。
+源码：`rootfs_overlay/usr/make/make.c`（单文件 C89、纯 ASCII，约 2200 行）。
 宿主侧构建脚本：`tools/build_make.ps1`（mingw gcc 编译 → `ld -m i386pe -Ttext 0x08048000` 与 125 个 libc 目标对象链接 → `objcopy -O elf32-i386`）。
 产物：`rootfs_overlay/bin/make`（154,320 字节静态 ELF32），客机内路径 `/bin/make`。
 

@@ -27,6 +27,7 @@
 
 #include <sys/param.h>
 #include <sys/systm.h>
+#include <sys/kdebug.h>
 #include <sys/errno.h>
 #include <sys/smp.h>
 #include "sys/pmap_as.h"		/* S519: port-neutral kernel window mapping */
@@ -728,12 +729,12 @@ pagecache_read(struct vnode *vp, unsigned off, void *buf, unsigned len)
 				}
 			if (zi && n > 0 && pc_probe_zero++ < 16) {
 				struct pc_lastget *g = &pc_lastget[cpu_id() & 15];
-
-				printf("pagecache: served zeros key %x pindex %u "
-				    "off %u len %u hit %d rv %d stale %d "
-				    "fsize %u foff %u\n", key, pindex, off,
-				    len, g->hit, g->rv, g->stale, g->size,
-				    g->off);
+				if (debug_kernel)
+					printf("pagecache: served zeros key %x pindex %u "
+					    "off %u len %u hit %d rv %d stale %d "
+					    "fsize %u foff %u\n", key, pindex, off,
+					    len, g->hit, g->rv, g->stale, g->size,
+					    g->off);
 				/*
 				 * S7.8.5.8: is the window still mapped to
 				 * the entry's own page?  If yes, another
@@ -746,9 +747,10 @@ pagecache_read(struct vnode *vp, unsigned off, void *buf, unsigned len)
 				 * 被改指了——和控制台 PTE 指到用户栈页同一个
 				 * 故障。
 				 */
-				printf("pagecache: window %p: pte "
-				    "frame %x expected %x\n", va,
-				    hal_pmap_pte_frame((unsigned)va), pa);
+				if (debug_kernel)
+					printf("pagecache: window %p: pte "
+					    "frame %x expected %x\n", va,
+					    hal_pmap_pte_frame((unsigned)va), pa);
 			}
 		}
 		/* S465: the reference stays pinned in pc_readslots[] for the

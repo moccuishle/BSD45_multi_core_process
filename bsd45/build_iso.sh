@@ -122,7 +122,7 @@ for pair in "sh:bin/SH.ELF" "init:sbin/INIT.ELF" "hello:HELLO.ELF" "test:TEST.EL
             "kill:bin/KILL.ELF" "sleep:bin/SLEEP.ELF" "rm:bin/RM.ELF" "cp:bin/CP.ELF" \
             "mv:bin/MV.ELF" "wc:bin/WC.ELF" "grep:bin/GREP.ELF" "head:bin/HEAD.ELF" \
             "tail:bin/TAIL.ELF" "df:bin/DF.ELF" "mount:bin/MOUNT.ELF" "ps:bin/PS.ELF" \
-            "uname:bin/UNAME.ELF" "true:bin/TRUE.ELF" "false:bin/FALSE.ELF" \
+            "uname:bin/UNAME.ELF" "kdebug:bin/KDEBUG.ELF" "true:bin/TRUE.ELF" "false:bin/FALSE.ELF" \
             "date:bin/DATE.ELF" "vmstat:bin/VMSTAT.ELF" \
             "mmaptest:bin/MMAPTEST.ELF" "subtest:bin/SUBTEST.ELF" \
             "pthread:bin/PTHREAD.ELF" "schedtest:bin/SCHEDTEST.ELF" "pthpreempt:bin/PTHPRE.ELF" \

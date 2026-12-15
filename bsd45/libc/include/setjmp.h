@@ -38,6 +38,14 @@
 #define _JBLEN	10
 #endif
 
+/*
+ * Fallback for compilers that do not predefine an architecture macro
+ * (EDG 3.0 cfe in C++ mode): the only target built here is 32-bit x86.
+ */
+#ifndef _JBLEN
+#define _JBLEN	10
+#endif
+
 #ifndef _ANSI_SOURCE
 /*
  * WARNING: sigsetjmp() isn't supported yet, this is a placeholder.

@@ -8,6 +8,8 @@
 > - 每个任务的完整正文 → [`TASKDETAILS.md`](TASKDETAILS.md)（本文件的节点逐个链接过去）
 > - 项目概览与主要完成节点 → [`README.md`](README.md)
 >
+> **当前唯一恢复任务：文件末尾 `### ★ S576`（2026-12-16 断点）**——SMP 多核 `make -j4` 挂死根因修复的最终验证收尾 + SSCLI 2.0 移植剩余阶段（原 S575 未完成项已并入）。
+>
 > 标“历史/归档”的内容只用于查细节，不得作为开工依据；与本节冲突时以本文件为准。
 >
 > **写作约定（2026-12-16 用户要求，仅针对本文件 `RESUME-TASK.md`）**：用户说“写这个文件”
@@ -57,8 +59,9 @@
    ```
    需要 ISO 时（Windows）：`build_iso.ps1`；全量回归：
    `bash tools/all_tests.sh`（含已知失效项，以单项脚本结果为准）。
-4. **从哪继续**：**当前唯一恢复任务是“SSCLI 2.0 → BSD45 移植（客机内编译）”，
-   见下方 “★ S575（进行中——唯一恢复任务）”。** S574（VM 生命周期与 OOM 剩余加固）
+4. **从哪继续**：**当前唯一恢复任务是文末 “★ S576（进行中——唯一恢复任务，2026-12-16 断点）”。**
+   （原 S575“SSCLI 2.0 → BSD45 移植”未完成项已并入 S576，S575 正文保留作历史参考。）
+   S574（VM 生命周期与 OOM 剩余加固）
    已全部封板并归档到 TASKDETAILS。最近交付一行一个（完整正文见 TASKDETAILS）：
 
    - [S574](TASKDETAILS.md#s574) — VM 生命周期与 OOM 剩余加固（A–E 五件套封板，2026-12-15）
@@ -95,7 +98,7 @@
 > `*.iso`、`*.img` 均不入库，克隆后由脚本重建；不要提交它们。
 
 
-### ★ S575（进行中 —— 唯一恢复任务）：SSCLI 2.0 → BSD45 移植（客机内编译）
+### S575（已归档，2026-12-16；剩余项并入 ★ S576）：SSCLI 2.0 → BSD45 移植（客机内编译）
 
 > 本节点是当前唯一开工入口。S574（VM 生命周期与 OOM 剩余加固）已全部封板并归档
 > 到 [`TASKDETAILS.md#s574`](TASKDETAILS.md#s574)，历史任务只作参考，不再保留多个
@@ -237,7 +240,7 @@
 
 ### 一、当前状态（2026-12-16）
 
-- **唯一活跃任务：SSCLI 2.0 移植（S575）**，见上方“★ S575”。阶段 A（可写盘 + 源码入客机，
+- **唯一活跃任务：★ S576（2026-12-16 断点，含原 S575 剩余项）**，见文末“★ S576”。阶段 A（可写盘 + 源码入客机，
   `0e95bdc`）与阶段 B（客机内 44 个 PAL C 对象 → `librotor_pal.a`，`64388d6`）完成。
   阶段 C 的 C++ 前端定为 **EDG 3.0**（2002 tag，`cafd8bd`）；cfront 3.0.3 与
   gcc 2.95.3 自举均已放弃（依据见 `bsd45/docs/sscli-port.md`）。
@@ -267,13 +270,17 @@
 
 ### 二、下一步
 
-0. **SSCLI 移植（S575，唯一活跃）**：见上方“★ S575”——先收尾 C3（`c99_complex`）、
+0. **SSCLI 移植（并入 ★ S576，唯一活跃）**：见文末“★ S576”——先收尾 C3（`c99_complex`）、
    做 C4 验收（异常 + 模板 + 静态构造 `hello.cpp`），再进阶段 D。
    另按用户 12-16 要求，把桌面 `shared-source-cli-2.0-master` 源码放进
-   `rootfs_overlay\usr` 并编进内核/文件系统（见 S575 的“未完成清单”）。
-1. **SMP 下 `make -j4` 挂死**：VMware 4 vCPU 下 `smpon` + `smpuser 1` + `make -j4`
-   偶发全 CPU 空闲、`smp: AP n did not respond` / `smp_print` 刷屏；先用串行 QEMU
-   路线取得可验证产物，再按快照取证查调度/锁/TLB shootdown。
+   `rootfs_overlay\usr` 并编进内核/文件系统（见 S576 的“未完成清单”）。
+1. **SMP 下 `make -j4` 挂死（根因已定位并已打补丁，待最终验证）**：根因是
+   `kernel/arch/i386/smp.c` 的 `lapic_timer_calibrate()` 把 PIT 模式 2 重载跳变算成
+   +53607 计数，LAPIC 周期被测短（原打印 3913），tick 速率远超 100Hz，tick 处理时间
+   超过周期后每次 iret 前定时器已 pending，用户线程零进展（活锁，cc1 冻结在
+   `atof("0")` 的 `fldz`/`fmuls`）。已改为 `pit_wait_wrap()` 测完整一个 PIT 周期
+   （重编后 period 打印 41191）；重建内核+ISO 后验证到 18/60 个 gcc 命令时被中断，
+   需按 ★ S576 的“恢复后第一步”把 4 核 `make -j4` 跑完确认 `LINK_DONE`/`ALLDONE`。
 2. EDG 39 个 tag 方言普查（`bsd45/docs/sscli-port.md` 附录 B）续写。
 3. 历史遗留待办（libc.a 归档、pcc ANSI 前端、ISO 深目录、JLFS 目录上限等）
    原文见 [TASKDETAILS 二、下一步](TASKDETAILS.md#next-steps)；已封板项见 §五，不要重做。
@@ -346,7 +353,7 @@ bash tools/check-x86-coupling.sh
 - 串行稳定：QEMU + `tools\boot_disk.ps1`（单核，`build_edg.sh` 一条 gcc 命令）；
 - 并行：VMware Workstation 17.6.1（4 vCPU）+ `tools\vm_pipe_run.py --script-file`
   （`smpon` → `smpuser 1` → `shell` → `TMPDIR=/mnt/tmp make -j4 -f makefile.edg`）；
-- EDG 恢复命令、判据与坑见上方“★ S575”，文档在 `bsd45/docs/guest-c-toolchain.md`、
+- EDG 恢复命令、判据与坑见文末“★ S576”（与 S575 历史正文），文档在 `bsd45/docs/guest-c-toolchain.md`、
   `bsd45/docs/make-parallel-jobs.md`；
 - `build_sh.ps1 -Target sh` 会一并建出 `/test`（`test.elf`）；`build_iso.ps1` 在
   “有 `sh.elf` 无 `test.elf`”时直接报错。
@@ -474,3 +481,130 @@ python sync_task_docs.py --dry-run  # 只打印计划，不写文件
 
 > 识别规则：只有 `###` 级、且以 `S<数字>` 开头的标题才算任务节点；`####` 子标题
 > 留在任务正文里。`### ★ S558` 这类不以 S 编号开头的标题不受影响。
+
+---
+
+### ★ S576（进行中 —— 唯一恢复任务，2026-12-16 断点）：SMP make -j4 挂死验证收尾 + SSCLI 2.0 移植剩余项
+
+> **这是 `RESUME-TASK.md` 中唯一的恢复入口（唯一 `### ★` 任务节点）**。原
+> `S575` 章节已去星归档（仅作历史细节参考）；其未完成项全部并入本节点。
+> 硬约束不变：所有客机编译必须在 BSD45 客机内完成（Windows 宿主只负责构建内核/ISO
+> /打包 JLFS 盘与驱动 VMware/QEMU）；不猜 bug、不引入新问题。
+> 写作约定不变：对本文件说“写”一律指**追加写**，不是覆盖写（规则见 `AGENTS.md`）。
+
+#### A. 今天已完成（2026-12-16，均已写入工作区，随本次提交入库）
+
+1. **SMP 多核 `make -j4` 挂死的根因已定位（证据充分）**
+   - 现象：VMware 4 vCPU 下 `smpon` → `smpuser 1` → `shell` →
+     `TMPDIR=/mnt/tmp make -j4 -f makefile.edg`，最后停在 `cc1` 启动早期；
+     `trans_corresp.c/trans_unit.c/types.c/lg.c` 等最后派发的作业卡住，不打印
+     `LINK_DONE`/错误，也不打印 `user fault:`。
+   - 快照取证（`bsd45/build/vmware/bsd45/bsd45-Snapshot5/6/7.vmem`，`bsd45-Snapshot4.vmem`）：
+     - 4 CPU 均在线；CPU1/2/3 `state=KT_RUNNING`、`sc_parked=0`，CPU0 parked；
+     - 三个进程的保存用户上下文（`struct process` 内 `uk_regs`，在 proc 物理页偏移
+       `+0x428`/`+0x450`）跨 8 秒快照**完全不变**：`eip=0x0805a5b0`（`cc1`
+       `_atof+0x34` 的 `fldz`，上一版 `Snapshot4` 是 `0x0805a5b4` 的 `fmuls`），
+       `edx=0x08140ce4` 指向 `.rdata` 字符串 `"0"`，`eax=0x09003530`、
+       `ebx=0x09003500`、`ecx=0`、`ebp=0xbfbffe74`、`uesp=0xbfbffe60`；
+       用户栈显示调用链 `_compile_file → _init_emit_once → _atof("0")`
+       （`cc1` 每次启动必经路径，所以多个 cc1 状态完全相同）；
+     - 同时 `sc_tick == sc_userticks` 每 8 秒增长约 `37k`（≈4600 Hz，正常应为
+       100 Hz），`sc_switches` 不变（9411/1190/1550）。
+   - 结论：**不是调度丢失/页表缺页循环/信号未投递，而是 tick 活锁**。用户态一条指令
+     都没执行就被下一次定时器中断打断（中断在 `iret` 前已是 pending），EIP/寄存器
+     被永久冻结在 `fldz`/`fmuls`。
+2. **根因**：`kernel/arch/i386/smp.c` 的 `lapic_timer_calibrate()` 用
+   `acc += (prev - cur) & 0xffff` 累加 PIT channel-0 计数。PIT mode 2 在重载时
+   计数从 ~1 跳到 divisor（`11931`），这一跳被当成 `+53607`，循环在随机的一小段
+   PIT 周期后提前退出；LAPIC 周期被严重测短（修改前 `smpon` 打印
+   `smp: lapic timer calibrated (period 3913)`），AP LAPIC tick 速率远高于 100 Hz。
+   当 tick 处理时间超过定时器周期时即活锁。
+3. **已打补丁**（`kernel/arch/i386/smp.c`）：
+   - 新增 `pit_wait_wrap()`：按 `cur > prev` 正确检测 PIT mode 2 重载沿；
+   - `lapic_timer_calibrate()` 改为测量**完整一个 PIT 周期（10 ms）**：等待重载沿 →
+     读 `LAPIC_TIMER_CUR`/TSC → 再等重载沿 → 再读；`tsc_per_ms = (t1-t0)/10`；
+   - 重编后 `smpon` 打印 `smp: lapic timer calibrated (period 41191)`（约为原值的
+     10.5 倍），说明周期已回到正确量级。
+   - 临时加在 `kernel/arch/i386/trap.c` 的 PFLOOP 探测已撤掉（该文件已恢复原状）。
+4. **构建脚本兼容 `shared-source-cli-2.0-master`**：
+   - 该目录已解压到 `bsd45/rootfs_overlay/usr/shared-source-cli-2.0-master`
+     （175 MB、12300 文件，仅本机存在，**不入库**，已加入 `.gitignore`）；
+   - `hdd/make_rootfs_jlfs.ps1` 与 `build_iso.ps1` 已改为跳过
+     `usr/shared-source-cli-2.0-master/`，否则 64 MiB rootfs 会超限
+     （`make_rootfs_jlfs.ps1 failed` / payload exceeds image）；
+   - 宿主机重建结果：`build_kernel.ps1` 成功（68 C + 5 asm，`build/bsd45.elf`
+     300,156 字节）；`build_iso.ps1` 成功（`out/BSD45-ELF-x86.iso` 143,661,056
+     字节，kernel LBA 70000；rootfs payload 44,322,816 字节）。
+5. **验证进度（未完成，卡在这里）**：
+   - 用修后的 ISO 在 VMware 4 vCPU 重跑 `j4fix_steps.txt`，日志
+     `bsd45/build/vmware/bsd45/j4fixed.log`：`smp: lapic timer calibrated (period
+     41191)` → `smpon: 4 CPU(s) online` → `smpuser 1` → `make -j4`；日志推进到
+     `18` 条 `gcc -O ... -c` 例行（`cmd_line.c`、`const_ints.c`、`cp_gen_be.c`、
+     `debug.c`…`extasm.c`）时用户要求停止等待、先写恢复文档并提交。
+   - 因此：**根因已修、编译链已通，但“4 核 make -j4 完整通过 60 个 .o → 链接
+     `../cfe` → `cfe --version`”尚未最终确认**。下次第一件事就是把它跑完。
+
+#### B. 恢复后立刻做（按顺序）
+
+1. **确认 SMP 定时器修复**（约 3–5 分钟）
+   ```powershell
+   cd C:\Users\Administrator\Desktop\work\bsd45
+   & .\build_kernel.ps1          # 确认 0 error，产出 build\bsd45.elf
+   & .\build_iso.ps1             # 产出 out\BSD45-ELF-x86.iso（kernel LBA 70000）
+   $vmrun = "C:\Program Files (x86)\VMware\VMware Workstation\vmrun.exe"
+   $vmx = "$PWD\build\vmware\bsd45\bsd45.vmx"
+   & $vmrun -T ws stop $vmx hard; Start-Process $vmrun -ArgumentList @('-T','ws','start',$vmx,'nogui')
+   # 另开终端：
+   python tools\vm_pipe_run.py --pipe bsd45_vm_serial `
+     --log build\vmware\bsd45\j4fixed.log `
+     --script-file build\vmware\bsd45\j4fix_steps.txt --done ALLDONE --timeout 300
+   ```
+   判据（全部满足才算修复确认）：
+   - 串口出现 `smp: lapic timer calibrated (period 4xxxx)`（不是 3913）；
+   - 4 核下 `make -j4 -f makefile.edg` 出现 `LINK_DONE`、`MAKERC=0`、
+     `ALLDONE`，`ls ../cfe` 有文件，`../cfe --version` 打印
+     `version 3.0 (Dec 16 2026 ...)`；
+   - 若再卡：先 `vmrun snapshot` 取两份间隔 8 s 的快照，确认
+     `sc_tick` 增速是否 ≈100/s（`bsd45/build/an_smp.py` 思路可复用：`sched_cpu`
+     在 VA `0xfe13e280`、stride `0x44`；`uk_regs` 在 `proc` 物理页 `+0x428`/`+0x450`；
+     页表 PD 在 `0x1f3000`）。若仍 >1000/s，继续查 PIT/LAPIC 校准（可用 TSC
+     或多周期平均交叉验证）；若 `sc_tick≈100/s` 但仍卡，再查 `make` 的
+     `wait4(-1)` 是否误返回导致一次派发超过 4 个作业（日志里 60 条命令行全 echo
+     后停在最后 4 个文件，需核实是正常逐步派发还是 wait4 提前返回）。
+2. **把 `shared-source-cli-2.0-master` 真正编进内核/文件系统**（用户 12-16 要求，未完成）
+   - 源码当前只在 `rootfs_overlay\usr\shared-source-cli-2.0-master`（175 MB），
+     64 MiB rootfs / ISO LBA 上限放不下；
+   - 方向：用 `tools\mk_sscli_jlfs.ps1 -Src rootfs_overlay\usr\shared-source-cli-2.0-master
+     -Dest /sscli -Out build\sscli.jlfs -Size 536870912` 单独打 JLFS 数据盘（或改脚本
+     把 `third_party` 默认路径指到该目录），VMware/QEMU 作为第二块数据盘挂 `/mnt`；
+     验收：客机里能 `ls /mnt/...` 看到树并可 `make`/编译 SSCLI；文档里补挂载与构建命令。
+3. **SSCLI 2.0 移植剩余（原 S575 C3/D）**
+   - C3：`rootfs_overlay/usr/edg30/build_rt.sh` 只剩 `c99_complex` 报
+     `floating constant is out of range`，34/35 → 修到 35/35 出 `libedgrt.a`
+     （参考 `build/vmware/bsd45/rt.log`）；
+   - C4：异常 + 模板 + 静态构造 `hello.cpp`（`build\probe25.ps1`）；
+   - EDG 39 tag 方言普查（`bsd45/docs/sscli-port.md` 附录 B）；
+   - 阶段 D：`clr/` + `bcl` 构建，`csc` 编 `hello.cs`。
+4. **宿主机构建加速（用户 12-16 提示）**：`build_kernel.ps1` 已按 16 并发编译；可把
+   `build_iso.ps1` 的 `rootfs_overlay` 拷贝 / mkisofs 阶段并行化（目前单线程拷贝
+   约几十秒），并保持 ISO 输出与 LBA 70000 不变。
+
+#### C. 关键文件与坑（本次新增）
+
+- 修复点：`bsd45/kernel/arch/i386/smp.c` → `pit_counter()`、`pit_wait_wrap()`、
+  `lapic_timer_calibrate()`、`lapic_timer_init()`（period 写 `LAPIC_TIMER_INIT`，
+  divide=16，periodic 向量 0x20）；
+- 证据快照：`bsd45/build/vmware/bsd45/bsd45-Snapshot4.vmem`（旧：eip=fmuls、period 3913
+  那次实验前）与 `Snapshot5/6/7.vmem`（新：eip=fldz、period 41191 后，tick 8 s 增 ~37k）；
+- 验证日志：`build/vmware/bsd45/j4fixed.log`（未完成），步骤脚本
+  `build/vmware/bsd45/j4fix_steps.txt`；
+- 分析脚本（不入库，`build/` 忽略）：`bsd45/build/an_smp.py`、`an_stacks.py`、
+  `qemu_j4_drive.py`（QEMU 4 核驱动，带 `-d int` 日志）；
+- 坑：VMware 4 vCPU AP 上电打印 `smp: AP n did not respond` 但随后
+  `smpon: 4 CPU(s) online`（启动慢，不一定致命）；`build_iso.ps1` 报
+  “still open in VMware/QEMU” 时先停 VM/杀旧 qemu 进程；`rootfs_overlay` 里大目录
+  （`edg30`、`shared-source-cli-2.0-master`）必须留在 ISO/rootfs 跳过列表里；
+  客机 `tmpfs /tmp` 只有 16×64 KiB，编译临时目录用 `TMPDIR=/mnt/tmp`；
+- 提交约定：提交身份 `deepseekv4flash` 两行签名；推 `origin`
+  (`git@github.com:moccuishle/BSD45_multi_core_process.git`) 与 `alloc`
+  (`git@github.com:moccuishle/BSD45_multiprocess_allocation.git`，勿用 443 别名)。

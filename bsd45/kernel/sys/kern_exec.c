@@ -441,7 +441,7 @@ exec_image(const char *path, unsigned uargv, unsigned uenvp, struct sysregs *r)
 	oldpd = cur->uk_pd;
 	cur->uk_pd = pd;
 	cur->uk_brk_mapped = USER_HEAP_START;
-	printf("execve %s: entry %x esp %x pd %x argc %d\n",
+	KDEBUG("execve %s: entry %x esp %x pd %x argc %d\n",
 	    path, entry, esp, pd, argc);
 	hal_address_space_activate(pd);
 	cur_pd = pd;
@@ -454,7 +454,7 @@ exec_image(const char *path, unsigned uargv, unsigned uenvp, struct sysregs *r)
 	 * 别人还映射着它时才释放：vfork 的子进程与父进程共用同一个页目录，而
 	 * 父进程正是在下面几行被恢复的。
 	 */
-	{
+	if (debug_kernel) {
 		unsigned pr, v20, v2ff;
 
 		v20 = pmap_as_debug_pde(pd, 0x20, &pr);
@@ -469,7 +469,7 @@ exec_image(const char *path, unsigned uargv, unsigned uenvp, struct sysregs *r)
 	} else if (oldpd != 0) {
 		page_diag_exec_skip++;	/* S557: 跳过的旧地址空间（会整块泄漏） */
 	}
-	{
+	if (debug_kernel) {
 		unsigned pr, v20, v2ff;
 
 		v20 = pmap_as_debug_pde(pd, 0x20, &pr);
