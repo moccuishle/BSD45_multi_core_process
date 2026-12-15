@@ -119,6 +119,14 @@ $ovRoot = (Resolve-Path $OVERLAY).Path.TrimEnd('\', '/')
 Get-ChildItem -LiteralPath $ovRoot -Recurse -File -Force | Sort-Object FullName | ForEach-Object {
     $rel = Get-RelPath $ovRoot $_.FullName
     if ($rel -match '(^|/)\.git/') { return }
+    # usr/edg30 是 EDG 3.0 的源码库（16 MB，214 个文件）：它是工具链的源，不是
+    # 运行态内容，客机里从 JLFS 数据盘挂到 /mnt/edg30 使用。塞进 64 MiB 的 rootfs
+    # 会直接把 payload 顶穿（实测 71 MB > 64 MB），所以这里整棵跳过。
+    if ($rel -match '^usr/edg30/') { return }
+    # usr/C++ 3.0.3 是 cfront 3.0.3 的参考源码树（已出局，见 docs/sscli-port.md），
+    # 同样只作仓库资料。它在 ISO 里还会被 -iso-level 1 压成 8.3 并丢掉深层目录，
+    # 留着只会白占 1 MB 把 rootfs 顶过 kernel LBA 上限。
+    if ($rel -match '^usr/C\+\+ 3\.0\.3/') { return }
     # README.TXT 只属于 ISO 运行态说明，不是 rootfs 内容。
     if ($rel -ieq 'README.TXT') { return }
     $dest = '/' + $rel

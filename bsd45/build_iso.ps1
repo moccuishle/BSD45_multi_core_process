@@ -2,8 +2,14 @@
 param(
     [string]$Kernel = "",
     [string]$OutIso = "",
-    # 0 = arch default: i386 65536 (after the 64 MiB JLFS image on the ISO),
-    # amd64 8192 (the ISO carries no JLFS/userland yet).
+    # 0 = arch default: i386 70000 (after the 64 MiB JLFS image plus the
+    # staged /usr source + compiler tree, which together push the ISO payload
+    # past the old 65536 mark: "ISO already larger than kernel LBA"), amd64
+    # 8192 (the ISO carries no JLFS/userland yet).
+    # 中文：i386 的原默认 65536 扇区已经装不下现在的 ISO 负载（64 MiB JLFS +
+    # 铺进 /usr 的源码与编译器树），打包会直接抛 "ISO already larger than
+    # kernel LBA"，所以默认值上调到 70000；实际扇区号会写进 BSD45.KBT，
+    # stage1/stage2 按它找内核，改这里不用同步改引导代码。
     [int]$KernelLba = 0,
     # S532: amd64 is bootable from Windows too.  Its stage2 is ELF64 and is
     # assembled/ linked with the MSYS2 clang + lld instead of mingw ld.
@@ -13,7 +19,7 @@ param(
 
 $ErrorActionPreference = "Continue"
 if ($KernelLba -eq 0) {
-    if ($Arch -eq "amd64") { $KernelLba = 8192 } else { $KernelLba = 65536 }
+    if ($Arch -eq "amd64") { $KernelLba = 8192 } else { $KernelLba = 70000 }
 }
 $ws  = Split-Path -Parent $MyInvocation.MyCommand.Path
 $bld = Join-Path $ws "build"
@@ -293,7 +299,19 @@ if (Test-Path $ovl) {
             # 掉进 /bin/bin 里、客机里找不到的。
             $dst = Join-Path $isodir $_.Name
             if (!(Test-Path $dst)) { New-Item -ItemType Directory -Force -Path $dst | Out-Null }
-            Copy-Item (Join-Path $_.FullName "*") $dst -Recurse -Force
+            # usr/edg30 (EDG 3.0 sources, 16 MB) and usr/C++ 3.0.3 (cfront reference
+            # tree) are repository material, not runtime content: the guest reads
+            # EDG from the JLFS data disk at /mnt/edg30.  Letting them into the ISO
+            # pushed it past the kernel LBA limit (135,571,456 > 134,217,728).
+            # 中文：usr/edg30 只是仓库资料，客机从数据盘读它，
+            # 不进 ISO —— 否则 ISO 会顶穿 kernel LBA 上限。
+            $skipSub = @()
+            if ($_.Name -eq "usr") { $skipSub = @("edg30") }
+            Get-ChildItem $_.FullName -Force | ForEach-Object {
+                if ($_.Name -eq ".keep") { return }
+                if ($skipSub -contains $_.Name) { return }
+                Copy-Item $_.FullName $dst -Recurse -Force
+            }
             # nested .keep placeholders: rename in place (empty files, harmless
             # but keep them out of the ISO name space) without deleting.
             Get-ChildItem $dst -Recurse -Filter ".keep" -Force -ErrorAction SilentlyContinue |

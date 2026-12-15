@@ -1,4 +1,4 @@
-# mk_ksrc_jlfs.ps1 - build a JLFS image that carries the kernel source tree.
+﻿# mk_ksrc_jlfs.ps1 - build a JLFS image that carries the kernel source tree.
 #
 # Why not the ISO: build_iso.ps1 masters with "mkisofs -iso-level 1", which
 # truncates names to 8.3 and drops anything deeper than 6 levels.  The kernel

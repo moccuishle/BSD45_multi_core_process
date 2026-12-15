@@ -1,4 +1,4 @@
-# boot_disk.ps1 - boot the BSD45 ISO, optionally with the writable JLFS data
+﻿# boot_disk.ps1 - boot the BSD45 ISO, optionally with the writable JLFS data
 # disk attached as primary master, then type a sequence of commands into the
 # guest shell and dump the serial log.
 #
@@ -25,7 +25,8 @@ param(
     [string]$Log = "",
     [string]$Done = "",
     [int]$DoneTimeoutMs = 3600000,
-    [int]$Tail = 60
+    [int]$Tail = 60,
+    [switch]$SmpOn
 )
 $ErrorActionPreference = "Stop"
 $ws = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
@@ -101,15 +102,39 @@ function WaitText([string]$t, [int]$ms) {
     return $false
 }
 function Send([string]$line) {
+    # Pace one byte at a time.  Writing the whole line in one burst loses its
+    # tail: the guest's serial driver services RX on a 100 Hz tick with a
+    # 16-byte FIFO, so "cd /mnt/edg30" arrived as "cd /mn" and "sh b" as "sh".
+    # 25 ms per byte is ~2.5 ticks, far below the FIFO depth, and costs well
+    # under a second for the short commands we type.
     $bytes = [Text.Encoding]::ASCII.GetBytes($line + "`r")
-    $stream.Write($bytes, 0, $bytes.Length)
-    $stream.Flush()
+    foreach ($b in $bytes) {
+        $stream.Write([byte[]]@($b), 0, 1)
+        $stream.Flush()
+        Start-Sleep -Milliseconds 25
+    }
 }
 
 $failure = ""
 try {
     if (-not (WaitText "bsd45>" ($BootTimeoutSec * 1000))) { throw "boot timeout waiting for the firmware prompt" }
     Pump 500
+    # The kernel boots single-CPU on purpose (smp_enabled defaults to 0, see
+    # kernel/arch/i386/smp.c): QEMU with -smp N alone only gives the firmware
+    # more CPUs, the APs stay parked until the monitor's `smpon` brings them
+    # up.  `smpuser 1` then makes the APs schedule user processes too, which
+    # is what lets make -j actually run recipes on the other cores.
+    # 中文：内核默认单核启动（smp_enabled 默认 0）；-smp N 只是给固件更多核，
+    # 必须在 monitor 提示符敲 `smpon` 把 AP 拉起来，再 `smpuser 1` 让 AP 也调度
+    # 用户进程，make -j 才能用上别的核。
+    if ($SmpOn) {
+        Send "smpon"
+        if (-not (WaitText "smpon:" 90000)) { throw "smpon did not answer" }
+        Pump 500
+        Send "smpuser 1"
+        if (-not (WaitText "smpuser:" 10000)) { throw "smpuser did not answer" }
+        Pump 300
+    }
     Send "shell"
     if (-not (WaitText "# " 20000)) { throw "shell did not start" }
     Pump 300

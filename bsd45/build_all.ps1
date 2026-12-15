@@ -39,6 +39,15 @@ if (-not $NoSh) {
 
     # /test: the process/tty/tmpfs/proc self test that the monitor runs.
     Invoke-Step "build_sh.ps1" @("-Target", "test")
+
+    # /bin/make: the guest make links against the same libc object set that
+    # build_sh.ps1 just produced, so it has to come after it.  Without this
+    # step a full build would keep shipping whatever make happened to sit in
+    # rootfs_overlay\bin, i.e. the -j work would silently not reach the ISO.
+    # 中文：/bin/make 链接的是 build_sh.ps1 刚产出的那份 libc 对象集，必须排在
+    # 它后面。少了这一步，整机会一直发 rootfs_overlay\bin 里那份旧 make，
+    # -j 的改动就悄悄进不了 ISO。
+    Invoke-Step "tools\build_make.ps1"
 }
 
 Invoke-Step "build_kernel.ps1" $(if ($Unicode) { @("-Unicode") } else { @() })

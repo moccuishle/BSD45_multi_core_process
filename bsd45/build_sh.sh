@@ -28,10 +28,10 @@ case "$target" in
 	   exit 2 ;;
 esac
 
-# S554: libc 只有 arch/include/src 三个子目录；include 与 src 不含汇编。
+# S554: libc ?? arch/include/src ??????include ? src ?????
 libc="$ws/libc"
 incs="$libc/include"
-shsrc="$ws/userland/src/bin/sh"
+shsrc="$ws/libexec/bin/sh"
 lc="$libc/src/lib"
 bld="$ws/build"
 incu="$bld/incu"
@@ -102,9 +102,9 @@ compile_c() {    # compile_c <src> <out> [extra flags...]
 # the serial loop was the whole build time.  The object list is rebuilt from
 # "does the .o exist" after the pool drains, which keeps the order identical
 # to the source list and drops failures.
-# 中文：并行编译——每个文件一个 gcc，同时最多 $JOBS 个（BSD45_JOBS 可覆盖，
-# 默认 nproc）。用户态有 ~150 个文件，顺序循环就是全部构建时间。池排空后按
-# "目标文件是否存在"重建对象列表：顺序与源码列表一致，失败的自动被丢掉。
+# ??????????????? gcc????? $JOBS ??BSD45_JOBS ????
+# ?? nproc?????? ~150 ??????????????????????
+# "????????"??????????????????????????
 JOBS="${BSD45_JOBS:-$(nproc 2>/dev/null || echo 2)}"
 [ "$JOBS" -ge 1 ] 2>/dev/null || JOBS=2
 FAILED="$bld/.failed"
@@ -364,7 +364,7 @@ if [ "$target" = "sh" ]; then
 		compile_bg "$gen/$f" "$obj/sh_${f%.c}.o"
 	done
 	compile_bg "$shsrc/bltin/echo.c" "$obj/sh_echo_builtin.o"
-	printfdir="$ws/userland/src/usr.bin/printf"
+	printfdir="$ws/libexec/usr.bin/printf"
 	if [ -f "$printfdir/printf.c" ]; then
 		compile_bg "$printfdir/printf.c" "$obj/sh_printf.o" -I "$printfdir"
 	fi
@@ -376,7 +376,7 @@ if [ "$target" = "sh" ]; then
 	[ -f "$obj/sh_printf.o" ] && add "$obj/sh_printf.o"
 elif [ "$target" = "yacc" ]; then
 	# 4.4BSD-Lite2 byacc.  skeleton.c is checked in, so no generator step.
-	# 中文：4.4BSD-Lite2 的 byacc，skeleton.c 已入库，无需生成步骤。
+	# ???4.4BSD-Lite2 ? byacc?skeleton.c ???????????
 	step "compiling byacc"
 	bsdtool="$ws/rootfs_overlay/usr"
 	ysrc="$bsdtool/yacc"
@@ -393,8 +393,8 @@ elif [ "$target" = "flex" ]; then
 	# flex 2.5.2: the distribution ships the bootstrapped scanner (scan.c) and
 	# the yacc-generated parser under MISC/ (parse.c/parse.h).  Compile them in
 	# place - do not copy them into the top of the pristine source tree.
-	# 中文：扫描器 scan.c 与 MISC/ 下的 parse.c/parse.h 都是发行版自带的，就地
-	# 编译，不往干净的源码树顶层复制。
+	# ?????? scan.c ? MISC/ ?? parse.c/parse.h ???????????
+	# ????????????????
 	step "compiling flex 2.5.2"
 	bsdtool="$ws/rootfs_overlay/usr"
 	fsrc="$bsdtool/flex-2.5.2"
@@ -414,8 +414,8 @@ elif [ "$target" = "pcc" ]; then
 	# Reno pcc ccom.i386: cgram.c/rodata.c/pcclocal.h are yacc/yyfix output.
 	# build_sh.ps1 calls tools\pcc\hbuild.ps1 -PrepareOnly for them; the bash
 	# port is tools/pcc/hbuild.sh with the same interface.
-	# 中文：ccom.i386 的 cgram.c/rodata.c/pcclocal.h 由 yacc+yyfix 生成。
-	# ps1 调 hbuild.ps1 -PrepareOnly，bash 侧对应 tools/pcc/hbuild.sh。
+	# ???ccom.i386 ? cgram.c/rodata.c/pcclocal.h ? yacc+yyfix ???
+	# ps1 ? hbuild.ps1 -PrepareOnly?bash ??? tools/pcc/hbuild.sh?
 	step "compiling pcc ccom.i386"
 	pccsrc="$ws/rootfs_overlay/usr/pcc"
 	pgen="$bld/pcc/ccom.i386"
@@ -478,8 +478,8 @@ echo "built $elf ($(fsize "$elf") bytes)"
 if [ "$target" = "pcc" ]; then
 	# The guest copy lives next to the source tree in rootfs_overlay/usr/bin,
 	# exactly like yacc/flex; the ISO and the JLFS rootfs pick it up there.
-	# 中文：客机用的二进制装在 rootfs_overlay/usr/bin（与 yacc/flex 相同），
-	# ISO 与 JLFS rootfs 从这里取。
+	# ???????????? rootfs_overlay/usr/bin?? yacc/flex ????
+	# ISO ? JLFS rootfs ?????
 	dst="$ws/rootfs_overlay/usr/bin/ccom"
 	cp -f "$elf" "$dst"
 	echo "installed $dst ($(fsize "$dst") bytes)"

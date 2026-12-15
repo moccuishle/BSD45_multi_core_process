@@ -44,10 +44,21 @@ $env:GIT_SSH_COMMAND = '"C:/Users/Administrator/.workbuddy/binaries/PortableGit/
 |---|---|---|
 | A | 客机可写 JLFS 盘 + SSCLI 源码进客机 | 完成（`0e95bdc`） |
 | B | 客机内 44 个 PAL C 对象 → `librotor_pal.a`（`ar t` 44 成员） | 完成（`64388d6`） |
-| C | C++ 前端 = **EDG 3.0（2002 tag）客机内编译** | **断点**：树/配置/脚本已入库，客机内一次都没跑过 |
+| C | C++ 前端 = **EDG 3.0（2002 tag）客机内编译** | **完成（2026-12-16）**：客机内 59/59 个 `.c` 编过（零报错），`/usr/bin/gcc -o ../cfe *.o` 链接成功（`LINKRC=0`），产出 `/mnt/edg30/cfe`（在 `build\edg.jlfs` 盘上）。日志 `build\edg30-20.log`、`build\probe-09.log` |
 | D | `clr/` + `bcl` 构建，`csc` 编 `hello.cs` | 未开始 |
 
-**下一个动作就是 §4 的三条命令**，别做别的。
+**下一步：用 `cfe` 编 `hello.cpp`（namespace + 异常 + 模板）→ C → gcc → `a.out`（§4.3 判据）。**
+
+补充（2026-12-16，阶段 C 过程里补的 libc 缺口，均已入库）：
+- `libc/include/malloc.h` 新建（只声明 `valloc`）；`libc/include/sys/dirent.h` 加 `_SYS_DIRENT_H_` guard；
+  `libc/include/limits.h` 内联限值；`libc/include/float.h` 新建；`time.h` 补 `CLOCKS_PER_SEC 100`。
+- `build_bsdtools_guest.ps1` 的 `$lcSrcExtra` 增 `bsearch.c`、`qsort.c`、`remove.c`、`clock.c`、`difftime.c`
+  → libc.a 129 members。
+- `tools/boot_disk.ps1`：`Send` 改逐字节 25ms（串口 FIFO 只有 16 字节，整行发会掉尾巴）；
+  新增 `-SmpOn`（在 `bsd45>` 后发 `smpon` + `smpuser 1` 再 `shell`）。
+- `rootfs_overlay/usr/edg30/build_edg.sh`：顶部 `TMPDIR=/mnt/tmp`（客机 `/tmp` 是 16×64KiB 玩具 tmpfs，
+  会静默截断预处理临时文件）；去掉 `ls -l *.o | wc -l`（客机 ls/wc 不认选项，`set -e` 下直接中断）；
+  `ls -l ../cfe` 改 `ls ../cfe`。`src/err_codes.h`、`src/err_data.h` 已预置到树里，客机不再现场生成。
 
 ## 3. 路线（已定稿，不要再来回改）
 
@@ -104,8 +115,11 @@ cd C:\Users\Administrator\Desktop\work\bsd45
 
 ## 5. 未完成清单（按顺序）
 
-1. **客机内编 EDG 3.0 并链接 `cfe`**（§4.2）—— 断点，第一步；
-2. `cfe` 编 `hello.cpp`（namespace + 异常 + 模板）→ C → `a.out` 跑通；
+1. **客机内编 EDG 3.0 并链接 `cfe`**（§4.2）—— **完成（2026-12-16）**，见 §2 表 C 行；
+2. `cfe` 编 `hello.cpp`（namespace + 异常 + 模板）→ C → `a.out` 跑通（§4.3）；
+   - 之后想把 59 个文件改成 `make -j4` + SMP 多核跑（内核明文 `SMP_ENABLE 0`，需 `bsmon` 发 `smpon`；
+     实测 `-CpuCount 4` + `smpon` 下 `smp: 4 CPU(s) online`，但跑到第 24 个文件附近出现全 CPU idle 挂死，
+     疑 lost wakeup，未查；单核基线 59 文件 ~7 分钟已跑通）；
 3. `clr/src/vm` 方言覆盖实测；
    - 附带一条已启动、未完成的调研：**EDG 39 个 tag 的方言普查**（找"`src/` 仍是
      C89 但 C++98 覆盖更好"的版本，用来替掉 3.0）。进度 45%，方法、已确认结论、

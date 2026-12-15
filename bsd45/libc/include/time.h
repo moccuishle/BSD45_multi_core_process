@@ -62,9 +62,9 @@ void tzset __P((void));
  * daylight abbreviations after tzset().  libc's tzset() already fills them in
  * (src/lib/gen/tzset.c), but the header never declared the array, so anything
  * portable -- SSCLI's PAL misc/time.c:189 -- failed with "`tzname' undeclared".
- * 中文：POSIX 要求这两个符号可见：tzset() 之后 tzname[2] 存标准时与夏令时的
- * 缩写。libc 的 tzset()（src/lib/gen/tzset.c）早就在填这个数组，但头文件一直
- * 没声明，于是可移植代码（SSCLI PAL 的 misc/time.c:189）报 `tzname' 未声明。
+ * ???POSIX ??????????tzset() ?? tzname[2] ?????????
+ * ???libc ? tzset()?src/lib/gen/tzset.c????????????????
+ * ????????????SSCLI PAL ? misc/time.c:189?? `tzname' ????
  */
 extern char *tzname[2];
 #endif /* not ANSI */
@@ -74,5 +74,9 @@ char *timezone __P((int, int));
 void tzsetwall __P((void));
 #endif /* neither ANSI nor POSIX */
 __END_DECLS
+
+/* BSD45: EDG's host_envir.c refuses to build in ANSI mode unless CLOCKS_PER_SEC
+   exists.  100 matches the kernel tick (HZ), which is what clock() derives from. */
+#define	CLOCKS_PER_SEC	100
 
 #endif /* !_TIME_H_ */

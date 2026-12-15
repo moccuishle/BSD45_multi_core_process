@@ -22,7 +22,7 @@ $env:PATH = $bin + ";" + $env:PATH
 $GCC = "$bin\gcc.exe"; $LD = "$bin\ld.exe"; $OC = "$bin\objcopy.exe"
 foreach ($t in @($GCC, $LD, $OC)) { if (!(Test-Path $t)) { throw "missing $t" } }
 
-$src   = Join-Path $ws "rootfs_overlay\usr\src\make\make.c"
+$src   = Join-Path $ws "libexec\usr.bin\make\make.c"
 $incu  = Join-Path $ws "build\incu"
 $shobj = Join-Path $ws "build\shobj"
 if (!(Test-Path $src))  { throw "missing $src" }

@@ -1,4 +1,4 @@
-﻿# build_sh.ps1 - build the 4.5BSD /bin/sh (and a libc smoke test) as a static
+# build_sh.ps1 - build the 4.5BSD /bin/sh (and a libc smoke test) as a static
 # i386 ELF for BSD45-ELF-x86.
 #
 #	COFF objects -> PE (image base 0x08048000) -> objcopy -O elf32-i386
@@ -9,14 +9,14 @@ param(
     # S551: "yacc"/"flex" build the 4.4BSD-Lite2 tools against this same libc
     # subset, so the guest gets real i386 ELF32 binaries in /usr/bin.
     # S552: "pcc" builds the modified pcc ccom.i386 backend the same way.
-    # 中文：yacc/flex/pcc 都用同一份 libc 子集编成 guest 里能跑的真 ELF32。
+    # ???yacc/flex/pcc ????? libc ???? guest ????? ELF32?
     [ValidateSet("sh", "test", "yacc", "flex", "pcc")]
     [string]$Target = "sh",     # "sh", "test", "yacc", "flex" or "pcc"
     [switch]$KeepObjects,
     # S533/A4: i386 keeps the mingw COFF -> PE -> objcopy path; amd64 emits
     # ELF64 directly with the ucrt64 clang + ld.lld pair.
-    # 中文：i386 仍走 mingw COFF→PE→objcopy；amd64 用 ucrt64 的 clang+ld.lld
-    # 直接产出 ELF64。
+    # ???i386 ?? mingw COFF?PE?objcopy?amd64 ? ucrt64 ? clang+ld.lld
+    # ???? ELF64?
     [ValidateSet("i386", "amd64")]
     [string]$Arch = "i386"
 )
@@ -32,8 +32,8 @@ $gccinc = Get-GccInclude $bin
 # S533/A4: target compiler.  The host code generators below always stay on
 # the mingw gcc (they produce Windows executables); only the userland C and
 # assembly compiles switch to clang for amd64.
-# 中文：宿主代码生成器始终用 mingw gcc（产出 Windows 可执行文件）；只有
-# 用户态 C/汇编编译在 amd64 下换成 clang。
+# ????????????? mingw gcc??? Windows ?????????
+# ??? C/????? amd64 ??? clang?
 $UCBIN = "C:\msys64\ucrt64\bin"
 $CLANG = Join-Path $UCBIN "clang.exe"
 $LLD   = Join-Path $UCBIN "ld.lld.exe"
@@ -44,13 +44,13 @@ if ($Arch -eq "amd64") {
     $TCC = $CLANG
 }
 
-# S554: libc 只保留三个子目录 —— arch（各平台指令集依赖：汇编、config.mk）、
-# include（所有头文件，含 machine/<平台>）、src（C 实现：lib/、net/、胶水）。
-# include 与 src 里不允许出现任何汇编，只有 .h 与 .c。
-# 中文：程序源码在 userland/src；宿主侧生成工具在 tools/hostgen。
+# S554: libc ???????? ?? arch?????????????config.mk??
+# include???????? machine/<??>??src?C ???lib/?net/?????
+# include ? src ????????????? .h ? .c?
+# ???????? userland/src????????? tools/hostgen?
 $libc  = Join-Path $ws "libc"
 $incs  = Join-Path $libc "include"
-$shsrc = Join-Path $ws "userland\src\bin\sh"
+$shsrc = Join-Path $ws "libexec\bin\sh"
 $lc    = Join-Path $libc "src\lib"
 $bld   = Join-Path $ws "build"
 if ($Arch -eq "amd64") { $bld = Join-Path $bld "amd64" }
@@ -75,8 +75,8 @@ function Prepare-Headers {
     # S551: 4.4BSD strtod.c includes "float.h".  Under -nostdinc the compiler's
     # own float.h has nothing to #include_next, so the machine view has to sit
     # on an -I path where the quoted include finds it first.
-    # 中文：strtod.c 里有 "float.h"；-nostdinc 下编译器自带的 float.h 的
-    # #include_next 无处可去，所以把机器视图放到 -I 路径上，让引号包含先命中它。
+    # ???strtod.c ?? "float.h"?-nostdinc ??????? float.h ?
+    # #include_next ?????????????? -I ??????????????
     $mach = "i386"
     if ($Arch -eq "amd64") { $mach = "amd64" }
     Copy-Item (Join-Path $incs "machine\$mach\float.h") "$incu\float.h" -Force
@@ -85,9 +85,9 @@ function Prepare-Headers {
     # left a stale unistd.h in place, and the next constant added to it failed
     # with "undeclared (first use in this function)" while the source looked
     # perfectly correct.  Compare the newest header mtime against a stamp.
-    # 中文：staging 视图就是 -nostdinc 下真正被编译的头文件，必须跟着源树走。
-    # 原来"errno.h 已存在就返回"会让上次留下的旧 unistd.h 一直生效，新加的常量
-    # 报 undeclared，而源码看起来完全正确。改成拿最新头文件时间戳比对 stamp。
+    # ???staging ???? -nostdinc ???????????????????
+    # ??"errno.h ??????"???????? unistd.h ??????????
+    # ? undeclared????????????????????????? stamp?
     $stamp = Join-Path $incu ".stamp"
     $newest = Get-ChildItem $incs -Recurse -File -Filter *.h |
         Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
@@ -105,8 +105,8 @@ function Prepare-Headers {
     Get-ChildItem (Join-Path $incs "sys") -File -Filter *.h | Copy-Item -Destination "$incu\sys" -Force
     # S533/A4: the machine view follows the target.  amd64 has its own LP64
     # headers; the 32-bit ports keep the i386 view with the hp300 overrides.
-    # 中文：机器相关头文件随目标变化。amd64 用自己的 LP64 头；32 位端口保持
-    # i386 视图与 hp300 覆盖。
+    # ????????????????amd64 ???? LP64 ??32 ?????
+    # i386 ??? hp300 ???
     Get-ChildItem (Join-Path $incs "machine\$mach") -File -Filter *.h | Copy-Item -Destination "$incu\machine" -Force
     Get-ChildItem (Join-Path $incs "net") -File -Filter *.h | Copy-Item -Destination "$incu\net" -Force
     if ($Arch -ne "amd64") {
@@ -126,8 +126,8 @@ if ($Arch -eq "amd64") {
     # S533/A4: 64-bit userland.  No -m32/-march=i386; clang targets ELF64
     # directly.  SSE2 is part of the amd64 baseline, so the -mno-sse family
     # does not apply; the kernel never executes user SSE state itself.
-    # 中文：64 位用户态。去掉 -m32/-march=i386，clang 直接产出 ELF64；
-    # SSE2 是 amd64 基线，不能像 i386 那样禁用。
+    # ???64 ??????? -m32/-march=i386?clang ???? ELF64?
+    # SSE2 ? amd64 ?????? i386 ?????
     $common = @(
         "--target=x86_64-linux-gnu", "-m64", "-std=gnu89", "-O2",
         "-ffreestanding", "-fno-builtin",
@@ -184,8 +184,8 @@ function Compile-Asm([string]$file, [string]$out) {
 # S438: one gcc process per source file, up to $env:BSD45_JOBS (default: the
 # CPU count) at a time.  The userland is ~150 compiles; run one after another
 # that is a five-minute build on any machine, however many cores it has.
-# 中文：每个源文件一个 gcc 进程，同时最多 $env:BSD45_JOBS（默认 CPU 个数）个。
-# 用户态有 ~150 次编译，顺序执行在任何机器上都要五分钟，核多也没用。
+# ?????????? gcc ??????? $env:BSD45_JOBS??? CPU ?????
+# ???? ~150 ??????????????????????????
 function Compile-CMany([object[]]$Items) {
     $specs = @()
     foreach ($it in $Items) {
@@ -235,7 +235,7 @@ $glueItems = @(
     @{ Src = (Join-Path $ws "libc\src\pthread.c");       Out = "$obj\pthread_lib.o";   Extra = @() }
     # S551: no dtoa.c shim any more - the real 4.4BSD strtod.c carries
     # __dtoa, and a second definition would collide at link time.
-    # 中文：不再用 dtoa.c 替身——真库的 strtod.c 自带 __dtoa，两份定义会冲突。
+    # ?????? dtoa.c ??????? strtod.c ?? __dtoa?????????
     @{ Src = (Join-Path $ws "libc\src\histedit_stub.c"); Out = "$obj\histedit_stub.o"; Extra = @() }
 )
 $objs += Compile-CMany $glueItems
@@ -311,7 +311,7 @@ $objs += Compile-CMany $libcItems
 # They are linked through $libgcc below for both sh and the small tools.
 # amd64 needs neither: 64-bit division is native and there is no COFF stack
 # probe.
-# 中文：amd64 不需要这两个 helper：64 位除法是原生指令，也没有 COFF 栈探测。
+# ???amd64 ?????? helper?64 ???????????? COFF ????
 if ($Arch -ne "amd64") {
     Compile-C (Join-Path $ws "libc\src\quad32.c") "$obj\lc_quad32.o" | Out-Null
     Compile-Asm (Join-Path $ws "libc\arch\x86\chkstk_ms.s") "$obj\chkstk_ms.o" | Out-Null
@@ -412,7 +412,7 @@ if ($Target -eq "sh") {
     foreach ($f in @("bltin\echo.c")) {
         $shItems += @{ Src = (Join-Path $shsrc $f); Out = "$obj\sh_" + ($f -replace '.*\\', '' -replace '\.c$', '.o'); Extra = @() }
     }
-    $printfdir = Join-Path $ws "userland\src\usr.bin\printf"
+    $printfdir = Join-Path $ws "libexec\usr.bin\printf"
     $printf = Join-Path $printfdir "printf.c"
     if (Test-Path $printf) {
         $shItems += @{ Src = $printf; Out = "$obj\sh_printf.o"; Extra = @("-I", $printfdir) }
@@ -435,8 +435,8 @@ if ($Target -eq "sh") {
     # flex 2.5.2: the distribution ships the bootstrapped scanner (scan.c) and
     # the yacc-generated parser under MISC/ (parse.c/parse.h).  Compile them in
     # place - do not copy them into the top of the pristine source tree.
-    # 中文：扫描器 scan.c 与 MISC/ 下的 parse.c/parse.h 都是发行版自带的，就地编译，
-    # 不往干净的源码树顶层复制。
+    # ?????? scan.c ? MISC/ ?? parse.c/parse.h ??????????????
+    # ?????????????
     Write-Step "compiling flex 2.5.2"
     $bsdtool = Join-Path $ws "rootfs_overlay\usr"
     $fsrc = Join-Path $bsdtool "flex-2.5.2"
@@ -455,8 +455,8 @@ if ($Target -eq "sh") {
     # source tree).  ccom.i386 is the rewritten i386 backend; the mip front end
     # is shared.  cgram.c/rodata.c/pcclocal.h are generated by yacc exactly as
     # hbuild.ps1 does for the host binary.
-    # 中文：pcc 源码已迁到 rootfs_overlay/usr/pcc；ccom.i386 是重写的 i386
-    # 后端，mip 前端共用。cgram.c/rodata.c/pcclocal.h 与宿主版一样由 yacc 生成。
+    # ???pcc ????? rootfs_overlay/usr/pcc?ccom.i386 ???? i386
+    # ???mip ?????cgram.c/rodata.c/pcclocal.h ??????? yacc ???
     if ($Arch -ne "i386") { throw "pcc target is i386 only" }
     Write-Step "compiling pcc ccom.i386"
     $pccsrc = Join-Path $ws "rootfs_overlay\usr\pcc"
@@ -504,7 +504,7 @@ if ($Arch -eq "amd64") {
     # S533/A4: ld.lld links the ELF64 objects directly at the user base; no
     # PE intermediate and no objcopy.  The kernel loader wants a static
     # ET_EXEC whose entry is 0x08048000 + the offset of _start.
-    # 中文：ld.lld 直接在用户基址链接 ELF64，无需 PE 中间物与 objcopy。
+    # ???ld.lld ????????? ELF64??? PE ???? objcopy?
     $ldflags = @("-m", "elf_x86_64", "-Ttext=0x08048000", "-e", "_start")
     $rc = Invoke-LdRsp -Ld $LLD -LdFlags $ldflags -Out $elf -Objects $objs -RspPath "$bld\link_sh.rsp"
     if ($rc -ne 0) { Write-Host "link failed" -ForegroundColor Red; exit 1 }
@@ -527,8 +527,8 @@ Write-Host ("built {0} ({1:N0} bytes)" -f $elf, (Get-Item $elf).Length)
 if ($Target -eq "pcc") {
     # The guest copy lives next to the source tree in rootfs_overlay/usr/bin,
     # exactly like yacc/flex; the ISO and the JLFS rootfs pick it up from there.
-    # 中文：guest 用的二进制装在 rootfs_overlay/usr/bin（与 yacc/flex 相同），
-    # ISO 与 JLFS rootfs 从这里取。
+    # ???guest ??????? rootfs_overlay/usr/bin?? yacc/flex ????
+    # ISO ? JLFS rootfs ?????
     $dst = Join-Path $ws "rootfs_overlay\usr\bin\ccom"
     Copy-Item $elf $dst -Force
     Write-Host ("installed {0} ({1:N0} bytes)" -f $dst, (Get-Item $dst).Length)
@@ -538,7 +538,7 @@ if ($Target -eq "sh") {
     # /bin/echo, /bin/ls: small tools linked against the same libc.
     # S438: compile them all in one parallel batch first, then link - the link
     # step is a fraction of a second and does not parallelise well.
-    # 中文：先把所有小工具并行编译完，再逐个链接——链接只占零头，并行收益不大。
+    # ?????????????????????????????????????
     $tools = @("echo", "ls", "cat", "mkdir", "rmdir", "kill", "sleep", "rm", "cp", "mv", "wc", "grep", "head", "tail", "df", "mount", "ps", "uname", "true", "false", "date", "vmstat", "mmaptest", "vmlife", "pglife", "subtest", "pthread", "schedtest", "pthpreempt", "pthmain", "aiotest", "rdstress", "uring", "spin", "cowtest", "crash", "badptr", "ipctest", "proctest", "fdbench", "cpubench", "mkfs.jlfs")
     $toolItems = @()
     foreach ($tool in $tools) {
@@ -571,10 +571,10 @@ if ($Target -eq "sh") {
     # (build_userland -> build_sh -Target sh -> kernel -> iso) then had no /test
     # at all and S5/S6/S10.1/S10.2 all failed at "no image for /test".  Build it
     # here as one more bundled tool so the standard order cannot skip it.
-    # 中文：/test 是内核 monitor 的 `test` 命令加载的程序，源码是
-    # libexec\t_libc.c，以前只有 `-Target test` 才产出它，于是按标准顺序构建的
-    # ISO 里根本没有 /test，S5/S6/S10.1/S10.2 全部卡在 "no image for /test"。
-    # 在这里把它当成又一个内置工具建出来，标准顺序就不会漏。
+    # ???/test ??? monitor ? `test` ???????????
+    # libexec\t_libc.c????? `-Target test` ???????????????
+    # ISO ????? /test?S5/S6/S10.1/S10.2 ???? "no image for /test"?
+    # ???????????????????????????
     $tstObj = "$obj\t_libc.o"
     (Compile-CMany @(@{ Src = (Join-Path $ws "libexec\t_libc.c"); Out = $tstObj; Extra = @() })) | Out-Null
     if (Test-Path $tstObj) {

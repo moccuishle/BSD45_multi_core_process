@@ -80,7 +80,20 @@ $lcSrcExtra = @(
     @{ dir = "src\lib"; src = "gen\err.c";         out = "lc_err.o";      inc = "" },
     @{ dir = "src\lib"; src = "gen\ctime.c";       out = "lc_tz.o";       inc = "" },
     @{ dir = "src\lib"; src = "string\strftime.c"; out = "lc_strftime.o"; inc = "" },
-    @{ dir = "src\lib"; src = "string\bcmp.c";     out = "lc_bcmp.o";     inc = "" }
+    @{ dir = "src\lib"; src = "string\bcmp.c";     out = "lc_bcmp.o";     inc = "" },
+    # EDG 3.0's util/mk_errinfo.c links against bsearch(), and the front end
+    # itself sorts its symbol tables: both were 4.4BSD libc routines that the
+    # sh/flex/yacc subset never pulled in, so they showed up as the link error
+    # "Undefined symbol _bsearch" when the guest first built mk_errinfo.
+    @{ dir = "src\lib"; src = "stdlib\bsearch.c";  out = "lc_bsearch.o";  inc = "" },
+    @{ dir = "src\lib"; src = "stdlib\qsort.c";    out = "lc_qsort.o";    inc = "" },
+    # EDG 3.0's host_envir.c calls remove(), clock() and difftime(); all three
+    # were 4.4BSD libc routines missing from the subset and showed up as
+    # "Undefined symbol _remove/_clock/_difftime" when the 59 objects were
+    # finally linked into cfe.
+    @{ dir = "src\lib"; src = "stdio\remove.c";   out = "lc_remove.o";   inc = "stdio" },
+    @{ dir = "src\lib"; src = "gen\clock.c";      out = "lc_clock.o";    inc = "" },
+    @{ dir = "src\lib"; src = "gen\difftime.c";   out = "lc_difftime.o"; inc = "" }
 )
 foreach ($e in $lcSrcExtra) {
     $o = Join-Path $shobj $e.out
