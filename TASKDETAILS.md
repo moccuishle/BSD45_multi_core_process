@@ -13,7 +13,7 @@
 
 ## 目录
 
-- **近期任务（2026-12-11 ~ 2026-12-13）**：[S573](#s573) · [S572](#s572) · [S567](#s567) · [S566](#s566) · [S565](#s565) · [S564](#s564) · [S563](#s563) · [S562](#s562) · [S561](#s561) · [S556](#s556) · [S557](#s557)
+- **近期任务（2026-12-11 ~ 2026-12-15）**：[S574](#s574) · [S573](#s573) · [S572](#s572) · [S567](#s567) · [S566](#s566) · [S565](#s565) · [S564](#s564) · [S563](#s563) · [S562](#s562) · [S561](#s561) · [S556](#s556) · [S557](#s557)
 - **工具链 / 客户机自举（2026-12-11）**：[S554](#s554) · [S553](#s553) · [S552](#s552) · [S551](#s551) · [S550](#s550) · [S549](#s549) · [S548](#s548)
 - **历史快照**：[一、当前状态（S506 ~ S547 提交流水）](#status) · [二、下一步（S554 暂停点）](#next-steps)
 - **历史归档（2026-11-14 ~ 2026-12-09）**：[附录：历史归档（全文）](#archive)
@@ -21,7 +21,327 @@
 
 ---
 
-# 第一部分：近期任务详情（2026-12-11 ~ 2026-12-13）
+# 第一部分：近期任务详情（2026-12-11 ~ 2026-12-15）
+
+## S574
+
+**S574：VM 生命周期与 OOM 剩余加固（2026-12-15）**
+
+**▶ 新机器从这里开始（2026-12-15 收工状态）**
+
+**A–E 五件套全部封板并合入 `main`（`d6cc005`）**，内核
+`build\bsd45.elf` sha256 `9DAA473…E673`，合并树上重跑全量 26 套
+**25 PASSED / 0 FAILED / 1 SKIP**，OOM 2/2、千轮 soak 17/17 也都在合并树上复验过。
+
+| 项 | 分支 | 状态 | 关键证据 |
+|---|---|---|---|
+| A `sig_stop` 重复报告停止 | `s574a` | 合入 `cb8257f` | `vmlife sigstop` PASS；shell `kill -STOP` 后 `jobs` 不空转 |
+| B 延迟回收队列满降级 | `s574b` | 合入 `ff7826f` | `asfill 40` → `pending 32 leaked 8 qfull 8` 且 8 行 `as-qfull:`；恢复后 `reclaimed 32` |
+| C 第 9 项双重释放位图 | `s574c` | 合入 `abc4dbf` | 启动打印 `free bitmap 32735 pages at fd400000`；`bmdtest: PASS`（正例+负例） |
+| D pagecache 淘汰 + 父子退出排列 | `s574d` | 合入 `5cd46b4` | `pglife:` 全项 PASS（evict-clean/dirty、6 轮 refs 1113、3 轮 shared 1129、4 个退出排列） |
+| E 工作线程槽越界 + 堆压力 | `s574e` | 合入 `d6cc005` | `thrslot PASS (SIGSEGV 11, neighbour stacks intact)`；`kmallocstress PASS (used 0->0, high 259056, exhaust NULL 65)` |
+
+**S574 五件套到此结束。** 下一轮如果还要继续压这一块，建议从“页表页与 PD 的
+双重释放注入”“`kmalloc` 64–128 KiB 区间的碎片长期行为”“pagecache 在高负载下的
+淘汰顺序”这三条里挑，别回头重做已经封板的项。
+
+**下次开工的动作（按顺序，别跳）**
+
+1. `git fetch` 两个远端，确认 `main` = `d6cc005`；分支 `s574a`–`s574e` 保留作历史。
+2. 新项一律 `git worktree add ..\wt-x -b <新分支> origin/main`，不要复用旧 worktree。
+3. 每项验收仍是四件套：**针对性用例 + OOM 2/2 + 千轮 soak + 全量 26 套**，
+   门禁口径 `SUMMARY pass 25 fail 0 skip 1`。soak 要排队跑。
+4. **构建必须看退出码 + 内核 sha256 变了没有**（见下面“踩过的坑”），
+   `build_iso.ps1` 只打包，不保证内核新。
+5. 本地测试脚手架不入库，需要时从旧 worktree 复制：`build\drive.ps1`（按命令
+   逐条带延时驱动串口，适合交互 shell / monitor 注入）、`build\regress.ps1`
+   （串行 26 套，打印 `SUMMARY pass X fail Y skip Z`）。soak 用
+   `tools\soak_p1.ps1 -Loops 1000 -Smp 8 -Mem 1024`，python 用
+   `C:\Users\Administrator\.workbuddy\binaries\python\versions\3.13.12`。
+
+**踩过的坑（2026-12-15，务必记住）**
+
+- **cherry-pick 会静默丢补丁**：`s574c`/`s574b` 都基于旧基线，`git cherry-pick`
+  只把冲突块装进树，干净可应用的 hunk 反而丢了，于是 `build_kernel.ps1` 报
+  `FAIL xxx.o`，但 `bsd45.elf` 还是旧的、`build_iso.ps1` 照常出 ISO —— 门禁会
+  在旧内核上“通过”。正确做法：用 `git merge --no-ff` 做真三方合并，合完逐文件
+  `git diff <分支> -- <文件>` 必须为空（或只差别的项的改动），并且**启动日志里
+  必须看到本项的痕迹**（`free bitmap` / `as-qfull` / `pglife:` / `thrslot`）。
+- **`tlbfail N` 的注入次数要大于 `NASFREE`（32）**，否则后面的释放当场成功、
+  根本走不到队列满（第一次用 30 就得到 `qfull 0` 的假阴性）。
+- 四个 agent 同机抢 16 核会把千轮 soak 的 `noprompt`/计数拖停（B 和 E 各吃过
+  一次），soak 一律串行跑。
+
+**S574 第 A 项：`sig_stop` 重复报告（2026-12-15 封板，已合入 main）**
+
+- **问题**：`wait4_reap()` 的 WUNTRACED 扫描每次都把同一个 `P_STOPPED` 子进程
+  再报一次，于是带 WUNTRACED 的父进程拿不到阻塞语义、一直拿到同一个 pid；
+  ash 的非阻塞回收循环（`showjobs()` 里的 `dowait(0)`）在一个停止的后台作业上空转。
+- **改法**：`kprocess.h` 新增 `uk_p_stopreported`（槽位由 `proc_alloc()` 清零）；
+  `wait4_reap()` 交出停止状态时置位、再次扫描到就 `continue`；`sig_send()` 的
+  SIGCONT/SIGKILL、`sig_deliver()` 恢复路径、`sig_stop()` 每次新停止都清位，
+  所以“同一个进程以后再停一次”仍能再报一次。`libexec/vmlife.c` 新增 `sigstop`
+  用例（pipe 阻塞子进程 → SIGSTOP → WUNTRACED 只取到一次 → `WUNTRACED|WNOHANG`
+  必须 0 → SIGCONT + 喂管道 → 干净收尸）。
+- **证据 1（用例）**：`/bin/vmlife sigstop` → `sigstop PASS (one stop report, clean exit)`。
+- **证据 2（shell 联调）**：交互 sh 里 `/bin/sleep 30 &` 后 `kill -STOP 2`，
+  `jobs` 每次只打一行 `SIGSTOP`、提示符立刻回来、随后 `/bin/date` 正常执行
+  （旧代码这里会空转）。
+- **证据 3（OOM 2/2）**：`vm: first runtime OOM allocation failure`，
+  `failures 0 -> 9`、`0 -> 8`，12 个子进程按序回收，shell 存活并跑通 `ps`/`vmstat`/`date`。
+- **证据 4（千轮 soak）**：8 核 / 1024 MB、586 s、5184 条命令，
+  `pthread 1000/1000`、`aiotest 1000/1000`、**17/17 检查点（30–510 s）**、
+  `TRAP=0 user_fault=0 triple_fault=0 STACK OVERFLOW=0 no prompt=0`、
+  17 次 `vmstat` 全 `as-leaked 0 as-deferred 0 reclaimed 0 pending 0`、`[user exit 0]`。
+  日志 `wt-a/bsd45/build/s574a-soak-20261215-015042.{log,checks}`（未入库）。
+- **证据 5（全量 26 套）**：25 PASSED / 0 FAILED / 1 SKIP（`test_ipl` 是 SKIP）；
+  cherry-pick 到 `main` 后重建，内核 sha256 与分支逐字节相同
+  （`4D3BE92F4146EA0355773EB503603B83338EDAE29B04C61F2345BB17850CAD84`），
+  门禁在 `main` 上重跑一致。
+- 改动文件：`kernel/include/sys/kprocess.h`、`kernel/sys/kern_exit.c`、
+  `kernel/sys/kern_sig.c`、`libexec/vmlife.c`。
+- **顺带记下的既有事实（不是本轮引入）**：后台子进程要等父进程阻塞/让出才第一次
+  被调度（`/bin/sleep 30 &` 的 `execve` 行会晚到，直到 shell 去等下一个前台命令）；
+  `init` 是 `exec` 成 sh 的，所以 sh 的 pid 是 1、第一个子进程是 2。
+
+**截至 S573 的九项状态**
+
+1. **fork 后 mmap 继承：主路径完成并实测。** fork/vfork 继承 VMA 与 mmap
+   游标；复杂 VMA 拆分、全部退出顺序仍可补测试，但不阻塞主流程。
+2. **zcomp 生命周期：部分完成，运行期组合路径未命中。** 已有 fork 前物化、
+   munmap/exit 槽释放和 `map_if_absent` 防覆盖；soak 中 compressed 始终为 0，
+   不能声称已验证“真实压缩页 → fork/munmap/exit”。
+3. **munmap/地址空间拆除的跨核 TLB 完成屏障：已完成（S574）。**
+   `pmap_as_unmap()` 只刷新本核；不能把 zcomp/COW 的局部广播当成 munmap
+   完成屏障。复用 `sys/ipi.c` 的 ack/timeout；超时不得释放可能仍被旧 TLB
+   使用的页——票据/批量屏障已实现并通过正常路径与 `tlbfail` 注入，超时改为
+   延迟回收（见第 6 项），不再点名释放。
+4. **pagecache/物理页/VMA 所有权：部分完成。** 已测父子共享映射、父先
+   munmap/退出、子进程读后 msync/munmap；cache 淘汰、多轮 refs 基线和
+   子先退出/父后退出的完整排列仍未测。
+5. **运行期 OOM 可恢复：最小传播已完成，不是全部路径。** `page_alloc()`
+   在 `page_runtime_ready` 后返回 0，不再到物理上限立即 panic。
+   已盘点：`vm_fault.c` 至少涉及匿名 mmap、私有文件页、zcomp refill、
+   demand-zero、COW 五处；`kern_exec.c`、页表增长和 `phy_page_alloc()` 也有
+   调用。先区分启动期与运行期，再逐个补失败回滚；不能只让分配返回 NULL。
+   验收：小内存/页耗尽测试后，肇事进程收到 ENOMEM 或 SIGSEGV，shell 仍能
+   执行 `ps`、`vmstat`、`date`。
+6. **pinned 地址空间延迟回收：已完成（最小版本，2026-12-14）。**
+   `free_address_space()` 拆成 `free_as_now()`（原同步+遍历，失败时一个 PTE/
+   页引用都没动，可安全重试）与外层；外层先 `as_pending_drain()` 再释放，
+   `EBUSY` 则入队（`NASFREE 32`）+ `as_diag_deferred++`，下次释放时重试，
+   队列满才 `as_diag_leak++`。**没有**恢复上次回退的 pending AS/softirq/TCB
+   状态机——延迟回收只在"释放地址空间"这一个安全点做，不引入新的调度状态。
+   未验证边界：队列满（32 深度）的降级路径未被任何测试触发过（见下）。
+7. **内核 malloc/free：基础版本完成并实测。** 256 KiB 块分配器，16 字节对齐、
+   释放、相邻块合并、重复/越界 free 检查，耗尽返回 NULL；`kmalloctest` PASS。
+   剩余是高碎片/长期压力、所有 `M_WAITOK` 调用点和分配失败 NULL 检查。
+8. **用户栈增长边界：基础版本完成并实测。** 主栈及 16 个固定线程栈槽的最低
+   一页不再 demand-zero；自定义栈不受此分配器保护。该机制只阻止未映射页的
+   自动增长，不是预先撤销已映射页的完整 guard page，也不拦截跨过整个槽的
+   大跨度访问。工作线程槽的越界正例和自定义栈仍待补。
+9. **重复/非法页释放：部分完成。** `page_put()` 检查 PA 范围、0 引用和原子
+   竞争；`page_free()` 拒绝越界 PA。S573 又把“引用表是否覆盖”改为直接检查
+   `page_ref == 0 || (pa >> 12) >= page_ref_pages`，不再用索引 0 判断，避免
+   高物理地址端口误判。**直接 `page_free()` 的重复释放和空闲页二次入链仍未
+   被空闲位图识别。**
+
+**S574 本轮实测状态（2026-12-14，Windows/QEMU）**
+
+- **[2026-12-14 续] wait4 阻塞/唤醒协议已修完并通过重复验证，这是本轮唯一的主线结论。**
+  两条故障是同一条规则的两个半边，规则本身写成独立文档
+  [`bsd45/docs/block-wake-protocol.md`](bsd45/docs/block-wake-protocol.md)
+  （R1 阻塞原因显式记录 / R2 先发布状态再检查唤醒 / R3 撤销阻塞必须就地）。
+  - **`got 7`（幻影返回）**：`do_wait4()` 二次扫描命中后用 `proc_wake(cur)` 撤销
+    阻塞，把**本核正在执行**的 TCB 挂上运行队列；该 TCB 还在照常 `iret` 回用户态，
+    于是同一 TCB 被恢复两次，第二次带着 `uk_regs` 里保存的旧 eax（wait4 的系统
+    调用号 7）返回。改为就地解阻塞：`uk_state = P_RUN` +
+    `sched_running(cur_thread, cpu_id())`，绝不入队；并加有界探针
+    `wait4: pid N reaped M after block (in place)`。
+  - **`rdstress` 每跑必挂（唤醒早于发布）**：`proc_exit()` 的唤醒循环跑在子进程
+    还是 `P_EXITING` 的时候，父进程若在那之后"扫描→置标记→阻塞"，既看不到僵尸、
+    又已经扫过该槽位，永远等不到唤醒。`/bin/rdstress` 的子进程几微秒就退完，父
+    进程进 wait4 时最后一个孩子还在 `proc_exit` 里，所以每圈必挂（上一版 soak 在
+    第 ~500 圈、`/bin/rdstress` 处静默停止，QEMU 仍在空转）。修法：在发布
+    `P_ZOMBIE` **之后**再查一次（`wait4_wake_parent()`），两段都在 BKL 里，
+    必有且只有一方看见另一方；命中则槽位直接 `P_FREE`。
+  - **阻塞原因门（防打错人）**：新增 `kprocess.h: uk_wait4`。`proc_exit()`/
+    `sig_stop()` 只唤醒**阻塞在 wait4 里**的父进程；`sig_send()` 的 EINTR 分支和
+    `do_wait4()` 入口/所有返回路径都清标记（标记生命周期必须闭合）。此前只看
+    `P_BLOCKED`，子进程退出会把 4 字节状态写进一个正在读管道的父进程的
+    `uk_wait_status`（上一次 wait4 残留的用户指针），并让 `read()` 返回一个 pid。
+  - 改动文件：`kernel/include/sys/kprocess.h`、`kernel/sys/kern_exit.c`
+    （`wait4_hand_over()` / `wait4_wake_parent()` 交接函数）、`kernel/sys/kern_sig.c`；
+    `libexec/vmlife.c`。
+- **OOM 用例已做到确定性命中物理上限（判据没有放松）。** 12 个子进程顺序 fork
+  时，前面的先退出放页，峰值压不到上限，用例会报 `physical OOM NOT REACHED`；
+  曾试过管道屏障，但本端口 `NPIPE 8` / `NFD 16`，12 个子进程各持一条通道不可能，
+  且单管道多读者只有 `pp->rpid` 一个槽位（11 个读者会永睡，已记入协议文档 §四）。
+  最终改为把需求量定死：每个子进程 16 MB 映射 + 48 MB demand-zero 堆 = 64 MB，
+  两个子进程即超过 128 MB。
+- **OOM 重复验收：7/7 通过。** 8 核、128 MB、`/bin/vmlife oom` 连续 6 次 PASS，
+  加上改前进解阻塞之前的 1 次 PASS；每次都命中 `vm: first runtime OOM allocation
+  failure`（`failures 0 -> 11`），12 个子进程按序回收（`status b` = SIGSEGV 或
+  `900`），父进程再次 fork/wait 成功，随后 `vmstat`/`ps`/`date` 正常。
+- **千轮 soak 通过（最终 ISO）。** 8 核、1024 MB、1000 圈：5184 条命令、
+  pthread 1000/1000、aiotest 1000/1000、**17/17 检查点（30–510 秒）**、543 秒；
+  `trap=0 user_fault=0 triple_fault=0 stack_overflow=0 **wait4_fail=0
+  live_pd=0 tlb_timeout=0`，`[user exit 0]` 正常。日志
+  `build/s574-soak-20261214-055052.*`（未入库）。
+- **全量 26 套：19 PASSED / 7 FAILED，本轮改动没有引入新失败（有 A/B 证据）。**
+  对 `test_s4(1)`、`test_proc(8)`、`test_tty(4)`、`test_s10(4)`、`test_sig(8)`
+  用 `git stash` 暂存本轮改动、重建基线 ISO 后逐项对比，**失败计数完全一致**，
+  即它们在 S574 代码上本来就失败，与本次 wait4 改造无关。加上既有的
+  `test_subsys(3)`、`test_ipl(9)`，共 7 项。`test_s4` 已定位为**过期判据**：
+  它找的 `execve /bin/sh: via vnode` 字样现在打的是 `execve /bin/sh: entry ...`
+  （行为仍是从 CD 装载，判据没跟上输出）。**旧的“24 PASSED / 2 FAILED”基线
+  不再适用于 S574 代码，不得再引用。**
+- **第 3 项主体已实现并通过正常路径/故障注入。** `ipi.c` 为每个 CPU/action
+  发精确票据，接收方在刷新完成后发布完成值；`ipi_tlb_sync_all(50)` 对所有
+  目标共用总截止时间并轮询未完成票据。`munmap`/`mmap_teardown` 每批最多
+  32 个 present 页，先清 PTE，屏障成功后才 `page_put()` 或释放 cache pin；
+  失败则不释放该批并增加 `page_diag_tlb_pin`。zcomp 项无硬件 present TLB，
+  仍直接释放压缩槽。`free_address_space()` 开头也做屏障，失败返回 `EBUSY`
+  且尚未遍历释放。monitor 新增 `tlbfail N`。
+- **第 5 项只完成“最小传播”，不能称全部 OOM 路径完成。** `page_alloc()`
+  在 `page_runtime_ready` 后返回 0，不再到物理上限立即 panic；匿名/私有
+  文件页、zcomp refill、demand-zero、COW、PD/用户页表、exec 映像/参数页及
+  `cd_map()` 已补 NULL/错误检查。`map_if_absent()` 的 `-1` 现在表示页表分配
+  失败，与 `0` 的竞争失败区分。exec/fork 半成品 AS 选择隔离泄漏并计数，
+  没有完整逐页回滚；其它直接 `phy_page_alloc()`/内核窗口路径也未全部审计。
+- **第 6 项（地址空间延迟回收）已实现并通过注入 + OOM + 千轮 soak + 全量回归。**
+  旧代码 `free_address_space()` 里 `ipi_tlb_sync_all(50) != 0` 就 `as_diag_leak++`
+  返回 `EBUSY`，而两个调用方（`kern_exit.c`、`kern_exec.c`）都忽略返回值，
+  于是一次 IPI ack 超时就永久泄漏整个地址空间——上一轮 soak 的 `as-leaked 1`
+  就是这么来的（同一次启动本就有 7–36 次 `ipi: tlb ... timeout`）。
+  - 改法（R2 形状）：`free_as_now()` 只做"同步 + 遍历释放"，失败路径**一个 PTE、
+    一个页引用都没动**，所以可重试；外壳 `free_address_space()` 先
+    `as_pending_drain()`（安全点），再 `free_as_now()`，失败则 `as_pending_push()`
+    入队并 `as_diag_deferred++`；队列满 `NASFREE 32` 才 `as_diag_leak++`。
+    `as_reclaim_busy` 防重入（失败会把条目放回队列，重入会递归）。
+  - **证据 1（注入，`tlbfail 30`）**：`as-leaked 0 as-deferred 1 reclaimed 1
+    pending 0`，日志里出现 `free_address_space 56e000 tag deferred`，说明确实是
+    下一个安全点把推迟的地址空间真释放了，不是丢弃。
+  - **证据 2（注入，`tlbfail 400` + 8 次 `/bin/vmlife pipemr`）**：`as-deferred 13
+    reclaimed 13 pending 0 leaked 0`。队列从未被填满——因为每次释放都顺带 drain，
+    注入被消耗得比堆积快，这是想要的性质；代价是**队列满的降级路径仍未实测**，
+    只有代码审读（会 `as_diag_leak++` 并返回 EBUSY，即退回旧行为）。
+  - **证据 3（OOM 2/2）**：`failures 0 -> 10`、`10 -> 17`，`pages alloc 234236
+    freed 233171 inuse 1065`（与改前一致），`as-leaked 0 pending 0`。
+  - **证据 4（千轮 soak，8 核 / 1024 MB，最终 ISO）**：536.1 s、5184 命令、
+    17/17 检查点、`pthread_pass=1000`、`aiotest_pass=1000`、
+    `trap=0 user_fault=0 triple_fault=0 stack_overflow=0 wait4_fail=0 live_pd=0
+    tlb_timeout=0`；17 次 `vmstat` 全是 `as-leaked 0 as-deferred 0 reclaimed 0
+    pending 0`，`pages inuse 1206` 恒定（无泄漏）。日志
+    `build/s574-soak-20261214-065714.*`（未入库）。
+  - **证据 5（全量 26 套）**：19 PASSED / 7 FAILED，7 项与改前逐项同计数
+    （s4=1、proc=8、tty=4、s10=4、sig=8、subsys=3、ipl=9），无回归。
+  - 改动文件：`kernel/vm/vm_map.c`（`free_as_now`/`as_pending_*`/`as_pending_count`）、
+    `kernel/vm/vm_map.h`、`kernel/fs/vfs.c`（vmstat 行尾加
+    ` as-deferred N reclaimed M pending N`，`as-leaked N` 保持原位供 grep）。
+
+- **全量 26 套的 7 项失败已 triage 完（2026-12-14 第三遍），新基线 25 PASSED / 0 FAILED
+  / 1 SKIP。** 结论：**没有一项是内核缺陷**，其中 4 项是构建链没建 `/test`，1 项判据
+  过期，2 项测的是 S519 已移除的机制。
+  - **根因（4 项，S5/S6/S10.1/S10.2）**：`mon.c` 的 `test` 命令加载 `/test`，而
+    `/test` 的源码是 `libexec\t_libc.c`，只有 `build_sh.ps1 -Target test` 会产出
+    `out\userland\test.elf`；标准构建顺序（`-Target sh`）从没建它，`build_iso.ps1`
+    又只是 `if (Test-Path $test)` 静默跳过 → ISO 里没有 `TEST.ELF`，四个套件全部停在
+    `no image for /test`。实测修复前 `test` 命令的输出就是这一行。
+    修法：`build_sh.ps1 -Target sh` 把 `t_libc.c` 当又一个内置工具建出来（与
+    `$tools` 同一套链接/objcopy 分支，产出 `out\userland\test.elf`）；`build_iso.ps1`
+    在"userland 有 `sh.elf` 却没有 `test.elf`"时直接 `throw`，不再默默出 ISO。
+    修后 S5/S6/S10.1/S10.2 全部 PASSED，且耗时从 150 s 级掉到 5–13 s（不再等超时）。
+  - **`test_s4` 判据过期**：它找 `execve /bin/sh: via vnode`，现在加载器打的是
+    `execve /bin/sh: entry <va> esp <sp> pd <pd> argc <n>`（`via vnode` 字样只剩在
+    `exec /sbin/init: via vnode (N bytes)` 那一行）。这条真正要断言的是"sh 不是从
+    内嵌 ramfs 来的"，下面的否定匹配本来就覆盖，改判据后 PASSED。
+  - **`test_subsys`：内核侧三条检查退役**。`subsystest`/`subsys` 两个 monitor 命令
+    随 S519 的 subsys/ 人格层一起删掉了（`kernel/sys/glue.c:888` 有原文），user 侧
+    `/bin/subtest` 的四套 ABI 调用仍然全过 → 套件现在 PASSED，只退役内核侧三条。
+  - **`test_ipl`：整套 SKIP**。IPL 0–15 空间、pending 位图、线程 base_ipl/继承都是
+    S519 移除的（PIT 只是 plain tick source），`ipl`/`ipltest`/`ipltrace` 命令与
+    `itrace:` 记录一起消失，`kernel/thread/kthread.c:1455` 只剩一行死掉的 `ipltest:`
+    打印。套件保留成"若恢复 IPL 层要满足什么"的规格，改为报 SKIP；回归脚本新增
+    SKIP 列（`SUMMARY pass X fail Y skip Z`），这样 `fail` 才继续等于"真缺陷"。
+  - **教训（写进恢复流程）**：套件长期变红而没有 triage，等于把 7 个未知数当成
+    噪声；一次"缺一个用户态程序"就能让 4 个套件红几个月。以后构建链任何"静默跳过"
+    都要改成硬报错。
+- **常规回归（本轮最终 ISO，8 核 / 1024 MB）。** `vmlife`、`vmlife stackguard`
+  在 26 套里分别由 `test_s4`/`test_mmap` 之外的单脚本覆盖；`test_mmap`、
+  `test_cow`、`test_fault`、`test_preempt`、`test_cache`、`test_pthread`、
+  `test_kthread`、`test_badptr` 全绿。`/bin/rdstress` 连跑两次 PASS（改前必挂）。
+- **环境注意。** 本机无可用 Python/py launcher，`soak_p1.ps1` 不能直接运行。
+  本轮用 `build/s574_soak_driver.ps1` 完成等价串口负载和 17 点查询，用
+  `build/s574b-regress.ps1` 串行跑 26 套（四个 SM 敏感套件走
+  `build/s574-test-*-run.ps1` 的 `-CpuCount 8` 版本）；两者都在 `build/`，
+  未入库。完整 userland 构建顺序必须是
+  `build_userland.ps1` → `build_sh.ps1 -Target sh` → `build_kernel.ps1` →
+  `build_iso.ps1`，否则可能缺 `/sbin/init` 或退回 tiny sh。
+  **S574 第三遍起 `-Target sh` 会一并产出 `out\userland\test.elf`（`/test`）**，
+  `build_iso.ps1` 在"有 `sh.elf` 无 `test.elf`"时直接报错——此前漏这一步会让
+  S5/S6/S10.1/S10.2 四套全部停在 `no image for /test`。
+  `run_qemu_test.ps1` 新增 `-CpuCount`，需要 8 核时必须显式传 `-CpuCount 8`；
+  不传仍是 1 CPU。**内核内存规划是写死的 128 MB 规模**（kheap 48/uheap 64/
+  mmap 16），`-MemMB 64` 会在启动后跑到规划之外并反复 SIGSEGV，不要用小内存
+  做 OOM 验收，用 128 MB + 放大后的子进程需求量。
+
+**下次恢复顺序（唯一路径，不要再找别的入口）**
+
+0. 先读本节开头的「▶ 新机器从这里开始」表：**A–E 已全部封板合入 `main`
+   （`d6cc005`）**，那张表同时是“这轮做完了什么”的记录。要继续压这一块，从
+   表下面给的三个候选方向（页表页/PD 双重释放注入、`kmalloc` 64–128 KiB 碎片、
+   pagecache 高负载淘汰顺序）里挑一项，别回头重做已封板的项。
+1. 新项一律从 `main` 开新分支：`git worktree add ..\wt-x -b <新分支> origin/main`。
+2. 每项都要走完四件套才算完成：**编过 → 针对性用户态用例 → OOM 2/2 → 千轮 soak
+   → 全量 26 套**（`SUMMARY pass 25 fail 0 skip 1`，新增套件另计）。
+3. 用例必须能自己造出并发/竞态形态（`pipemr`/`pipemw`/`sigstop`/`pglife`/
+   `thrslot`/`asfill` 就是模板）——规则 R4 是被这种用例当场抓出来的，纯推理没抓到。
+4. **第 6 项与 B 项已封板**，不要改回“超时就泄漏”、也不要把 `as-qfull:` 的降级
+   悄悄去掉。往 `as_pending[]` 加任何状态都要重跑注入 + OOM + 千轮 soak。
+5. 基线口径：**25 PASSED / 0 FAILED / 1 SKIP**（`test_ipl` 是 SKIP，别当成 PASS，
+   也别再引用 19/7 或 24/2）。
+6. 合并与验证的红线见本节前面“踩过的坑”：真三方合并 + 逐文件 diff + 构建退出码
+   + 内核 sha256 + 启动日志痕迹，缺一条就可能拿旧内核的绿灯当证据。
+
+**Windows 恢复命令**
+
+```powershell
+cd C:\Users\Administrator\Desktop\work\bsd45
+powershell -NoProfile -ExecutionPolicy Bypass -File build_kernel.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File build_sh.ps1 -Target sh
+powershell -NoProfile -ExecutionPolicy Bypass -File build_iso.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\test_mmap.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\test_cow.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\test_fault.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\test_pthread.ps1
+# 预期：越界子进程 SIGSEGV，父进程打印 stack-guard PASS，随后 shell 存活
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\run_qemu_test.ps1 `
+  -Keys 'shell|/bin/vmlife stackguard|/bin/vmlife|/bin/pthread|ps|vmstat' `
+  -WaitFor 'pthreadtest: PASS' -TimeoutSec 150
+```
+
+每阶段结束：只编辑 RESUME，把完成内容写成 `### Sxxx：标题（YYYY-MM-DD）`，
+运行仓库根 `python sync_task_docs.py` 归档到 TASKDETAILS；唯一进行中的
+`★ S574` 不匹配同步规则，继续留在 RESUME。然后提交并推
+`origin main`、`alloc main`，核对两个远端 SHA。
+
+**取草稿分支（2026-12-14 停下的 A–D）**
+
+```powershell
+cd C:\Users\Administrator\Desktop\work
+$env:Path = "C:\Users\Administrator\.workbuddy\binaries\PortableGit\versions\1.3.0\cmd;" + $env:Path
+$env:GIT_SSH_COMMAND = '"C:/Users/Administrator/.workbuddy/binaries/PortableGit/versions/1.3.0/usr/bin/ssh.exe" -i C:/Users/Administrator/.ssh/id_rsa -o StrictHostKeyChecking=no'
+git fetch ssh://git@ssh.github.com:443/moccuishle/BSD45_multi_core_process.git "refs/heads/s574*:refs/remotes/origin/s574*"
+git worktree add ..\wt-a -b s574a origin/s574a    # A: sig_stop 重复报告（最接近完成）
+git worktree add ..\wt-b -b s574b origin/s574b    # B: 延迟回收队列满降级
+git worktree add ..\wt-c -b s574c origin/s574c    # C: 第 9 项双重释放位图
+git worktree add ..\wt-d -b s574d origin/s574d    # D: pagecache + 父子退出排列
+# E 没有草稿，从 main 直接开新分支
+```
+
+每个 worktree 里先 `build_kernel.ps1`；编过之后再跑用户态用例——
+**这些草稿一行都没验证过**，别把里面的注释当成已完成的事实。
 
 ## S573
 

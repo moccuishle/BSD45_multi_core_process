@@ -1,176 +1,471 @@
-# RESUME-TASK — 全项目唯一恢复入口
+# BSD45 任务恢复文本（全项目唯一恢复入口）
 
-> 本文件**只保留一个入库任务**：SSCLI 2.0 → BSD45 的移植（当前未完成）。
-> 历史节点、已完成任务正文不再堆在这里 —— 完整技术档案在 `bsd45/docs/`，
-> 历史在 `git log`，项目概览在 `README.md`。与本文冲突时以本文为准。
+> ## ★ 唯一恢复入口（2026-12-13 文档重构，2026-12-16 合并更新）
+>
+> 新机器只读本文件即可恢复。本文件只保留：恢复步骤、当前唯一任务、当前状态、
+> 构建/验收判据、提交约定、已封板清单，以及**已完成任务的概要节点索引**。
+>
+> - 每个任务的完整正文 → [`TASKDETAILS.md`](TASKDETAILS.md)（本文件的节点逐个链接过去）
+> - 项目概览与主要完成节点 → [`README.md`](README.md)
+>
+> 标“历史/归档”的内容只用于查细节，不得作为开工依据；与本节冲突时以本文件为准。
+> 本版以 **2026-12-13 完成修改后的配对基线**（`RESUME-TASK.md` + `TASKDETAILS.md` +
+> `sync_task_docs.py`，提交 `907cc48`）为骨架，把 12-13 之后到 2026-12-16 的全部改动
+> 合并回来：S574 A–E 封板归档、S575（SSCLI/EDG 3.0）进展、VMware 4 核与 SMP
+> `make -j4`、内核调试运行时开关、make 源码迁移等。
 
-## 〇、新机器恢复（克隆 → 就位）
+### 〇、新机器恢复（克隆 → 构建 → 验收）
 
-```bash
-git clone https://github.com/moccuishle/BSD45_multi_core_process.git work
-cd work                      # 仓库根：本文件在这里，源码在 bsd45/
-git remote add alloc https://github.com/moccuishle/BSD45_multiprocess_allocation.git
-git fetch alloc
-```
+1. **克隆**（主仓即完整源码；`alloc` 是独立镜像远端，内容相同，只作备份）：
+   ```bash
+   git clone https://github.com/moccuishle/BSD45_multi_core_process.git work
+   cd work                 # 仓库根：RESUME-TASK.md 在这里，源码在 bsd45/
+   git remote add alloc https://github.com/moccuishle/BSD45_multiprocess_allocation.git
+   git fetch alloc
+   ```
+   已配 SSH 时主仓也可用
+   `ssh://ssh.github.com:443/moccuishle/BSD45_multi_core_process.git`。
+   只恢复任务而暂不构建时，克隆后直接读本文件 §一、§二。
 
-Windows 侧：PowerShell 7 + 便携版 Git（`C:\Users\Administrator\.workbuddy\binaries\PortableGit\versions\1.3.0`）
-+ Python 3.13（`...\binaries\python\versions\3.13.12`）。QEMU 用 `qemu-system-i386.exe`，
-本机只有 tcg、无 WHPX（网吧机不能重启），所以 `-CpuCount 4` 就是上限。
+2. **工具链**：
+   - Windows：MSYS2 ucrt64（`make`、`gcc`、`objcopy`、`arm-none-eabi-gcc`、
+     `qemu-system-*`、`xorriso`）+ PowerShell 5。脚本用 `tools-find.ps1`
+     自动找工具；找不到时按提示设 `QEMU` / `QEMU_ARM`。
+   - 本机另有 VMware Workstation 17.6.1（4 vCPU 并行路线，`tools\vm_pipe_run.py`）；QEMU 用 `C://msys64//ucrt64//bin//qemu-system-i386.exe`。
+   - Ubuntu：`gcc make clang lld xorriso qemu-system-x86 qemu-system-arm
+     qemu-system-mipsel`；ARM 交叉另装 `arm-none-eabi-gcc`。
+   - 端口与 QEMU 机器：i386/amd64 → `qemu-system-i386`；ARM →
+     `qemu-system-arm -M virt -cpu cortex-a15`；MIPS →
+     `qemu-system-mipsel -M malta`。
 
-每次新 shell 先设两个环境变量（推 GitHub 用）：
+3. **构建与快速验收**（生成物都不入库）：
+   ```bash
+   cd bsd45
+   # Windows
+   powershell -NoProfile -ExecutionPolicy Bypass -File build_kernel.ps1   # i386
+   powershell -NoProfile -ExecutionPolicy Bypass -File tools\test_s3.ps1  # S3: PASSED
+   powershell -NoProfile -ExecutionPolicy Bypass -File tools\test_arm.ps1 # arm monitor: PASSED
+   # Ubuntu
+   make arch=x86 && make arch=arm
+   make test-arm
+   bash tools/check-x86-coupling.sh        # 期望 coupling gate: OK（9 项 PASS）
+   ```
+   需要 ISO 时（Windows）：`build_iso.ps1`；全量回归：
+   `bash tools/all_tests.sh`（含已知失效项，以单项脚本结果为准）。
+4. **从哪继续**：**当前唯一恢复任务是“SSCLI 2.0 → BSD45 移植（客机内编译）”，
+   见下方 “★ S575（进行中——唯一恢复任务）”。** S574（VM 生命周期与 OOM 剩余加固）
+   已全部封板并归档到 TASKDETAILS。最近交付一行一个（完整正文见 TASKDETAILS）：
 
-```powershell
-$env:Path = "C:\Users\Administrator\.workbuddy\binaries\PortableGit\versions\1.3.0\cmd;" + $env:Path
-$env:GIT_SSH_COMMAND = '"C:/Users/Administrator/.workbuddy/binaries/PortableGit/versions/1.3.0/usr/bin/ssh.exe" -i C:/Users/Administrator/.ssh/id_rsa -o StrictHostKeyChecking=no'
-```
+   - [S574](TASKDETAILS.md#s574) — VM 生命周期与 OOM 剩余加固（A–E 五件套封板，2026-12-15）
+   - S575-A：客机可写磁盘 + SSCLI 2.0 源码进客机（`0e95bdc`，2026-12-15）
+   - S575-B：客机内 44 个 PAL C 对象 → `librotor_pal.a`（`64388d6`，2026-12-15）
+   - S575-C：EDG 3.0 客机内编出 `cfe`、修 `sizeof(FILE)`、`hello.cpp` 闭环（`de7c851`、`318ff75`，2026-12-16）
+   - [S572](TASKDETAILS.md#s572) — fork/VMA/共享映射、zcomp 保守处理、页释放防护、可复用内核堆（2026-12-13）
+   - [S568](docs/in-guest-kernel-build.md) — 客机构建流程文档 + `hdd/jlfs_extract.py` 入库（2026-12-13）
+   - [S567](TASKDETAILS.md#s567) — Ubuntu/bash 链路补齐（VMware 实测；`-t sh|test|yacc|flex|pcc`、`hbuild.sh`）（2026-12-13）
+   - [S566](TASKDETAILS.md#s566) — 客户机内 `mkfs.jlfs`，与宿主产物逐字节相同（2026-12-13）
+   - [S565](TASKDETAILS.md#s565) — 客户机内编译+链接的内核已能启动（2026-12-13）
+   - [S564](TASKDETAILS.md#s564) — 修 JLFS 目录三处真 bug；客户机内 `ld` 链接跑通（2026-12-13）
+   - [S563](TASKDETAILS.md#s563) — 客户机内内核编译 73/73 通过（2026-12-13）
+   - [S562](TASKDETAILS.md#s562) — `execve` 透传用户环境（修 `gcc: not found`）（2026-12-13）
+   - [S561](TASKDETAILS.md#s561) — `test`/`[` 内建、`mkdir -p`、`rm -f`（2026-12-13）
+   - [S557](TASKDETAILS.md#s557) — Windows 全量重建 + P1 压测 17 检查点（2026-12-12）
+   - [S556](TASKDETAILS.md#s556) — cfront 自举（暂停中，2026-12-11）
+   - 更早（S547 → S506 的逐条提交流水）：[TASKDETAILS 当前状态快照](TASKDETAILS.md#status)
 
----
+   **范围口径（2026-12-13 更新，2026-12-16 补充）：客户机内编译内核、客户机内
+   `mkfs.jlfs` 都已做；客户机内的 ISO 打包不做，仍只在宿主侧做（宿主 `build_iso.ps1`
+   + `mkisofs`，内核固定落 LBA 65536）。SSCLI 2.0 源码已按用户要求放到
+   `rootfs_overlay\usr\shared-source-cli-2.0-master` 并编进文件系统；
+   完整流程见 [`docs/in-guest-kernel-build.md`](docs/in-guest-kernel-build.md)。**
 
-# 【唯一未完成任务】SSCLI 2.0 → BSD45（客机内编译）
+5. **提交约定（必须）**：每阶段同时推 `origin main` 与 `alloc main`；
+   commit 签名固定两行：
+   ```
+   (Handled and submitted by the deepseekv4flash
+   \本条目由 deepseekv4flash模型处理提交)
+   ```
 
-## 1. 任务定义
+> 生成物 `bsd45/build/`、`bsd45/out/`、`bsd45/hdd/BSD45.JLFS`、`BSD45.FFS`、
+> `*.iso`、`*.img` 均不入库，克隆后由脚本重建；不要提交它们。
+
+
+### ★ S575（进行中 —— 唯一恢复任务）：SSCLI 2.0 → BSD45 移植（客机内编译）
+
+> 本节点是当前唯一开工入口。S574（VM 生命周期与 OOM 剩余加固）已全部封板并归档
+> 到 [`TASKDETAILS.md#s574`](TASKDETAILS.md#s574)，历史任务只作参考，不再保留多个
+> “进行中”入口。硬约束：**编译必须发生在 BSD45 客机内**，不在 Windows 宿主交叉编译；
+> 源码放 `bsd45\rootfs_overlay\usr`，工具链用客机自带 gcc 2.3.3。方案以整体可达到
+> 约 80% 为先，不为局部极端边界无限重构；每修一项必须带针对性回归，不猜 bug、
+> 不引入新问题。
+
+**任务定义**
 
 把微软 SSCLI/Rotor 2.0（C# 运行时 + C# 编译器）移植到自研内核 BSD45。
+客机没有 make → 已自研 BSD45 版 make（源码 `rootfs_overlay/usr/make`，二进制
+`rootfs_overlay/bin/make`，原提交 `1a8ce51`；`make.c` 已修反斜杠续行 bug）。
+客机没有 ISO 打包工具 → 用户已同意“不方便就算了”，改走 JLFS 可写盘。
 
-**硬约束：编译必须发生在 QEMU 里的 BSD45 客机内**，不在 Windows 宿主交叉编译。
-源码放 `bsd45\rootfs_overlay\usr`，工具链用客机自带的 gcc 2.3.3。
-客机没有 make → 已自研 BSD45 版 make（源码 `rootfs_overlay/usr/src/make`，
-二进制 `rootfs_overlay/bin/make`，提交 `1a8ce51`）。
-客机没有 ISO 打包工具 → 用户已同意"不方便就算了"，改走 JLFS 可写盘。
-
-## 2. 停在哪（2026-12-15 断点）
+**停在哪（2026-12-16 断点）**
 
 | 阶段 | 内容 | 状态 |
 |---|---|---|
 | A | 客机可写 JLFS 盘 + SSCLI 源码进客机 | 完成（`0e95bdc`） |
 | B | 客机内 44 个 PAL C 对象 → `librotor_pal.a`（`ar t` 44 成员） | 完成（`64388d6`） |
-| C | C++ 前端 = **EDG 3.0（2002 tag）客机内编译** | **完成（2026-12-16）**：客机内 59/59 个 `.c` 编过（零报错），`/usr/bin/gcc -o ../cfe *.o` 链接成功（`LINKRC=0`），产出 `/mnt/edg30/cfe`（在 `build\edg.jlfs` 盘上）。日志 `build\edg30-20.log`、`build\probe-09.log` |
+| C1 | 客机内 EDG 3.0 → `cfe`（旧配置/旧 defines） | 完成，`hello.cpp`（namespace）通过，`cfe --version` 正常（`318ff75`） |
+| C2 | 修 `defines.h` 支持 64 位 `long long` 后重编 59 个 cfe `.c` | **完成**：客机内 `cfe` 重编/链接成功（`LINK_DONE`，`build\vmware\bsd45\link_make.log`、`mkfix.log`），`cfe --version` 打印 `version 3.0 (Dec 16 2026 06:01:13)`；SMP `make -j4` 仍偶发挂住，串行路线可完成 |
+| C3 | `build_rt.sh` 编 EDG C++ 运行时 `libedgrt.a`（35 个 `lib_src`） | **进行中**：34/35 OK，`RT_AR_RC=0`；仅 `c99_complex` 报 `floating constant is out of range`；日志 `build\vmware\bsd45\rt.log` |
+| C4 | 异常 + 模板 + 静态构造 `hello.cpp`（`build\probe25.ps1`）验收 | 未开始 |
 | D | `clr/` + `bcl` 构建，`csc` 编 `hello.cs` | 未开始 |
 
-**下一步：用 `cfe` 编 `hello.cpp`（namespace + 异常 + 模板）→ C → gcc → `a.out`（§4.3 判据）。**
-（2026-12-16 进展：`hello.cpp`（namespace，`N::add(1,2)`）已过：`cfe --gen_c_file_name=hello.int.c hello.cpp`
-→ gcc 2.3.3 编 hello.int.c + `void _main(){}` stub → 运行退出码 0。注意生成 C 的文件名必须以 `.int.c`
-结尾（`GEN_C_FILE_SUFFIX`，否则 `cfe` 报 `invalid C output file`），生成的 main 开头会调 `_main()`
-（EDG lib_src/main.c 的 `_main` 负责静态构造，目前用 stub 顶着，还没编 lib_src）。）
+**当前工作区未提交改动（`318ff75` 之后，`git status` 45 项）**
 
-**2026-12-16 重大 bug（已修）：stderr 全丢 → cfe 静默退出 4。** 宿主（i686-w64-mingw32-gcc -m32）
-和客机（gcc 2.3.3）对齐 `off_t`（long long）不同：宿主 struct FILE = 104 字节，客机 = 100 字节
-（fpos_t/off_t 尾部对齐差 4）。客机程序里 `&__sF[2]` 偏 8 字节 → `fprintf(stderr, ...)` 把坏 FILE
-交给 libc，返回 -1 什么都不打；cfe 所有诊断走 stderr，所以 `--version` 也只看到退出码 4。
-修法：`libc/include/stdio.h` 的 FILE 末尾加 `char _bsd45_pad[4];`（两边都 104）。**以后凡是
-带 long long 的公共 struct 都要确认宿主/客机 sizeof 一致。** 修后重建 libc + ISO + edg.jlfs，
-客机重新编 cfe（`EDG30_COMPILE_DONE` / `EDG30_LINK_DONE` / `EDGDONE rc=0`），`cfe --version`
-打印 "Edison Design Group C/C++ Front End, version 3.0"。诊断日志：probe-18/19/20/21.log。
+- EDG 配置与运行时：`rootfs_overlay\usr\edg30\src\defines.h`、`src\makefile.edg`、
+  `src\lg.c`、`build_rt.sh`、`include_c++\{exception,new,stdexcept,typeinfo}`；
+- libc：`libc\include\stdlib.h`、`libc\include\setjmp.h`、`libc\include\sys\syscall.h`；
+- SMP / 锁修复：`kernel\arch\i386\smp.c`、`kernel\sys\kern_lock.c`、`kernel\fs\...`、
+  `kernel\driver\pc\ata.c`、`atapi.c`、`kernel\thread\thread_sched.c`、`kern_exit.c`、
+  `kern_exec.c`；
+- 内核调试运行时开关：`kernel\include\sys\kdebug.h`（`debug_kernel` 默认 0、`KDEBUG` 宏）、
+  syscall 448（`kern_syscall.c`）、`libexec\kdebug.c`、ISO `bin/KDEBUG.ELF`
+  （`build_sh.ps1`/`build_iso.ps1`/`build_sh.sh`/`build_iso.sh` 已接入）；
+- `rootfs_overlay\usr\make\make.c`（从 `libexec/usr.bin/make` 迁入并修续行 bug）、
+  `tools\build_make.ps1`；`tools\vm_boot.ps1`、`tools\vm_pipe_run.py`、`build\probe25.ps1` 等。
 
-补充（2026-12-16，阶段 C 过程里补的 libc 缺口，均已入库）：
-- `libc/include/malloc.h` 新建（只声明 `valloc`）；`libc/include/sys/dirent.h` 加 `_SYS_DIRENT_H_` guard；
-  `libc/include/limits.h` 内联限值；`libc/include/float.h` 新建；`time.h` 补 `CLOCKS_PER_SEC 100`。
-- `build_bsdtools_guest.ps1` 的 `$lcSrcExtra` 增 `bsearch.c`、`qsort.c`、`remove.c`、`clock.c`、`difftime.c`
-  → libc.a 129 members。
-- `tools/boot_disk.ps1`：`Send` 改逐字节 25ms（串口 FIFO 只有 16 字节，整行发会掉尾巴）；
-  新增 `-SmpOn`（在 `bsd45>` 后发 `smpon` + `smpuser 1` 再 `shell`）。
-- `rootfs_overlay/usr/edg30/build_edg.sh`：顶部 `TMPDIR=/mnt/tmp`（客机 `/tmp` 是 16×64KiB 玩具 tmpfs，
-  会静默截断预处理临时文件）；去掉 `ls -l *.o | wc -l`（客机 ls/wc 不认选项，`set -e` 下直接中断）；
-  `ls -l ../cfe` 改 `ls ../cfe`。`src/err_codes.h`、`src/err_data.h` 已预置到树里，客机不再现场生成。
-
-## 3. 路线（已定稿，不要再来回改）
+**路线（已定稿，不要再来回改）**
 
 | 环节 | 用什么 |
 |---|---|
 | C 编译器 | 客机自带 gcc 2.3.3（`/usr/bin/gcc`） |
 | C++ 前端 | **EDG 3.0**，tag `3.0` = 2002-05-09，commit `cafd8bd` |
-| C++ → 机器码 | EDG 自带 C 生成后端（`src/c_gen_be.c`）先翻成 ANSI C，再交 gcc 2.3.3 |
+| C++ → 机器码 | EDG 自带 C 生成后端（`src/c_gen_be.c`）先翻成 ANSI C（必须 `.int.c` 结尾），再交 gcc 2.3.3 |
+| 运行时 | EDG `lib_src/` 35 个 C++ 源 → `cfe -p` 翻 C → gcc → `/usr/bin/ar` → `/mnt/edg30/libedgrt.a` |
 | gcc 2.95.3 自举 | **放弃**（用户 2026-12-15 拍板） |
-| cfront 3.0.3 | **出局**：`rootfs_overlay/usr/C++ 3.0.3/source/src` 实测是 C++ 源码（225 处 `class X`、20 处 `operator new`、2607 行 `//`），gcc 2.3.3 编不了。树保留作参考，不作任何阶段的依赖 |
+| cfront 3.0.3 | **出局**：`rootfs_overlay/usr/C++ 3.0.3/source/src` 实测是 C++ 源码，gcc 2.3.3 编不了；树保留作参考 |
 
-为什么是 EDG 3.0：它的 `src/*.c` 是**纯 C89**（59 个文件、277,587 行，剥掉注释与
-字符串后 `namespace`/`class`/`template`/`try`/`catch`/`throw`/`typeid`/新式转型/
-`bool`/`inline`/`new`/`::` 全为 0）。宿主用 `gcc -std=c89 -pedantic-errors` 逐文件
-`-fsyntax-only` 验过：**59 / 59，0 error**。它为 BSD45 改的四处见
-`rootfs_overlay/usr/edg30/README.md`（`long long`→`long`、`LONG_LONG_ALLOWED 0`、
-`TARG_JMP_BUF_NUM_ELEMENTS 10`、删重复的 `IGNORE_CARRIAGE_RETURN_IN_SOURCE`）。
+为什么是 EDG 3.0：它的 `src/*.c` 是纯 C89（59 个文件、277,587 行，剥掉注释与
+字符串后 C++ 关键字全为 0）。宿主用 `gcc -std=c89 -pedantic-errors` 逐文件
+`-fsyntax-only` 验过：**59 / 59，0 error**。它为 BSD45 改的配置现在在
+`rootfs_overlay/usr/edg30/src/defines.h`；依据与链接在 `bsd45/docs/sscli-port.md`
+开头的“今日技术路线”一节；并行 make 说明在 `bsd45/docs/make-parallel-jobs.md`；
+客机工具链在 `bsd45/docs/guest-c-toolchain.md`。
 
-全部依据与链接（tag 页、BUILD.md、edgcpp.org、cppalliance、guix log、
-softwarepreservation）在 `bsd45/docs/sscli-port.md` 开头的"今日技术路线"一节。
+**恢复后立刻做的三步**
 
-## 4. 恢复后立刻做的三步
+1. 打盘（JLFS 可写盘）：用 `tools\mk_sscli_jlfs.ps1 -Out build\sscli.jlfs`
+   把 SSCLI/PAL 树、头文件、EDG 树一起打进镜像；改动前的树已放
+   `rootfs_overlay\usr\shared-source-cli-2.0-master`（12-16 新要求）。
+   只打 EDG 时用：
+   ```powershell
+   & .\tools\mk_ksrc_jlfs.ps1 -Out build\edg_qemu.jlfs -Size 134217728 -Ipg 8192 `
+       -Src rootfs_overlay\usr\edg30 -Dest /edg30
+   ```
+2. 客机内构建 EDG：串行稳定路线是 QEMU + `tools\boot_disk.ps1`（单核，
+   `/bin/sh build_edg.sh` 一条 gcc 命令）；并行路线是 VMware 4 vCPU +
+   `tools\vm_pipe_run.py --script-file`（`smpon` → `smpuser 1` → `shell` →
+   `cd /mnt/edg30/src; mkdir /mnt/tmp; rm -f *.o;
+   TMPDIR=/mnt/tmp make -j4 -f makefile.edg`）。预期 59 个 `.o` → `../cfe`，
+   日志出现 `EDG30_COMPILE_DONE` / `EDG30_LINK_DONE`。
+3. 阶段 C 验收（C3/C4）：
+   ```
+   cd /mnt/edg30 && sh build_rt.sh           # C3：出 libedgrt.a（先修 c99_complex）
+   ../cfe --instantiate=used -p -I../include_c++ --gen_c_file_name=exc.int.c exc.cpp
+   /usr/bin/gcc -o exc exc.int.c ../libedgrt.a
+   ./exc                                     # 退出码应为 0
+   ```
+   `cfe` 必须带 `-p` 强制 C++ 模式；模板带 `--instantiate=used`；生成 C 文件名
+   必须以 `.int.c` 结尾。
 
-### 4.1 打盘（PAL 树 + 头文件 + EDG 树一起进 JLFS）
+**未完成清单（按顺序）**
 
-```powershell
-cd C:\Users\Administrator\Desktop\work\bsd45
-& .\tools\mk_sscli_jlfs.ps1 -Out build\sscli.jlfs `
-    -ExtraTree @("/sscli/pal-c89=$PWD\build\pal-c89",
-                 "/sscli/hdr=$PWD\libc\include",
-                 "/edg30=$PWD\rootfs_overlay\usr\edg30")
-```
+1. **C3**：修 `c99_complex` 的 `floating constant is out of range`（`(float)0.0` 等），
+   完成 35/35 个 `lib_src` → `libedgrt.a`；排查 `defines.h` 的 float/long-double
+   配置与客机 libc `strtod` 格式支持；`TMPDIR=/mnt/tmp` 必须带。
+2. **C4**：异常 + 模板 + 静态构造 `hello.cpp`（`build\probe25.ps1`）验收：
+   `cfe` 翻 C → gcc 2.3.3 → `a.out` 运行退出码 0。
+3. **SMP `make -j4` 挂死定位**（用户判断很可能是 SMP 问题）：VMware 4 核下偶发
+   全 CPU 空闲 / `smp: AP n did not respond` / `smp_print` 刷屏；先用串行路线拿
+   可验证产物，再按快照取证（`tools\vm_screen.py` 与 `.vmem` 两次快照）
+   查调度/锁/TLB shootdown，不猜 bug。
+4. EDG 39 个 tag 的方言普查（`bsd45/docs/sscli-port.md` 附录 B，进度 45% 续写）。
+5. 阶段 D：`clr/` 全量翻 C + gcc 2.3.3 编，`bcl` 出 `mscorlib`，`csc` 编 `hello.cs`。
+6. 压力测试：每 0.5 / 1 / 1.5 / 2 / 2.5 / 3 / 3.5 / 4 / 4.5 / 5 / 5.5 / 6 / 6.5 /
+   7 / 7.5 / 8 / 8.5 分钟主动轮询一次结果，别等它跑完才看。
+7. 每完成一阶段：更新 `docs/sscli-port.md` 与本文件（`### Sxxx` +
+   `python sync_task_docs.py`），提交并推 `origin` 与 `alloc`。
 
-必须用 `&` 在 pwsh 里直接调；`powershell -File ... -ExtraTree a,b,c` 会把数组拆成
-位置参数，报 `SSCLI source tree not found: /sscli/hdr=...`。
-
-### 4.2 客机内构建 EDG
-
-```powershell
-& .\tools\boot_disk.ps1 -Hda build\sscli.jlfs -Log build\edg30-01.log `
-    -Done 'EDG30_LINK_DONE' -DoneTimeoutMs 3600000 `
-    -Keys @('cd /mnt/edg30::1500','/bin/sh build_edg.sh::3600000','echo ALLDONE::2000')
-```
-
-预期 59 个 `.o` → `../cfe`，日志出现 `EDG30_COMPILE_DONE` / `EDG30_LINK_DONE`。
-日志噪音过滤：排除 `tmpfs:`/`execve `/`free_address_space`/`kthread:`/`usermode:`/
-`zcomp:`/`aio:`/`smp:`/`clock:`/`atapi:`/`jlfs:`/`root:`/`kstr` 前缀行。
-
-### 4.3 阶段 C 的验收判据
-
-1. `cfe` 能编一个用 namespace + 异常 + 模板的 `.cpp`，吐出 C；
-2. 那份 C 交 `/usr/bin/gcc` 编成 `a.out` 并跑起来 —— "客机内 C++98 闭环"成立；
-3. 再拿 `clr/src/vm` 的真实文件试，列出 EDG 3.0 吃不下的构造。
-
-## 5. 未完成清单（按顺序）
-
-1. **客机内编 EDG 3.0 并链接 `cfe`**（§4.2）—— **完成（2026-12-16）**，见 §2 表 C 行；
-2. `cfe` 编 `hello.cpp`（namespace + 异常 + 模板）→ C → `a.out` 跑通（§4.3）；
-   - 之后想把 59 个文件改成 `make -j4` + SMP 多核跑（内核明文 `SMP_ENABLE 0`，需 `bsmon` 发 `smpon`；
-     实测 `-CpuCount 4` + `smpon` 下 `smp: 4 CPU(s) online`，但跑到第 24 个文件附近出现全 CPU idle 挂死，
-     疑 lost wakeup，未查；单核基线 59 文件 ~7 分钟已跑通）；
-3. `clr/src/vm` 方言覆盖实测；
-   - 附带一条已启动、未完成的调研：**EDG 39 个 tag 的方言普查**（找"`src/` 仍是
-     C89 但 C++98 覆盖更好"的版本，用来替掉 3.0）。进度 45%，方法、已确认结论、
-     恢复要点全在 `bsd45/docs/sscli-port.md` **附录 B**，接着那里往下写；
-4. 阶段 D：`clr/` 全量翻 C + gcc 2.3.3 编，`bcl` 出 `mscorlib`，`csc` 编 `hello.cs`；
-5. 压力测试：每 **0.5 / 1 / 1.5 / 2 / 2.5 / 3 / 3.5 / 4 / 4.5 / 5 / 5.5 / 6 / 6.5 / 7 /
-   7.5 / 8 / 8.5** 分钟主动轮询一次结果（用户明确要求，别等它跑完才看）；
-6. 每完成一阶段：commit + 推 `origin` + 推 `alloc` + 更新 `docs/sscli-port.md`。
-
-## 6. 已踩过的坑（照着躲）
+**已踩过的坑（照着躲）**
 
 | 坑 | 真相与处置 |
 |---|---|
-| `ar` 报 `temporary file: No space left on device` | 4.4BSD `ar` 把重写归档的临时文件放 `$TMPDIR`，客机 `/tmp` 是 16 节点 × 64 KiB 的玩具 tmpfs；归档行必须带 `TMPDIR=/mnt/tmp` |
-| `_SC_*` 一直 undeclared | `build_sh.ps1` 的 `Prepare-Headers` 曾有"`errno.h` 存在就 return"的早退，`build\incu` 里旧头一直生效（编译用 `-nostdinc`）；已改成按 mtime + `.stamp` |
+| `ar` 报 `temporary file: No space left on device` | 4.4BSD `ar` 把临时文件放 `$TMPDIR`，客机 `/tmp` 是 16 节点 × 64 KiB 玩具 tmpfs；必须 `TMPDIR=/mnt/tmp`（`build_rt.sh` 已显式 `/usr/bin/ar`） |
+| `_SC_*` 一直 undeclared | `build_sh.ps1` 的 `Prepare-Headers` 曾“`errno.h` 存在就 return”，旧头一直生效；已改成按 mtime + `.stamp` |
 | ISO 里 `C++ 3.0.3` 目录名被压 8.3、深层目录丢失 | ISO 走 `-iso-level 1`；一律用 `mk_sscli_jlfs.ps1 -ExtraTree` 保真名 |
-| 客机 `/bin/sh` 无 `&` / `wait`；`wc -l`、`grep -n` 把选项当文件名 | 所以 `build_edg.sh` 把 59 个文件名全写死，一条 `gcc -c` 跑完 |
-| gcc 2.3.3 不支持 `//`、语句后声明、`__attribute__`、`long long` | `tools/port_c89.py` 剥 `__attribute__`；EDG 的 `defines.h` 已把 `long long` 降 `long` |
-| 宿主 MinGW 编 EDG 报 `MSVC_IS_GENERATED_CODE_TARGET and GCC_... both TRUE` | 假警报：`basics.h` 从 `_WIN32` 推 `EDG_WIN32`。宿主检查加 `-DEDG_WIN32=0`；客机天然不触发 |
-| `git clone https://github.com/...` 报 `CRYPT_E_NO_REVOCATION_CHECK` | 只有 `-c http.sslVerify=false` 能过；SSH 访问别人仓库被拒（这把 key 只能推自己两个仓） |
+| 客机 `/bin/sh` 无 `&`/`wait`；`wc -l`、`grep -n` 把选项当文件名 | `build_edg.sh` 把 59 个文件名写死，一条 `gcc -c` 跑完 |
+| gcc 2.3.3 不支持 `//`、语句后声明、`__attribute__`、`long long` | `tools/port_c89.py` 剥 `__attribute__`；EDG 的 `defines.h` 现启用 `long long` |
+| 宿主 MinGW 编 EDG 报 `MSVC_IS_GENERATED_CODE_TARGET and GCC_... both TRUE` | 假警报：`basics.h` 从 `_WIN32` 推 `EDG_WIN32`；宿主检查加 `-DEDG_WIN32=0`，客机天然不触发 |
+| `git clone https://github.com/...` 报 `CRYPT_E_NO_REVOCATION_CHECK` | 只有 `-c http.sslVerify=false` 能过 |
 | PS 5.1 脚本里写中文注释会解析错乱 | 脚本注释一律英文 |
+| `cfe` 报 `support for exception handling is disabled` | 按 `.c` 当 C 模式了，加 `-p` 强制 C++；`defines.h` 已补 `DEFAULT_EXCEPTIONS_ENABLED TRUE` |
+| 模板符号 `_maxv__tm__...` 未定义 | cfe 加 `--instantiate=used` |
+| `cfe --gen_c_file_name=hello.c` 报 invalid C output file | 生成 C 的文件名必须以 `.int.c` 结尾 |
+| `--version` 无输出、退出 4 | 宿主/客机 `struct FILE` 大小不一致（104 vs 100），`libc/include/stdio.h` FILE 末尾已加 `char _bsd45_pad[4]`（`318ff75`）；改 libc 后要重建 libc.a + ISO |
+| `check_target_config: an_integer_value is too small` | `LONG_LONG_ALLOWED 1` 时要 64 位 `TYPE_FOR_AN_INTEGER_VALUE`、`%qd/%qu/%qx`、64 位 `MAX_INTEGER_VALUE`；改 defines.h 必须**重编 cfe** |
+| `floating constant is out of range`（`c99_complex` 等） | 宿主 long double 的 `sscanf("%Lf")`/`sprintf("%Le")` 在 BSD45 libc 下把 `0.0` 变越界；`defines.h` 已设 `USE_LONG_DOUBLE_FOR_HOST_FP_VALUE 0`、`LONG_DOUBLE_AS_DOUBLE_IN_GENERATED_C FALSE`，仍需核对 cfe 是否用上并处理 `strtod` |
+| 内核 `smp_print()` 刷屏 | 不是卡死：cpu0 空转/进程退出触发，看统计计数在涨即可；`debug_kernel` 默认 0，运行时 `kdebug` 命令（syscall 448）切换 |
+| VMware GUI 下改 vmx `numvcpus` 不生效/回退 | 旧 `vmware.exe` 实例关机时会用内存旧配置覆盖 vmx；改 vmx 前杀光 `vmware*.exe`，用 `vmware.exe -x vmx` 冷启动，`vmware.log` 核对 `NumVCPUs 4` |
+| VMware 串口管道（`fileType=pipe`） | 一次只能一个客户端；客户端中途被杀后再连可能哑管道 → 重启 VM；用 `tools\vm_pipe_run.py --script-file` 驱动 |
+| `vmrun stop soft` 说 ACPI 挂住 | guest 无 ACPI 驱动，用 `vmrun -T ws stop <vmx> hard` |
+| hidden `Start-Process pwsh -File` 启 vmrun 不启动 VM | 沙箱 pwsh 里嵌套启动 vmrun 有时静默失败；直接前台启动 |
+| PS 多参丢引号 / `-Keys` 数组被拼坏 | 长命令写进脚本文件再执行；`boot_disk.ps1 -Keys` 用脚本文件传参 |
+| `build_disk.ps1`/`boot_disk.ps1` 的 Done 串 | 不能出现在键入的命令文本里；`-Keys` 延时别设超长，用 `-Done` 结束 |
+| `vm_screen.py --klog` 死代码 | 永远无输出，别用来判状态；用截屏或串口日志 |
+| `smpwork` 产物 | `bsd45\build\smpwork\` 是测试产物，别当正式镜像用 |
 
-## 7. 仓库、提交约定、构建链
+**明确不做**
 
-- 主仓 `origin`：`ssh://ssh.github.com:443/moccuishle/BSD45_multi_core_process.git`
-- 镜像仓 `alloc`：`ssh://ssh.github.com:443/moccuishle/BSD45_multiprocess_allocation.git`
-- **两仓都要推**；提交身份 `-c user.name=deepseekv4flash -c user.email=deepseekv4flash@users.noreply.github.com`
-- 最近提交：`f1c9bde`（docs 改线 EDG 3.0）→ 本次（EDG 树入库 + 今日路线 + 本文件）
-- 构建链（在 `bsd45\` 内）：`build_all.ps1`（`-Jobs N`，默认 16 逻辑核）→
-  `build_userland.ps1` → `build_sh.ps1 -Target sh` → `-Target test` →
-  `build_kernel.ps1` → `build_iso.ps1`；libc 单跑 `build_bsdtools_guest.ps1 -Tool libc`；
-  自研 make 用 `tools\build_make.ps1`
-- 最近全量产物：`out\BSD45-ELF-x86.iso`（134,518,784 B）
-
-## 8. 明确不做
-
-- 宿主 Windows 交叉编译 C#/CLR 产物再塞进 overlay（破坏"客机内编译"硬约束）；
-- 把 116 MB SSCLI 整树放进 `rootfs_overlay/usr/src`（JLFS 体积受限）；
-- 客机内自造 ISO 打包工具（用户原话"不方便就算了"）；
+- 宿主 Windows 交叉编译 C#/CLR 产物再塞进 overlay（破坏“客机内编译”硬约束）；
+- 客机内自造 ISO 打包工具；
 - 回头再自举 gcc 2.95.3，或再试 cfront 3.0.3（均已论证走不通）；
-- 静态放大内核 `.bss`、开 WHPX（机器不支持）。
+- 静态放大内核 `.bss`、开 WHPX（机器不支持）；
+- 把 `build\vmware` 的大镜像（`edg.jlfs`、`*.vmem` 等）提交进 git。
+
+### 一、当前状态（2026-12-16）
+
+- **唯一活跃任务：SSCLI 2.0 移植（S575）**，见上方“★ S575”。阶段 A（可写盘 + 源码入客机，
+  `0e95bdc`）与阶段 B（客机内 44 个 PAL C 对象 → `librotor_pal.a`，`64388d6`）完成。
+  阶段 C 的 C++ 前端定为 **EDG 3.0**（2002 tag，`cafd8bd`）；cfront 3.0.3 与
+  gcc 2.95.3 自举均已放弃（依据见 `bsd45/docs/sscli-port.md`）。
+- 阶段 C 当前：C1 旧配置客机内编出 `cfe`、`hello.cpp`（namespace）过、`cfe --version`
+  正常（`318ff75`）；C2 修 `defines.h` 后重编 59 个 cfe `.c` 并链接成功
+  （`build\vmware\bsd45\link_make.log`、`mkfix.log`），`cfe --version` 打印
+  `version 3.0 (Dec 16 2026 06:01:13)`；C3 `build_rt.sh` 编运行时 `libedgrt.a`
+  （35 个 `lib_src`）34/35 通过、`RT_AR_RC=0`，仅 `c99_complex` 报
+  `floating constant is out of range`；C4 未开始。
+- **未提交工作区改动（`318ff75` 之后，45 项）**：EDG 的 `defines.h`/`makefile.edg`/
+  `lg.c`/`build_rt.sh`/`include_c++`、libc `stdlib.h`/`setjmp.h`/`syscall.h`、
+  SMP/锁修复（`smp.c`、`kern_lock.c`、`ata.c`、`atapi.c`、`thread_sched.c`、
+  `kern_exit.c`、`kern_exec.c` 等）、内核调试运行时开关（`kdebug.h`、syscall 448、
+  `libexec\kdebug.c`、ISO `bin/KDEBUG.ELF`）、`rootfs_overlay\usr\make\make.c`
+  迁入、`tools\vm_pipe_run.py`、`build\probe25.ps1` 等。
+- **S574 已封板并归档**：A–E 五件套合入 `main`（`d6cc005`），完整正文已搬入
+  [`TASKDETAILS.md#s574`](TASKDETAILS.md#s574)。内核 `build\bsd45.elf` sha256
+  `9DAA473…E673`；全量 26 套 **25 PASSED / 0 FAILED / 1 SKIP**（`test_ipl` SKIP），
+  OOM 2/2、千轮 soak 17/17 在合并树复验；阻塞/唤醒协议见
+  [`bsd45/docs/block-wake-protocol.md`](bsd45/docs/block-wake-protocol.md)。
+- 客户机构建链：S561→S567 连续七步打通，流程文档见
+  [`docs/in-guest-kernel-build.md`](docs/in-guest-kernel-build.md)。
+- 宿主/虚拟机双平台构建脚本已对齐：`build_*.ps1`、`build_*.sh`、
+  `make arch=x86|arm|amd64|mips`。
+- 更早的提交流水（S557→S547）归档在
+  [TASKDETAILS 当前状态快照](TASKDETAILS.md#status)；逐任务节点见 §六。
+
+### 二、下一步
+
+0. **SSCLI 移植（S575，唯一活跃）**：见上方“★ S575”——先收尾 C3（`c99_complex`）、
+   做 C4 验收（异常 + 模板 + 静态构造 `hello.cpp`），再进阶段 D。
+   另按用户 12-16 要求，把桌面 `shared-source-cli-2.0-master` 源码放进
+   `rootfs_overlay\usr` 并编进内核/文件系统（见 S575 的“未完成清单”）。
+1. **SMP 下 `make -j4` 挂死**：VMware 4 vCPU 下 `smpon` + `smpuser 1` + `make -j4`
+   偶发全 CPU 空闲、`smp: AP n did not respond` / `smp_print` 刷屏；先用串行 QEMU
+   路线取得可验证产物，再按快照取证查调度/锁/TLB shootdown。
+2. EDG 39 个 tag 方言普查（`bsd45/docs/sscli-port.md` 附录 B）续写。
+3. 历史遗留待办（libc.a 归档、pcc ANSI 前端、ISO 深目录、JLFS 目录上限等）
+   原文见 [TASKDETAILS 二、下一步](TASKDETAILS.md#next-steps)；已封板项见 §五，不要重做。
+
+### 三、构建与验证（判据）
+
+统一入口（Windows / Ubuntu 都可用，脚本内部自动选择 PowerShell 或 bash）：
+
+```bash
+cd bsd45
+make arch=x86        # i386：全量编译 + 链接
+make arch=arm        # ARM：对象级交叉编译
+make arch=amd64      # amd64：对象级交叉编译
+make arch=mips       # MIPS：对象 + ELF 链接（lld）
+make link-arm        # ARM：对象 + ELF 链接（bsd45-arm.elf）
+make link-amd64      # amd64：对象 + ELF 链接（bsd45-amd64.elf）
+make test-mips       # MIPS：QEMU Malta 启动 + 自动执行 help/mem
+```
+
+MIPS 运行（QEMU Malta，`-kernel` 在本机 QEMU 上不跳转，改用 loader 设备）：
+
+```powershell
+qemu-system-mipsel -M malta -cpu 24Kc -m 128 `
+  -device loader,file=build/bsd45-mips.elf,cpu-num=0 `
+  -display none -serial file:build/mips-serial.log -monitor stdio -no-reboot
+```
+
+底层命令（与上面等价，便于单独排查）：
+
+```powershell
+# Windows：i386 全量构建 + 链接
+cd C:\Users\Administrator\Desktop\work\bsd45
+powershell -NoProfile -ExecutionPolicy Bypass -File .\build_kernel.ps1
+# Windows：ARM / amd64，仅目标文件（默认 --no-link）
+powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\build_cross.ps1 -Arch arm
+powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\build_cross.ps1 -Arch amd64
+```
+
+```bash
+# Ubuntu VM（仓库根克隆到 ~/bsd45，构建目录是 ~/bsd45/bsd45）
+cd ~/bsd45/bsd45 && export BSD45_JOBS=$(nproc)
+bash build_kernel.sh                     # i386 native
+bash tools/build_cross.sh arm            # ARM
+bash tools/build_cross.sh amd64          # amd64
+# 耦合门禁（必须 9 项 PASS）
+bash tools/check-x86-coupling.sh
+```
+
+- i386 判据：输出 `built .../bsd45.elf`，exit 0（S520 为 299692 B）。
+- ARM/amd64 判据：输出 `objects built`，exit 0；`CROSS_LINK=1` 时输出
+  `built .../bsd45-arm.elf` 或 `bsd45-amd64.elf`。
+- MIPS 判据：输出 `built .../bsd45-mips.elf`；`make test-mips` 输出
+  `mips monitor: PASSED`（串口出现 `BSD/386 monitor` 与 `Maxmem`，
+  无 `EXC epc=`/`kernel TRAP`）。
+- 门禁判据：`coupling gate: OK`。
+- MIPS 工具链：clang（`--target=mipsel-linux-gnu`）+ `lld`；两者都经
+  `tools/mipsel-clang`（过滤 GCC 专用 flag）和 `tools/mips-ld`
+  （补 `_name`/`name` 别名后调用 `ld.lld`）驱动。
+- amd64 工具链：主机没有 `x86_64-linux-gnu-gcc`，用 `tools/amd64-clang`
+  包装 MSYS2 ucrt64 `clang --target=x86_64-linux-gnu`。
+- Windows 交叉前置包（S532 补齐）：`mingw-w64-ucrt-x86_64-clang` 与
+  `mingw-w64-ucrt-x86_64-lld`（缺任一则 amd64/mips 报 `exec: clang: not
+  found` 或没有 `ld.lld`）；`build_iso.ps1 -Arch amd64` 的 64 位 stage2
+  也依赖这两个包。
+- 对象目录：`BSD45_OBJDIR`，默认 i386 仍是 `build/obj`，交叉端口是
+  `build/obj-<arch>`，切换 arch 不会串用旧对象。
+
+**客机内 EDG / VMware 路线（2026-12-16 当前）**
+
+- 串行稳定：QEMU + `tools\boot_disk.ps1`（单核，`build_edg.sh` 一条 gcc 命令）；
+- 并行：VMware Workstation 17.6.1（4 vCPU）+ `tools\vm_pipe_run.py --script-file`
+  （`smpon` → `smpuser 1` → `shell` → `TMPDIR=/mnt/tmp make -j4 -f makefile.edg`）；
+- EDG 恢复命令、判据与坑见上方“★ S575”，文档在 `bsd45/docs/guest-c-toolchain.md`、
+  `bsd45/docs/make-parallel-jobs.md`；
+- `build_sh.ps1 -Target sh` 会一并建出 `/test`（`test.elf`）；`build_iso.ps1` 在
+  “有 `sh.elf` 无 `test.elf`”时直接报错。
+
+### 四、仓库与提交签名
+
+- 主仓：`git@github.com:moccuishle/BSD45_multi_core_process.git`
+- 镜像：`git@github.com:moccuishle/BSD45_multiprocess_allocation.git`
+- 2026-12-09 起本机克隆里 `origin` 只有主仓一个 URL，镜像用独立远端 `alloc`：
+  每阶段结束先 `git push origin main`，再 `git push alloc main`（S529 暂停时
+  两仓 main 同步更新）。
+- 提交注释必须带：
+
+```
+(Handled and submitted by the deepseekv4flash
+\本条目由 deepseekv4flash模型处理提交)
+```
+
+- 本机（Windows）git 不在 PATH：用
+  `C:\Users\Administrator\.workbuddy\binaries\PortableGit\versions\1.3.0\cmd\git.exe`，
+  推送时设 `GIT_SSH_COMMAND=C:/Windows/System32/OpenSSH/ssh.exe`。
+- Ubuntu 虚拟机：VMnet8 NAT，`192.168.29.129`，用户 `jialiang`（2 vCPU，密码
+  不写进仓库；IP 由 VMware NAT 分配，可能随重启变化，可用
+  `vmrun getGuestIPAddress` 取）。仓库以 `~/bsd45` 为根克隆，构建目录
+  `~/bsd45/bsd45`；虚拟机到 GitHub 的 HTTPS 被重置，代码用 `git bundle`/
+  `scp` 从 Windows 传。amd64 构建/启动所需包见 S529 小节。
+
+### 五、已封板（不要重做）
+
+- S0–S17、§7.8.0 系列、§7.10–§7.14.22、附录 A（`sig 11 (eip == va)` 已修复）。
+- S500（§7.23 全量复核）、S501（§7.25 中性符号迁出）、S506（P1 去生成）、
+  S507（P2 第一步：trap 下沉 + ARM/MIPS 部分真实头）、
+  S508（Windows 上直接构建 ARM/MIPS）、S509（P3 第一步：pmap 自省下沉）、
+  S510（文档）、S511（P3 第二步：用户地址空间 pmap 下沉，见 §7.31.6）、
+  S519（通用层解耦收尾）、S520（统一 `make arch=` 入口）、
+  S521（MIPS 到 ATAPI）、S522（MIPS TLB refill 到 monitor）、
+  S523（`make test-mips` 运行自动化）、S524（通用层 KVA 常量四端口化）、
+  S525（按端口命名内核 ELF）、S526（ARM/amd64 链接打通）、
+  S527（`make link-arm`/`link-amd64` 入口）、
+  S528（ARM MMU 段表 + PL011 串口桥接，启动到 monitor）、
+  S530（JLFS 二级间接块，单文件上限 4 GiB）、
+  S531（JLFS 64 MiB / ipg 4096、内核 LBA 后移、项目树递归打包、inode 寻址修复）。
+- S529 只做“amd64 从 ISO 启动到 monitor”这一段，已封板；剩余 ATAPI 大块 PIO /
+  isofs 根写在顶部“二、下一步”。
+- 标“实验、已回退”的卡只读结论，不要重复尝试。
+- **S574 五件套（2026-12-15 合入 `main` `d6cc005`）**：A `sig_stop` 重复报告、
+  B 延迟回收队列满降级、C 第 9 项双重释放位图、D pagecache 淘汰 + 父子退出排列、
+  E 工作线程槽越界 + 堆压力；另含第 3 项跨核 TLB 票据/批量屏障、第 5 项 OOM
+  最小传播、第 6 项地址空间延迟回收。完整正文见 `TASKDETAILS.md#s574`，
+  阻塞/唤醒协议见 `bsd45/docs/block-wake-protocol.md`。
+- 全量回归基线口径：**25 PASSED / 0 FAILED / 1 SKIP**（`test_ipl` SKIP；
+  不再引用 19/7 或 24/2）。
+
+### 六、已完成任务索引（概要节点 → TASKDETAILS.md）
+
+<!-- SYNC:INDEX:BEGIN -->
+- [S574](TASKDETAILS.md#s574) — VM 生命周期与 OOM 剩余加固（2026-12-15）
+- [S573](TASKDETAILS.md#s573) — 栈增长边界、页引用覆盖修正与 17 时点 soak（2026-12-13）
+<!-- SYNC:INDEX:END -->
+
+> 一个节点一行，点节点看完整正文；更早的历史条目见 `TASKDETAILS.md` 的归档部分。
+
+**近期（2026-12-12 ~ 2026-12-13）**
+
+- [S568](docs/in-guest-kernel-build.md) — 客机构建流程文档 + `hdd/jlfs_extract.py` 入库（2026-12-13）
+- [S567](TASKDETAILS.md#s567) — Ubuntu/bash 链路补齐（VMware Ubuntu 实测；`-t` 目标、`hbuild.sh`）（2026-12-13）
+- [S566](TASKDETAILS.md#s566) — 客户机内 `mkfs.jlfs`，与宿主产物逐字节相同（2026-12-13）
+- [S565](TASKDETAILS.md#s565) — 客户机内编译+链接的内核已能启动（2026-12-13）
+- [S564](TASKDETAILS.md#s564) — 修 JLFS 目录三处真 bug；客户机内 `ld` 链接跑通（2026-12-13）
+- [S563](TASKDETAILS.md#s563) — 客户机内内核编译 73/73 通过（2026-12-13）
+- [S562](TASKDETAILS.md#s562) — `execve` 透传用户环境（修 `gcc: not found`）（2026-12-13）
+- [S561](TASKDETAILS.md#s561) — `test`/`[` 内建、`mkdir -p`、`rm -f`（2026-12-13）
+- [S557](TASKDETAILS.md#s557) — Windows 全量重建 + P1 压测 17 检查点；修 `cd_map()` 漏页（2026-12-12）
+
+**工具链 / 客户机自举（2026-12-11）**
+
+- [S556](TASKDETAILS.md#s556) — cfront 自举（暂停中）：cfront 1.0/1.2.1/2.0 源码与 ELF 入库
+- [S554](TASKDETAILS.md#s554) — libc 收敛为 arch / include / src 三个子目录
+- [S553](TASKDETAILS.md#s553) — libc 目录重组（通用→src、指令集→arch、程序→userland）
+- [S552](TASKDETAILS.md#s552) — pcc 进 rootfs、ccom 编成 guest ELF32；pcc 编内核评估
+- [S551](TASKDETAILS.md#s551) — yacc/flex 用真 libc 编成 guest ELF32
+- [S550](TASKDETAILS.md#s550) — JLFS 多块目录 + gcc-2.3.3 进 rootfs
+- [S549](TASKDETAILS.md#s549) — lex / yacc / bison / flex 盘点与产出
+- [S548](TASKDETAILS.md#s548) — 照 pcc 框架新写 i386 后端（ccom.i386）
+
+**多架构 / 解耦 / 安装链（2026-12-07 ~ 2026-12-11，S547–S506）**
+
+- [S547–S544](TASKDETAILS.md#status) — gcc-2.3.3 抽取、cfront 3.0.3、i386 真 rootfs 安装、Windows P1 压测
+- [S543–S533](TASKDETAILS.md#status) — 四端口回归、amd64 长模式/用户态实跑、JLFS 双间接
+- [S532–S520](TASKDETAILS.md#status) — 四端口回归、JLFS 大镜像、统一 `make arch=` 入口、MIPS 启动
+- [S519–S506](TASKDETAILS.md#status) — 多架构解耦 P1–P3、端口收口、中性符号迁出
+
+**更早（S0 ~ S505，2026-11-14 ~ 2026-12-07）**
+
+- [历史归档全文](TASKDETAILS.md#archive) — §0/§1–§7.31、附录 A、S10–S522 逐条记录
+
+
+## 文档分工（2026-12-13 起）
+
+| 文件 | 放什么 |
+|---|---|
+| [`README.md`](README.md) | 项目概览、已实现模块、主要完成节点（链接到本文件与 TASKDETAILS） |
+| `RESUME-TASK.md`（本文件） | 恢复入口、当前唯一任务、状态、构建/验收判据、提交约定、已封板、概要节点索引 |
+| [`TASKDETAILS.md`](TASKDETAILS.md) | 每个任务的完整正文 + 全部历史归档 |
+
+### 任务收尾的固定动作（自动同步，2026-12-13 起）
+
+以后**只改本文件**：把完成的任务写成 `### Sxxx：标题（YYYY-MM-DD）` + 正文
+（任意位置，建议放在「二、下一步」之前），然后运行一次同步脚本：
+
+```powershell
+cd C:\Users\Administrator\Desktop\work
+python sync_task_docs.py            # 同步
+python sync_task_docs.py --check    # 只检查（有待同步项时退出码 1）
+python sync_task_docs.py --dry-run  # 只打印计划，不写文件
+```
+
+脚本会做三件事：
+
+1. 把该节正文搬进 [`TASKDETAILS.md`](TASKDETAILS.md) 的 `## Sxxx` 小节（最新在前），
+   同时更新它的目录行与「第一部分」的日期范围；
+2. 在本文件 §六 的 `<!-- SYNC:INDEX:BEGIN -->` / `<!-- SYNC:INDEX:END -->`
+   之间插入一行概要节点 `- [Sxxx](TASKDETAILS.md#sxxx) — 标题（日期）`，点节点即跳转；
+3. 幂等：重复运行不产生变化；代码围栏（三个反引号包裹的区块）里的 `### Sxxx` 不会被误搬。
+
+> 识别规则：只有 `###` 级、且以 `S<数字>` 开头的标题才算任务节点；`####` 子标题
+> 留在任务正文里。`### ★ S558` 这类不以 S 编号开头的标题不受影响。
