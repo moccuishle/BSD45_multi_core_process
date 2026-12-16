@@ -50,6 +50,7 @@ if [ "$userland" -eq 1 ]; then
 		# S3: the real 4.5BSD /bin/sh (overwrites out/userland/sh.elf), plus the
 		# small tools (/bin/echo, /bin/ls, ...) linked against the same libc.
 		bash "$ws/build_sh.sh"
+		bash "$ws/tools/build_make.sh"
 		[ -f "$ws/out/userland/sh.elf" ] || { echo "sh build failed" >&2; exit 1; }
 		# /test: the process/tty/tmpfs/proc self test the monitor runs.
 		bash "$ws/build_sh.sh" -t test

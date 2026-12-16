@@ -165,10 +165,32 @@ fi
 
 cp -f "$img" "$isodir/boot.img"
 
-# rootfs_overlay/ is copied on top of the ISO root (/etc/profile, /README.TXT)
+# rootfs_overlay/ is copied on top of the ISO root (/etc/profile, /README.TXT).
+# Sync with build_iso.ps1: usr/edg30 (16 MB) and usr/shared-source-cli-2.0-master
+# (175 MB) live on the JLFS data disk, not in the ISO.
 if [ -d "$ws/rootfs_overlay" ]; then
-	cp -a "$ws/rootfs_overlay/." "$isodir/"
+	for item in "$ws/rootfs_overlay"/*; do
+		[ -e "$item" ] || continue
+		base="$(basename "$item")"
+		[ "$base" = ".keep" ] && continue
+		if [ -d "$item" ]; then
+			mkdir -p "$isodir/$base"
+			for sub in "$item"/*; do
+				[ -e "$sub" ] || continue
+				sb="$(basename "$sub")"
+				[ "$sb" = ".keep" ] && continue
+				if [ "$base" = "usr" ]; then
+					case "$sb" in edg30|shared-source-cli-2.0-master) continue ;; esac
+				fi
+				cp -a "$sub" "$isodir/$base/"
+			done
+		else
+			cp -a "$item" "$isodir/"
+		fi
+	done
 fi
+# S574: stage the libc header tree into /usr/include (mirrors build_iso.ps1).
+bash "$ws/tools/stage_guest_headers.sh" -Dest "$isodir/usr/include" -Arch "$ARCH"
 find "$isodir" -name .keep -delete 2>/dev/null
 
 rm -f "$out_iso"
