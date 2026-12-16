@@ -25,8 +25,11 @@ This is the version for BSD45 (4.4BSD-Lite2, i386, gcc 2.3.3, strict C89).
 #define TARG_SIZEOF_LONG_DOUBLE 12
 #define TARG_JMP_BUF_NUM_ELEMENTS 10
 #define C_GEN_BE_GENERATES_ANSI_C 1
-#define TARG_WCHAR_T_INT_KIND ((an_integer_kind)ik_long)
-#define TARG_SIZEOF_WCHAR_T TARG_SIZEOF_LONG
+/* S576/D: SSCLI/PAL WCHAR is 16-bit UCS-2 (unsigned short), and wide string
+   literals must match it; the earlier 32-bit setting made L"*" a long* and
+   broke every PAL/C++ default argument and array initializer. */
+#define TARG_WCHAR_T_INT_KIND ((an_integer_kind)ik_unsigned_short)
+#define TARG_SIZEOF_WCHAR_T 2
 #define MAKE_ALL_FUNCTIONS_UNPROTOTYPED 0
 #define DESIGNATED_INITIALIZER_ENABLING_POSSIBLE 1
 #ifndef RUNTIME_USES_NAMESPACES

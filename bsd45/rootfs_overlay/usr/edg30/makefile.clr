@@ -1,0 +1,53 @@
+# makefile.clr - batch-translate SSCLI CLR C++ sources with EDG 3.0 (cfe) and
+# compile the generated ANSI C with the guest's gcc 2.3.3.
+#
+# Run inside the 4-vCPU guest from a writable cwd (cfe creates .ti temp files
+# there) with /mnt/tmp on the JLFS data disk:
+#   cd /mnt/edg30
+#   TMPDIR=/mnt/tmp /bin/make -j4 -k -f makefile.clr
+#
+# Each .cpp -> $(BUILD)/<dir>/<name>.int.c -> $(BUILD)/<dir>/<name>.o.
+# Sources are picked up with wildcard over DIRS; override DIRS on the command
+# line to batch a subset, e.g. DIRS="utilcode".
+
+CFE = /mnt/edg30/cfe
+CC  = /usr/bin/gcc
+CLR = /mnt/sscli/clr/src
+BUILD = /mnt/tmp/clr
+DIRS = utilcode
+
+SRCS := $(foreach d,$(DIRS),$(wildcard $(CLR)/$(d)/*.cpp))
+INTS := $(patsubst $(CLR)/%.cpp,$(BUILD)/%.int.c,$(SRCS))
+OBJS := $(patsubst $(CLR)/%.cpp,$(BUILD)/%.o,$(SRCS))
+
+# EDG dialect flags measured on check.cpp / priorityqueue.cpp:
+#   __signed=signed          bsdt/glibc headers use __signed
+#   __inline=inline          MS keyword not built into this cfe
+#   --no_wchar_t_keyword     PAL typedefs the 16-bit wchar_t itself
+#   -D...                    the Unix/PAL target configuration
+CFLAGS = -D__signed=signed -D__inline=inline -DPLATFORM_UNIX -D_X86_ \
+    -DUNICODE -D_UNICODE -DHAVE_CONFIG_H --instantiate=used \
+    --no_wchar_t_keyword -p \
+    -I$(CLR)/inc -I$(CLR)/utilcode -I/mnt/sscli/palrt/inc \
+    -I/mnt/sscli/pal-c89/inc -I/mnt/sscli/pal-c89/unix/include \
+    -I/mnt/sscli/pal-c89/unix -I/mnt/sscli/hdr -I/mnt/sscli/prebuilt/idl
+
+GCFLAGS = -O -DPLATFORM_UNIX -D_X86_ -DUNICODE -D_UNICODE -DHAVE_CONFIG_H \
+    -I$(CLR)/inc -I$(CLR)/utilcode -I/mnt/sscli/palrt/inc \
+    -I/mnt/sscli/pal-c89/inc -I/mnt/sscli/pal-c89/unix/include \
+    -I/mnt/sscli/pal-c89/unix -I/mnt/sscli/hdr -I/mnt/sscli/prebuilt/idl
+
+all: $(OBJS)
+	@echo "CLR objects: $(words $(OBJS))"
+
+$(BUILD)/.dirs:
+	@/bin/mkdir -p /mnt/tmp $(BUILD) $(foreach d,$(DIRS),$(BUILD)/$(d))
+	@/bin/mkdir -p $@
+
+$(BUILD)/%.int.c: $(CLR)/%.cpp $(BUILD)/.dirs
+	TMPDIR=/mnt/tmp $(CFE) $(CFLAGS) --gen_c_file_name=$@ $<
+
+$(BUILD)/%.o: $(BUILD)/%.int.c
+	TMPDIR=/mnt/tmp $(CC) $(GCFLAGS) -c $< -o $@
+
+.PHONY: all

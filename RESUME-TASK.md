@@ -753,3 +753,49 @@ python sync_task_docs.py --dry-run  # 只打印计划，不写文件
 6. **下一步**：阶段 D 实体——从 `/mnt/sscli/clr/src` 选真实 C++ 源用 EDG 3.0 试翻
    （`priorityqueue.cpp` 等），记录方言缺口，推进 `clr`/`bcl` → `csc` → `hello.cs`；
    注意当前 `pthread_suspend/resume` 为协作式近似，CLR GC 线程挂起前需评估或升级为内核级。
+
+#### H. 2026-12-17 07:35 进展（阶段 D：EDG 3.0 批量翻译 CLR utilcode，36/57 出 .o）
+
+1. **首个真实 CLR C++ 文件经 EDG 3.0 + gcc 2.3.3 编译出对象**：
+   - `clr/src/utilcode/check.cpp` → `check.int.c`（108,711 B）→ `check.o`（18,290 B，
+     a.out OMAGIC 0x107）；证据提取在 `build/guest_artifacts/check.int.c`、`check.o`。
+   - 关键方言修复：
+     - EDG 开启 `-D__signed=signed`、`-D__inline=inline`、`--no_wchar_t_keyword`
+       （PAL 自己 typedef 16 位 `wchar_t`）；
+     - `src/defines.h` 把 `TARG_WCHAR_T_INT_KIND` 改为 `ik_unsigned_short`、
+       `TARG_SIZEOF_WCHAR_T 2`：此前 32 位 `wchar_t` 使 `L"*"` 变成 `long*`，
+       与 `LPCWSTR` 不兼容（safewrap.h/utilcode.h 的 4 个错误）；
+     - 新增 `tools/patch_sscli_hdrs.py`（已运行，幂等）：`prebuilt/idl/mscoree.h`
+       的 `WAITORTIMERCALLBACK` 重复 typedef 加 `!defined(__EDG__)` 守卫；
+       `clr/src/inc/corhdr.h` 的 `BYTE MIHData[0]` 改 `[1]`；
+     - cfe 参数：`-p --instantiate=used -DPLATFORM_UNIX -D_X86_ -DUNICODE
+       -D_UNICODE -DHAVE_CONFIG_H`，include 顺序 `clr/src/inc`、`clr/src/utilcode`、
+       `palrt/inc`、`pal-c89/inc`、`pal-c89/unix/include`、`pal-c89/unix`、
+       `/mnt/sscli/hdr`、`/mnt/sscli/prebuilt/idl`。
+   - 新版 `cfe`（16 位 wchar 配置）在客机 `make -j4 -f makefile.edg` 重编 60 个
+     对象并链接成功（`LINK_DONE`）；注意旧 `../cfe` 的 mtime 可能比新 `.o` 新，
+     make 会跳过链接——需 `rm ../cfe` 再链接。新 cfe 已提取回
+     `build/guest_artifacts/cfe`（供 `extra-sscli.txt` 下次打包）。
+2. **批量翻译/编译（用户要求的 makefile 方式）**：
+   - 新增 `bsd45/rootfs_overlay/usr/edg30/makefile.clr`（客机路径 `/mnt/edg30/makefile.clr`）：
+     对 `DIRS=utilcode` 下全部 57 个 `.cpp`，用 `cfe` 翻成
+     `/mnt/tmp/clr/utilcode/*.int.c`，再用 `/usr/bin/gcc` 编成 `.o`；
+     命令：`cd /mnt/edg30 && TMPDIR=/mnt/tmp /bin/make -j4 -k -f makefile.clr`；
+     目录用 `$(BUILD)/.dirs` 目录戳（不依赖 phony，支持增量）。
+   - 实测结果（4 vCPU，`build/vmware/bsd45/lsclr2.log`）：
+     - **36 / 57** 个 utilcode `.cpp` 完成了 cfe 翻译 + gcc 编译，产出 `.o`；
+     - 42 / 57 产出了 `.int.c`（`dacutil ex perflog posterror sstring
+       utilmessagebox` 6 个翻译成功但 gcc 编译失败，错误日志见
+       `/mnt/tmp/clr_err.log`，待提取清理）；
+     - cfe 阶段失败的 15 个：`arraylist clrhost format1 loaderheap memorypool
+       memoryreport overrides prettyprintsig rangetree securitywrapper sighelper
+       sigparser stgpool tls util`。
+   - 失败原因待逐类收：当前并行输出直接写同一日志会交错，下一轮把每个目标输出
+     重定向到独立 `$@.log` 再汇总。
+3. **串口驱动注意**：`vm_pipe_run.py --done X` 会把命令回显里的 `X` 当成完成标记
+   （例如命令本身含 `; echo X` 会立即误判退出），应使用
+   `echo MARK_$(echo OK)` 这种“回显不含结果串”的写法，或先重定向到盘上日志再
+   停机用 `jlfs_extract.py` 提取。
+4. **下一步**：按类别修 15 个 cfe 失败（预计是 `__declspec`/`__try`/内联汇编/
+   64 位常量/模板方言）；清理 6 个 gcc 失败（多为生成的 C 里内联头文件问题）；
+   然后批量扩大到 `clr/src/vm` 与 `bcl`，目标 `csc` 编 `hello.cs`。
