@@ -656,3 +656,28 @@ python sync_task_docs.py --dry-run  # 只打印计划，不写文件
    - `shared-source-cli-2.0-master` 单独打 JLFS 数据盘并在客机挂载/验证；
    - EDG 39 tag 方言普查收尾（`docs/sscli-port.md` 附录 B）；
    - 宿主 `build_iso.ps1` 拷贝/mkisofs 并行化（保持 LBA 70000）。
+
+#### E. 2026-12-17 06:05 进展（SSCLI 2.0 源码已进客机数据盘）
+
+1. 源码：用户提供的 `Desktop\shared-source-cli-2.0-master.zip`（32 MB）解压到
+   `bsd45/rootfs_overlay/usr/shared-source-cli-2.0-master`（175 MB、12300 文件，
+   `.gitignore` 已忽略，不入库）。
+2. 合并数据盘 `build/edg30s.jlfs`（512 MiB，ipg 16384）：
+   - 用 `tools/mk_ksrc_jlfs.ps1 -Src rootfs_overlay\usr\edg30 -Dest /edg30
+     -TreeFile build\tree-sscli.txt -ExtraFile build\extra-sscli.txt
+     -Out build\edg30s.jlfs -Size 536870912 -Ipg 16384` 打包；
+   - `/edg30` 224 文件，`/sscli` 12297 文件；共 12523 文件 / 175,856,377 字节，
+     剩余 361 MB 给构建产物；
+   - `tools/mk_ksrc_jlfs.ps1` 改为跳过超过客机 VFS 路径限制的 3 个
+     `tests/palsuite/...pal_registerlibraryw...` 文件（原先是 throw，导致整盘失败）；
+   - 上次客机内产出的 `cfe`（1,449,928 B）与 `libedgrt.a`（42,436 B）先用
+     `hdd/jlfs_extract.py` 从旧 `build/edg30.jlfs` 提取到 `build/guest_artifacts/`
+     （注意 Git Bash 下调用要 `MSYS2_ARG_CONV_EXCL='*'`，否则 `/edg30/...` 被转成 `C:/...`），
+     再作为 `-ExtraFile` 放进新盘，省去重编 EDG；
+   - `build/edg30.vmdk` 改为 `RW 1048576 FLAT "edg30s.jlfs" 0`（512 MiB）。
+3. 客机验证（`build/vmware/bsd45/ssdisk.log`）：4 CPU online；`ls /mnt` 见
+   `edg30 sscli`；`/mnt/edg30/cfe --version` 正常（`version 3.0 (Dec 17 2026 03:03:24)`）；
+   `/mnt/edg30/libedgrt.a` 存在；`ls /mnt/sscli/clr/src` 见
+   `vm bcl ilasm ildasm tools classlibnative jit64 ...`。
+4. **下一步**：阶段 D 从 `/mnt/sscli` 开始：先摸清 SSCLI 的 `pal`/`clr` 构建入口并
+   准备客机版 munch（多 TU `__sti__*`→`_ctors`）；目标 `csc` 编 `hello.cs`。

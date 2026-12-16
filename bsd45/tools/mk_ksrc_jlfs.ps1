@@ -75,8 +75,11 @@ function Add-Tree {
         # those limits, so the same packer carries either tree.
         # 中文：vfs_namei() 每段名字放在 VFS_NAMELEN（96）字节缓冲里，vfs_lookup_parent()
         # 的目录部分放在 128 字节里。SSCLI 2.0 有 52 字符文件名与 98 字符相对路径，都在限内。
-        if ($leaf.Length -ge 95) { throw "component too long for the guest: $rel" }
-        if (($gd.Length + 1 + $rel.Length) -ge 120) { throw "path too long for the guest: $rel" }
+        # A handful of SSCLI tests/palsuite files exceed the guest VFS path
+        # limit; skip them (they are not needed to build the runtime) instead
+        # of failing the whole image.
+        if ($leaf.Length -ge 95) { Write-Host ("  skip (name too long): " + $rel); return }
+        if (($gd.Length + 1 + $rel.Length) -ge 120) { Write-Host ("  skip (path too long): " + $rel); return }
         $destPath = if ($gd) { '/' + $gd + '/' + $rel } else { '/' + $rel }
         [void]$lines.Add($destPath + '=' + $full)
         $script:bytes += $_.Length
