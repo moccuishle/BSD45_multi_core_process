@@ -608,3 +608,51 @@ python sync_task_docs.py --dry-run  # 只打印计划，不写文件
 - 提交约定：提交身份 `deepseekv4flash` 两行签名；推 `origin`
   (`git@github.com:moccuishle/BSD45_multi_core_process.git`) 与 `alloc`
   (`git@github.com:moccuishle/BSD45_multiprocess_allocation.git`，勿用 443 别名)。
+
+#### D. 2026-12-17 进展（SMP make -j4 已修复并实测；C3/C4 通过）
+
+1. **4 核 `make -j4` 完整通过**（`build/vmware/bsd45/j4test1.log`）：
+   - 修复点 `bsd45/kernel/arch/i386/smp.c`：
+     - `mp_detect()`：MADT enabled CPU 数大于 CPUID 逻辑核数时以 MADT 为准
+       （VMware 17 + AMD 宿主：MADT 4 enabled，CPUID 只报 2 逻辑/2 核）；
+       APIC id 按 MADT enabled 项打包分配（跳过 disabled 项）；
+     - `ap_start()`：`lidt(&r_idt)` 后调用 `npx_init()`（FNINIT）初始化每个 AP 的
+       x87；否则 AP 上 `cc1` 在 `atof("0")` 的 `fldz`/`fmuls` 挂死。
+   - 验证：4 CPU online → `make -j4 -f makefile.edg` 60 个 `.o` 全部编译并链接
+     `../cfe` → `LINK_DONE`、`MAKERC=0`；`cfe --version` =
+     `version 3.0 (Dec 17 2026 03:03:24)`（`verify_cfe.log`）。
+   - 临时诊断探针（timer.c/trap.c 的 `dbg_*`）已全部撤掉，内核已干净重建
+     （`build/bsd45.elf`，nm 无 `dbg_` 符号）。
+   - `bsd45/tools/vm_pipe_run.py`：串口发送改为逐字节 20 ms 间隔（客机串口 RX 由
+     100 Hz tick 服务、16 字节 FIFO，整行突发会丢尾部，如 `cd /mnt/edg30` 收成
+     `cd /mn`）。
+2. **C3 完成（35/35）**：`build_rt.sh` 在 4 核客机内全部 `RT_OK`（含 `c99_complex`），
+   `RT_COMPILE_DONE`、`RT_AR_RC=0`、`RTRC=0`，产出 `/mnt/edg30/libedgrt.a`
+   （`build/vmware/bsd45/rt.log`）。
+3. **C4 完成（异常 + 模板 + 静态构造）**：
+   - 用例：`bsd45/rootfs_overlay/usr/demo/hello.cpp`（已进 ISO `/usr/demo/hello.cpp`）；
+   - 客机命令（cwd 必须在可写目录，否则 cfe 的 `.ti` 临时文件打不开）：
+     ```
+     cd /mnt/edg30
+     /mnt/edg30/cfe -D__signed=signed --instantiate=used -p \
+       -I/mnt/edg30/include_c++ --gen_c_file_name=/mnt/tmp/hello.int.c \
+       /usr/demo/hello.cpp
+     TMPDIR=/mnt/tmp /usr/bin/gcc -O -I/mnt/edg30/include_c++ \
+       -c /mnt/tmp/hello.int.c -o /mnt/tmp/hello.o
+     # gcc 2.3.3 不认识 constructor 属性；用一份 _ctors 表覆盖 libedgrt 里的空表：
+     echo 'extern void __sti__hello_cpp_main(void); typedef void (*PFV)(); PFV _ctors[] = { __sti__hello_cpp_main, 0 };' > /mnt/tmp/ctors.c
+     TMPDIR=/mnt/tmp /usr/bin/gcc -c /mnt/tmp/ctors.c -o /mnt/tmp/ctors.o
+     TMPDIR=/mnt/tmp /usr/bin/gcc -o /mnt/tmp/hello /mnt/tmp/ctors.o \
+       /mnt/tmp/hello.o /mnt/edg30/libedgrt.a
+     /mnt/tmp/hello
+     ```
+   - 结果：输出 `static ctor`、`c4: ctor=1 caught=7 sum=42 kind=5 ok=1`、`static dtor`，
+     退出码 0（日志 `build/vmware/bsd45/c4e.log`）。
+   - 已知点：`__signed` 报错用 `-D__signed=signed` 绕过（EDG 构建未开
+     `GNU_EXTENSIONS_ALLOWED`）；静态构造目前单 TU 手工提供 `_ctors`，多 TU 阶段 D 前
+     需要 munch 工具（`util/edg_munch.c` 思路：扫描对象 `__sti__*` 生成 `_ctors/_dtors`）。
+4. **下一步（顺序）**：
+   - 阶段 D：`clr/` + `bcl` 构建、`csc` 编 `hello.cs`（先补 munch 或多 TU 构造注册）；
+   - `shared-source-cli-2.0-master` 单独打 JLFS 数据盘并在客机挂载/验证；
+   - EDG 39 tag 方言普查收尾（`docs/sscli-port.md` 附录 B）；
+   - 宿主 `build_iso.ps1` 拷贝/mkisofs 并行化（保持 LBA 70000）。

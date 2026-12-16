@@ -115,7 +115,12 @@ def main():
             pump(float(step.split()[1]))
             continue
         print("send:", step, flush=True)
-        write_pipe(h, (step + "\r").encode())
+        # Pace one byte at a time: the guest serial RX is serviced on the
+        # 100 Hz tick with a 16-byte FIFO, so a whole command written in one
+        # burst loses its tail ("cd /mnt/edg30" arrives as "cd /mn").
+        for b in (step + "\r").encode():
+            write_pipe(h, bytes([b]))
+            time.sleep(0.02)
         pump(args.step_delay)
 
     if args.done:

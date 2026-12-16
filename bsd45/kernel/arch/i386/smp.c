@@ -142,6 +142,7 @@ smp_idt_init(void)
 extern const unsigned char ap_tramp_bin[];
 extern const unsigned int ap_tramp_bin_len;
 extern int IdlePTD;
+extern void npx_init(void);	/* fninit: reset the x87 unit on this CPU */
 
 /* 8 CPUs x 16 KB, in .bss (VA is valid in every page directory). */
 static unsigned char ap_stacks[MAXCPU][16384] __attribute__((aligned(16)));
@@ -1468,7 +1469,7 @@ mp_scan_floating(void)
 int
 mp_detect(void)
 {
-	int mp, n, i;
+	int mp, n, i, j, madt_n;
 
 	if (lapic_va == 0)
 		return (1);		/* no Local APIC: single CPU */
@@ -1478,6 +1479,26 @@ mp_detect(void)
 	n = cpu_topology_detect();
 	printf("smp: MP table %s, CPUID logical %d cores %d smt %d htt %d\n",
 	    mp ? "found" : "absent", cpu_logical, cpu_cores, cpu_smt, cpu_htt);
+	/*
+	 * S576: the firmware's MADT is the authority on how many CPUs the
+	 * platform actually exposes.  CPUID leaf 1/0xB can report a smaller
+	 * topology than the vCPU count on some hypervisors (seen on VMware 17
+	 * with 4 vCPUs on an AMD host: MADT lists 4 enabled CPUs, CPUID says
+	 * 2), so trust the enabled MADT entries when they exceed CPUID.
+	 * 中文：固件 MADT 才是平台实际暴露 CPU 数的权威。某些虚拟化主机上
+	 * CPUID 报的拓扑会小于 vCPU 数（VMware 17 + AMD 宿主 4 vCPU 时 MADT 列
+	 * 4 个 enabled、CPUID 只报 2），因此 MADT 的 enabled 数更大时以它为准。
+	 */
+	madt_n = 0;
+	if (madt.valid) {
+		for (j = 0; j < madt.n_cpu; j++)
+			if (madt.cpu_enabled[j])
+				madt_n++;
+	}
+	if (madt_n > n) {
+		printf("smp: MADT lists %d enabled CPU(s), using that\n", madt_n);
+		n = madt_n;
+	}
 	if (n > MAXCPU) {
 		printf("smp: logical %d > MAXCPU %d, using first %d\n", n, MAXCPU,
 		    MAXCPU);
@@ -1495,12 +1516,20 @@ mp_detect(void)
 	 * 一直成立，但那是假设，而 IOAPIC 重定向表项写的就是目标 APIC id——那里
 	 * 写错就会把设备中断投到别的核、或投给没人。AP 跳板会报告自己的 id，所以
 	 * 不一致会表现为 "AP n did not respond"，而不是悄悄错投。
+	 * S576: only enabled MADT entries are handed out, packed into the
+	 * first n slots (a disabled entry must not consume an APIC id).
 	 */
+	j = 0;
 	for (i = 0; i < n; i++) {
-		if (madt.valid && i < madt.n_cpu)
-			cpus[i].ci_hw_id = madt.apic_id[i];
-		else
-			cpus[i].ci_hw_id = (unsigned)i;
+		if (madt.valid) {
+			while (j < madt.n_cpu && !madt.cpu_enabled[j])
+				j++;
+			if (j < madt.n_cpu) {
+				cpus[i].ci_hw_id = madt.apic_id[j++];
+				continue;
+			}
+		}
+		cpus[i].ci_hw_id = (unsigned)i;
 	}
 	return (n > 1 ? n : 1);
 }
@@ -1530,6 +1559,15 @@ ap_start(int id)
 	 */
 	lgdt(&r_gdt);
 	lidt(&r_idt);
+	/*
+	 * S576: reset this AP's x87 unit before any user thread runs on it.
+	 * The BSP works without this because the firmware leaves CPU0's FPU
+	 * in the default state; an AP brought up through INIT-SIPI has an
+	 * uninitialised/INIT-reset x87 that must get its own FNINIT before
+	 * the first x87 instruction (cc1 hangs at the first fmuls in atof
+	 * on APs otherwise).
+	 */
+	npx_init();
 	/*
 	 * S413: the LDTR is per-CPU as well.  Every user-mode selector we
 	 * build (ring-3 code/data) indexes the LDT, so an AP that never loads
