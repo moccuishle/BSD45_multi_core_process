@@ -59,7 +59,14 @@ $on = @(
     'HAVE_TIMEGM',
     'HAVE_UCONTEXT_T',
     'HAVE_PTHREAD_RWLOCK_T',
-    'HAVE_SIGINFO_T'
+    'HAVE_SIGINFO_T',
+    # S576: libc gained getcontext(), sched_yield()/<sched.h>, the pthread
+    # attr/cleanup/schedparam/suspend APIs and netinet/in.h with in_addr_t.
+    'HAVE_GETCONTEXT',
+    'HAVE_IN_ADDR_T',
+    'HAVE_PTHREAD_SUSPEND',
+    'HAVE_PTHREAD_CONTINUE',
+    'HAVE_PT_REGS'
 )
 $cfgPath = Join-Path $Src "unix\config.h.in"
 $cfg = Get-Content -LiteralPath $cfgPath -Raw
@@ -194,6 +201,53 @@ Patch-PalSource "unix\include\pal\context.h" `
    caller include order. */
 #include <signal.h>' `
     'context.h needs siginfo_t'
+
+# (6) async.c: gcc 2.3.3 rejects declarations after a statement in a block
+# ("parse error before `struct'").  The EBADF retry path declares struct stat
+# and struct pollfd after TRACE(...); hoist the declarations to the top of
+# that block (still C89-legal).
+$oldAsyncDecl = ("            else if (errno == EBADF)`n" +
+    "            {`n" +
+    "                TRACE(`"poll() failed with EBADF; re-polling\n`");`n" +
+    "                struct stat sockStat;`n" +
+    "                struct pollfd *pollfd;")
+$newAsyncDecl = ("            else if (errno == EBADF)`n" +
+    "            {`n" +
+    "                struct stat sockStat;`n" +
+    "                struct pollfd *pollfd;`n" +
+    "                TRACE(`"poll() failed with EBADF; re-polling\n`");")
+Patch-PalSource "unix\socket\async.c" $oldAsyncDecl $newAsyncDecl `
+    'mixed declarations after statement'
+
+# (7) struct timespec in this libc spells the fields ts_sec/ts_nsec (see
+# sys/time.h); async.c writes tv_sec/tv_nsec.
+$oldAsyncTs = ("        timespec.tv_sec = tv.tv_sec;`n" +
+    "        timespec.tv_nsec = tv.tv_usec*1000;")
+$newAsyncTs = ("        timespec.ts_sec = tv.tv_sec;`n" +
+    "        timespec.ts_nsec = tv.tv_usec*1000;")
+Patch-PalSource "unix\socket\async.c" $oldAsyncTs $newAsyncTs `
+    'timespec fields are ts_sec/ts_nsec'
+
+# (8) interlock.c MemoryBarrier: gcc 2.3.3 reports "inconsistent operand
+# constraints" for `xchg %eax, mem` with "eax" in the clobber list.  A locked
+# no-op add on the memory operand is the same full barrier and lowers cleanly.
+$oldBarrier = ("    __asm__ __volatile__(`n" +
+    "        `"xchg %%eax, %0`"`n" +
+    "        :`n" +
+    "        : `"m`" (Barrier)`n" +
+    "        : `"memory`", `"eax`");")
+$newBarrier = ("    /* BSD45: gcc 2.3.3 reports `"inconsistent operand constraints`"`n" +
+    "       for an asm with a memory clobber and no output operand; a dummy`n" +
+    "       output keeps the syntax legal and `"lock; addl `$0,(%1)`" is the`n" +
+    "       same full x86 barrier. */`n" +
+    "    LONG dummy;`n" +
+    "    __asm__ __volatile__(`n" +
+    "        `"lock; addl `$0, (%1)`"`n" +
+    "        : `"=r`" (dummy)`n" +
+    "        : `"r`" (&Barrier)`n" +
+    "        : `"memory`");")
+Patch-PalSource "unix\arch\i386\interlock.c" $oldBarrier $newBarrier `
+    'operand constraints on xchg'
 
 # --- makefile -----------------------------------------------------------
 Copy-Item -LiteralPath (Join-Path $ws "tools\sscli-port\makefile.bsd45") `

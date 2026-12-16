@@ -66,6 +66,8 @@ struct kfd {
 	int			pipeidx;
 	/* rw：系统接口定义字段 rw（类型 int） */
 	int			rw;
+	/* S576: open(2) status flags for fcntl(F_GETFL/F_SETFL). */
+	int			flags;
 	/* node：系统接口定义字段 node（类型 int） */
 	int			node;
 	/* vnode/vp：系统接口定义字段 vnode（类型 struct）；vnode 指针 */

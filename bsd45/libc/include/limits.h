@@ -51,4 +51,10 @@
 #define	LINE_MAX		 2048
 #define	RE_DUP_MAX		  255
 
+/* S576/PAL: POSIX <limits.h> constant; PAL's thread.c compares the default
+ * pthread stack size against it.  thread_create(2) owns the real stacks. */
+#ifndef	PTHREAD_STACK_MIN
+#define	PTHREAD_STACK_MIN	4096
+#endif
+
 #endif /* !_LIMITS_H_ */

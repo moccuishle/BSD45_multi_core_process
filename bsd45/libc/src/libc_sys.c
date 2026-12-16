@@ -20,6 +20,7 @@
 #include <sys/mman.h>
 #include <sys/uio.h>
 #include <sys/utsname.h>
+#include <sys/ptrace.h>
 #include <dirent.h>
 #include <termios.h>
 #include <pwd.h>
@@ -32,6 +33,7 @@
 #include <string.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <ucontext.h>
 
 #define	SYS_exit	1
 #define	SYS_fork	2
@@ -1193,4 +1195,61 @@ syslog(int pri, const char *fmt, ...)
 	vfprintf(stderr, fmt, ap);
 	va_end(ap);
 	fputc('\n', stderr);
+}
+
+/*
+ * getcontext() for PAL's arch/i386/context.c (CONTEXT_GetRegisters on the
+ * current process).  BSD45 has no kernel context switch primitive to expose;
+ * this captures the caller-visible i386 registers into the SysV-style
+ * mcontext_t that <ucontext.h> defines (mc_eax..mc_eflags).  setcontext() /
+ * swapcontext() remain unimplemented: nothing in the toolchain needs them.
+ */
+int
+getcontext(ucontext_t *uc)
+{
+	if (uc == 0)
+		return (-1);
+	memset(uc, 0, sizeof(*uc));
+#if defined(__i386__)
+	__asm__ __volatile__ (
+		"movl %%eax, %0\n\t"
+		"movl %%ebx, %1\n\t"
+		"movl %%ecx, %2\n\t"
+		"movl %%edx, %3\n\t"
+		"movl %%esi, %4\n\t"
+		"movl %%edi, %5\n\t"
+		"movl %%ebp, %6\n\t"
+		"movl %%esp, %7\n\t"
+		"pushfl\n\t"
+		"popl %8\n\t"
+		: "=m" (uc->uc_mcontext.mc_eax),
+		  "=m" (uc->uc_mcontext.mc_ebx),
+		  "=m" (uc->uc_mcontext.mc_ecx),
+		  "=m" (uc->uc_mcontext.mc_edx),
+		  "=m" (uc->uc_mcontext.mc_esi),
+		  "=m" (uc->uc_mcontext.mc_edi),
+		  "=m" (uc->uc_mcontext.mc_ebp),
+		  "=m" (uc->uc_mcontext.mc_esp),
+		  "=m" (uc->uc_mcontext.mc_eflags)
+		:
+		: "memory");
+	uc->uc_mcontext.mc_eip =
+	    (int)(unsigned long)__builtin_return_address(0);
+#endif
+	return (0);
+}
+
+/*
+ * ptrace() stub.  <sys/ptrace.h> and PAL's context.c expect the symbol to
+ * exist; the kernel has no ptrace implementation yet, so answer ENOSYS
+ * rather than failing to link.  PT_GETREGS/PT_SETREGS numbers exist only for
+ * source compatibility (see libc/include/machine/i386/ptrace.h).
+ */
+int
+ptrace(int request, pid_t pid, caddr_t addr, int data)
+{
+
+	(void)request; (void)pid; (void)addr; (void)data;
+	errno = ENOSYS;
+	return (-1);
 }

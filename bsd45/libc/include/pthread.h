@@ -7,7 +7,20 @@
 #define _PTHREAD_H_
 
 typedef int pthread_t;
-typedef int pthread_attr_t;
+/*
+ * Attributes are accepted and stored, not acted on: thread_create(2) always
+ * asks the kernel for its own user stack, so a requested stack size cannot be
+ * honoured yet.  SSCLI's PAL fills one in via pthread_attr_init() /
+ * pthread_attr_setstacksize() before pthread_create().
+ */
+typedef struct {
+	unsigned long	stacksize;
+	int		scope;
+} pthread_attr_t;
+#define	PTHREAD_SCOPE_SYSTEM	1
+#define	PTHREAD_SCOPE_PROCESS	0
+#include <sched.h>
+#include <sys/time.h>
 
 /* S400: 用户态同步原语。单核协作式调度下 mutex 用 volatile 状态 + yield；
  * condvar 用 generation 计数防丢唤醒。
@@ -85,6 +98,34 @@ int	pthread_rwlock_trywrlock(pthread_rwlock_t *rw);
 /* scheduling: 0 = lowest, 19 = highest */
 int	sched_setprio(int prio);
 int	sched_getprio(void);
+
+/*
+ * S576/PAL: interfaces SSCLI's PAL calls while building librotor_pal.a.
+ *   - attr_*: stored only (see pthread_attr_t above).
+ *   - cond_timedwait: pthread_cond_wait with the deadline ignored.
+ *   - cleanup_push/pop: plain functions backed by a per-thread stack, so the
+ *     PAL's statement-style use compiles (POSIX normally uses macros).
+ *   - getschedparam/setschedparam: single SCHED_OTHER priority, always 0.
+ *   - suspend/continue/resume: cooperative -- the target parks at its next
+ *     pthread_yield()/mutex wait (see the note in pthread.c).
+ */
+int	pthread_attr_init(pthread_attr_t *attr);
+int	pthread_attr_destroy(pthread_attr_t *attr);
+int	pthread_attr_setstacksize(pthread_attr_t *attr, unsigned long size);
+int	pthread_attr_getstacksize(const pthread_attr_t *attr, unsigned long *size);
+int	pthread_attr_setscope(pthread_attr_t *attr, int scope);
+int	pthread_attr_getscope(const pthread_attr_t *attr, int *scope);
+int	pthread_cond_timedwait(pthread_cond_t *c, pthread_mutex_t *m,
+	    const struct timespec *abstime);
+void	pthread_cleanup_push(void (*routine)(void *), void *arg);
+void	pthread_cleanup_pop(int execute);
+int	pthread_getschedparam(pthread_t tid, int *policy,
+	    struct sched_param *param);
+int	pthread_setschedparam(pthread_t tid, int policy,
+	    const struct sched_param *param);
+int	pthread_suspend(pthread_t tid);
+int	pthread_continue(pthread_t tid);
+int	pthread_resume(pthread_t tid);
 
 #ifdef __cplusplus
 }

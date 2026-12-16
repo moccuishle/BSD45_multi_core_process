@@ -155,6 +155,7 @@ fd_alloc(struct file *f)
 			cur->uk_fds[i].dpos = 0;
 			cur->uk_fds[i].pipeidx = -1;
 			cur->uk_fds[i].rw = 0;
+			cur->uk_fds[i].flags = 0;
 			cur->uk_fds[i].node = -1;
 			qspin_unlock(lk);
 			return (i);
@@ -165,12 +166,12 @@ fd_alloc(struct file *f)
 }
 
 
-/* 中文：为 vnode vp 分配一个文件描述符（FD_FILE 或 FD_DIR），设置 rw 与偏移并增加引用，返回 fd 号或 -1 */
-/* EN: Allocate a file descriptor for vnode vp (FD_FILE or FD_DIR), set rw and offset and take
+/* 中文：为 vnode vp 分配一个文件描述符（FD_FILE 或 FD_DIR），设置 rw、打开标志与偏移并增加引用，返回 fd 号或 -1 */
+/* EN: Allocate a file descriptor for vnode vp (FD_FILE or FD_DIR), set rw, open flags and offset and take
  * a reference, returning the fd or -1
  */
 int
-fd_alloc_vnode(struct vnode *vp, int rw, unsigned off)
+fd_alloc_vnode(struct vnode *vp, int rw, unsigned off, int flags)
 {
 	int i;
 
@@ -187,6 +188,10 @@ fd_alloc_vnode(struct vnode *vp, int rw, unsigned off)
 			    FD_FILE;
 			cur->uk_fds[i].vp = vp;
 			cur->uk_fds[i].rw = rw;
+			/* S576: fcntl(F_GETFL) reports these; O_ACCMODE kept
+			 * present so fdopen()/fdopen's access check works. */
+			cur->uk_fds[i].flags = flags &
+			    (O_ACCMODE | O_APPEND | O_NONBLOCK);
 			cur->uk_fds[i].off = off;
 			cur->uk_fds[i].pipeidx = -1;
 			cur->uk_fds[i].node = -1;
@@ -225,6 +230,7 @@ fd_alloc_dir(unsigned lba, unsigned size)
 			cur->uk_fds[i].dpos = 0;
 			cur->uk_fds[i].pipeidx = -1;
 			cur->uk_fds[i].rw = 0;
+			cur->uk_fds[i].flags = 0;
 			cur->uk_fds[i].node = -1;
 			qspin_unlock(lk);
 			return (i);

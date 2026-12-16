@@ -39,6 +39,29 @@ static void	*retv[NTHREADS];
 static int	detached[NTHREADS];
 
 /*
+ * S576/PAL: cooperative suspend state and cleanup-handler stacks.
+ * A suspended thread parks inside pthread_yield() (which every mutex/condvar
+ * wait in this libc calls); it cannot be frozen in the middle of pure user
+ * code, because BSD45 has no kernel suspend primitive for user kthreads.
+ */
+static volatile int	pt_suspended[NTHREADS];
+#define	PT_CLEANUP_DEPTH 8
+static void	(*pt_cleanup_fn[NTHREADS + 1][PT_CLEANUP_DEPTH])(void *);
+static void	*pt_cleanup_arg[NTHREADS + 1][PT_CLEANUP_DEPTH];
+static int	pt_cleanup_top[NTHREADS + 1];
+
+static int
+pt_slot(pthread_t tid)
+{
+	int i;
+
+	for (i = 0; i < NTHREADS; i++)
+		if (tids[i] == tid)
+			return (i);
+	return (-1);
+}
+
+/*
  * S438: the start record now carries a gate.
  *
  * thread_create(2) hands the TCB a run queue *inside the syscall*, and the
@@ -82,6 +105,7 @@ stack_alloc(void)
 	for (i = 0; i < NTHREADS; i++)
 		if (!used[i]) {
 			used[i] = 1;
+			pt_suspended[i] = 0;
 			return (i);
 		}
 	return (-1);
@@ -151,6 +175,7 @@ pthread_join(pthread_t tid, void **retval)
 	tids[i] = 0;
 	done[i] = 0;
 	retv[i] = 0;
+	pt_suspended[i] = 0;
 	return (0);
 }
 
@@ -198,7 +223,18 @@ pthread_exit(void *retval)
 int
 pthread_yield(void)
 {
+	int s;
 
+	/*
+	 * A thread suspended by pthread_suspend() parks here: it keeps issuing
+	 * thread_yield while the flag is set, so other threads make progress
+	 * and the thread does not run user code past this point.
+	 */
+	s = pt_slot(pthread_self());
+	if (s >= 0) {
+		while (pt_suspended[s])
+			(void)sc(444, 0, 0, 0);
+	}
 	return (sc(444, 0, 0, 0));
 }
 
@@ -473,4 +509,214 @@ pthread_rwlock_trywrlock(pthread_rwlock_t *rw)
 {
 
 	return (pthread_mutex_trylock(rw));
+}
+
+/* ==================================================================== */
+/* S576/PAL: pthread attributes, cleanup, scheduling and suspension     */
+/* ==================================================================== */
+
+int
+pthread_attr_init(pthread_attr_t *attr)
+{
+	if (attr == 0)
+		return (-1);
+	attr->stacksize = 0;
+	attr->scope = PTHREAD_SCOPE_SYSTEM;
+	return (0);
+}
+
+int
+pthread_attr_destroy(pthread_attr_t *attr)
+{
+	(void)attr;
+	return (0);
+}
+
+int
+pthread_attr_setstacksize(pthread_attr_t *attr, unsigned long size)
+{
+	if (attr == 0)
+		return (-1);
+	attr->stacksize = size;
+	return (0);
+}
+
+int
+pthread_attr_getstacksize(const pthread_attr_t *attr, unsigned long *size)
+{
+	if (attr == 0 || size == 0)
+		return (-1);
+	*size = attr->stacksize;
+	return (0);
+}
+
+int
+pthread_attr_setscope(pthread_attr_t *attr, int scope)
+{
+	if (attr == 0)
+		return (-1);
+	attr->scope = scope;
+	return (0);
+}
+
+int
+pthread_attr_getscope(const pthread_attr_t *attr, int *scope)
+{
+	if (attr == 0 || scope == 0)
+		return (-1);
+	*scope = attr->scope;
+	return (0);
+}
+
+int
+pthread_cond_timedwait(pthread_cond_t *c, pthread_mutex_t *m,
+    const struct timespec *abstime)
+{
+	/* No timed sleeps in this libc: behave like pthread_cond_wait(). */
+	(void)abstime;
+	return (pthread_cond_wait(c, m));
+}
+
+static int
+pt_cleanup_slot(void)
+{
+	int s;
+
+	s = pt_slot(pthread_self());
+	return (s >= 0 ? s : NTHREADS);	/* main thread shares the extra slot */
+}
+
+void
+pthread_cleanup_push(void (*routine)(void *), void *arg)
+{
+	int s = pt_cleanup_slot();
+	int t = pt_cleanup_top[s];
+
+	if (t < PT_CLEANUP_DEPTH) {
+		pt_cleanup_fn[s][t] = routine;
+		pt_cleanup_arg[s][t] = arg;
+		pt_cleanup_top[s] = t + 1;
+	}
+}
+
+void
+pthread_cleanup_pop(int execute)
+{
+	int s = pt_cleanup_slot();
+	int t = pt_cleanup_top[s];
+	void (*fn)(void *);
+	void *arg;
+
+	if (t <= 0)
+		return;
+	t--;
+	fn = pt_cleanup_fn[s][t];
+	arg = pt_cleanup_arg[s][t];
+	pt_cleanup_top[s] = t;
+	if (execute && fn != 0)
+		fn(arg);
+}
+
+int
+pthread_getschedparam(pthread_t tid, int *policy, struct sched_param *param)
+{
+	(void)tid;
+	if (policy != 0)
+		*policy = SCHED_OTHER;
+	if (param != 0)
+		param->sched_priority = 0;
+	return (0);
+}
+
+int
+pthread_setschedparam(pthread_t tid, int policy,
+    const struct sched_param *param)
+{
+	(void)tid;
+	(void)policy;
+	(void)param;
+	return (0);
+}
+
+int
+pthread_suspend(pthread_t tid)
+{
+	int s = pt_slot(tid);
+
+	if (s < 0)
+		return (-1);
+	pt_suspended[s] = 1;
+	return (0);
+}
+
+int
+pthread_continue(pthread_t tid)
+{
+	int s = pt_slot(tid);
+
+	if (s < 0)
+		return (-1);
+	pt_suspended[s] = 0;
+	return (0);
+}
+
+int
+pthread_resume(pthread_t tid)
+{
+
+	return (pthread_continue(tid));
+}
+
+int
+sched_yield(void)
+{
+
+	return (pthread_yield());
+}
+
+int
+sched_get_priority_max(int policy)
+{
+	(void)policy;
+	return (0);
+}
+
+int
+sched_get_priority_min(int policy)
+{
+	(void)policy;
+	return (0);
+}
+
+int
+sched_setscheduler(pid_t pid, int policy, const struct sched_param *param)
+{
+	(void)pid;
+	(void)policy;
+	(void)param;
+	return (0);
+}
+
+int
+sched_getscheduler(pid_t pid)
+{
+	(void)pid;
+	return (SCHED_OTHER);
+}
+
+int
+sched_setparam(pid_t pid, const struct sched_param *param)
+{
+	(void)pid;
+	(void)param;
+	return (0);
+}
+
+int
+sched_getparam(pid_t pid, struct sched_param *param)
+{
+	(void)pid;
+	if (param != 0)
+		param->sched_priority = 0;
+	return (0);
 }

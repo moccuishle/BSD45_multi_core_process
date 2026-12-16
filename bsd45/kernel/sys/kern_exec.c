@@ -631,6 +631,8 @@ start_prog(const char *path, const char *script)
 			cur->uk_fds[fd].used = 1;
 			cur->uk_fds[fd].type = FD_CONSOLE;
 			cur->uk_fds[fd].rw = (fd == 0) ? 1 : 2;
+			/* S576: fcntl(F_GETFL) = O_RDONLY(0) / O_WRONLY(1) */
+			cur->uk_fds[fd].flags = (fd == 0) ? 0 : 1;
 			cur->uk_fds[fd].pipeidx = -1;
 			cur->uk_fds[fd].node = -1;
 		}

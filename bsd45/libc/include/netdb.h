@@ -60,6 +60,11 @@ struct	protoent {
 #define	NO_DATA		4 /* Valid name, no data record of requested type */
 #define	NO_ADDRESS	NO_DATA		/* no address, look for MX record */
 
+/* S576: 4.4BSD's netdb.h only mentions h_errno in a comment; portable
+ * callers (SSCLI/PAL's socket.c) expect the declaration here, the way
+ * glibc and modern BSDs ship it. */
+extern int	h_errno;
+
 #include <sys/cdefs.h>
 
 __BEGIN_DECLS

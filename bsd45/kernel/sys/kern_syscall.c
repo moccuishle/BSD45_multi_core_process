@@ -597,6 +597,8 @@ bsd45_syscall(struct sysregs *r)
 			cur->uk_fds[fd].used = 1;
 			cur->uk_fds[fd].type = t;
 			cur->uk_fds[fd].rw = ((flags & O_ACCMODE) == O_RDONLY) ? 1 : 2;
+			cur->uk_fds[fd].flags = flags &
+			    (O_ACCMODE | O_APPEND | O_NONBLOCK);
 			cur->uk_fds[fd].pipeidx = -1;
 			cur->uk_fds[fd].node = -1;
 			cur->uk_fds[fd].vp = 0;
@@ -647,7 +649,7 @@ bsd45_syscall(struct sysregs *r)
 		if (flags & O_APPEND) {
 			vp->ops->getattr(vp, &mode, &size);
 		}
-		fd = fd_alloc_vnode(vp, rw, (flags & O_APPEND) ? size : 0);
+		fd = fd_alloc_vnode(vp, rw, (flags & O_APPEND) ? size : 0, flags);
 		if (fd < 0) {
 			vn_put(vp);
 			tf_ret(r) = (unsigned)-EMFILE;
@@ -1307,7 +1309,29 @@ bsd45_syscall(struct sysregs *r)
 			tf_ret(r) = newfd;
 			break;
 		}
-		if (cmd >= 1 && cmd <= 4) {	/* F_GETFD/F_SETFD/F_GETFL/F_SETFL */
+		/*
+		 * S576: F_GETFL used to answer 0 for every descriptor, which made
+		 * fdopen(fd, "r+") fail its access-mode subset check
+		 * (F_GETFL & O_ACCMODE == O_RDONLY) and return NULL - ranlib
+		 * then crashed in fseek(NULL).  Report the open(2) flags kept in
+		 * kfd.flags; F_SETFL updates the settable bits only.
+		 */
+		if (cmd == 1) {		/* F_GETFD: no FD_CLOEXEC yet */
+			tf_ret(r) = 0;
+			break;
+		}
+		if (cmd == 2) {		/* F_SETFD */
+			tf_ret(r) = 0;
+			break;
+		}
+		if (cmd == 3) {		/* F_GETFL: file status flags */
+			tf_ret(r) = (unsigned)cur->uk_fds[fd].flags;
+			break;
+		}
+		if (cmd == 4) {		/* F_SETFL: O_APPEND / O_NONBLOCK */
+			cur->uk_fds[fd].flags =
+			    (cur->uk_fds[fd].flags & O_ACCMODE) |
+			    (arg & (O_APPEND | O_NONBLOCK));
 			tf_ret(r) = 0;
 			break;
 		}
@@ -1399,6 +1423,9 @@ bsd45_syscall(struct sysregs *r)
 				cur->uk_fds[i].dsize = 0;
 				cur->uk_fds[i].dpos = 0;
 				cur->uk_fds[i].rw = (nfd == 1) ? 1 : 2;
+				/* S576: read end O_RDONLY, write end O_WRONLY */
+				cur->uk_fds[i].flags = (nfd == 1) ?
+				    O_RDONLY : O_WRONLY;
 			}
 			qspin_unlock(fd_slot_lock(cur, i));
 		}

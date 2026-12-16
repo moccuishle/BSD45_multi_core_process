@@ -700,3 +700,56 @@ python sync_task_docs.py --dry-run  # 只打印计划，不写文件
    `extra dtor` → `static dtor`，`RUN2_RC=0`（析构逆序，正确）。
 3. **下一步**：阶段 D 主体——读 `/mnt/sscli/pal` 与 `/mnt/sscli/clr` 的构建入口，
    在客机用 EDG 3.0 + gcc 2.3.3 + munch 推进 CLR/BCL -> csc -> `hello.cs`。
+
+#### G. 2026-12-17 07:10 进展（S576：完整 PAL 58 对象 + librotor_pal.a 在 4 核客机内构建成功）
+
+1. **完整 4.4BSD-Lite2 头文件树 `/mnt/sscli/hdr`**（此前误用裁剪过的 `libc/include`）：
+   - 新增 `bsd45/tools/mk_hdr_lite2.py`：从用户提供的
+     `C:/Users/Administrator/Desktop/4.4BSD-Lite2.tar.gz` 抽取
+     `usr/src/include` + `usr/src/sys/{sys,net,netccitt,netinet,netiso,netns,nfs,ufs,vm}`
+     + bsd45 的 `machine/i386`（Lite2 的 CVS i386 machine 头是
+     `../../hp300/...` 悬空符号链接），按 `make install` 布局生成 `build/sscli-hdr`
+     （373 文件），再把 `bsd45/libc/include` 递归覆盖（241 文件，bsd45 ABI 优先）。
+2. **PAL 补丁（`tools/port_pal_bsd45.ps1` 全部可复现）**：
+   - 开启 `HAVE_GETCONTEXT=1`、`HAVE_PT_REGS=1`、`HAVE_IN_ADDR_T=1`、
+     `HAVE_PTHREAD_SUSPEND=1`、`HAVE_PTHREAD_CONTINUE=1`；
+   - `socket/async.c`：EBADF 分支声明前置（gcc 2.3.3 不允许语句后声明）；
+     `timespec.tv_sec/tv_nsec` → `ts_sec/ts_nsec`；
+   - `arch/i386/interlock.c` 的 `MemoryBarrier`：改 `lock; addl $0,(%1)` +
+     哑输出操作数（原 `xchg`/无输出 asm 触发 gcc 2.3.3 `inconsistent operand constraints`）。
+3. **libc 补齐（C89 + 新系统调用接口）**：
+   - `libc/include/sched.h`（`sched_yield` 等）、`libc/include/netinet/in.h`
+     （Lite2 in.h + 守卫 + `in_addr_t` 的 `u_int32_t` 别名）；
+   - `libc/include/sys/signal.h`：POSIX `FPE_*`、`ILL_*`、`SEGV_*`、`BUS_*`、
+     `TRAP_*`、`SI_USER/SI_KERNEL` 等 si_code 常量；`limits.h` 加
+     `PTHREAD_STACK_MIN`；`machine/i386/trap.h` 加 `T_MCHK`；
+     `netdb.h` 声明 `extern int h_errno`（BSD 4.4 只在注释提到它）；
+   - `asm/ptrace.h` + `machine/i386/ptrace.h`：`struct pt_regs`、`PT_GETREGS/PT_SETREGS`
+     编号（libc `ptrace()` 桩返回 `ENOSYS`）；
+   - `libc_sys.c`：实现 `getcontext()`（i386 内联汇编抓 eax..eflags/eip）；
+   - `pthread.h/pthread.c`：`pthread_attr_*`、`pthread_cleanup_push/pop`（每线程栈）、
+     `pthread_cond_timedwait`（等价 wait）、`getschedparam/setschedparam`、
+     `pthread_suspend/continue/resume`（协作式：在 `pthread_yield()` 停靠，
+     无内核挂起源语，注释已说明限制）、`sched_yield`/`sched_get_priority_max/min`/
+     `sched_setscheduler` 等。
+4. **内核 bug 修复：`fcntl(F_GETFL)` 恒返回 0 → `fdopen(fd,"r+")` 失败、ranlib 崩溃**：
+   - 现象：`ranlib librotor_pal.a` 段错误（`_fseek` 里 `mov 0x28(%ebx)`、va=0x28，ebx=NULL）；
+     栈回溯到 `ranlib/build.c:build()` 的 `fp = fdopen(afd,"r+")` 返回 NULL 后
+     `fseek(fp,...)`。
+   - 根因：`kernel/sys/kern_syscall.c` case 92 对 cmd 1..4 一律 `tf_ret=0`，
+     `F_GETFL` 报 O_RDONLY，`fdopen` 的 access-mode 子集检查（tmp != O_RDWR）判 EINVAL。
+   - 修复：`struct kfd` 增加 `int flags`（`kernel/include/sys/kproc.h`）；
+     open(2) 字符设备/vnode、pipe 两端、exec/proc 控制台 fd 都记录
+     `O_ACCMODE|O_APPEND|O_NONBLOCK`；fcntl cmd 1/2 返回 0、3 返回真实 flags、
+     4 更新 `O_APPEND|O_NONBLOCK`；`um_private.h` 补 `O_NONBLOCK 0x0004`。
+     改动后重建 libc/userland/内核/ISO（`build_all.ps1`、`build_kernel.ps1`、`build_iso.ps1`）。
+5. **验证（`build/vmware/bsd45/pal6.log`，4 vCPU VMware）**：
+   - `TMPDIR=/mnt/tmp /bin/make -j4 -f makefile.bsd45` 编译全部 **58 个** PAL C 对象
+     （含上次失败的 shmemory/socket.c/socket2.c/async.c/thread.c/context.c/interlock.c）；
+   - `ar -rc` + `ranlib librotor_pal.a` 成功（无 SIGSEGV），make 输出
+     `PAL C objects: 58`；从数据盘提取产物到
+     `build/guest_artifacts/librotor_pal.a`（375 KB，`ar t` 58 成员），
+     并加入 `build/extra-sscli.txt`（未来重打包保留 `/edg30/librotor_pal.a`）。
+6. **下一步**：阶段 D 实体——从 `/mnt/sscli/clr/src` 选真实 C++ 源用 EDG 3.0 试翻
+   （`priorityqueue.cpp` 等），记录方言缺口，推进 `clr`/`bcl` → `csc` → `hello.cs`；
+   注意当前 `pthread_suspend/resume` 为协作式近似，CLR GC 线程挂起前需评估或升级为内核级。

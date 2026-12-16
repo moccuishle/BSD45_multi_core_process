@@ -173,6 +173,8 @@ proc_alloc(void)
 				procs[i].uk_fds[fd].used = 1;
 				procs[i].uk_fds[fd].type = FD_CONSOLE;
 				procs[i].uk_fds[fd].rw = (fd == 0) ? 1 : 2;
+				/* S576: fcntl(F_GETFL) = O_RDONLY/O_WRONLY */
+				procs[i].uk_fds[fd].flags = (fd == 0) ? 0 : 1;
 				procs[i].uk_fds[fd].pipeidx = -1;
 				procs[i].uk_fds[fd].node = -1;
 			}

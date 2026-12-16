@@ -146,6 +146,42 @@ struct	sigaction {
 #define SA_SIGINFO	0x0040	/* handler takes siginfo_t * */
 
 /*
+ * S576/PAL: POSIX si_code values for SIGFPE/SIGILL/SIGSEGV/SIGBUS/SIGTRAP.
+ * 4.4BSD only shipped the TRAP_* machine-code aliases (machine/trap.h), but
+ * portable C++ runtimes (SSCLI PAL's arch/i386/context.c) switch on the POSIX
+ * FPE_* names.  Values follow POSIX/FreeBSD.
+ */
+#define	FPE_INTDIV	1	/* integer divide by zero */
+#define	FPE_INTOVF	2	/* integer overflow */
+#define	FPE_FLTDIV	3	/* floating-point divide by zero */
+#define	FPE_FLTOVF	4	/* floating-point overflow */
+#define	FPE_FLTUND	5	/* floating-point underflow */
+#define	FPE_FLTRES	6	/* floating-point inexact result */
+#define	FPE_FLTINV	7	/* floating-point invalid operation */
+#define	FPE_FLTSUB	8	/* subscript out of range */
+#define	ILL_ILLOPC	1	/* illegal opcode */
+#define	ILL_ILLOPN	2	/* illegal operand */
+#define	ILL_ILLADR	3	/* illegal addressing mode */
+#define	ILL_ILLTRP	4	/* illegal trap */
+#define	ILL_PRVOPC	5	/* privileged opcode */
+#define	ILL_PRVREG	6	/* privileged register */
+#define	ILL_COPROC	7	/* coprocessor error */
+#define	ILL_BADSTK	8	/* internal stack error */
+#define	SEGV_MAPERR	1	/* address not mapped to object */
+#define	SEGV_ACCERR	2	/* invalid permissions for mapped object */
+#define	BUS_ADRALN	1	/* invalid address alignment */
+#define	BUS_ADRERR	2	/* nonexistent physical address */
+#define	BUS_OBJERR	3	/* object-specific hardware error */
+#define	TRAP_BRKPT	1	/* process breakpoint */
+#define	TRAP_TRACE	2	/* process trace trap */
+#define	SI_USER		0		/* sent by kill, sigsend, raise */
+#define	SI_QUEUE	-1		/* sent by sigqueue */
+#define	SI_TIMER	-2		/* timer expiration */
+#define	SI_ASYNCIO	-3		/* I/O completed */
+#define	SI_MESGQ	-4		/* message queue state change */
+#define	SI_KERNEL	0x80		/* sent by the kernel (portable name) */
+
+/*
  * Flags for sigprocmask:
  */
 #define	SIG_BLOCK	1	/* block specified signal set */

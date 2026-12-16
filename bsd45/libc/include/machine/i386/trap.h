@@ -35,6 +35,11 @@
 #define	T_SEGNPFLT	26	/* segment not present fault */
 #define	T_STKFLT	27	/* stack fault */
 #define	T_RESERVED	28	/* reserved fault base */
+/* S576/PAL: portable trap switches name T_MCHK; i386 has no machine-check
+ * exception, so the value is reserved for ABI compatibility only. */
+#ifndef	T_MCHK
+#define	T_MCHK		29
+#endif
 
 /* definitions for <sys/signal.h> */
 #define	    ILL_RESAD_FAULT	T_RESADFLT
