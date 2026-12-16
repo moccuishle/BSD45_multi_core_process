@@ -798,4 +798,43 @@ python sync_task_docs.py --dry-run  # 只打印计划，不写文件
    停机用 `jlfs_extract.py` 提取。
 4. **下一步**：按类别修 15 个 cfe 失败（预计是 `__declspec`/`__try`/内联汇编/
    64 位常量/模板方言）；清理 6 个 gcc 失败（多为生成的 C 里内联头文件问题）；
-   然后批量扩大到 `clr/src/vm` 与 `bcl`，目标 `csc` 编 `hello.cs`。
+   然后批量扩大到 `clr/src/vm` 与 `bcl`，推进到托管编译器与 hello.cs 运行。
+
+#### I. 2026-12-17 07:45 进展（阶段 D 诊断暂停；用户规则：用 makefile 配合 CFE 批量编译 cpp）
+
+1. **规则（用户 2026-12-17 明确要求，后续必须遵守）**：编译 CLR `.cpp` 一律通过
+   `makefile.clr` 调 `cfe` 批量翻译（`TMPDIR=/mnt/tmp /bin/make -j4 -k -f makefile.clr`），
+   不要逐个手工调用 `cfe`；连诊断单个失败文件也用 `make -f makefile.clr <目标>.int.c`。
+2. **本轮状态**：`d743b38` 已推 origin/main 与 alloc/main（36/57 utilcode 出 .o）。
+   当天暂停任务时 bsd45 客机已 `vmrun stop hard`，VM 未运行。
+3. **15 个 cfe 失败分类**（单目标 make 日志已提取到 `build/guest_artifacts/diag/*.log`）：
+   - **零长数组（EDG 拒绝）4 个**：`arraylist` → `clr/src/inc/arraylist.h:52 void *m_array[0];`；
+     `clrhost`/`memorypool`/`memoryreport` → `clr/src/inc/memorypool.h:70 Element elements[0];`。
+     处理：加入 `tools/patch_sscli_hdrs.py`（`[0]` 改 `[1]`）后重打包数据盘。
+   - **recordpool.h 连锁错误 4 个**：`format1`/`prettyprintsig`/`sighelper`/`util` 报
+     `clr/src/md/inc/recordpool.h:169 ULONG m_cbRec; expected a declaration`，
+     紧接 `recordpool.h:19 #endif for this directive is missing`，再连带 `rwutil.h` 大量
+     `expected a declaration` 与 `metamodel.h` 警告；括号/预处理指令确认平衡，根因待查
+     （怀疑 EDG 对该文件某构造或宏/`#pragma` 方言问题，下一步用最小化复现定位）。
+   - **overrides（1 个）**：`overrides.cpp:67 REGUTIL::GetLong 无成员`、
+     `HKEY_LOCAL_MACHINE`/`HKEY_POLICY_ROOT` 未定义——`PLATFORM_UNIX` 下 regutil/PAL
+     条件编译缺 Win32 注册表常量与接口，需补 PAL 兼容声明或按 Unix 分支裁剪。
+   - **securitywrapper（1 个）**：`securitywrapper.h:35 PSID 未定义`（文件注释称 Rotor
+     不应包含；需补 `#include <rotor_pal.h>`/Win32 类型前置或文件级 `#if` 排除）。
+   - **stgpool（1 个）**：`stgpool.cpp:374 _msize/_expand 未定义`，需在 PAL 头/库补
+     `_msize`/`_expand` 兼容垫片（或改走 PAL 堆接口）。
+   - **未跑到的 4 个**：`loaderheap`/`rangetree`/`sigparser`/`tls`——串口一次发送多行
+     丢字符（`tls` 的命令被截成 `ake -f ...`），下一轮需分批发送并在行间加 `!wait`，
+     或把循环写进客机脚本文件执行。
+4. **6 个 gcc 失败**（`.int.c` 已产出但 gcc 编译失败）：`dacutil ex perflog posterror
+   sstring utilmessagebox`，错误日志尚未采集（下轮用 make 目标重跑并把每目标 gcc 输出
+   重定向到 `$@.gcc.log`）。
+5. **下一步**：
+   - 修 `tools/patch_sscli_hdrs.py`（`arraylist.h`、`memorypool.h` 零长数组）并查明
+     `recordpool.h:169` 根因；把 `makefile.clr` 的 cfe/gcc 日志改为每目标独立
+     `$@.clr.log`/`$@.gcc.log` 防并行交错；重打包 `build/edg30s.jlfs`
+     （`tools/mk_ksrc_jlfs.ps1 -Src rootfs_overlay\usr\edg30 -Dest /edg30
+     -TreeFile build\tree-sscli.txt -ExtraFile build\extra-sscli.txt
+     -Out build\edg30s.jlfs -Size 536870912 -Ipg 16384`）；
+   - 客机再跑 `make -j4 -k -f makefile.clr` 验收 utilcode 接近全量，再扩 `DIRS` 到
+     `clr/src/vm`、`bcl`，继续推进托管编译器构建。
