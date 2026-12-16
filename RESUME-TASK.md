@@ -681,3 +681,22 @@ python sync_task_docs.py --dry-run  # 只打印计划，不写文件
    `vm bcl ilasm ildasm tools classlibnative jit64 ...`。
 4. **下一步**：阶段 D 从 `/mnt/sscli` 开始：先摸清 SSCLI 的 `pal`/`clr` 构建入口并
    准备客机版 munch（多 TU `__sti__*`→`_ctors`）；目标 `csc` 编 `hello.cs`。
+
+#### F. 2026-12-17 06:12 进展（多 TU 静态构造 munch 已通）
+
+1. 新增 `bsd45/rootfs_overlay/usr/edg30/util/munch.c`（已进数据盘 `/mnt/edg30/util/`）：
+   - 客机 gcc 2.3.3 产出的是 **a.out OMAGIC（0x107）对象**，不是 ELF；nlist 符号名带
+     前导下划线：C 的 `__sti__*` 在对象里是 `___sti__*`（`N_TEXT|N_EXT`，0x5）。
+   - munch 扫描各 a.out 的符号表，收集 `__sti__*`/`__std__*`，输出 C 定义
+     `PFV _ctors[]` / `PFV _dtors[]`（覆盖 libedgrt 里默认空表，链接时放在
+     `libedgrt.a` 之前）。
+   - 客机编译：`/usr/bin/gcc -O -o /mnt/tmp/munch util/munch.c`；
+     用法：`munch hello.o extra.o > munch_gen.c` → gcc -c → 与对象和
+     `/mnt/edg30/libedgrt.a` 一起链接。
+2. 客机验证（`build/vmware/bsd45/c4m.log`）：hello.cpp + 新加的单行 `extra.cpp`
+   两个 TU 各带全局对象；`munch` 输出
+   `__sti__hello_cpp_main`、`__sti__extra_cpp_8e2720ec`；链接运行输出
+   `static ctor` → `extra ctor` → `c4: ctor=1 caught=7 sum=42 kind=5 ok=1` →
+   `extra dtor` → `static dtor`，`RUN2_RC=0`（析构逆序，正确）。
+3. **下一步**：阶段 D 主体——读 `/mnt/sscli/pal` 与 `/mnt/sscli/clr` 的构建入口，
+   在客机用 EDG 3.0 + gcc 2.3.3 + munch 推进 CLR/BCL -> csc -> `hello.cs`。
