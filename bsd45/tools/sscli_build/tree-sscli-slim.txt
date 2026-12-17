@@ -1,0 +1,10 @@
+# Slim SSCLI 2.0 tree for the 512 MiB data disk (87.7 MB of sources, leaves
+# ~449 MB for .o output).  Paths are relative to bsd45/ (the packer's cwd).
+# Full tree list (175 MB) is unnecessary for utilcode+vm: tests/fx/csharp/
+# jscript/samples/tools are omitted.
+/sscli/clr=rootfs_overlay/usr/shared-source-cli-2.0-master/clr
+/sscli/pal=rootfs_overlay/usr/shared-source-cli-2.0-master/pal
+/sscli/palrt=rootfs_overlay/usr/shared-source-cli-2.0-master/palrt
+/sscli/prebuilt=rootfs_overlay/usr/shared-source-cli-2.0-master/prebuilt
+/sscli/pal-c89=build/pal-c89
+/sscli/hdr=build/sscli-hdr

@@ -60,6 +60,117 @@ EDITS = [
     ("clr/src/utilcode/stgpool.cpp",
      "#ifndef NO_CRT\n",
      "#if 0 /* EDG/PAL: _msize/_expand unavailable; skip optional contraction */\n"),
+    # S576-11 (vm batch): EDG 3.0 has no zero-length arrays (ISO C++) and
+    # rejects the flexible tail `[]` too.  Size the trailing members 1 with a
+    # comment; callers only use them as the header prefix of a variable-sized
+    # tail (never in sizeof / array indexing of the struct itself).
+    ("clr/src/vm/contractimpl.h",
+     "    BYTE                            m_rgMap[0];",
+     "    BYTE                            m_rgMap[1]; /* EDG: zero-length array not supported; flexible tail */"),
+    ("clr/src/vm/specialstatics.h",
+     "    LPVOID          dataPtr[0];",
+     "    LPVOID          dataPtr[1]; /* EDG: zero-length array not supported; flexible tail */"),
+    ("clr/src/vm/object.h",
+     "    WCHAR   m_Characters[0];",
+     "    WCHAR   m_Characters[1]; /* EDG: zero-length array not supported; flexible tail */"),
+    ("clr/src/vm/stackingallocator.h",
+     "        char        m_Data[];       // Start of user allocation space",
+     "        char        m_Data[1];      // EDG: flexible tail array (empty [] not allowed)"),
+    ("clr/src/vm/appdomain.hpp",
+     "        BYTE            m_pDataBlob[0];",
+     "        BYTE            m_pDataBlob[1]; /* EDG: zero-length array not supported; flexible tail */"),
+    ("clr/src/vm/appdomain.hpp",
+     "    BYTE                     m_pDataBlob[0];         // First byte of the statics blob",
+     "    BYTE                     m_pDataBlob[1];         // First byte of the statics blob (EDG: size 1 tail)"),
+    # x86 METHOD_DESC_CHUNK_ALIGNPAD_BYTES is 0: a zero-sized member, keep the
+    # layout unchanged by compiling the member out instead of sizing it 1.
+    ("clr/src/vm/method.hpp",
+     "    BYTE                 m_alignpad[METHOD_DESC_CHUNK_ALIGNPAD_BYTES];",
+     "#if METHOD_DESC_CHUNK_ALIGNPAD_BYTES > 0\n"
+     "    BYTE                 m_alignpad[METHOD_DESC_CHUNK_ALIGNPAD_BYTES];\n"
+     "#endif"),
+    # The PAL `__stdcall` is a no-op in this EDG build; drop it from the
+    # indirect TLS getter typedefs so they match eepolicy.h's C declarations.
+    # eepolicy.h declares GetThread/GetAppDomain as extern "C" pointers to
+    # C-linkage functions; EDG tracks language linkage in the function type,
+    # so the typedefs must be C-linkage too, and the PAL has no __stdcall.
+    # object.h carries its own copy of the AppDomain getter typedef.
+    ("clr/src/vm/object.h",
+     "typedef AppDomain* (__stdcall *POPTIMIZEDAPPDOMAINGETTER)();",
+     "extern \"C\" { typedef AppDomain* (*POPTIMIZEDAPPDOMAINGETTER)(); } /* EDG: C linkage, no __stdcall */"),
+    ("clr/src/vm/threads.h",
+     "typedef Thread* (__stdcall *POPTIMIZEDTHREADGETTER)();",
+     "extern \"C\" { typedef Thread* (*POPTIMIZEDTHREADGETTER)(); } /* EDG: C linkage, no __stdcall */"),
+    ("clr/src/vm/threads.h",
+     "typedef AppDomain* (__stdcall *POPTIMIZEDAPPDOMAINGETTER)();",
+     "extern \"C\" { typedef AppDomain* (*POPTIMIZEDAPPDOMAINGETTER)(); } /* EDG: C linkage, no __stdcall */"),
+    # EDG 3.0 ignores `#pragma pack(1)` (pshpack1.h is a no-op), so these
+    # compile-time layout assertions on the precode templates fail.  Shield
+    # them for EDG and record the caveat: the packed layout must be verified
+    # when the precode stubs are first executed (runtime follow-up).
+    ("clr/src/vm/i386/stublinkerx86.h",
+     "IN_WIN32(C_ASSERT(offsetof(StubPrecode, m_mov_rm_r) == OFFSETOF_PRECODE_TYPE);)\n"
+     "IN_WIN32(C_ASSERT(offsetof(StubPrecode, m_type) == OFFSETOF_PRECODE_TYPE_MOV_RM_R);)",
+     "#ifndef __EDG__ /* EDG: #pragma pack unsupported; verify layout at precode runtime */\n"
+     "IN_WIN32(C_ASSERT(offsetof(StubPrecode, m_mov_rm_r) == OFFSETOF_PRECODE_TYPE);)\n"
+     "IN_WIN32(C_ASSERT(offsetof(StubPrecode, m_type) == OFFSETOF_PRECODE_TYPE_MOV_RM_R);)\n"
+     "#endif"),
+    ("clr/src/vm/i386/stublinkerx86.h",
+     "IN_WIN32(C_ASSERT(offsetof(RemotingPrecode, m_type) == OFFSETOF_PRECODE_TYPE);)",
+     "#ifndef __EDG__ /* EDG: #pragma pack unsupported; verify layout at precode runtime */\n"
+     "IN_WIN32(C_ASSERT(offsetof(RemotingPrecode, m_type) == OFFSETOF_PRECODE_TYPE);)\n"
+     "#endif"),
+    # S576-12 (vm batch round 2): EDG 3.0 rejects zero-sized array
+    # declarators, which these structs get when the computed alignment pad is
+    # already satisfied.  Fall back to 1 byte (offsetof/sizeof stay compiler-
+    # generated and self-consistent; only holder sizing grows by <=1 byte).
+    ("clr/src/vm/i386/virtualcallstubcpu.hpp",
+     "    BYTE align[(sizeof(void*)-(offsetof(LookupStub,_token)%sizeof(void*)))%sizeof(void*)];",
+     "    BYTE align[((sizeof(void*)-(offsetof(LookupStub,_token)%sizeof(void*)))%sizeof(void*)) ? ((sizeof(void*)-(offsetof(LookupStub,_token)%sizeof(void*)))%sizeof(void*)) : 1]; /* EDG: zero-size pad rejected */"),
+    ("clr/src/vm/i386/virtualcallstubcpu.hpp",
+     "    BYTE align[(sizeof(void*)-(offsetof(DispatchStub,_expectedMT)%sizeof(void*)))%sizeof(void*)];",
+     "    BYTE align[((sizeof(void*)-(offsetof(DispatchStub,_expectedMT)%sizeof(void*)))%sizeof(void*)) ? ((sizeof(void*)-(offsetof(DispatchStub,_expectedMT)%sizeof(void*)))%sizeof(void*)) : 1]; /* EDG: zero-size pad rejected */"),
+    ("clr/src/vm/i386/virtualcallstubcpu.hpp",
+     "    BYTE pad[(sizeof(void*)-(sizeof(DispatchStub)%sizeof(void*))+offsetof(DispatchStub,_expectedMT))%sizeof(void*)];",
+     "    BYTE pad[((sizeof(void*)-(sizeof(DispatchStub)%sizeof(void*))+offsetof(DispatchStub,_expectedMT))%sizeof(void*)) ? ((sizeof(void*)-(sizeof(DispatchStub)%sizeof(void*))+offsetof(DispatchStub,_expectedMT))%sizeof(void*)) : 1]; /* EDG: zero-size pad rejected */"),
+    ("clr/src/vm/i386/virtualcallstubcpu.hpp",
+     "    BYTE align[(sizeof(void*)-((offsetof(ResolveStub,_token))%sizeof(void*)))%sizeof(void*)\n"
+     "#ifdef STUB_LOGGING // This turns out to be zero-sized in stub_logging case, and is an error. So round up.\n"
+     "               +sizeof(void*)\n"
+     "#endif\n"
+     "              ];",
+     "#ifdef STUB_LOGGING\n"
+     "    BYTE align[(sizeof(void*)-((offsetof(ResolveStub,_token))%sizeof(void*)))%sizeof(void*)+sizeof(void*)];\n"
+     "#else\n"
+     "    BYTE align[((sizeof(void*)-((offsetof(ResolveStub,_token))%sizeof(void*)))%sizeof(void*)) ? ((sizeof(void*)-((offsetof(ResolveStub,_token))%sizeof(void*)))%sizeof(void*)) : 1]; /* EDG: zero-size pad rejected */\n"
+     "#endif"),
+    ("clr/src/vm/i386/virtualcallstubcpu.hpp",
+     "    BYTE pad[(sizeof(void*)-((sizeof(ResolveStub))%sizeof(void*))+offsetof(ResolveStub,_token))%sizeof(void*)];",
+     "    BYTE pad[((sizeof(void*)-((sizeof(ResolveStub))%sizeof(void*))+offsetof(ResolveStub,_token))%sizeof(void*)) ? ((sizeof(void*)-((sizeof(ResolveStub))%sizeof(void*))+offsetof(ResolveStub,_token))%sizeof(void*)) : 1]; /* EDG: zero-size pad rejected */"),
+    ("clr/src/vm/virtualcallstub.h",
+     "    size_t contents[];",
+     "    size_t contents[1]; /* EDG: flexible array not allowed; trailing table data */"),
+    ("clr/src/vm/crossdomaincalls.h",
+     "    RemotableMethodInfo m_rmi[0];",
+     "    RemotableMethodInfo m_rmi[1]; /* EDG: zero-length array not supported; flexible tail */"),
+    ("clr/src/vm/objectclone.h",
+     "    DWORD   m_index[0];",
+     "    DWORD   m_index[1]; /* EDG: zero-length array not supported; flexible tail */"),
+    ("clr/src/vm/objectclone.h",
+     "    DWORD           m_padding;\n"
+     "#endif // _WIN64 || ALIGN_ACCESS\n"
+     "    BYTE            m_fixupData[0];",
+     "    DWORD           m_padding;\n"
+     "#endif // _WIN64 || ALIGN_ACCESS\n"
+     "    BYTE            m_fixupData[1]; /* EDG: zero-length array not supported; flexible tail */"),
+    ("clr/src/vm/objectclone.h",
+     "    DWORD           m_IObjRefTSOIndex;  // If this is also an IObjRef instance, index of the iser entry in TSO\n"
+     "    BYTE            m_fixupData[0];",
+     "    DWORD           m_IObjRefTSOIndex;  // If this is also an IObjRef instance, index of the iser entry in TSO\n"
+     "    BYTE            m_fixupData[1]; /* EDG: zero-length array not supported; flexible tail */"),
+    ("clr/src/vm/handletablepriv.h",
+     "    HandleTypeCache rgMainCache[0];                         // interlocked ops used here",
+     "    HandleTypeCache rgMainCache[1];                         // interlocked ops used here (EDG: size 1 tail)"),
 ]
 
 

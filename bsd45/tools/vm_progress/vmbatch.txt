@@ -1,0 +1,22 @@
+!wait 3
+smpon
+!wait 8
+smpuser 1
+!wait 1
+!shell
+!wait 1
+cd /mnt/edg30
+!wait 1
+/bin/mkdir -p /mnt/tmp
+!wait 1
+/bin/mkdir -p /mnt/tmp/clr/utilcode
+!wait 1
+/bin/mkdir -p /mnt/tmp/clr/vm
+!wait 1
+TMPDIR=/mnt/tmp /bin/make -j4 -k -f makefile.clr > /mnt/tmp/vm_make.out 2>&1; echo RC=$?
+!wait 2
+ls /mnt/tmp/clr/vm > /mnt/tmp/vm_ls.txt
+!wait 1
+ls /mnt/tmp/clr/utilcode > /mnt/tmp/util_ls.txt
+!wait 1
+echo VMBATCH_$(echo DONE)

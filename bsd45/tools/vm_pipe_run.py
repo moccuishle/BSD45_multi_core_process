@@ -27,13 +27,17 @@ k32.CreateFileW.restype = wt.HANDLE
 k32.CreateFileW.argtypes = [wt.LPCWSTR, wt.DWORD, wt.DWORD, ctypes.c_void_p,
                             wt.DWORD, wt.DWORD, wt.HANDLE]
 
-def open_pipe(name):
+def open_pipe(name, wait_ms=0):
     path = r"\\.\pipe" + "\\" + name
-    h = k32.CreateFileW(path, GENERIC_READ | GENERIC_WRITE, 0, None,
-                        OPEN_EXISTING, 0, None)
-    if h == INVALID or h is None:
-        raise OSError("CreateFileW(%s) failed err=%d" % (path, k32.GetLastError()))
-    return h
+    deadline = time.time() + wait_ms / 1000.0
+    while True:
+        h = k32.CreateFileW(path, GENERIC_READ | GENERIC_WRITE, 0, None,
+                            OPEN_EXISTING, 0, None)
+        if h != INVALID and h is not None:
+            return h
+        if time.time() >= deadline:
+            raise OSError("CreateFileW(%s) failed err=%d" % (path, k32.GetLastError()))
+        time.sleep(0.05)
 
 def write_pipe(h, data: bytes):
     n = wt.DWORD(0)
@@ -74,9 +78,11 @@ def main():
     ap.add_argument("--shell", action="store_true",
                     help="enter 'shell' first and wait for the # prompt")
     ap.add_argument("--step-delay", type=float, default=1.0)
+    ap.add_argument("--wait-pipe-ms", type=int, default=0,
+                    help="retry opening the serial pipe for this long")
     args = ap.parse_args()
 
-    h = open_pipe(args.pipe)
+    h = open_pipe(args.pipe, args.wait_pipe_ms)
     buf = bytearray()
     logf = open(args.log, "wb")
     def pump(wait_s):

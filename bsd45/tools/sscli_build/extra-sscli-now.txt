@@ -1,0 +1,2 @@
+/edg30/cfe=build/guest_artifacts/cfe
+/edg30/libedgrt.a=build/guest_artifacts/libedgrt.a
