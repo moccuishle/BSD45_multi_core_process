@@ -138,7 +138,30 @@ do_vfork(struct sysregs *r)
 	(void)mmap_copy_fork(p, cur);
 	bcopy(cur->uk_p_cwd, p->uk_p_cwd, sizeof(p->uk_p_cwd));
 	bcopy(cur->uk_p_comm, p->uk_p_comm, sizeof(p->uk_p_comm));
-	bcopy(cur->uk_fds, p->uk_fds, sizeof(p->uk_fds));
+	{
+		int i;
+
+		/*
+		 * vfork gives the child a private copy of the descriptor table, so
+		 * it must take its own vnode and pipe references just like do_fork:
+		 * otherwise the child's close/exit drops the parent's references
+		 * and frees vnodes the parent still has open.
+		 */
+		qspin_lock(fd_lock_of(cur));
+		for (i = 0; i < NFD; i++) {
+			qspin_lock(fd_slot_lock(cur, i));
+			p->uk_fds[i] = cur->uk_fds[i];
+			if (p->uk_fds[i].used && p->uk_fds[i].vp != 0)
+				vn_ref(p->uk_fds[i].vp);
+			qspin_unlock(fd_slot_lock(cur, i));
+		}
+		for (i = 0; i < NFD; i++)
+			if (p->uk_fds[i].used && p->uk_fds[i].type == FD_PIPE &&
+			    p->uk_fds[i].pipeidx >= 0)
+				pipe_addref(&pipes[p->uk_fds[i].pipeidx],
+				    p->uk_fds[i].rw);
+		qspin_unlock(fd_lock_of(cur));
+	}
 	p->uk_regs = *r;
 	tf_ret(&p->uk_regs) = 0;
 	p->uk_vfork_child = 1;

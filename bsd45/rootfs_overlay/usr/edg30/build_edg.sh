@@ -41,10 +41,14 @@ if [ ! -f err_codes.h ] || [ ! -f err_data.h ]; then
 fi
 echo "EDG30_MKERRINFO_DONE"
 
-$CC -c $CFLAGS attribute.c c_gen_be.c cfe.c class_decl.c cmd_line.c const_ints.c cp_gen_be.c debug.c decl_inits.c decl_spec.c declarator.c decls.c def_arg.c disambig.c error.c expr.c exprutil.c extasm.c fe_init.c fe_wrapup.c float_pt.c folding.c func_def.c host_envir.c il_alloc.c il_display.c il_read.c il_to_str.c il_walk.c il_write.c il.c inline.c layout.c lexical.c literals.c lookup.c lower_c99.c lower_eh.c lower_il.c lower_init.c lower_name.c macro.c mem_manage.c overload.c pch.c pragma.c preproc.c scope_stk.c src_seq.c statements.c symbol_ref.c symbol_tbl.c sys_predef.c target.c templates.c trans_copy.c trans_corresp.c trans_unit.c types.c
-
+# S576-D: build the 59 translation units in parallel on the 4 vCPUs with our
+# own make (-j4).  Targets are independent, so this scales over the single
+# serial `gcc -c <59 names>` line; the link to ../cfe is the makefile's last
+# target and only runs once every object is done.
+# src/makefile.edg carries the 59 EDG objects plus lg.o (the two gcc
+# 64-bit helpers ___cmpdi2/___fixunsdfdi that /usr/lib/libgcc.a lacks).
+TMPDIR=/mnt/tmp /bin/make -j4 -f makefile.edg
 echo "EDG30_COMPILE_DONE"
-$CC -o ../cfe *.o
 
 echo "EDG30_LINK_DONE"
 ls ../cfe

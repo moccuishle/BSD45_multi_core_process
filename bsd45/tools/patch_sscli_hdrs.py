@@ -35,6 +35,16 @@ EDITS = [
     ("clr/src/inc/corhdr.h",
      "    BYTE    MIHData[0];\n",
      "    BYTE    MIHData[1]; /* EDG: zero-length array not supported; trailing data */\n"),
+    # S576-D: EDG 3.0 implements ISO C++ (no zero-length arrays; the MS
+    # extension is not compiled in).  Both members are trailing flexible
+    # arrays sized 1 with the comment kept: callers only use them as a
+    # header prefix for variable-length data.
+    ("clr/src/inc/arraylist.h",
+     "*m_array[0];",
+     "*m_array[1]; /* EDG: zero-length array not supported; flexible tail */"),
+    ("clr/src/inc/memorypool.h",
+     "Element elements[0];",
+     "Element elements[1]; /* EDG: zero-length array not supported; flexible tail */"),
 ]
 
 

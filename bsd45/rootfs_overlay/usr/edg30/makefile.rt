@@ -1,0 +1,42 @@
+# makefile.rt - parallel build of the EDG 3.0 C++ runtime (lib_src/*.c) in
+# the BSD45 guest.
+#
+# The runtime sources are C++ (they define exception::exception, use
+# namespaces, throw specs), so they cannot go straight to gcc 2.3.3.  cfe
+# translates each one to C first (foo.c -> rt_out/foo.int.c), then gcc 2.3.3
+# compiles the generated C, then ar rc builds ../libedgrt.a.
+#
+#   cd /mnt/edg30/lib_src && TMPDIR=/mnt/tmp /bin/make -j4 -k -f ../makefile.rt
+#
+# Run with -k so one bad member does not hide the rest; every target keeps
+# its own log (foo.int.c.clr.log / foo.o.gcc.log) beside the output.
+
+CFE = ../cfe
+CC = /usr/bin/gcc
+OUT = ../rt_out
+TMPDIR = /mnt/tmp
+
+SRCS = main.c static_init.c dtor_list.c edg_exit.c eh_util.c error.c \
+       exception.c exit.c memzero.c vars.c new.c delete.c newhandler.c \
+       set_new.c bad_alloc.c newnothrow.c delnothrow.c placenew.c \
+       placedel.c array_new.c array_del.c array_nodel.c array_nonew.c \
+       array_pnew.c array_pdel.c vec_cctor.c vec_newdel.c pure_virt.c \
+       rtti.c typeinfo.c stdexcept.c throw.c munch_ctors.c munch_dtors.c \
+       c99_complex.c
+INTS = $(patsubst %.c,$(OUT)/%.int.c,$(SRCS))
+OBJS = $(patsubst %.c,$(OUT)/%.o,$(SRCS))
+
+all: ../libedgrt.a
+
+../libedgrt.a: $(OBJS)
+	@/bin/rm -f $@
+	TMPDIR=$(TMPDIR) /usr/bin/ar rc $@ $(OBJS)
+	@echo RT_AR_OK
+
+$(OUT)/%.int.c: %.c
+	@TMPDIR=$(TMPDIR) $(CFE) -p --building_runtime --instantiate=used -I. -I../include_c++ --gen_c_file_name=$@ $< > $@.clr.log 2>&1 || ( /bin/rm -f $@; exit 1 )
+
+$(OUT)/%.o: $(OUT)/%.int.c
+	@TMPDIR=$(TMPDIR) $(CC) -c -I. -I../include_c++ -o $@ $< > $@.gcc.log 2>&1 || ( /bin/rm -f $@; exit 1 )
+
+.PHONY: all

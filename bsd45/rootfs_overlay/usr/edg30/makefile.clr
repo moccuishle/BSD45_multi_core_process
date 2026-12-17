@@ -44,10 +44,15 @@ $(BUILD)/.dirs:
 	@/bin/mkdir -p /mnt/tmp $(BUILD) $(foreach d,$(DIRS),$(BUILD)/$(d))
 	@/bin/mkdir -p $@
 
+# S576-D: every target writes its own log beside the output (the -j4 streams
+# no longer interleave) so a failure can be pulled from the disk with
+# jlfs_extract.py: $(BUILD)/<dir>/<name>.int.c.clr.log and .o.gcc.log.
+# A failed translator/compiler removes the target, otherwise the next make run
+# would keep a truncated .int.c / .o and consider it up to date.
 $(BUILD)/%.int.c: $(CLR)/%.cpp $(BUILD)/.dirs
-	TMPDIR=/mnt/tmp $(CFE) $(CFLAGS) --gen_c_file_name=$@ $<
+	@TMPDIR=/mnt/tmp $(CFE) $(CFLAGS) --gen_c_file_name=$@ $< > $@.clr.log 2>&1 || ( /bin/rm -f $@; exit 1 )
 
 $(BUILD)/%.o: $(BUILD)/%.int.c
-	TMPDIR=/mnt/tmp $(CC) $(GCFLAGS) -c $< -o $@
+	@TMPDIR=/mnt/tmp $(CC) $(GCFLAGS) -c $< -o $@ > $@.gcc.log 2>&1 || ( /bin/rm -f $@; exit 1 )
 
 .PHONY: all

@@ -57,9 +57,22 @@ def extract_members(tar_path, out_dir):
                 continue
             if m.name.startswith(wanted_prefixes):
                 members.append(m)
-        tf.extractall(out_dir, members=members)
-        n = len(members)
-    return n
+        # The stock tarball has one top-level directory (4.4BSD-Lite2/) that
+        # the rest of this script assumes is gone.  Strip that first path
+        # component while extracting so the staging layout is src/usr/src/...
+        # regardless of the archive's root name.
+        n = 0
+        for m in members:
+            rel = m.name.split("/", 1)[1]
+            dst = os.path.join(out_dir, rel)
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            srcf = tf.extractfile(m)
+            if srcf is None:
+                continue
+            with srcf, open(dst, "wb") as outf:
+                shutil.copyfileobj(srcf, outf)
+            n += 1
+        return n
 
 
 def copy_h(dst_dir, files, src_dir):
