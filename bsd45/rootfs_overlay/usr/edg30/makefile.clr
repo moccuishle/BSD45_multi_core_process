@@ -17,6 +17,14 @@ BUILD = /mnt/tmp/clr
 DIRS = utilcode
 
 SRCS := $(foreach d,$(DIRS),$(wildcard $(CLR)/$(d)/*.cpp))
+# Win32-only helper sources not usable with the Rotor PAL:
+#  - overrides.cpp: regutil has no REGUTIL::GetLong, no HKEY_* in PAL;
+#  - securitywrapper.cpp: needs PSID/ACE_HEADER/tlhelp32.h/wtsapi32.h;
+#  - tls.cpp: Win9x/WinNT TLS offsets + clrnt.h (missing from the drop); the
+#    PAL tls.h already provides the inline GetTLSAccessMode().
+SRCS := $(filter-out $(CLR)/utilcode/overrides.cpp \
+                     $(CLR)/utilcode/securitywrapper.cpp \
+                     $(CLR)/utilcode/tls.cpp,$(SRCS))
 INTS := $(patsubst $(CLR)/%.cpp,$(BUILD)/%.int.c,$(SRCS))
 OBJS := $(patsubst $(CLR)/%.cpp,$(BUILD)/%.o,$(SRCS))
 
@@ -33,9 +41,12 @@ CFLAGS = -D__signed=signed -D__inline=inline -DPLATFORM_UNIX -D_X86_ \
     -I/mnt/sscli/pal-c89/unix -I/mnt/sscli/hdr -I/mnt/sscli/prebuilt/idl
 
 GCFLAGS = -O -DPLATFORM_UNIX -D_X86_ -DUNICODE -D_UNICODE -DHAVE_CONFIG_H \
-    -I$(CLR)/inc -I$(CLR)/utilcode -I/mnt/sscli/palrt/inc \
+    -I/mnt/edg30/c89inc -I$(CLR)/inc -I$(CLR)/utilcode \
     -I/mnt/sscli/pal-c89/inc -I/mnt/sscli/pal-c89/unix/include \
     -I/mnt/sscli/pal-c89/unix -I/mnt/sscli/hdr -I/mnt/sscli/prebuilt/idl
+# NB: no -I/mnt/sscli/palrt/inc here.  The only header an int.c pulls in itself
+# is <stdarg.h>; c89inc/stdarg.h provides it for gcc 2.3.3 (the int.c already
+# has va_list typedef'd, and __builtin_next_arg takes no arguments).
 
 all: $(OBJS)
 	@echo "CLR objects: $(words $(OBJS))"

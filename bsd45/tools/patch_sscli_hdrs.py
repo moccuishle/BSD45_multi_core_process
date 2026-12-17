@@ -45,6 +45,21 @@ EDITS = [
     ("clr/src/inc/memorypool.h",
      "Element elements[0];",
      "Element elements[1]; /* EDG: zero-length array not supported; flexible tail */"),
+    # S576-D round 2: the same trailing-array idiom in the metadata reader
+    # header (blocks format1 / prettyprintsig / sighelper / sigparser / util).
+    ("clr/src/md/inc/mdfileformat.h",
+     "    BYTE        pVersion[0];",
+     "    BYTE        pVersion[1]; /* EDG: zero-length array not supported; trailing data */"),
+    # util.cpp: the MSVC inline-asm branch is guarded only by !__GNUC__; EDG
+    # also lacks __asm blocks, so let it take the portable spinlock branch.
+    ("clr/src/utilcode/util.cpp",
+     "#if defined(_X86_) && !defined(__GNUC__)\n",
+     "#if defined(_X86_) && !defined(__GNUC__) && !defined(__EDG__)\n"),
+    # stgpool.cpp: the shrink-to-fit tail uses MSVC CRT _msize/_expand which
+    # the PAL C runtime does not provide; skip the optional contraction.
+    ("clr/src/utilcode/stgpool.cpp",
+     "#ifndef NO_CRT\n",
+     "#if 0 /* EDG/PAL: _msize/_expand unavailable; skip optional contraction */\n"),
 ]
 
 
