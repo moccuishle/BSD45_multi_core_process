@@ -3,8 +3,10 @@
 > ## ★ 唯一恢复入口（2026-12-17 整理，2026-12-18 更新）
 >
 > 新机器只读本文件即可恢复。**当前未完成的任务只有文末 `### ★ S576` 一处入口**
-> （2026-12-18 断点：utilcode 批量已 54/54 通过，剩余为把 `makefile.clr` 的 `DIRS`
-> 扩到 `clr/src/vm`、`bcl` → 托管编译器 → 跑通 `hello.cs`）；
+> （2026-12-18 断点：utilcode 54/54 已通过；`makefile.clr` 已扩 `DIRS=utilcode vm`
+> 并打过盘，`spinlock.cpp` 基线 17 错分 4 类（缺 DEBUGGING_SUPPORTED 宏 / 零长数组 /
+> `#pragma pack` 未生效 / `__stdcall` 冲突），剩余按 4 类打补丁 → 单目标验证 → 全量
+> 195 个 `vm` 文件 → `bcl`（C#，托管编译阶段）→ `hello.cs`）；
 > §六 为全部**已完成任务**，一行一个（格式同 `S572` 行），完整细节看提交或
 > [`TASKDETAILS.md`](TASKDETAILS.md)。项目概览见 [`README.md`](README.md)。
 >
@@ -68,7 +70,10 @@
   未补 vnode/pipe 引用，`eed49ff`）并实测 `libedgrt.a` 重建通过；CLR utilcode 批量
   **54/54 全部出 `.o`**（`b6a4dfc`；3 个纯 Win32 源 `overrides`/`securitywrapper`/
   `tls` 已从 `makefile.clr` 排除，见 §六 2026-12-18 条目）。
-- 工作树在 `b6a4dfc` 干净（已推 `origin/main`）；bsd45 客机当前运行中（用后可
+- 2026-12-18 继续：`makefile.clr` 已扩 `DIRS = utilcode vm`、加 vm 头文件路径与
+  `mkdirb` 规则并重打数据盘；`spinlock.cpp` 单目标基线 17 错已分 4 类
+  （见 §六 S576-10 与文末 ★ S576）。
+- 工作树已提交推送（S576-10）；bsd45 客机当前运行中（用后可
   `vmrun -T ws stop <vmx> hard`，客机无 ACPI 勿用 soft）。
 - 范围口径：客户机内编译内核、mkfs.jlfs 都已做；ISO 打包只在宿主侧做
   （`build_iso.ps1`，内核固定 LBA 65536；VMware 用数据盘 `build\edg30s.jlfs`）。
@@ -77,9 +82,9 @@
 
 ### 二、下一步
 
-只做文末 `### ★ S576` 列出的未完成项（utilcode 收尾已 54/54 通过；当前只剩扩大
-`makefile.clr` 的 `DIRS` 到 `clr/src/vm`、`bcl`，继续编 `clr`/`bcl` → 托管编译器 →
-跑通 `hello.cs`）。
+只做文末 `### ★ S576` 列出的未完成项（utilcode 54/54、`DIRS=utilcode vm` 已就绪；
+当前断点是把 `spinlock.cpp` 暴露的 4 类 vm 头文件问题打补丁 → 单目标复测 → 全量
+195 个 `vm` 文件，再推进 `bcl` 托管编译 → `hello.cs`）。
 
 ### 三、构建与验证（判据）
 
@@ -138,6 +143,7 @@ bash tools/check-x86-coupling.sh   # 必须 9 项 PASS / coupling gate: OK
 - S576-7：utilcode 剩余 15 个 cfe 失败分类诊断 + “makefile 配合 CFE 批量编译”规则记录（`848ddae`，2026-12-17）
 - S576-8：SMP 4 核 `make -j4` 编译串页/短读根因修复（`do_vfork()` 复制 fd 表未给 vnode/pipe 补引用，vfork 子进程 exit/close 释放父进程仍打开的 vnode；改为同 `do_fork()` 逐槽 `vn_ref`/`pipe_addref`），`libedgrt.a` 与 utilcode 复核通过（`eed49ff`，2026-12-18）
 - S576-9：CLR utilcode 批量 **54/54 出 `.o`**（新增 `c89inc/stdarg.h` 修 gcc 2.3.3 `__builtin_next_arg()`；`mdfileformat.h pVersion[1]`、util 跳过 MSVC `__asm`、stgpool 跳过 `_msize/_expand`；排除 3 个 Win32-only 源 `overrides`/`securitywrapper`/`tls`）（`b6a4dfc`，2026-12-18）
+- S576-10：阶段 D 扩 `DIRS=utilcode vm` 基线：`makefile.clr` 加 vm/vm-i386/classlibnative/md/xmlparser/fusion/debug 头文件 `-I` 与 order-only `mkdirb` 规则，重打数据盘（`extra-sscli-now.txt` 只含 cfe/libedgrt.a）；VM 4 核实跑 `spinlock.cpp` 得 17 错，归 4 类（缺 `DEBUGGING_SUPPORTED`/`CONTRACTS_DISABLED`/`PROFILING_SUPPORTED` 宏、零长/柔性数组 `[0]`/`[]`、`#pragma pack` 被 cfe 报 unrecognized 致 `C_ASSERT(offsetof)` 失败、`threads.h` `__stdcall` 与 `eepolicy.h` 声明冲突）；未通过，留作下一恢复断点（2026-12-18）
 
 **更早（2026-12-11 ~ 2026-12-13）**
 
@@ -183,9 +189,15 @@ bash tools/check-x86-coupling.sh   # 必须 9 项 PASS / coupling gate: OK
 - 客机为 VMware 4 vCPU：`build\vmware\bsd45\bsd45.vmx`；数据盘
   `build\edg30.vmdk` → `build\edg30s.jlfs`（512 MiB，ipg 16384；已按 2026-12-18
   补丁重打并同步 `build\boot.jlfs`；盘上 `/edg30`（含 `c89inc/stdarg.h` 与更新后的
-  `makefile.clr`）+ `/sscli` + `/sscli/pal-c89` + `/sscli/hdr`）。
-- 工作树在 `b6a4dfc` 干净（已推 `origin/main`）；当前 VM 运行中（停用
+  `makefile.clr`、`DIRS = utilcode vm`）+ `/sscli` + `/sscli/pal-c89` + `/sscli/hdr`）。
+  本机重打用 `build\extra-sscli-now.txt`（只含 `cfe`、`libedgrt.a`；`librotor_pal.a`
+  素材本机缺失，新机器按 §六 S576-1/2/5 在客机重编后再用 `build\extra-sscli.txt`）。
+- 工作树已提交推送（S576-10）；当前 VM 运行中（停用
   `vmrun -T ws stop <vmx> hard`，客机无 ACPI 勿用 soft）。
+- 客机交互注意：串口命令逐字节慢发（`tools\vm_pipe_run.py`）；`make` 输出务必
+  重定向到盘上文件（`> /mnt/tmp/xxx.out 2>&1`），否则大量输出会冲掉串口；
+  客机 shell 换行是 `\n\r`；客机无 `sed`/`vi`，改文件走宿主机
+  `tools\patch_sscli_hdrs.py` + 重打盘。
 - **未入库的前置素材（新机器需先补齐）**：
   1. `Desktop\shared-source-cli-2.0-master.zip` 解压到
      `bsd45\rootfs_overlay\usr\shared-source-cli-2.0-master`；
@@ -198,19 +210,40 @@ bash tools/check-x86-coupling.sh   # 必须 9 项 PASS / coupling gate: OK
   5. 打盘清单 `build\tree-sscli.txt`（sscli / pal-c89 / hdr）与
      `build\extra-sscli.txt`（/edg30 的 cfe、libedgrt.a、librotor_pal.a）在仓库里。
 - 最新日志：`build\vmware\bsd45\lsclr7.log`（`CLR objects: 54`，utilcode 54/54 通过）；
+  vm 单目标基线日志已从镜像提取到 `%TEMP%\spin.clr.log`（`spinlock.cpp` 17 错）；
+  验证记录 `build\vmware\bsd45\vm_t1.log`、`vm_t2.log`、`g2.log`；
   各失败目标的独立日志在盘上 `/tmp/clr/utilcode/<name>.int.c.clr.log` / `.o.gcc.log`；
   早期诊断日志 `build\guest_artifacts\diag\*.log`、`build\vmware\bsd45\diag.txt` 保留。
 
 #### B. 未完成清单（按顺序做）
 
-> 2026-12-18 更新：原 B.1–B.5（15 个 cfe/gcc 失败、4 个未跑到文件、独立日志、6 个
-> gcc 失败、打盘重跑）均已完成，utilcode 54/54 通过；下面只保留仍未完成的入口。
+> 2026-12-18 更新：utilcode 54/54 通过；`DIRS = utilcode vm` 已扩并重打盘，`spinlock.cpp`
+> 单目标基线 17 错分 4 类（见下）。以下为唯一恢复入口的剩余项。
 
-1. **扩大批量范围**：在 `makefile.clr` 里把 `DIRS` 扩到 `clr/src/vm`、`bcl`
-   （注意 `-I` 与 `prebuilt/idl` 路径），继续编 `clr`/`bcl` → 托管编译器 →
-   跑通 `hello.cs`（对齐早期 S576 阶段 D 的总目标）。
-2. **收尾记录**：每完成一阶段，按 §六 第 135 行 `S572` 行写法追加一行，并保持
-   本文件只有文末 `### ★ S576` 这一个恢复任务入口。
+1. **修 4 类 vm 头文件问题**（加进 `tools/patch_sscli_hdrs.py`，保持幂等）：
+   - a) `CFLAGS`（必要时 `GCFLAGS`）加 `-DDEBUGGING_SUPPORTED -DCONTRACTS_DISABLED
+     -DPROFILING_SUPPORTED`（`clr/project.mk` rotor_x86 配置），修
+     `CORDebuggerAttached`（`vars.hpp:575` 在 `#ifdef DEBUGGING_SUPPORTED` 下）与
+     `DebuggerExState`（`exstatecommon.h`）；
+   - b) 零长/柔性数组按既有约定改 `[1]`：`vm/contractimpl.h:801` `m_rgMap[0]`、
+     `vm/specialstatics.h:37` `dataPtr[0]`、`vm/object.h:1018` `m_Characters[0]`、
+     `vm/stackingallocator.h:52` `m_Data[]`、`vm/appdomain.hpp:84/419` `m_pDataBlob[0]`；
+     `vm/method.hpp:2252` `m_alignpad[METHOD_DESC_CHUNK_ALIGNPAD_BYTES]` 用
+     `#if METHOD_DESC_CHUNK_ALIGNPAD_BYTES > 0` 包住（x86 该宏为 0，保持零尺寸）；
+   - c) `#pragma pack` 被 cfe 报 `unrecognized #pragma`（`pshpack1.h` 未生效），致
+     `vm/i386/stublinkerx86.h:449/450` `IN_WIN32(C_ASSERT(offsetof(...)))` 失败：
+     先测 `#pragma pack(push,1)` 或 cfe 选项能否生效；不行则对 EDG 屏蔽这两条断言
+     并记录布局风险（precode 运行阶段复核）；
+   - d) `vm/threads.h:94` `typedef Thread* (__stdcall *POPTIMIZEDTHREADGETTER)()`
+     去掉 `__stdcall`（与 `eepolicy.h:28` 的 C 声明一致；PAL 的 `__stdcall` 为空）。
+2. **单目标复测**：停 VM 重打盘后先跑 `spinlock.cpp`，再挑 `eehash.cpp` 等小文件；
+   不要一上来跑 `appdomain.cpp`（cfe 曾 >3min 未结束，已 Ctrl-C 中断）。
+3. **全量 `vm` 批量**：`TMPDIR=/mnt/tmp /bin/make -j4 -k -f makefile.clr DIRS=vm
+   > /mnt/tmp/vm_make.out 2>&1`，逐类收失败日志，目标 195 个 `vm/*.cpp` 出 `.o`。
+4. **`bcl` 与后续**：`clr/src/bcl` 是 C# 源码（811 个 `.cs`、无 C++），不参与 cfe
+   批量，属托管编译器阶段；最终跑通 `hello.cs`。
+5. **收尾**：每完成一阶段按 §六 `S572` 行写法追加一行，并保持全文只有文末
+   `### ★ S576` 这一个恢复任务入口。
 
 #### B'. 本轮已完成（2026-12-18，留档备查）
 
@@ -223,6 +256,13 @@ bash tools/check-x86-coupling.sh   # 必须 9 项 PASS / coupling gate: OK
   `va_list`（int.c 已自带），`va_start` 用零参 `__builtin_next_arg()`。
 - `makefile.clr`：`GCFLAGS` 首加 `-I/mnt/edg30/c89inc`、去掉 `-I/mnt/sscli/palrt/inc`；
   `SRCS` `filter-out` 纯 Win32 的 `overrides.cpp`、`securitywrapper.cpp`、`tls.cpp`。
+- 2026-12-18 扩 `DIRS = utilcode vm`：`CFLAGS`/`GCFLAGS` 加 `-I$(CLR)`、`vm`、
+  `vm/i386`、`classlibnative/inc`、`md/inc`、`xmlparser`、`fusion/inc`、
+  `debug/inc/i386`（按 `vm/sources.inc`）；旧 `$(BUILD)/.dirs` sentinel 改为
+  order-only phony `mkdirb`，切目录自动建 `$(BUILD)/vm`；用
+  `build\extra-sscli-now.txt`（只含 `cfe`/`libedgrt.a`）重打 `build\edg30s.jlfs`
+  → `build\boot.jlfs` 并在客机跑 `spinlock.cpp` 单目标，得 17 错 4 类基线
+  （见 B.1 与 S576-10）。
 - 打盘（先停 VM；本机 `build\extra-sscli.txt` 里的 `librotor_pal.a` 素材缺失时，
   可临时用只含 `cfe`/`libedgrt.a` 的 extra 列表打盘；新机器按 §六 S576-1/2/5 命令
   在客机重编）：
@@ -260,3 +300,7 @@ bash tools/check-x86-coupling.sh   # 必须 9 项 PASS / coupling gate: OK
 | `make -j4` 编译出串页/短读（runtime.h 里出现 as/cc1 页内容） | 根因：`do_vfork()` 直接 `bcopy` fd 表、未给 vnode/pipe 补引用，vfork 子进程 exit/close 释放父进程仍打开的 vnode（pagecache key 变 0）；已修（`eed49ff`） |
 | 6 个 varargs `.int.c` gcc 报 `__builtin_next_arg` too many arguments / `va_list` redefinition | gcc 2.3.3 的 `__builtin_next_arg()` 无参、int.c 已 typedef `va_list`；用 `edg30/c89inc/stdarg.h`（`b6a4dfc`） |
 | 调试插桩把内核 `.bss` 推过布局护栏 | `kernel/sys/glue.c` 的 `atdevbase + 1 MiB < KVA_SCRATCH_BASE` 检查触发 panic（`device window ... overlaps scratch`）；减少静态调试数组即可，别误判为磁盘损坏 |
+| 切 `DIRS` 到 vm 后报 `cannot create /mnt/tmp/clr/vm/*.log: directory nonexistent` | 旧规则用 `$(BUILD)/.dirs` sentinel，已存在就不再进 `vm` 子目录；已改 order-only phony `mkdirb`（`makefile.clr`，S576-10） |
+| vm 源码 cfe 瞬报 `catastrophic error`（如 `ibclogger.h:26`） | 缺 vm 头文件搜索路径；已按 `vm/sources.inc` 加 `-I$(CLR)/vm`、`vm/i386`、`classlibnative/inc` 等（S576-10） |
+| vm 头文件 EDG 报 `unrecognized #pragma` + `C_ASSERT(offsetof)` 数组大小错 | `palrt/inc/pshpack1.h` 的 `#pragma pack(1)` 被 cfe 忽略（`stublinkerx86.h:449/450` 等）；待按 B.1.c 处理（试 `pack(push,1)`/屏蔽断言并记布局风险） |
+| vm 头文件 EDG 报 `the size of an array must be greater than zero` / `incomplete type` | 零长/柔性数组成员 `[0]`/`[]`（`contractimpl.h`、`specialstatics.h`、`object.h`、`stackingallocator.h`、`appdomain.hpp`、`method.hpp`）；按 B.1.b 改用 `[1]` 或 `#if` 包住 |
