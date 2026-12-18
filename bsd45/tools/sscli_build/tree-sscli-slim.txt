@@ -8,3 +8,5 @@
 /sscli/prebuilt=rootfs_overlay/usr/shared-source-cli-2.0-master/prebuilt
 /sscli/pal-c89=build/pal-c89
 /sscli/hdr=build/sscli-hdr
+/sscli/csharp=rootfs_overlay/usr/shared-source-cli-2.0-master/csharp
+/sscli/vscommon=rootfs_overlay/usr/shared-source-cli-2.0-master/vscommon

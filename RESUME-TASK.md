@@ -421,3 +421,11 @@ bash tools/check-x86-coupling.sh   # 必须 9 项 PASS / coupling gate: OK
   - 另修上轮误加的重复 `write_string_table()`（每个文件字符串表被写两次，导致后续所有本地符号 `n_un.n_strx` 错位、未定义符号清单出现 2503 个假符号/碎片名）；删掉后 `ld -r` 输出符号表正确。
 - **实测（第 10 轮，`build/wave2j.log` / `diag/w17_*`）**：`W2_RC=0`、`LINK_RC=0`、`/tmp/link_more.log` = `LINK_STAGE1 LINK_STAGE2 LINK_STAGE3 LINK_OK`；`/tmp/cee_partial.o` 14,072,455 字节；`/tmp/cee_wks` 9,878,244 字节 ELF32 ET_EXEC（entry 0x08048000）。已抽到 `build/guest_artifacts/diag/w17_cee_partial.o`、`w17_cee_wks`。VM 已硬停，`build/boot.jlfs` 仍为 `edg30s17`（含全部 wave1/wave2 对象与 /tmp 产物）。
 - **下一步**：进入 `bcl` 托管编译阶段（`clr/src/bcl` C# 源码 + `hello.cs`），校验 `cee_wks` 基本运行与托管编译器链路。
+
+#### H. S576-19 进行中（2026-12-19 05:08）：cee_wks 运行实测 + wave3（C# 编译器 csharp/）首次探测
+
+- **运行实测**：客机内执行 `/mnt/tmp/cee_wks` 报 `not enough memory`（退出码 2），非链接问题——i386 内核 `vmparam.h` 的 `MAXTSIZ = 6 MiB`，而 cee_wks 的 text 约 7.9 MiB，`exec` 阶段即 `ENOMEM`。后续跑 CLR 宿主/hello 前需把 `kernel/arch/i386/include/machine/vmparam.h` 的 `MAXTSIZ`（及按需 `MAXDSIZ`）调大并重编内核+ISO（尚未做）。
+- **wave3 准备**：从桌面完整 SSCLI 树复制 `csharp/`（5.3 MB，226 文件；SSCLI 的 C# 编译器 sccomp/scc/shared/unilib/alink，纯 C++）与 `vscommon/`（42 KB 头）到 `rootfs_overlay/usr/shared-source-cli-2.0-master/`；`tools/sscli_build/tree-sscli-slim.txt` 追加 `/sscli/csharp`、`/sscli/vscommon` 两行。
+- 新增 `rootfs_overlay/usr/edg30/makefile.wave3`（55 个目标：sccomp 35 + shared 9 + unilib 6 + inc 3 + scc 2；CFE→gcc 同 wave2 模式，`BUILD=/mnt/tmp/wave3`）与 `build_wave3.sh`；重打 1.5 GiB 盘 `build/edg30s18.jlfs`（inodes 4455/16384，free 1.50 GB）并复制为 `build/boot.jlfs`。
+- **首次探测（`build/wave3a.log` / `diag/w3a_*`）**：`make -j6 -k -f makefile.wave3` 全部 TU 在 cfe 阶段同一处失败：`/mnt/sscli/csharp/inc/uniapi.h:26 catastrophic error: could not open source file "atlbase.h"`（PAL 的 `palrt/inc/atl.h` 提供了 `CComPtr/CComObject/CComModule/CAtlArray` 等，但缺 `atlbase.h` 与 `ATL::CComBSTR`）。日志 `build/guest_artifacts/diag/w3a_{alloc,symmgr,locks,utf,mempool}.int.c.clr.log`。
+- **下一步**：在 `rootfs_overlay/usr/edg30/stubs/` 增加 `atlbase.h` 兼容头（含 `atl.h` + 最小 `ATL::CComBSTR`：ctor/`m_str`/`Length/Empty/operator[]/operator=/+=/AssignBSTR/CopyTo` 等）并在 CFLAGS 加 `-DUNIAPI_NOATL -I/mnt/edg30/stubs`；逐轮清理 csharp 编译错误（Windows 头 shlwapi/oleauto/msxml 等预计需同类桩），然后链接出托管编译器、再编 bcl 与 hello.cs。VM 已硬停；`build/boot.jlfs` = `edg30s18.jlfs`（含全部 wave1/wave2 产物与 csharp 源）。
