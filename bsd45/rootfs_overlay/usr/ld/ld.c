@@ -191,7 +191,8 @@ int page_size;
 /* Name this program was invoked by.  */
 
 char *progname;
-
+
+
 /* System dependencies */
 
 /* Define this to specify the default executable format.  */
@@ -347,7 +348,8 @@ static int reloc_target_bitsize[] = {
 #ifndef TEXT_START
 #define TEXT_START(x) N_TXTADDR(x)
 #endif
-
+
+
 /* Special global symbol types understood by GNU LD.  */
 
 /* The following type indicates the definition of a symbol as being
@@ -494,7 +496,8 @@ static int reloc_target_bitsize[] = {
 #endif
 
 #endif /* not __GNU_STAB__ */
-
+
+
 /* Symbol table */
 
 /* Global symbol data is recorded in these structures,
@@ -646,7 +649,8 @@ symbol *entry_symbol;
 symbol *edata_symbol;   /* the symbol _edata */
 symbol *etext_symbol;   /* the symbol _etext */
 symbol *end_symbol;	/* the symbol _end */
-
+
+
 /* Each input file, and each library member ("subfile") being loaded,
    has a `file_entry' structure for it.
 
@@ -748,7 +752,8 @@ struct file_entry *file_table;
 
 /* Length of that vector.  */
 int number_of_files;
-
+
+
 /* When loading the text and data, we can avoid doing a close
    and another open between members of the same library.
 
@@ -813,7 +818,8 @@ struct symdef {
   int symbol_name_string_index;
   int library_member_offset;
 };
-
+
+
 /* Record most of the command options.  */
 
 /* Address we assume the text section will be loaded at.
@@ -939,7 +945,8 @@ void padfile ();
 char *concat ();
 char *get_file_name ();
 symbol *getsym (), *getsym_soft ();
-
+
+
 int
 main (argc, argv)
      char **argv;
@@ -1079,7 +1086,8 @@ main (argc, argv)
 
   exit (!make_executable);
 }
-
+
+
 void decode_option ();
 
 /* Analyze a command line argument.
@@ -1245,7 +1253,8 @@ decode_command (argc, argv)
 	   n * sizeof (char *));
   }
 }
-
+
+
 
 void
 add_cmdline_ref (sp)
@@ -1460,7 +1469,8 @@ decode_option (swt, arg)
       fatal ("invalid command option `%s'", swt);
     }
 }
-
+
+
 /** Convenient functions for operating on one or all files being */
  /** loaded.  */
 void print_file_name ();
@@ -1660,7 +1670,8 @@ get_file_name (entry)
     }
   return result;
 }
-
+
+
 /* Medium-level input routines for rel files.  */
 
 /* Read a file's header into the proper place in the file_entry.
@@ -1778,7 +1789,8 @@ read_entry_strings (desc, entry)
   entry->symseg_offset = N_STROFF (entry->header) + entry->string_size;
 #endif
 }
-
+
+
 /* ---------------------------------------------------------------- ELF input */
 
 static unsigned
@@ -2261,9 +2273,10 @@ read_file_symbols (entry)
       && ((unsigned char *) &hdr)[3] == 'F')
     {
       read_entry_symbols (desc, entry);
-      entry->strings = (char *) alloca (entry->string_size);
+      entry->strings = (char *) xmalloc (entry->string_size ? entry->string_size : 1);
       read_entry_strings (desc, entry);
       enter_file_symbols (entry);
+      free (entry->strings);
       entry->strings = 0;
       file_close ();
       return;
@@ -2275,9 +2288,13 @@ read_file_symbols (entry)
   if (!N_BADMAG (hdr))
     {
       read_entry_symbols (desc, entry);
-      entry->strings = (char *) alloca (entry->string_size);
+      /* BSD45: a large relocatable input (cee_partial.o) has a string
+         table of several megabytes; alloca() would overflow the 2 MiB
+         user stack.  Keep it on the heap and free it after use. */
+      entry->strings = (char *) xmalloc (entry->string_size ? entry->string_size : 1);
       read_entry_strings (desc, entry);
       enter_file_symbols (entry);
+      free (entry->strings);
       entry->strings = 0;
     }
   else
@@ -2293,7 +2310,8 @@ read_file_symbols (entry)
 
   file_close ();
 }
-
+
+
 /* Enter the external symbol defs and refs of ENTRY in the hash table.  */
 
 void
@@ -2567,7 +2585,8 @@ contains_symbol (entry, n_ptr)
   return 0;
 }
 
-
+
+
 /* Searching libraries */
 
 struct file_entry *decode_library_subfile ();
@@ -2665,7 +2684,8 @@ decode_library_subfile (desc, library_entry, subfile_offset, length_loc)
 
   return subentry;
 }
-
+
+
 int subfile_wanted_p ();
 
 /* Search a library that has a __.SYMDEF member.
@@ -2818,7 +2838,8 @@ symdef_library (desc, entry, member_length)
 
   free (symdef_data);
 }
-
+
+
 /* Search a library that has no __.SYMDEF.
    ENTRY is the library's file_entry.
    DESC is the descriptor it is open on.
@@ -2909,7 +2930,8 @@ linear_library (desc, entry)
     }
   while (added && (undefined_global_sym_count || common_defined_global_count));
 }
-
+
+
 /* ENTRY is an entry for a library member.
    Its symbols have been read into core, but not entered.
    Return nonzero if we ought to load this member.  */
@@ -3008,7 +3030,8 @@ subfile_wanted_p (entry)
 
   return 0;
 }
-
+
+
 void consider_file_section_lengths (), relocate_file_addresses ();
 
 /* Having entered all the global symbols and found the sizes of sections
@@ -3239,7 +3262,8 @@ digest_symbols ()
 
   data_size += data_pad;
 }
-
+
+
 /* Accumulate the section sizes of input file ENTRY
    into the section sizes of the output file.  */
 
@@ -3311,7 +3335,8 @@ relocate_file_addresses (entry)
       }
   }
 }
-
+
+
 void describe_file_sections (), list_file_locals ();
 
 /* Print a complete or partial map of the output file.  */
@@ -3370,7 +3395,7 @@ list_file_locals (entry, outfile)
     *p,
     *end = entry->symbols + entry->header.a_syms / sizeof (struct nlist);
 
-  entry->strings = (char *) alloca (entry->string_size);
+  entry->strings = (char *) xmalloc (entry->string_size ? entry->string_size : 1);
   read_entry_strings (file_open (entry), entry);
 
   fprintf (outfile, "\nLocal symbols of ");
@@ -3384,10 +3409,12 @@ list_file_locals (entry, outfile)
       fprintf (outfile, "  %s: 0x%x\n",
 	       entry->strings + p->n_un.n_strx, p->n_value);
 
+  free (entry->strings);
   entry->strings = 0;		/* All done with them.  */
 }
 
-
+
+
 /* Static vars for do_warnings and subroutines of it */
 int list_unresolved_refs;	/* List unresolved refs */
 int list_warning_symbols;	/* List warning syms */
@@ -3744,21 +3771,21 @@ do_file_warnings (entry, outfile)
 {
   int number_of_syms = entry->header.a_syms / sizeof (struct nlist);
   unsigned char *nlist_bitvector
-    = (unsigned char *) alloca ((number_of_syms >> 3) + 1);
+    = (unsigned char *) xmalloc ((number_of_syms >> 3) + 2);
   struct line_debug_entry *text_scan, *data_scan;
   int i;
   char *errfmt, *file_name;
   int line_number;
   int dont_allow_symbol_name;
 
-  bzero (nlist_bitvector, (number_of_syms >> 3) + 1);
+  bzero (nlist_bitvector, (number_of_syms >> 3) + 2);
 
   /* Read in the files strings if they aren't available */
   if (!entry->strings)
     {
       int desc;
 
-      entry->strings = (char *) alloca (entry->string_size);
+      entry->strings = (char *) xmalloc (entry->string_size ? entry->string_size : 1);
       desc = file_open (entry);
       read_entry_strings (desc, entry);
     }
@@ -3869,9 +3896,12 @@ do_file_warnings (entry, outfile)
     }
   free (text_scan);
   free (data_scan);
+  free (nlist_bitvector);
+  free (entry->strings);
   entry->strings = 0;		/* Since it will dissapear anyway.  */
 }
-
+
+
 do_warnings (outfile)
      FILE *outfile;
 {
@@ -3890,7 +3920,8 @@ do_warnings (outfile)
   if (list_unresolved_refs || list_multiple_defs)
     make_executable = 0;
 }
-
+
+
 /* Write the output file */
 
 void write_elf_output ();
@@ -4212,7 +4243,8 @@ write_elf_output ()
   free (strbuf);
   free (shstr);
 }
-
+
+
 void modify_location (), perform_relocation (), copy_text (), copy_data ();
 
 void
@@ -4340,7 +4372,8 @@ write_header ()
   padfile (N_TXTOFF (outheader) - sizeof outheader, outdesc);
 #endif
 }
-
+
+
 /* Relocate the text segment of each input file
    and write to the output file.  */
 
@@ -4434,53 +4467,67 @@ copy_text (entry)
   if (entry->elf_flag)
     {
       /* ELF objects keep their contents in core. */
-      bytes = (char *) alloca (entry->header.a_text ? entry->header.a_text : 1);
+      int nbytes = entry->header.a_text ? entry->header.a_text : 1;
+      bytes = (char *) xmalloc (nbytes);
       if (entry->header.a_text)
 	bcopy (entry->elf_text, bytes, entry->header.a_text);
       elf_relocate (bytes, entry->textrel, entry->header.a_trsize,
 		    entry, entry->text_start_address);
       if (entry->header.a_text)
 	mywrite (bytes, 1, entry->header.a_text, outdesc);
+      free (bytes);
       return;
     }
 
-  /* Allocate space for the file's text section */
+  /* Allocate space for the file's text section.
+     BSD45: heap, not alloca(): cee_partial.o has ~8 MB text and the
+     2 MiB user stack cannot hold it.  */
 
-  bytes = (char *) alloca (entry->header.a_text);
+  {
+    int nbytes = entry->header.a_text ? entry->header.a_text : 1;
+    int own_reloc = 0;
+    bytes = (char *) xmalloc (nbytes);
 
-  /* Deal with relocation information however is appropriate */
+    /* Deal with relocation information however is appropriate */
 
-  if (entry->textrel)  reloc = entry->textrel;
-  else if (relocatable_output)
-    {
-      read_file_relocation (entry);
-      reloc = entry->textrel;
-    }
-  else
-    {
-      reloc = (struct relocation_info *) alloca (entry->header.a_trsize);
-      lseek (desc, text_offset (entry) + entry->header.a_text + entry->header.a_data, 0);
-      if (entry->header.a_trsize != read (desc, reloc, entry->header.a_trsize))
-	fatal_with_file ("premature eof in text relocation of ", entry);
-    }
+    if (entry->textrel)  reloc = entry->textrel;
+    else if (relocatable_output)
+      {
+	read_file_relocation (entry);
+	reloc = entry->textrel;
+      }
+    else
+      {
+	int nrel = entry->header.a_trsize ? entry->header.a_trsize : 1;
+	reloc = (struct relocation_info *) xmalloc (nrel);
+	own_reloc = 1;
+	lseek (desc, text_offset (entry) + entry->header.a_text + entry->header.a_data, 0);
+	if (entry->header.a_trsize != read (desc, reloc, entry->header.a_trsize))
+	  fatal_with_file ("premature eof in text relocation of ", entry);
+      }
 
-  /* Read the text section into core.  */
+    /* Read the text section into core.  */
 
-  lseek (desc, text_offset (entry), 0);
-  if (entry->header.a_text != read (desc, bytes, entry->header.a_text))
-    fatal_with_file ("premature eof in text section of ", entry);
+    lseek (desc, text_offset (entry), 0);
+    if (entry->header.a_text != read (desc, bytes, entry->header.a_text))
+      fatal_with_file ("premature eof in text section of ", entry);
 
 
-  /* Relocate the text according to the text relocation.  */
+    /* Relocate the text according to the text relocation.  */
 
-  perform_relocation (bytes, entry->text_start_address, entry->header.a_text,
-		      reloc, entry->header.a_trsize, entry);
+    perform_relocation (bytes, entry->text_start_address, entry->header.a_text,
+			reloc, entry->header.a_trsize, entry);
 
-  /* Write the relocated text to the output file.  */
+    /* Write the relocated text to the output file.  */
 
-  mywrite (bytes, 1, entry->header.a_text, outdesc);
+    mywrite (bytes, 1, entry->header.a_text, outdesc);
+    if (own_reloc)
+      free ((char *) reloc);
+    free (bytes);
+  }
 }
-
+
+
 /* Relocate the data segment of each input file
    and write to the output file.  */
 
@@ -4526,44 +4573,57 @@ copy_data (entry)
 
   if (entry->elf_flag)
     {
-      bytes = (char *) alloca (entry->header.a_data ? entry->header.a_data : 1);
+      int nbytes = entry->header.a_data ? entry->header.a_data : 1;
+      bytes = (char *) xmalloc (nbytes);
       if (entry->header.a_data)
 	bcopy (entry->elf_data, bytes, entry->header.a_data);
       elf_relocate (bytes, entry->datarel, entry->header.a_drsize,
 		    entry, entry->data_start_address);
       if (entry->header.a_data)
 	mywrite (bytes, 1, entry->header.a_data, outdesc);
+      free (bytes);
       return;
     }
 
-  bytes = (char *) alloca (entry->header.a_data);
+  /* BSD45: heap allocation, see copy_text.  */
+  {
+    int nbytes = entry->header.a_data ? entry->header.a_data : 1;
+    int own_reloc = 0;
+    bytes = (char *) xmalloc (nbytes);
 
-  if (entry->datarel) reloc = entry->datarel;
-  else if (relocatable_output)	/* Will need this again */
-    {
-      read_file_relocation (entry);
-      reloc = entry->datarel;
-    }
-  else
-    {
-      reloc = (struct relocation_info *) alloca (entry->header.a_drsize);
-      lseek (desc, text_offset (entry) + entry->header.a_text
-	     + entry->header.a_data + entry->header.a_trsize,
-	     0);
-      if (entry->header.a_drsize != read (desc, reloc, entry->header.a_drsize))
-	fatal_with_file ("premature eof in data relocation of ", entry);
-    }
+    if (entry->datarel) reloc = entry->datarel;
+    else if (relocatable_output)	/* Will need this again */
+      {
+	read_file_relocation (entry);
+	reloc = entry->datarel;
+      }
+    else
+      {
+	int nrel = entry->header.a_drsize ? entry->header.a_drsize : 1;
+	reloc = (struct relocation_info *) xmalloc (nrel);
+	own_reloc = 1;
+	lseek (desc, text_offset (entry) + entry->header.a_text
+	       + entry->header.a_data + entry->header.a_trsize,
+	       0);
+	if (entry->header.a_drsize != read (desc, reloc, entry->header.a_drsize))
+	  fatal_with_file ("premature eof in data relocation of ", entry);
+      }
 
-  lseek (desc, text_offset (entry) + entry->header.a_text, 0);
-  if (entry->header.a_data != read (desc, bytes, entry->header.a_data))
-    fatal_with_file ("premature eof in data section of ", entry);
+    lseek (desc, text_offset (entry) + entry->header.a_text, 0);
+    if (entry->header.a_data != read (desc, bytes, entry->header.a_data))
+      fatal_with_file ("premature eof in data section of ", entry);
 
-  perform_relocation (bytes, entry->data_start_address - entry->header.a_text,
-		      entry->header.a_data, reloc, entry->header.a_drsize, entry);
+    perform_relocation (bytes, entry->data_start_address - entry->header.a_text,
+			entry->header.a_data, reloc, entry->header.a_drsize, entry);
 
-  mywrite (bytes, 1, entry->header.a_data, outdesc);
+    mywrite (bytes, 1, entry->header.a_data, outdesc);
+    if (own_reloc)
+      free ((char *) reloc);
+    free (bytes);
+  }
 }
-
+
+
 /* Relocate ENTRY's text or data section contents.
    DATA is the address of the contents, in core.
    DATA_SIZE is the length of the contents.
@@ -4792,7 +4852,8 @@ perform_relocation (data, pc_relocation, data_size, reloc_info, reloc_size, entr
 	}
     }
 }
-
+
+
 /* For relocatable_output only: write out the relocation,
    relocating the addresses-to-be-relocated.  */
 
@@ -4960,7 +5021,8 @@ copdatrel (entry)
     }
   mywrite (entry->datarel, 1, entry->header.a_drsize, outdesc);
 }
-
+
+
 void write_file_syms ();
 void write_string_table ();
 
@@ -5035,7 +5097,8 @@ write_string_table ()
   if (ferror (outstream))
     perror_name (output_filename);
 }
-
+
+
 /* Write the symbol table and string table of the output file.  */
 
 void
@@ -5050,7 +5113,7 @@ write_syms ()
      extra struct for each indirect symbol to hold the extra reference
      following. */
   struct nlist *buf
-    = (struct nlist *) alloca ((defined_global_sym_count
+    = (struct nlist *) xmalloc ((defined_global_sym_count
 				+ undefined_global_sym_count
 				+ global_indirect_count)
 			       * sizeof (struct nlist));
@@ -5079,9 +5142,9 @@ write_syms ()
      table from the global symbols written so far.  This must include
      extra space for the references following indirect outputs. */
 
-  strtab_vector = (char **) alloca ((num_hash_tab_syms
+  strtab_vector = (char **) xmalloc ((num_hash_tab_syms
 				     + global_indirect_count) * sizeof (char *));
-  strtab_lens = (int *) alloca ((num_hash_tab_syms
+  strtab_lens = (int *) xmalloc ((num_hash_tab_syms
 				 + global_indirect_count) * sizeof (int));
   strtab_index = 0;
 
@@ -5182,8 +5245,13 @@ write_syms ()
   /* Write the strings for the global symbols.  */
 
   write_string_table ();
+
+  free ((char *) buf);
+  free ((char *) strtab_vector);
+  free ((char *) strtab_lens);
 }
-
+
+
 /* Write the local and debugger symbols of file ENTRY.
    Increment *SYMS_WRITTEN_ADDR for each symbol that is written.  */
 
@@ -5201,7 +5269,7 @@ write_file_syms (entry, syms_written_addr)
   /* Buffer to accumulate all the syms before writing them.
      It has one extra slot for the local symbol we generate here.  */
   struct nlist *buf
-    = (struct nlist *) alloca (entry->header.a_syms + sizeof (struct nlist));
+    = (struct nlist *) xmalloc (entry->header.a_syms + sizeof (struct nlist));
   register struct nlist *bufp = buf;
 
   /* Upper bound on number of syms to be written here.  */
@@ -5210,8 +5278,8 @@ write_file_syms (entry, syms_written_addr)
   /* Make tables that record, for each symbol, its name and its name's length.
      The elements are filled in by `assign_string_table_index'.  */
 
-  strtab_vector = (char **) alloca (max_syms * sizeof (char *));
-  strtab_lens = (int *) alloca (max_syms * sizeof (int));
+  strtab_vector = (char **) xmalloc (max_syms * sizeof (char *));
+  strtab_lens = (int *) xmalloc (max_syms * sizeof (int));
   strtab_index = 0;
 
   /* Generate a local symbol for the start of this file's text.  */
@@ -5232,7 +5300,7 @@ write_file_syms (entry, syms_written_addr)
 
   /* Read the file's string table.  */
 
-  entry->strings = (char *) alloca (entry->string_size);
+  entry->strings = (char *) xmalloc (entry->string_size ? entry->string_size : 1);
   read_entry_strings (file_open (entry), entry);
 
   for (; p < end; p++)
@@ -5284,9 +5352,14 @@ write_file_syms (entry, syms_written_addr)
      using the data in vectors `strtab_vector' and `strtab_lens'.  */
 
   write_string_table ();
-  entry->strings = 0;		/* Since it will dissapear anyway.  */
+  free ((char *) buf);
+  free ((char *) strtab_vector);
+  free ((char *) strtab_lens);
+  free (entry->strings);
+  entry->strings = 0;
 }
-
+
+
 /* Copy any GDB symbol segments from the input files to the output file.
    The contents of the symbol segment is copied without change
    except that we store some information into the beginning of it.  */
@@ -5365,7 +5438,8 @@ write_file_symseg (entry)
 
   file_close ();
 }
-
+
+
 /* Create the symbol table entries for `etext', `edata' and `end'.  */
 
 void
@@ -5424,7 +5498,8 @@ hash_string (key)
 
   return k;
 }
-
+
+
 /* Get the symbol table entry for the global symbol named KEY.
    Create one if there is none.  */
 
@@ -5491,7 +5566,8 @@ getsym_soft (key)
 
   return 0;
 }
-
+
+
 /* Report a fatal error.
    STRING is a printf format string and ARG is one arg for it.  */
 
@@ -5566,7 +5642,8 @@ error (string, arg1, arg2, arg3)
   fprintf (stderr, "\n");
 }
 
-
+
+
 /* Output COUNT*ELTSIZE bytes of data at BUF
    to the descriptor DESC.  */
 
@@ -5602,9 +5679,10 @@ padfile (padding, outdesc)
   if (padding <= 0)
     return;
 
-  buf = (char *) alloca (padding);
+  buf = (char *) xmalloc (padding);
   bzero (buf, padding);
   mywrite (buf, padding, 1, outdesc);
+  free (buf);
 }
 
 /* Return a newly-allocated string
@@ -5663,7 +5741,8 @@ xrealloc (ptr, size)
     fatal ("virtual memory exhausted", 0);
   return result;
 }
-
+
+
 #ifdef USG
 
 void

@@ -406,3 +406,18 @@ bash tools/check-x86-coupling.sh   # 必须 9 项 PASS / coupling gate: OK
   - libc/posix 缺口：socket 系列（`socket/bind/listen/accept/connect/send/recv/sendto/recvfrom/setsockopt/getsockopt/shutdown/getsockname/getpeername/gethostname/gethostbyname/gethostbyaddr/inet_addr`）、`select/waitpid/sched_yield/mkfifo/ptrace/sync/putenv/realpath/setlocale/toupper/strtok_r/ctime_r/localtime_r/localeconv/fgetpos/fsetpos/getw/putw/mbtowc/wctomb/getcontext`、`va_start/va_end`、math 函数（`ceil/floor/fmod/finite/pow/log/log10/exp/sin/...`）、pthread 缺口（`pthread_attr_*`、`pthread_cleanup_*`、`pthread_cond_timedwait`、`pthread_continue/suspend/getschedparam/setschedparam`）。
   - C++ runtime：`__cmpdi2`/`__ucmpdi2`、`_main`（以及 `___vtbl__13FuncEvalFrame` 等 vtable/构造）。
 - **下一步**：按组件补编/补桩，先补 `classlibnative` + `ipcman`/`fusion`/`md`/`debug` 等源码，再补 libc 与 C++ runtime 桩，重链直到 0 未定义，产出 `/mnt/tmp/cee_wks`；然后进入 `bcl` 托管编译与 `hello.cs`。VM 已硬停；`build/boot.jlfs` = `edg30s11.jlfs` 仍含本轮所有产物与日志。
+
+#### G. S576-17/18 已完成（2026-12-19 04:59）：wave 2 全部编过 + CLR 全量链接通过（0 未定义，产出 cee_wks）
+
+- **wave 2 构建**：`rootfs_overlay/usr/edg30/makefile.wave2` + `build_wave2.sh`（`make -j6 -k -f makefile.wave2` → `sh link_cee.sh`），`tools/gen_link_cee.py` 按需生成 `build/link_cee.sh`（19 个 `ld -r` 分片 → `/mnt/tmp/cee_partial.o` → `gcc -Wl,--allow-multiple-definitions cee_partial.o libedgrt.a librotor_pal.a -o /mnt/tmp/cee_wks`）。最终 `/tmp/wave2_make.out`：`WAVE2 objects: 128 stubs=1 asm=2`，`LINK_STAGE1/2/3`、`LINK_OK`。
+- **wave 2 修复清单**：
+  1. `clr/src/inc/unsafe.h`（`rootfs_overlay/usr/shared-source-cli-2.0-master/` 下）：把 clrhost.h 的 `Dont_Use_*` 陷阱宏全部无条件 `#undef`（`GetProcessHeap/VirtualAlloc/VirtualProtect/HeapAlloc/InitializeCriticalSection/EnterCriticalSection/Sleep/malloc/free` 等 41 个），10 个 `debug/ee/*.cpp` 全部通过。
+  2. `debug/ee/i386/{debuggerregdisplayhelper,x86walker,primitives}.cpp`：`#include "stdafx.h"` → `"../stdafx.h"`（原 include 路径先命中 `debug/ee/i386` 下不存在的 stdin；修正后 `REGDISPLAY`/`LEAF_CONTRACT` 等宏定义可见）；`debug/shared/i386` 不单独编译（相对 include 失效），从 `W2DIRS` 移除。
+  3. `debug/ee/i386/dbghelpers.s` 整文件重写为显式 GAS（无 `//` 注释、无宏）：`_FuncEvalHijack` 等，修 `___vtbl__13FuncEvalFrame`/`_FuncEvalHijack` 未定义。
+  4. 新增 `rootfs_overlay/usr/edg30/stubs/extra_stubs.c`（纯 C 最小桩，成员 `STUB_OBJS`）：socket 系列、libc/posix 缺口、math（`sqrt/sin/cos/tan/...`）、`isdigit`、pthread 缺口、`alloca→__builtin_alloca`、`__cmpdi2/__ucmpdi2`、`main`（返回 0）、`GetShortPathNameW`/`GetFileInformationByHandle`、C++ mangled `gcleanup/wsbrk`（C 符号不能带前导下划线，gcc 会再加一个 `_`，故写成 `gcleanup__11gmallocHeapFv` 等）。**放弃** `gmalloc_stub.cpp`（EDG 报 `function "gmallocHeap::gcleanup" cannot be defined in the current scope`），已删除。
+  5. `asmhelpers.s` 从 wave 1 挪到 wave 2 用 cpp→gcc 重编（修 `MD_IndexOffset_ASM`/`MethodDecl` 等偏移常量引用）。
+- **ld 大文件修复（`rootfs_overlay/usr/ld/ld.c`，重建 `rootfs_overlay/usr/bin/ld` 184,040 字节 + 重打 ISO）**：
+  - 根因：老 ld 对 MB 级数据用 `alloca`（2 MiB 用户栈溢出，`user fault sig 11 pc 8048013 = ___chkstk_ms+0x13`）。本轮把 `read_file_symbols`/`read_entry_symbols`/`write_syms`/`write_file_syms`/`do_file_warnings` 的 `entry->strings`、`copy_text`/`copy_data` 的非 ELF 分支（`cee_partial.o` 是 a.out 格式，`a_text=7.89 MB` 走此路径）、`list_file_locals` 全部改 `xmalloc`+`free`。
+  - 另修上轮误加的重复 `write_string_table()`（每个文件字符串表被写两次，导致后续所有本地符号 `n_un.n_strx` 错位、未定义符号清单出现 2503 个假符号/碎片名）；删掉后 `ld -r` 输出符号表正确。
+- **实测（第 10 轮，`build/wave2j.log` / `diag/w17_*`）**：`W2_RC=0`、`LINK_RC=0`、`/tmp/link_more.log` = `LINK_STAGE1 LINK_STAGE2 LINK_STAGE3 LINK_OK`；`/tmp/cee_partial.o` 14,072,455 字节；`/tmp/cee_wks` 9,878,244 字节 ELF32 ET_EXEC（entry 0x08048000）。已抽到 `build/guest_artifacts/diag/w17_cee_partial.o`、`w17_cee_wks`。VM 已硬停，`build/boot.jlfs` 仍为 `edg30s17`（含全部 wave1/wave2 对象与 /tmp 产物）。
+- **下一步**：进入 `bcl` 托管编译阶段（`clr/src/bcl` C# 源码 + `hello.cs`），校验 `cee_wks` 基本运行与托管编译器链路。

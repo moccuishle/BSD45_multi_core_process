@@ -20,7 +20,7 @@ objs += sorted('/mnt/tmp/clr/vm/%s.o' % os.path.basename(p)[:-2]
 for f in sorted(glob.glob(host('rootfs_overlay', 'usr', 'shared-source-cli-2.0-master', 'clr', 'src', 'vm', 'i386', '*.cpp'))):
     objs.append('/mnt/tmp/clr/vm/i386/%s.o' % os.path.basename(f)[:-4])
 # wave 1: vm/i386 GAS asm
-for f in ('asmhelpers', 'jithelp', 'gmsasm'):
+for f in ('jithelp', 'gmsasm'):
     objs.append('/mnt/tmp/more/asm/%s.o' % f)
 # wave 1: PAL C++ modules
 for f in ('unix/debug/debug', 'unix/exception/cpp_exceptions', 'unix/loader/module',
@@ -35,6 +35,26 @@ objs.append('/mnt/tmp/more/palrt/static/guid.o')
 idl = host('rootfs_overlay', 'usr', 'shared-source-cli-2.0-master', 'prebuilt', 'idl')
 for f in sorted(glob.glob(os.path.join(idl, '*_i.c'))):
     objs.append('/mnt/tmp/more/idl/%s.o' % os.path.basename(f)[:-2])  # .c -> stem
+
+# wave 2: remaining CLR components + extra stubs (makefile.wave2)
+CLRROOT = host('rootfs_overlay', 'usr', 'shared-source-cli-2.0-master', 'clr', 'src')
+W2DIRS = ['classlibnative/float', 'classlibnative/nls',
+          'ipcman', 'profile/counters',
+          'dlls/mscoree', 'dlls/shim', 'dlls/mscorpe',
+          'md/runtime', 'md/enc', 'md/compiler', 'md/ceefilegen',
+          'fusion/asmcache', 'fusion/binder', 'fusion/download', 'fusion/mparse', 'fusion/utils',
+          'debug/ee', 'debug/ee/i386', 'xmlparser']
+w2 = []
+for d in W2DIRS:
+    for f in sorted(glob.glob(os.path.join(CLRROOT, d, '*.cpp'))):
+        base = os.path.basename(f)
+        if base in ('stdafx.cpp', 'niimprt.cpp'):
+            continue
+        w2.append('/mnt/tmp/wave2/%s/%s.o' % (d, base[:-4]))
+objs += w2
+objs.append('/mnt/tmp/wave2/stubs/extra_stubs.o')
+objs.append('/mnt/tmp/wave2/asm/asmhelpers.o')
+objs.append('/mnt/tmp/wave2/asm/dbghelpers.o')
 
 lines = ['#!/bin/sh', 'set -e', 'echo LINK_STAGE1', 'cd /mnt/edg30']
 CH = 24

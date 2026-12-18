@@ -1,0 +1,101 @@
+# makefile.wave2 - link-gate wave 2: remaining CLR components that provide the
+# undefined symbols of the wave-1 link (classlibnative, ipcman, perfcounters,
+# mscoree shim, mscorpe/shim streams, md, fusion, debug/ee, xmlparser).
+#
+# Run inside the guest from /mnt/edg30:
+#   TMPDIR=/mnt/tmp /bin/make -j6 -k -f makefile.wave2
+
+CFE = /mnt/edg30/cfe
+CC  = /usr/bin/gcc
+CLR = /mnt/sscli/clr/src
+BUILD = /mnt/tmp/wave2
+
+W2DIRS = classlibnative/float classlibnative/nls \
+    ipcman profile/counters \
+    dlls/mscoree dlls/shim dlls/mscorpe \
+    md/runtime md/enc md/compiler md/ceefilegen \
+    fusion/asmcache fusion/binder fusion/download fusion/mparse fusion/utils \
+    debug/ee debug/ee/i386 xmlparser
+
+SRCS := $(foreach d,$(W2DIRS),$(wildcard $(CLR)/$(d)/*.cpp))
+SRCS := $(filter-out %/stdafx.cpp %/niimprt.cpp,$(SRCS))
+STUB_OBJS = $(BUILD)/stubs/extra_stubs.o
+ASMOBJS = $(BUILD)/asm/asmhelpers.o $(BUILD)/asm/dbghelpers.o
+OBJS := $(patsubst $(CLR)/%.cpp,$(BUILD)/%.o,$(SRCS))
+
+CFLAGS = -D__signed=signed -D__inline=inline -DPLATFORM_UNIX -D_X86_ \
+    -DUNICODE -D_UNICODE -DHAVE_CONFIG_H --instantiate=used \
+    -DDEBUGGING_SUPPORTED -DCONTRACTS_DISABLED -DPROFILING_SUPPORTED \
+    -DENABLE_PERF_COUNTERS -DGC_SMP -DFJITONLY \
+    --no_wchar_t_keyword -p \
+    -I$(CLR)/inc -I$(CLR)/utilcode \
+    -I$(CLR) -I$(CLR)/vm -I$(CLR)/vm/i386 -I$(CLR)/classlibnative/inc \
+    -I$(CLR)/classlibnative/nls -I$(CLR)/classlibnative/float \
+    -I$(CLR)/md/inc -I$(CLR)/md/runtime -I$(CLR)/md/enc -I$(CLR)/md/compiler \
+    -I$(CLR)/md/ceefilegen \
+    -I$(CLR)/xmlparser -I$(CLR)/fusion/inc -I$(CLR)/fusion/binder \
+    -I$(CLR)/fusion/asmcache -I$(CLR)/fusion/mparse -I$(CLR)/fusion/download \
+    -I$(CLR)/fusion/utils \
+    -I$(CLR)/debug/inc -I$(CLR)/debug/inc/i386 -I$(CLR)/debug/ee \
+    -I$(CLR)/ipcman -I$(CLR)/profile/counters -I$(CLR)/dlls/mscoree \
+    -I$(CLR)/dlls/mscorpe -I$(CLR)/dlls/shim \
+    -I/mnt/sscli/palrt/inc \
+    -I/mnt/sscli/pal-c89/inc -I/mnt/sscli/pal-c89/unix/include \
+    -I/mnt/sscli/pal-c89/unix -I/mnt/sscli/hdr -I/mnt/sscli/prebuilt/idl
+
+GCFLAGS = -O -fno-builtin -DPLATFORM_UNIX -D_X86_ -DUNICODE -D_UNICODE -DHAVE_CONFIG_H \
+    -I/mnt/edg30/c89inc -I$(CLR)/inc -I$(CLR)/utilcode \
+    -I$(CLR) -I$(CLR)/vm -I$(CLR)/vm/i386 -I$(CLR)/classlibnative/inc \
+    -I$(CLR)/classlibnative/nls -I$(CLR)/classlibnative/float \
+    -I$(CLR)/md/inc -I$(CLR)/md/runtime -I$(CLR)/md/enc -I$(CLR)/md/compiler \
+    -I$(CLR)/md/ceefilegen \
+    -I$(CLR)/xmlparser -I$(CLR)/fusion/inc -I$(CLR)/fusion/binder \
+    -I$(CLR)/fusion/asmcache -I$(CLR)/fusion/mparse -I$(CLR)/fusion/download \
+    -I$(CLR)/fusion/utils \
+    -I$(CLR)/debug/inc -I$(CLR)/debug/inc/i386 -I$(CLR)/debug/ee \
+    -I$(CLR)/ipcman -I$(CLR)/profile/counters -I$(CLR)/dlls/mscoree \
+    -I$(CLR)/dlls/mscorpe -I$(CLR)/dlls/shim \
+    -I/mnt/sscli/pal-c89/inc -I/mnt/sscli/pal-c89/unix/include \
+    -I/mnt/sscli/pal-c89/unix -I/mnt/sscli/hdr -I/mnt/sscli/prebuilt/idl
+
+all: $(OBJS) $(STUB_OBJS) $(ASMOBJS)
+	@echo "WAVE2 objects: $(words $(OBJS)) stubs=$(words $(STUB_OBJS)) asm=$(words $(ASMOBJS))"
+
+.PHONY: mkdirb
+mkdirb:
+	@/bin/mkdir -p /mnt/tmp $(BUILD)
+	@/bin/mkdir -p $(BUILD)/classlibnative/float $(BUILD)/classlibnative/nls
+	@/bin/mkdir -p $(BUILD)/ipcman $(BUILD)/profile/counters
+	@/bin/mkdir -p $(BUILD)/dlls/mscoree $(BUILD)/dlls/shim $(BUILD)/dlls/mscorpe
+	@/bin/mkdir -p $(BUILD)/md/runtime $(BUILD)/md/enc $(BUILD)/md/compiler $(BUILD)/md/ceefilegen
+	@/bin/mkdir -p $(BUILD)/fusion/asmcache $(BUILD)/fusion/binder $(BUILD)/fusion/download $(BUILD)/fusion/mparse $(BUILD)/fusion/utils
+	@/bin/mkdir -p $(BUILD)/debug/ee $(BUILD)/debug/ee/i386 $(BUILD)/debug/shared/i386 $(BUILD)/asm $(BUILD)/xmlparser $(BUILD)/stubs
+
+$(BUILD)/%.o: $(CLR)/%.cpp | mkdirb
+	@t=$(BUILD)/$*.int.c; \
+	TMPDIR=/mnt/tmp $(CFE) $(CFLAGS) --gen_c_file_name=$$t $< > $$t.clr.log 2>&1 || { /bin/rm -f $$t; exit 1; }; \
+	TMPDIR=/mnt/tmp $(CC) $(GCFLAGS) -c $$t -o $@ > $@.gcc.log 2>&1 || { /bin/rm -f $@ $$t; exit 1; }; \
+	/bin/rm -f $$t $$t.clr.log $@.gcc.log
+
+$(BUILD)/stubs/extra_stubs.o: /mnt/edg30/stubs/extra_stubs.c | mkdirb
+	@TMPDIR=/mnt/tmp $(CC) -O -c $< -o $@ > $@.gcc.log 2>&1 || { /bin/rm -f $@; exit 1; }
+
+$(BUILD)/stubs/gmalloc_stub.o: /mnt/edg30/stubs/gmalloc_stub.cpp | mkdirb
+	@t=$(BUILD)/stubs/gmalloc_stub.int.c; \
+	TMPDIR=/mnt/tmp $(CFE) $(CFLAGS) --gen_c_file_name=$$t $< > $$t.clr.log 2>&1 || { /bin/rm -f $$t; exit 1; }; \
+	TMPDIR=/mnt/tmp $(CC) $(GCFLAGS) -c $$t -o $@ > $@.gcc.log 2>&1 || { /bin/rm -f $@ $$t; exit 1; }; \
+	/bin/rm -f $$t $$t.clr.log $@.gcc.log
+
+$(BUILD)/asm/asmhelpers.o: $(CLR)/vm/i386/asmhelpers.s | mkdirb
+	@t=$@.pp.s; \
+	TMPDIR=/mnt/tmp /usr/bin/cpp -P -DPLATFORM_UNIX -D_X86_ -I$(CLR)/vm/i386 -I$(CLR)/inc $< > $$t 2> $@.cpp.log || { /bin/rm -f $$t; exit 1; }; \
+	TMPDIR=/mnt/tmp $(CC) -c $$t -o $@ > $@.as.log 2>&1 || { /bin/rm -f $@; exit 1; }; \
+	/bin/rm -f $$t $@.cpp.log $@.as.log
+
+$(BUILD)/asm/dbghelpers.o: $(CLR)/debug/ee/i386/dbghelpers.s | mkdirb
+	@t=$@.pp.s; \
+	TMPDIR=/mnt/tmp /usr/bin/cpp -P -DPLATFORM_UNIX -D_X86_ -I$(CLR)/vm/i386 -I$(CLR)/inc $< > $$t 2> $@.cpp.log || { /bin/rm -f $$t; exit 1; }; \
+	TMPDIR=/mnt/tmp $(CC) -c $$t -o $@ > $@.as.log 2>&1 || { /bin/rm -f $@; exit 1; }; \
+	/bin/rm -f $$t $@.cpp.log $@.as.log
+
+.PHONY: all
