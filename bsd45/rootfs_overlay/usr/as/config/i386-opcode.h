@@ -82,6 +82,7 @@ template i386_optab[] = {
    postdate gas 1.38.  xadd r/m,r is 0f c0+W /r; the fences are 0f ae f0/e8/f8. */
 {"xadd", 2, 0x0fc0, _, W|Modrm, Reg, Reg|Mem, 0 },
 {"cmpxchg", 2, 0x0fb0, _, W|Modrm, Reg, Reg|Mem, 0 },
+{"cmpxchg8b", 1, 0x0fc7, 1, Modrm, Mem, 0, 0},
 {"mfence", 0, 0x0faef0, _, NoModrm, 0, 0, 0 },
 {"lfence", 0, 0x0faee8, _, NoModrm, 0, 0, 0 },
 {"sfence", 0, 0x0faef8, _, NoModrm, 0, 0, 0 },
@@ -115,6 +116,7 @@ template i386_optab[] = {
 {"invlpg", 1, 0x0f01, 7, Modrm, Mem, 0, 0},
 {"wbinvd", 0, 0x0f09, _, NoModrm, 0, 0, 0},
 {"rdtsc", 0, 0x0f31, _, NoModrm, 0, 0, 0},
+{"cpuid", 0, 0x0fa2, _, NoModrm, 0, 0, 0},
 {"pause", 0, 0xf390, _, NoModrm, 0, 0, 0},
 {"cmc", 0, 0xf5, _, NoModrm, 0, 0, 0},
 {"lahf", 0, 0x9f, _, NoModrm, 0, 0, 0},

@@ -383,3 +383,26 @@ bash tools/check-x86-coupling.sh   # 必须 9 项 PASS / coupling gate: OK
   - 新内核 + 新 ld 重打 ISO（`build_iso.ps1`，143,661,056 字节）。
 - **实测结果**：1.5 GiB 盘 + 新 ISO 启动成功；`TMPDIR=/mnt/tmp /bin/make -f makefile.clr link` 不再报 `multiply defined`，进入最终链接；`/tmp/link.log`（125,468 字节）报 **1,269 处未定义引用 / 542 个唯一未定义符号**（如 `_main`、CryptoAPI `Crypt*`、`GetProcAddress`、`IID_IEEMemoryManager`、`PAL_*`、`FastInterlock*`、`CLRVectoredExceptionHandlerShimX86...`、`LazyMachStateCaptureState` 等）。日志已抽到 `build/guest_artifacts/diag/link15b.log`。
 - **下一步**：逐个/分类补链接期未定义符号（PAL 未覆盖的 Win32 API 桩、`_main` 入口、`libedgrt.a`/`librotor_pal.a` 缺失成员与 C++ runtime 符号），把未定义降到 0，产出 `/mnt/tmp/cee_wks`；之后进入 `bcl` 托管编译（`hello.cs`）。VM 已硬停，盘 `build/boot.jlfs`（1.5 GiB）保留全部 247 `.o`，重打盘前先备份。
+
+#### F. S576-15/16 已完成（2026-12-19 03:52）：wave 1 全部编过（303 对象），链接未定义降至 379 处/215 个符号
+
+- **wave 1 构建驱动**：`build/build_more.sh`（客机内 `/bin/sh /mnt/edg30/build_more.sh`）分三步：`make -k -f makefile.more`（pal C++ 5、palrt 25+guid 1、IDL 15、vm/i386 C++ 7、GAS 汇编 3）→ `make -j6 -k -f makefile.clr DIRS="vm/i386"`（7/7）→ `sh link_cee.sh`（303 对象分 13 个 `ld -r` 分片再最终链接）。
+- **wave 1 修复清单**（本轮新增，均已落到盘上/工具）：
+  1. `tools/patch_vm_asm.py`：`ASMFUNC` 展开不再同行放 `.globl`/分号；`fst/fstp/fld` 加 `s/l` 后缀（`fsts/fstpl/fldl`）；`tools/strip_asm_comments.py` 去掉 `vm/i386/*.s`、`asmconstants.h`、`inc/switches.h` 的 `//` 注释（客机 cpp 2.3.3 不支持）。
+  2. 客机 `as`：`rootfs_overlay/usr/as/config/i386-opcode.h` 增加 `cmpxchg8b`、`cpuid`；重建 `rootfs_overlay/usr/bin/as`（217,444 字节）并重打 ISO（`out/BSD45-ELF-x86.iso`）。
+  3. 客机 cpp 宏展开会在参数替换的 `:` 前插空格、把多行宏体压成一行（`;` 分隔）；`gas 1.38` 不认 `name :`（`invalid character '_' in opcode`）。处理：`asmhelpers.s`/`gmsasm.s` 的 `ASMFUNC(...)` 调用改成显式 `.globl _X` + `_X:` 两行；`jithelp.s` 的 `WriteBarrierHelper(EAX..EBP)`、`UniversalWriteBarrierHelper`、`ByRefWriteBarrierHelper` 三组宏调用用客机 cpp 展开结果重新规范成显式汇编并内联（9 处标签），其余宏保留但不再调用。
+  4. `build/pal-c89/unix/debug/debug.cpp`：EDG 不支持 `((int*)p)++` 强转左值 → 改为指针变量显式 `+sizeof(int)`；`PAL_PTRACE` 在 BSD45 无 ptrace，提供 `ptrace_not_configured_for_this_platform()` 桩（`errno=ENOSYS; return -1`）；`PAL_PTRACE(..., 1, 0)` 改 `(void*)1`。
+  5. `build/pal-c89/unix/loader/modulename.cpp`：`PAL_dladdr` 在静态链接 BSD45 上无 `dladdr`/`Dl_info`，直接返回 NULL。
+  6. `build/pal-c89/unix/map/virtual.cpp`：`mmap/munmap/mprotect` 参数统一显式转 `(caddr_t)`（EDG 严格 C++ 类型检查）。
+  7. 之前已修：`palinternal.h` 的 `#undef wchar_t` 包 `#ifndef __EDG__`、`dbgmsg.h` 变参宏条件加 `defined(__EDG__)`、`--variadic_macros --no_wchar_t_keyword`、`makefile.more` 补 `-D_X86_ -DUNICODE -DUNICODE`、`gen_link_cee.py` 对象名切片。
+- **实测（第 7 轮）**：`MORE_RC=0`、`I386_RC=0`，wave 1 目标全过（`/tmp/more_make.out`：`MORE objects: pal=5 palrt=26 idl=15 asm=3`）；`LINK_RC=1`，`/tmp/link_more.log` 385 行 → **379 处未定义引用 / 215 个唯一符号**（已抽到 `build/guest_artifacts/diag/w7_link_more.log`，解析清单 `build/undef_w7.txt`）。
+- **未定义符号分类（下一波）**：
+  - NLS/classlibnative：`COMNlsInfo::*`、`COMDouble::*`、`InternalCasingHelper::*`、`CultureData` 等（约 60 个，`clr/src/classlibnative/`）。
+  - metadata：`CMiniMdBase::*`、`MetaDataGetDispenser`、`GetMetaDataPublicInterfaceFromInternal`、`MD_IndexOffset_ASM` 等（`clr/src/md/`）。
+  - IPC/perf：`IPCReaderInterface`/`IPCWriterInterface`/`IPCFuncCallSource`、`PerfCounters::*`、`COMNlsInfo` 的 perf 计数器。
+  - fusion/shim：`CreateAssemblyNameObject`、`PreBindAssembly`、`ExplicitBind`、`CreateAssemblyCache`、`LoadLibraryShim`、`GetCORSystemDirectory` 等（`clr/src/fusion`、`dlls/mscoree`）。
+  - debug：`CorDBGetInterface`、`CopyPDBs`、`CreateICeeFileGen`、`CreateICeeGen` 等。
+  - gmalloc/gc：`gmallocHeap::wsbrk/gcleanup`（含 `__Q2_3WKS` 版本）、`_g_EnableSIS`、`MethodTable_m_pEEClass` 等 `*_ASM`/字段偏移符号。
+  - libc/posix 缺口：socket 系列（`socket/bind/listen/accept/connect/send/recv/sendto/recvfrom/setsockopt/getsockopt/shutdown/getsockname/getpeername/gethostname/gethostbyname/gethostbyaddr/inet_addr`）、`select/waitpid/sched_yield/mkfifo/ptrace/sync/putenv/realpath/setlocale/toupper/strtok_r/ctime_r/localtime_r/localeconv/fgetpos/fsetpos/getw/putw/mbtowc/wctomb/getcontext`、`va_start/va_end`、math 函数（`ceil/floor/fmod/finite/pow/log/log10/exp/sin/...`）、pthread 缺口（`pthread_attr_*`、`pthread_cleanup_*`、`pthread_cond_timedwait`、`pthread_continue/suspend/getschedparam/setschedparam`）。
+  - C++ runtime：`__cmpdi2`/`__ucmpdi2`、`_main`（以及 `___vtbl__13FuncEvalFrame` 等 vtable/构造）。
+- **下一步**：按组件补编/补桩，先补 `classlibnative` + `ipcman`/`fusion`/`md`/`debug` 等源码，再补 libc 与 C++ runtime 桩，重链直到 0 未定义，产出 `/mnt/tmp/cee_wks`；然后进入 `bcl` 托管编译与 `hello.cs`。VM 已硬停；`build/boot.jlfs` = `edg30s11.jlfs` 仍含本轮所有产物与日志。

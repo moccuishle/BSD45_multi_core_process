@@ -1,0 +1,53 @@
+#!/usr/bin/env python3
+"""Generate build/link_cee.sh: partial-link (ld -r, 24 objs each) all CLR /
+PAL / palrt / asm objects into /mnt/tmp/cee_partial.o, then gcc-link with
+libedgrt.a + librotor_pal.a into /mnt/tmp/cee_wks.
+
+Object lists are derived from the tracked source tree so the script always
+matches what the guest makefiles produce.
+"""
+import os, glob
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+def host(*p): return os.path.join(ROOT, *p)
+
+objs = []
+objs += sorted('/mnt/tmp/clr/utilcode/%s.o' % os.path.basename(p)[:-2]
+               for p in glob.glob(host('build', 'guest_artifacts', 'objs', 'utilcode', '*.o')))
+objs += sorted('/mnt/tmp/clr/vm/%s.o' % os.path.basename(p)[:-2]
+               for p in glob.glob(host('build', 'guest_artifacts', 'objs', 'vm', '*.o')))
+# wave 1: vm/i386 C++ (makefile.clr DIRS=vm/i386)
+for f in sorted(glob.glob(host('rootfs_overlay', 'usr', 'shared-source-cli-2.0-master', 'clr', 'src', 'vm', 'i386', '*.cpp'))):
+    objs.append('/mnt/tmp/clr/vm/i386/%s.o' % os.path.basename(f)[:-4])
+# wave 1: vm/i386 GAS asm
+for f in ('asmhelpers', 'jithelp', 'gmsasm'):
+    objs.append('/mnt/tmp/more/asm/%s.o' % f)
+# wave 1: PAL C++ modules
+for f in ('unix/debug/debug', 'unix/exception/cpp_exceptions', 'unix/loader/module',
+          'unix/loader/modulename', 'unix/map/virtual'):
+    objs.append('/mnt/tmp/more/pal/%s.o' % f)
+# wave 1: palrt
+src = host('rootfs_overlay', 'usr', 'shared-source-cli-2.0-master', 'palrt', 'src')
+for f in sorted(glob.glob(os.path.join(src, '*.cpp'))):
+    objs.append('/mnt/tmp/more/palrt/src/%s.o' % os.path.basename(f)[:-4])
+objs.append('/mnt/tmp/more/palrt/static/guid.o')
+# wave 1: prebuilt MIDL IID tables
+idl = host('rootfs_overlay', 'usr', 'shared-source-cli-2.0-master', 'prebuilt', 'idl')
+for f in sorted(glob.glob(os.path.join(idl, '*_i.c'))):
+    objs.append('/mnt/tmp/more/idl/%s.o' % os.path.basename(f)[:-2])  # .c -> stem
+
+lines = ['#!/bin/sh', 'set -e', 'echo LINK_STAGE1', 'cd /mnt/edg30']
+CH = 24
+parts = []
+for i in range(0, len(objs), CH):
+    part = '/mnt/tmp/ldpart_%02d.o' % (i // CH)
+    parts.append(part)
+    lines.append('TMPDIR=/mnt/tmp /usr/bin/ld --allow-multiple-definitions -r -o %s %s'
+                 % (part, ' '.join(objs[i:i+CH])))
+lines.append('echo LINK_STAGE2')
+lines.append('TMPDIR=/mnt/tmp /usr/bin/ld --allow-multiple-definitions -r -o /mnt/tmp/cee_partial.o ' + ' '.join(parts))
+lines.append('echo LINK_STAGE3')
+lines.append('TMPDIR=/mnt/tmp /usr/bin/gcc -Wl,--allow-multiple-definitions /mnt/tmp/cee_partial.o /mnt/edg30/libedgrt.a /mnt/sscli/pal-c89/unix/librotor_pal.a -o /mnt/tmp/cee_wks')
+lines.append('echo LINK_OK')
+open(host('build', 'link_cee.sh'), 'w', newline='\n').write('\n'.join(lines) + '\n')
+print('objects', len(objs), 'parts', len(parts))

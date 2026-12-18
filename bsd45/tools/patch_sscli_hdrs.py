@@ -192,6 +192,21 @@ EDITS = [
      "    m_StringToEntryHashTable =  new EEUnicodeStringLiteralHashTable ();\n"
      "    pMemoryPool.SuppressRelease();\n"
      "    m_MemoryPool=pMemoryPool;\n"),
+    # S576-15 (link wave 1): vm/i386 sources had never been through EDG.
+    ("clr/src/vm/i386/jitinterfacex86.cpp",
+     "    DWORD       nNewStackArgs;\n    DWORD       nOldStackArgs;\n    DWORD       newStackArgs[0];\n",
+     "    DWORD       nNewStackArgs;\n    DWORD       nOldStackArgs;\n    DWORD       newStackArgs[1]; /* EDG: zero-length array not supported; flexible tail */\n"),
+    # MSVC accepted `case pArrayOpScript->LOADADDR:` (member-access syntax for an
+    # unscoped enum constant); ISO C++ requires the enum name.
+    ("clr/src/vm/i386/stublinkerx86.cpp",
+     "        case pArrayOpScript->LOADADDR:\n",
+     "        case ArrayOpScript::LOADADDR:\n"),
+    ("clr/src/vm/i386/stublinkerx86.cpp",
+     "        case pArrayOpScript->LOAD:\n",
+     "        case ArrayOpScript::LOAD:\n"),
+    ("clr/src/vm/i386/stublinkerx86.cpp",
+     "        case pArrayOpScript->STORE:\n",
+     "        case ArrayOpScript::STORE:\n"),
 ]
 
 
