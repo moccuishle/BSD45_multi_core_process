@@ -12,12 +12,18 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 def host(*p): return os.path.join(ROOT, *p)
 
 objs = []
-objs += sorted('/mnt/tmp/clr/utilcode/%s.o' % os.path.basename(p)[:-2]
-               for p in glob.glob(host('build', 'guest_artifacts', 'objs', 'utilcode', '*.o')))
-objs += sorted('/mnt/tmp/clr/vm/%s.o' % os.path.basename(p)[:-2]
-               for p in glob.glob(host('build', 'guest_artifacts', 'objs', 'vm', '*.o')))
+# CLR utilcode + vm: all *.cpp the way makefile.clr picks them, independent of
+# any host-side build/guest_artifacts snapshot (fresh-clone recovery).
+CLRROOT = host('rootfs_overlay', 'usr', 'shared-source-cli-2.0-master', 'clr', 'src')
+UTIL_SKIP = ('overrides.cpp', 'securitywrapper.cpp', 'tls.cpp')
+for f in sorted(glob.glob(os.path.join(CLRROOT, 'utilcode', '*.cpp'))):
+    if os.path.basename(f) not in UTIL_SKIP:
+        objs.append('/mnt/tmp/clr/utilcode/%s.o' % os.path.basename(f)[:-4])
+for f in sorted(glob.glob(os.path.join(CLRROOT, 'vm', '*.cpp'))):
+    if os.path.basename(f) not in ('gcee.cpp', 'gcsmp.cpp'):
+        objs.append('/mnt/tmp/clr/vm/%s.o' % os.path.basename(f)[:-4])
 # wave 1: vm/i386 C++ (makefile.clr DIRS=vm/i386)
-for f in sorted(glob.glob(host('rootfs_overlay', 'usr', 'shared-source-cli-2.0-master', 'clr', 'src', 'vm', 'i386', '*.cpp'))):
+for f in sorted(glob.glob(os.path.join(CLRROOT, 'vm', 'i386', '*.cpp'))):
     objs.append('/mnt/tmp/clr/vm/i386/%s.o' % os.path.basename(f)[:-4])
 # wave 1: vm/i386 GAS asm
 for f in ('jithelp', 'gmsasm'):
@@ -69,5 +75,9 @@ lines.append('TMPDIR=/mnt/tmp /usr/bin/ld --allow-multiple-definitions -r -o /mn
 lines.append('echo LINK_STAGE3')
 lines.append('TMPDIR=/mnt/tmp /usr/bin/gcc -Wl,--allow-multiple-definitions /mnt/tmp/cee_partial.o /mnt/edg30/libedgrt.a /mnt/sscli/pal-c89/unix/librotor_pal.a -o /mnt/tmp/cee_wks')
 lines.append('echo LINK_OK')
-open(host('build', 'link_cee.sh'), 'w', newline='\n').write('\n'.join(lines) + '\n')
+data = '\n'.join(lines) + '\n'
+for sub in (('build', 'link_cee.sh'), ('rootfs_overlay', 'usr', 'edg30', 'link_cee.sh')):
+    dest = host(*sub)
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    open(dest, 'w', newline='\n').write(data)
 print('objects', len(objs), 'parts', len(parts))

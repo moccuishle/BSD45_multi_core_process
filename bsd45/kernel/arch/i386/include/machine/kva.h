@@ -27,7 +27,8 @@
  *   0xFC000000  KSTACK_VA / KVA_KSTACK        16 MB, 1024 x 16 KB
  *   0xFE300000  KVA_SCRATCH_BASE              384 KB, 16 CPUs x 6 pages
  *   0xFE370000  KVA_ZCOMP                     64 pages (128 slots / 2) = 256 KB
- *   0xFE400000  KVA_CD_IMAGE                  4 MB (code comment)
+ *   0xFB400000  KVA_CD_IMAGE                  12 MB (S576: moved here from
+ *                                             0xFE400000, was 4 MB)
  *   0xFE500000  KVA_AIO                       NAIO pages
  *   0xFE600000  KVA_TMPFS                     16 pages per tmpfs node
  *   0xFE700000  KVA_URING                     one page per uring slot
@@ -70,7 +71,42 @@
 #define	KVA_VGA_TEXT_COLOR	0xFE0B8000u	/* KERNBASE + 0xB8000 */
 #define	KVA_VGA_TEXT_MONO	0xFE0B0000u	/* KERNBASE + 0xB0000 */
 
-#define	KVA_CD_IMAGE		0xFE400000u	/* up to 4 MB */
+/*
+ * S576: the CD image window used to be 0xFE400000..0xFE500000 (4 MB, one
+ * PDE 0x3f9).  A 4 MB cap rejected any larger image with ENOMEM in
+ * cd_map() - cee_wks (SSCLI CLR host) is 9.4 MB, so /mnt/tmp/cee_wks died
+ * with sh's "not enough memory" before its first instruction ran.  (The
+ * vmparam.h MAXTSIZ value was suspected first, but nothing in the exec
+ * path reads it.)  The window now sits in the free gap between the
+ * process table (0xFB000000, ends 0xFB1CA000) and the kstack pool
+ * (0xFC000000): 12 MB at a 4 MB aligned base, PDEs 0x3ed..0x3ef, all
+ * inside the 0x3ec..0x3fd range pmap_as_create() copies into every user
+ * directory.
+ *
+ * The three PDEs must exist in kernel_pmap->pm_pdir before the first user
+ * page directory is created: pmap_as_create() snapshots the PDE slots, and
+ * syscalls/exec keep running on the caller's CR3 (no kernel CR3 switch).
+ * cd_map() therefore pre-opens the two upper PDEs (slots 1 and 2) at its
+ * first call, which is always the boot exec of /sbin/init, before
+ * build_image()/user_pd_create().  pmap_as_kern_map() only allocates a PT
+ * when the PDE is empty, so later growth of cd_mapped() fills PTEs in the
+ * same, already shared, page tables.
+ * 中文：S576：CD 映像窗口原在 0xFE400000..0xFE500000（4MB，单个 PDE 0x3f9）。
+ * cd_map() 的 4MB 上限会让更大的映像直接 ENOMEM——cee_wks（SSCLI CLR 宿主）
+ * 有 9.4MB，在第一条指令之前就被 sh 报 "not enough memory"。（先怀疑的
+ * vmparam.h MAXTSIZ 在 exec 路径里根本没被读取。）窗口现移到进程表
+ * (0xFB000000，止于 0xFB1CA000) 与内核栈池 (0xFC000000) 之间的空档：
+ * 4MB 对齐基址、12MB，PDE 为 0x3ed..0x3ef，全部落在 pmap_as_create()
+ * 会拷进每个用户页目录的 0x3ec..0x3fd 范围内。
+ * 这三个 PDE 必须在第一个用户页目录创建之前就存在于 kernel_pmap->pm_pdir：
+ * pmap_as_create() 只是快照 PDE 槽，而系统调用/exec 一直在调用者 CR3 下运行
+ * （不切内核 CR3）。因此 cd_map() 在第一次调用时（必然是启动时 exec
+ * /sbin/init，早于 build_image()/user_pd_create()）就预先开好上面两个 PDE
+ * （槽 1、2）；pmap_as_kern_map() 只在 PDE 为空时才分配新页表，所以之后
+ * cd_mapped() 的增长只是往同一批已共享的页表里填 PTE。
+ */
+#define	KVA_CD_IMAGE		0xFB400000u	/* S576: 12 MB window, 4 MB aligned */
+#define	KVA_CD_IMAGE_SIZE	(12u * 1024 * 1024)
 #define	KVA_AIO			0xFE500000u
 #define	KVA_TMPFS		0xFE600000u
 #define	KVA_URING		0xFE700000u

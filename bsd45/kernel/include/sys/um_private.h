@@ -187,7 +187,7 @@
 #define	PROT_READ	0x01
 #define	PROT_WRITE	0x02
 #define	PROT_EXEC	0x04
-#define	MMAP_MAXLEN	0x400000	/* 4 MB per mapping */
+#define	MMAP_MAXLEN	0x4000000	/* 64 MB per mapping (S576: was 4 MB) */
 #define	NMAP		KPROC_NMAP
 
 /* struct kvma / struct kfd are defined in sys/kproc.h (via sys/kprocess.h). */

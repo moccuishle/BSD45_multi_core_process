@@ -25,26 +25,35 @@
 #define HIGHPAGES	UPAGES
 
 /*
- * Virtual memory related constants, all in bytes
+ * Virtual memory related constants, all in bytes.
+ * S576: raised on user request from 6 MiB / 6 MiB / 32 MiB / 512 KiB /
+ * 32 MiB to 128 MiB / 128 MiB / 512 MiB / 8 MiB / 64 MiB.  MAXSSIZ is now
+ * its own 64 MiB value, no longer MAXDSIZ.  Kept in sync with
+ * kernel/arch/i386/include/machine/vmparam.h (the kernel copy).
+ * 中文：S576 按用户要求上调：MAXTSIZ 128 MiB、DFLDSIZ 128 MiB、MAXDSIZ 512 MiB、
+ * DFLSSIZ 8 MiB、MAXSSIZ 64 MiB（原 6 MiB / 6 MiB / 32 MiB / 512 KiB / 32 MiB）。
+ * MAXSSIZ 现为独立的 64 MiB，不再等于 MAXDSIZ。与 kernel/arch/i386/include/
+ * machine/vmparam.h 保持一致。
  */
-#define	MAXTSIZ		(6*1024*1024)		/* max text size */
+#define	MAXTSIZ		(128*1024*1024)		/* max text size */
 #ifndef DFLDSIZ
-#define	DFLDSIZ		(6*1024*1024)		/* initial data size limit */
+#define	DFLDSIZ		(128*1024*1024)		/* initial data size limit */
 #endif
 #ifndef MAXDSIZ
-#define	MAXDSIZ		(32*1024*1024)		/* max data size */
+#define	MAXDSIZ		(512*1024*1024)		/* max data size */
 #endif
 #ifndef	DFLSSIZ
-#define	DFLSSIZ		(512*1024)		/* initial stack size limit */
+#define	DFLSSIZ		(8*1024*1024)		/* initial stack size limit */
 #endif
 #ifndef	MAXSSIZ
-#define	MAXSSIZ		MAXDSIZ			/* max stack size */
+#define	MAXSSIZ		(64*1024*1024)		/* max stack size */
 #endif
 
 /*
  * Default sizes of swap allocation chunks (see dmap.h).
  * The actual values may be changed in vminit() based on MAXDSIZ.
- * With MAXDSIZ of 16Mb and NDMAP of 38, dmmax will be 1024.
+ * (The historical example "MAXDSIZ of 16Mb and NDMAP of 38 -> dmmax 1024"
+ * is kept for reference; MAXDSIZ is 512 MiB in this port now.)
  */
 #define	DMMIN	32			/* smallest swap allocation */
 #define	DMMAX	4096			/* largest potential swap allocation */

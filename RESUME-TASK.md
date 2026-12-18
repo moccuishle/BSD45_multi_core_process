@@ -1,11 +1,13 @@
 # BSD45 任务恢复文本（全项目唯一恢复入口）
 
-> ## ★ 唯一恢复入口（2026-12-17 整理，2026-12-18 更新）
+> ## ★ 唯一恢复入口（2026-12-17 整理，2026-12-19 更新）
 >
 > 新机器只读本文件即可恢复。**当前未完成的任务只有文末 `### ★ S576` 一处入口**
-> （2026-12-18 07:50 暂停断点：4 类 vm 兼容补丁已入库并验证；utilcode 54/54、
-> vm 39/193，共 **93/247 出 `.o`、0 失败**；已暂停，续跑只编剩余 154 个 vm 目标
-> → 链接 → `bcl`（C#，托管编译阶段）→ `hello.cs`）；
+> （2026-12-19 暂停断点：S576-20…22 已完成并入库——内核 CD 窗口/VM/mmap 修复、
+> 按用户指定值改 i386/amd64 `vmparam.h`、多核构建、PAL 静态运行期补丁、
+> wave3 `csharp/` 53 目标编过并链接出 `csc_wks`，可运行到 `Compile()`；
+> 未完成：`hello.cs` 编译仍报 `CS0001`/`CController::NoMemory`，`-help` 报
+> `E_OUTOFMEMORY`。续跑从文末 ★ S576 的 **I 节**开始，先跑 w66 取 OOM 诊断）；
 > §六 为全部**已完成任务**，一行一个（格式同 `S572` 行），完整细节看提交或
 > [`TASKDETAILS.md`](TASKDETAILS.md)。项目概览见 [`README.md`](README.md)。
 >
@@ -83,12 +85,18 @@
   （`build_iso.ps1`，内核固定 LBA 65536；VMware 用数据盘 `build\boot.jlfs`，由 `build\boot.vmdk` 指向）。
   **硬约束：所有客机编译必须在 BSD45 客机内完成**（宿主只负责构建内核/ISO/打包
   JLFS 盘与驱动 VM）。
+- **2026-12-19 暂停（S576-20…22）**：见 §六新增行与文末 ★ S576 **I 节（唯一恢复入口）**。
+  当前 `csc_wks` 已在客机内链接成功并能执行到 `compiler->Compile(NULL)`；`hello.cs`
+  编译报 `fatal error CS0001: message 1`（先怀疑 OOM）尚未完成，`-help` 返回
+  `E_OUTOFMEMORY`。本轮所有内核/工具/脚本补丁已入库；`shared-source-cli-2.0-master`
+  与 `4.4BSD-Lite2.tar` 不入库（下次由用户提供，脚本可重新打全补丁）。
 
 ### 二、下一步
 
-只做文末 `### ★ S576` 列出的未完成项（补丁与 utilcode 54/54 已就绪，vm 已出 39/193
-且 0 失败；先续跑剩余 154 个 vm 目标到 193/193，再补链接阶段 → `bcl` 托管编译 →
-`hello.cs`）。
+只做文末 `### ★ S576` 列出的未完成项（当前断点见 **I 节**：`csc_wks` 已链接并运行到
+`Compile`，先跑 w66 抓 `CController::NoMemory lastErr` 与内核 `mmap: ENOMEM` 诊断，
+修掉 `Compile` 的 OOM/CS0001，再处理 `-help` 的 `E_OUTOFMEMORY` 与 mscorlib 引用，
+目标 `csc_wks` 实际编出 `hello.exe`）。
 
 ### 三、构建与验证（判据）
 
@@ -149,7 +157,14 @@ bash tools/check-x86-coupling.sh   # 必须 9 项 PASS / coupling gate: OK
 - S576-9：CLR utilcode 批量 **54/54 出 `.o`**（新增 `c89inc/stdarg.h` 修 gcc 2.3.3 `__builtin_next_arg()`；`mdfileformat.h pVersion[1]`、util 跳过 MSVC `__asm`、stgpool 跳过 `_msize/_expand`；排除 3 个 Win32-only 源 `overrides`/`securitywrapper`/`tls`）（`b6a4dfc`，2026-12-18）
 - S576-10：阶段 D 扩 `DIRS=utilcode vm` 基线：`makefile.clr` 加 vm/vm-i386/classlibnative/md/xmlparser/fusion/debug 头文件 `-I` 与 order-only `mkdirb` 规则，重打数据盘（`extra-sscli-now.txt` 只含 cfe/libedgrt.a）；VM 4 核实跑 `spinlock.cpp` 得 17 错，归 4 类（缺 `DEBUGGING_SUPPORTED`/`CONTRACTS_DISABLED`/`PROFILING_SUPPORTED` 宏、零长/柔性数组 `[0]`/`[]`、`#pragma pack` 被 cfe 报 unrecognized 致 `C_ASSERT(offsetof)` 失败、`threads.h` `__stdcall` 与 `eepolicy.h` 声明冲突）；未通过，留作下一恢复断点（2026-12-18）
 - S576-11：阶段 D vm 批量第一阶段通过：4 类 vm 兼容补丁全部加入 `tools/patch_sscli_hdrs.py`（`DEBUGGING_SUPPORTED`/`CONTRACTS_DISABLED`/`PROFILING_SUPPORTED`/`ENABLE_PERF_COUNTERS`/`GC_SMP`/`FJITONLY` 宏；零长/柔性数组改 `[1]`、零尺寸 pad 数组条件化/`[1]`、`method.hpp` 零尺寸成员 `#if` 包住；`#pragma pack` 的 `C_ASSERT(offsetof)` 对 `__EDG__` 屏蔽；`__stdcall` 去掉并统一 `extern "C"` 函数指针 typedef）；`makefile.clr` 改单规则「cfe→gcc 一次完成并即删 `.int.c`、成功删日志」；`vm_pipe_run.py` 加 `--wait-pipe-ms`；512 MiB 精简打盘清单（`tools/sscli_build/tree-sscli-slim.txt` 87.7 MB 源码、余 449 MB，`extra-sscli-now.txt`）；客机 6 核实测 **utilcode 54/54 + vm 39/193 = 93/247 出 `.o`、0 失败**，暂停于 6 个在编 vm 目标；新增 `tools/vm_progress/` 实时 HTML 计数看板（`serve_progress.py`/`monitor_progress.py`/`report_vm.py`/`vmbatch.txt`）（`1572ba6`、`ec228c0`，2026-12-18）
-- S576-12：阶段 D vm 193/193（utilcode 54/54），合计 **247/247 出 `.o`、0 失败**；新机器完整恢复（桌面 `shared-source-cli-2.0-master.zip` + `4.4BSD-Lite2.tar.gz` → `build/sscli-hdr`/`build/pal-c89`，宿主 16 线程 `build_all.ps1`，客机 6 vCPU `-j6`），客机内重建 `cfe` 1,449,928 B 与 `libedgrt.a` 42,436 B；修 4 个 vm 失败（`gcimpl.h` `friend struct ::alloc_context` 修 WKS `GCHeap` 抽象/不完整类型；`stackwalk.cpp` `C_ASSERT(FRAME_TOP != NULL)` 对 `__EDG__` 屏蔽；`stringliteralmap.cpp` 局部 holder 改名 `pMemoryPool`），补丁进 `tools/patch_sscli_hdrs.py`（33 处/23 文件，幂等）；`build_edg.sh`/`build_rt.sh`/`vmbatch.txt` 并行度改 `-j6`；首轮 243/247 后保留 243 个 `.o` 增量 44 秒补齐 4 个目标（2026-12-19）
+- S576-12：阶段 D vm 193/193（utilcode 54/54），合计 **247/247 出 `.o`、0 失败**；新机器完整恢复（桌面 `shared-source-cli-2.0-master.zip` + `4.4BSD-Lite2.tar.gz` → `build/sscli-hdr`/`build/pal-c89`，宿主 16 线程 `build_all.ps1`，客机 6 vCPU `-j6`），客机内重建 `cfe` 1,449,928 B 与 `libedgrt.a` 42,436 B；修 4 个 vm 失败（`gcimpl.h` `friend struct ::alloc_context` 修 WKS `GCHeap` 抽象/不完整类型；`stackwalk.cpp` `C_ASSERT(FRAME_TOP != NULL)` 对 `__EDG__` 屏蔽；`stringliteralmap.cpp` 局部 holder 改名 `pMemoryPool`），补丁进 `tools/patch_sscli_hdrs.py`（33 处/23 文件，幂等）；`build_edg.sh`/`build_rt.sh`/`vmbatch.txt` 并行度改 `-j6`；首轮 243/247 后保留 243 个 `.o` 增量 44 秒补齐 4 个目标（2026-12-19，`a777dd8`）
+- S576-13/14：扩盘 1.5 GiB（`KVA_JLFS_CG 0xFD800000` + `kern_table_alloc`，修 jlfs cg 位图 malloc 失败）+ `ld --allow-multiple-definitions` 保留首定义，链接通过重定义检查，降到 1,269 处/542 个未定义符号（2026-12-19，`8c5c27d`）
+- S576-15/16：wave 1 全量编过 303 对象（PAL C++ 5/palrt 26/IDL 15/vm-i386 7/asm 3；`patch_vm_asm.py`、`strip_asm_comments.py`、客机 as 增 `cmpxchg8b`/`cpuid`、PAL C++ 的 EDG 兼容补丁），链接未定义降至 379 处/215 个符号（2026-12-19，`510da88`）
+- S576-17/18：wave 2 128 对象 + extra_stubs + 2 asm 全过（unsafe.h 解除 41 个 `Dont_Use_*` 宏、debug/ee i386 `../stdafx.h`、dbghelpers.s 显式 GAS、ipcman/xmlparser 修补）；ld 大文件 alloca→xmalloc + 删重复字符串表，CLR 链接 **0 未定义** 产出 `cee_wks` 9.88 MB（2026-12-19，`2c9e620`）
+- S576-19：cee_wks 客机实测 + wave3（`csharp/` 编译器）staging；首次探测停在缺 `atlbase.h`（其中“MAXTSIZ 6MiB”归因已由 S576-20 更正：真因是 `cd_map()` 4 MB 上限）（2026-12-19，`d3f7c19`）
+- S576-20：内核 CD 映像窗口移到 `0xFB400000` 扩到 12 MB 并预开 PDE（`cd_open_pdes`，修 `cee_wks`/大 ELF `not enough memory`）；按用户指定值调整 `vmparam.h`：i386 `MAXTSIZ/DFLDSIZ=128 MiB, MAXDSIZ=512 MiB, DFLSSIZ=8 MiB, MAXSSIZ=64 MiB`，amd64 前三者 `32 GiB`、`DFLSSIZ=8 MiB, MAXSSIZ=512 MiB`（内核+libc 同步）；宿主构建并发上限 8、客机 6 vCPU `-j6`；`libc/include/stdarg.h` 修 gcc 2.3.3 `va_start` 独立定义（2026-12-19，本次提交）
+- S576-21：用户态 mmap 支撑 PAL 静态运行期：`MAP_FIXED` 匿名映射完全落在已有匿名 VMA 内时更新其 prot（修 `VirtualAlloc` commit）、`MMAP_MAXLEN=64 MB`、`KPROC_NMAP=64`、`vm_mmap.c` ENOMEM 诊断打印；`port_pal_bsd45.ps1` 补丁 (9)–(16)：静态 PAL 无 `.so`、无 passwd 回退 `/mnt/tmp`、PAL 配置目录移出 64KB tmpfs、无 FIFO 跳过 mkfifo 用普通文件、JLFS 无执行位视为可执行、PAL ASSERT/dbg 关闭、旁路 PAL 信号处理保留内核 fault dump、`__EDG__` 用 `__builtin_alloca`、PAL C++ `debug.cpp`（ptrace 桩/去强转左值++）、`modulename.cpp`（`PAL_dladdr` 返回 NULL）、`virtual.cpp`（mmap/munmap/mprotect 参数转 `caddr_t`）（2026-12-19，本次提交）
+- S576-22：wave3 `csharp/` 53 目标（sccomp 36 含 dllmain + shared 9 + unilib 6 + scc 2）编过并链接出 `csc_wks`（`tools/gen_link_csc.py`：cee_partial 在前、csc 对象在后让 scc `main` 胜出；`stubs/atlbase.h`+`ver.h`+`csc_stubs.c`（GetRealProcAddress/isxdigit/`__fixunsdfdi`/realpath/PAL_RegisterLibraryW）+`csc_ctors.c`（`tools/gen_csc_ctors.py` 扫 `__sti__` 调静态构造）；`patch_sscli_hdrs.py` 扩 csharp EDG 兼容/消息表回退/DllMain+`_Module.Init`/静态构造调用 + wave2 缺失补丁 unsafe.h/debug-ee/ipc/xmlparser/dbghelpers.s）；`csc_wks` 实跑到 `ParseCommandLine hr=0` → `Compile`，`hello.cs` 仍报 `CS0001`（未完成，见 I 节）（2026-12-19，本次提交）
 
 **更早（2026-12-11 ~ 2026-12-13）**
 
@@ -424,8 +439,92 @@ bash tools/check-x86-coupling.sh   # 必须 9 项 PASS / coupling gate: OK
 
 #### H. S576-19 进行中（2026-12-19 05:08）：cee_wks 运行实测 + wave3（C# 编译器 csharp/）首次探测
 
-- **运行实测**：客机内执行 `/mnt/tmp/cee_wks` 报 `not enough memory`（退出码 2），非链接问题——i386 内核 `vmparam.h` 的 `MAXTSIZ = 6 MiB`，而 cee_wks 的 text 约 7.9 MiB，`exec` 阶段即 `ENOMEM`。后续跑 CLR 宿主/hello 前需把 `kernel/arch/i386/include/machine/vmparam.h` 的 `MAXTSIZ`（及按需 `MAXDSIZ`）调大并重编内核+ISO（尚未做）。
+- **运行实测**：客机内执行 `/mnt/tmp/cee_wks` 报 `not enough memory`（退出码 2）。**【已更正，2026-12-19 S576-20】真因不是 MAXTSIZ 6 MiB，而是内核 `cd_map()` 的 4 MB 映像窗口上限；现窗口已移到 `0xFB400000` 并扩到 12 MB（见 §I）。**
 - **wave3 准备**：从桌面完整 SSCLI 树复制 `csharp/`（5.3 MB，226 文件；SSCLI 的 C# 编译器 sccomp/scc/shared/unilib/alink，纯 C++）与 `vscommon/`（42 KB 头）到 `rootfs_overlay/usr/shared-source-cli-2.0-master/`；`tools/sscli_build/tree-sscli-slim.txt` 追加 `/sscli/csharp`、`/sscli/vscommon` 两行。
 - 新增 `rootfs_overlay/usr/edg30/makefile.wave3`（55 个目标：sccomp 35 + shared 9 + unilib 6 + inc 3 + scc 2；CFE→gcc 同 wave2 模式，`BUILD=/mnt/tmp/wave3`）与 `build_wave3.sh`；重打 1.5 GiB 盘 `build/edg30s18.jlfs`（inodes 4455/16384，free 1.50 GB）并复制为 `build/boot.jlfs`。
 - **首次探测（`build/wave3a.log` / `diag/w3a_*`）**：`make -j6 -k -f makefile.wave3` 全部 TU 在 cfe 阶段同一处失败：`/mnt/sscli/csharp/inc/uniapi.h:26 catastrophic error: could not open source file "atlbase.h"`（PAL 的 `palrt/inc/atl.h` 提供了 `CComPtr/CComObject/CComModule/CAtlArray` 等，但缺 `atlbase.h` 与 `ATL::CComBSTR`）。日志 `build/guest_artifacts/diag/w3a_{alloc,symmgr,locks,utf,mempool}.int.c.clr.log`。
 - **下一步**：在 `rootfs_overlay/usr/edg30/stubs/` 增加 `atlbase.h` 兼容头（含 `atl.h` + 最小 `ATL::CComBSTR`：ctor/`m_str`/`Length/Empty/operator[]/operator=/+=/AssignBSTR/CopyTo` 等）并在 CFLAGS 加 `-DUNIAPI_NOATL -I/mnt/edg30/stubs`；逐轮清理 csharp 编译错误（Windows 头 shlwapi/oleauto/msxml 等预计需同类桩），然后链接出托管编译器、再编 bcl 与 hello.cs。VM 已硬停；`build/boot.jlfs` = `edg30s18.jlfs`（含全部 wave1/wave2 产物与 csharp 源）。
+
+#### I. S576-20…22 暂停断点（2026-12-19）：csc_wks 已链接并运行到 Compile；余 OOM/CS0001 与 hello.cs（唯一恢复入口从这里开始）
+
+**I.1 做到哪里了（已完成，均已入库）**
+- 内核/头文件：CD 映像窗口 12 MB @ `0xFB400000` + `cd_open_pdes()`（修 `cee_wks` not enough memory）；
+  i386 `vmparam.h`（内核+libc）`MAXTSIZ=DFLDSIZ=128 MiB, MAXDSIZ=512 MiB, DFLSSIZ=8 MiB, MAXSSIZ=64 MiB`；
+  amd64 `MAXTSIZ=DFLDSIZ=MAXDSIZ=32 GiB, DFLSSIZ=8 MiB, MAXSSIZ=512 MiB`；
+  用户态 mmap：`MAP_FIXED` 覆盖匿名 VMA 时更新 prot（PAL VirtualAlloc commit）、`MMAP_MAXLEN=64 MB`、`KPROC_NMAP=64`、
+  `vm_mmap.c` 两条 ENOMEM 诊断打印；宿主构建并发上限 8（`tools-find.ps1`），客机 6 vCPU `-j6`。
+- 运行期/构建：`libc/include/stdarg.h` 修 `va_start`；`port_pal_bsd45.ps1` 补 (9)–(16)（含 PAL C++ 3 个文件修复）；
+  `build/pal-c89` + 客机 `librotor_pal.a` 重建通过；wave1/wave2 链接产物 `cee_wks`、`cee_partial.o` 已有；
+  wave3 `csharp/` 53 对象编过并链接出 `csc_wks`（11.5 MB），静态构造 `csc_ctors.c`、`csc_stubs.c`、
+  `atlbase.h`/`ver.h` 就绪；`patch_sscli_hdrs.py` 现有 80 处/52 文件（含 wave2 缺失的 unsafe.h/debug-ee/ipc/xmlparser/dbghelpers.s）；
+  `makefile.more`/`build_more.sh`/`link_cee.sh`/`link_csc.sh` 已放进 `rootfs_overlay/usr/edg30/` 入库，新机器不再依赖 build/ 里的临时文件。
+- 客机实测（w65，`build/w65.log`）：`csc_wks -help` → `H_RC=1`，`csc: PrintHelp hr=8007000E`（E_OUTOFMEMORY，输出空白）；
+  `csc_wks -nologo -out:/mnt/tmp/hello.exe /mnt/edg30/hello.cs` → `ParseCommandLine hr=0` →
+  `fatal error CS0001: message 1` → `Compile hr=1`，`csc: catastrophic exc=0 code=00000000 addr=00000000`，`O_RC=1`。
+  （w53 的退出码 23 = `STATUS_NO_MEMORY` 低字节已由 mmap/KPROC_NMAP/DllMain 修复；现已真正走进 `Compile`。）
+- 已加但**尚未跑到**的新诊断：`kernel/vm/vm_mmap.c` 的 `mmap: ENOMEM limit ...` / `mmap: ENOMEM vma slots len=%x`；
+  `controller.cpp` 的 `csc: CController::NoMemory lastErr=%u`；`build_wave3.sh` 强制重编 `dllmain.o`/`controller.o`。
+  `tools/vm_progress/w66.txt` + `run_w55.sh` 已准备好，但启动后在 `W3_LINK` 阶段被暂停硬停（无新结论）；直接重跑即可。
+- 产物：最新内核 `build/bsd45.elf`、ISO `out/BSD45-ELF-x86.iso`（143,661,056 B）；`build/boot.jlfs` 为 1.5 GiB
+  （来自 `build/edg30s64.jlfs`，含全部已编译对象、`/tmp/cee_partial.o`、`librotor_pal.a`、源树）；`build/edg30s54.keep.jlfs` 备份。
+- **上传约定**：`shared-source-cli-2.0-master` 与 `4.4BSD-Lite2.tar` 由用户下次提供，不入库；所有补丁/构建脚本已入库。
+
+**I.2 本机续跑（最快）**
+1. 起监听（后台）+ 启动 VM（`bsd45/` 下）：
+   `python tools/vm_pipe_run.py --pipe bsd45_vm_serial --log build/w67.log --script-file tools/vm_progress/w66.txt --done W66Z_DONE --timeout 900 --wait-pipe-ms 30000 &`
+   然后 `"/c/Program Files (x86)/VMware/VMware Workstation/vmrun.exe" -T ws start "C:\Users\Administrator\Desktop\work\bsd45\build\vmware\bsd45\bsd45.vmx" nogui`。
+2. 完成后 `vmrun -T ws stop <vmx> hard`，看 `build/w67.log`：
+   - 若出现 `csc: CController::NoMemory lastErr=...` 或内核 `mmap: ENOMEM ...` → 按诊断修（重点检查 256 MB mmap 窗口
+     `49000000..59000000`、单进程 64 个 VMA 上限、64 MB 单映射上限、PAL PageHeap 4 MB arena/VirtualAlloc 失败）。
+   - 若无 OOM 打印仍是 `CS0001` → 说明不是 OOM：检查 `compilerhost.cpp` 里 catastrophic 路径，
+     在 `CController`/`CCompiler::Compile` 入口加阶段打印定位哪一步返回失败。
+3. 同时查 `-help`: `PrintHelp` 返回 `E_OUTOFMEMORY`（`scc/scc.cpp` 中调 `ConsoleOutput::PrintOption*`），可能是同一 OOM 根因，
+   也可能是消息 DLL/选项表分配失败；与上一步共用诊断。消息文本缺失暂由 `FormatErrorIdW` 占位 `message N`（cscui 卫星未编）。
+4. `Compile` 跑通后还会面临 **mscorlib 引用**：目前无 `mscorlib.dll`（只有 `prebuilt/asmmeta/mscorlib.asmmeta`）。
+   需先试 `/nostdlib` 或让编译器接受 `asmmeta`/最小引用；若必须 `mscorlib.dll`，再走 `clr/src/bcl`（811 个 .cs）托管编译。
+5. 成功后清理噪声调试打印（`namemgr.cpp` 每条 kw 打印等，可保留关键行）与选留 `SEHInitializeSignals` 旁路，回归 `test_csc.sh`，
+   更新 §六并按约定推送 `origin main` + `alloc main`。
+
+**I.3 新机器从仓库恢复（源码树由用户提供，不入库）**
+1. 按 §〇 克隆装工具链；把桌面 `shared-source-cli-2.0-master` 放到 `bsd45/rootfs_overlay/usr/shared-source-cli-2.0-master`，
+   `4.4BSD-Lite2.tar.gz` 用 `tools/mk_hdr_lite2.py --tar <tar> --libc libc/include --out build/sscli-hdr` 生成 `build/sscli-hdr`。
+2. 宿主 `bsd45/` 下（python 用 workbuddy 3.13 并放到 PATH 最前）：
+   ```
+   python tools/patch_sscli_hdrs.py                     # 52 文件补丁（幂等）
+   python tools/patch_vm_asm.py && python tools/strip_asm_comments.py
+   powershell -NoProfile -ExecutionPolicy Bypass -File tools\port_pal_bsd45.ps1 -Src rootfs_overlay\usr\shared-source-cli-2.0-master\pal
+   python tools/gen_link_cee.py && python tools/gen_link_csc.py
+   powershell -NoProfile -ExecutionPolicy Bypass -File build_kernel.ps1
+   powershell -NoProfile -ExecutionPolicy Bypass -File build_iso.ps1
+   ```
+   （`tree-sscli-slim.txt` 已含 `/sscli/csharp`、`/sscli/vscommon`；`rootfs_overlay/usr/edg30/` 已含 `makefile.more`/`build_more.sh`/
+   `link_*.sh`/stubs。打 1.5 GiB 盘：`mk_ksrc_jlfs.ps1 -Src rootfs_overlay\usr\edg30 -Dest /edg30 -TreeFile tools\sscli_build\tree-sscli-slim.txt
+   -ExtraFile tools\sscli_build\extra-sscli-now.txt -Out build\edg30s.jlfs -Size 1610612736 -Ipg 16384`，`boot.vmdk` 用 `RW 3145728 FLAT "boot.jlfs" 0`、cylinders 3120；
+   `extra-sscli-now.txt` 的 cfe/libedgrt.a 在下一步客机内生成。）
+3. 客机内顺序执行（6 vCPU `-j6`，`TMPDIR=/mnt/tmp`）：
+   - `cd /mnt/edg30 && sh build_edg.sh && sh build_rt.sh`（生成 cfe/libedgrt.a）
+   - `cd /mnt/sscli/pal-c89/unix && rm -f librotor_pal.a && TMPDIR=/mnt/tmp /bin/make -j6 -f makefile.bsd45`
+   - `cd /mnt/edg30 && TMPDIR=/mnt/tmp /bin/make -j6 -k -f makefile.clr`（247 对象）
+   - `sh /mnt/edg30/build_more.sh`（wave1：PAL C++/palrt/IDL/vm-i386/asm + 链接出 cee_wks）
+   - `sh /mnt/edg30/build_wave2.sh`（wave2 + 重链 cee_wks）
+   - `sh /mnt/edg30/build_wave3.sh`（wave3 53 对象 + csc_stubs/csc_ctors + 链接出 csc_wks）→ `sh /mnt/edg30/test_csc.sh`
+   （`stubs/csc_ctors.c` 已入库；若源变更需重生成，先从客机抽回 `/tmp/cee_partial.o` 与 `/tmp/wave3` 到 `build/guest_artifacts/diag/w17_cee_partial.o`
+   与 `build/guest_artifacts/wave3objs/`，再 `python tools/gen_csc_ctors.py`。）
+4. 验收终态：`csc_wks -nologo -out:/mnt/tmp/hello.exe /mnt/edg30/hello.cs` 退出 0 且产出 `hello.exe`（当前尚未达到）。
+
+**I.4 本轮新坑（恢复躲开）**
+| 坑 | 真相与处置 |
+|---|---|
+| `csc_wks` 报 `not enough memory` | 不是 MAXTSIZ；内核 `cd_map()` 旧 4 MB 上限，窗口已 12 MB @ `0xFB400000`，改动必须重编内核+ISO |
+| `ksh`/PAL 退出码 23 | `STATUS_NO_MEMORY`（0xC0000017）低字节；根因是 `VirtualAlloc` commit 的 `mmap(MAP_FIXED)` 被内核拒绝，已改为更新匿名 VMA prot |
+| PAL_LibRotorPalName 找不到 `.so` / getpwuid NULL / `/tmp` 太小 | `port_pal_bsd45.ps1` 补丁 (9)(10)(10b) 已处理；配置目录必须在 `/mnt/tmp` |
+| `mkfifo` 失败 / JLFS 无执行位 / `ASSERT` 打印 SIGSEGV | 补丁 (11)(12)(13)(14)；`PAL_DISABLE_ASSERTS=1`，信号处理旁路保留内核 fault dump |
+| `_alloca` 崩溃（va 0x49044000） | csharp `cscommon.h` 与 pal `rotor_pal.h` 对 `__EDG__` 映射 `__builtin_alloca`；stubs 里旧 `alloca` 返回悬垂栈指针 |
+| `csc_wks` 静默无输出/退出 1 | `scc.cpp` main 胜出需 `cee_partial.o` 在前、csc 对象在后（guest ld 保留最后定义）；`ConsoleOutput::Initialize` 允许 `m_hinstMessages=0`，`FormatErrorIdW` 输出占位 `message N` |
+| `DllMain` 未跑致 `CTableImpl::m_pPool==NULL` | `sccomp.cpp` 创建工厂前显式调 `DllMain(0,1,0)`，`dllmain.cpp` 加 `#include "stdafx.h"` 且 `_Module.Init(0,hInstance)` |
+| `csc` 静态对象未构造 | 无 munch：`tools/gen_csc_ctors.py` 生成 `csc_ctors.c` 调 14 个 `__sti__*`；改源后需重抽对象重生成 |
+| PAL C++ 三个文件 cfe 失败 | `port_pal_bsd45.ps1` (16)：debug.cpp ptrace 桩+去强转左值++、modulename.cpp `PAL_dladdr` 返回 NULL、virtual.cpp mmap/munmap/mprotect 转 `caddr_t`；**务必用脚本生成 pal-c89，勿手改 build/pal-c89（会被重生成冲掉）** |
+| 源树缺 wave2 补丁（换新机器会复发） | `patch_sscli_hdrs.py` 已补 unsafe.h/debug-ee 三文件 `../stdafx.h`/ipcman undef/xmlparser cast/`dbghelpers.s` 整文件显式 GAS |
+| 6 核重负载偶发 `spin: lock 0xfe1a1c70 stuck`（BKL） | 内核未修；测试可单核（不 `smpon`）或重试；不是本轮 `csc` 的主要矛盾 |
+| 重打盘清 `/tmp` 产物 | 打盘前备份 `build/boot.jlfs`；当前盘上的 `/tmp/*` 对象是恢复关键，不要用 `edg30s64.jlfs` 覆盖前不备份 |
+| 宿主 `build/` 产物（objs、keep 清单、link*.sh）不入库 | 已把必要脚本/stub/link 脚本放进 `rootfs_overlay/usr/edg30/` 与 `tools/`；新机器按 I.3 全量客机重建即可 |

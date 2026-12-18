@@ -1,0 +1,107 @@
+# makefile.more - link-gate wave 1 (2026-12-19): the C++ parts that the
+# C-only PAL build (makefile.bsd45) could not compile, palrt (Win32 legacy
+# runtime: oleauto/BSTR/SafeArray/VarDec/crypto stubs), the prebuilt MIDL
+# IID/CLSID tables, and the vm/i386 GAS assembly helpers.
+#
+# Run inside the guest from /mnt/edg30:
+#   TMPDIR=/mnt/tmp /bin/make -k -f makefile.more
+
+CFE   = /mnt/edg30/cfe
+CC    = /usr/bin/gcc
+CPP   = /usr/bin/cpp
+SS    = /mnt/sscli
+PAL   = $(SS)/pal-c89
+PALRT = $(SS)/palrt
+IDL   = $(SS)/prebuilt/idl
+ASMDIR= $(SS)/clr/src/vm/i386
+BUILD = /mnt/tmp/more
+
+# ---------------- PAL C++ modules (extern "C" bodies, PAL_TRY -> C++ EH) ----
+PALSRCS = $(PAL)/unix/debug/debug.cpp \
+          $(PAL)/unix/exception/cpp_exceptions.cpp \
+          $(PAL)/unix/loader/module.cpp \
+          $(PAL)/unix/loader/modulename.cpp \
+          $(PAL)/unix/map/virtual.cpp
+PAL_OBJS = $(patsubst $(PAL)/%.cpp,$(BUILD)/pal/%.o,$(PALSRCS))
+
+PAL_INCS = -I$(SS)/hdr -I$(PAL)/inc -I$(PAL)/unix/include -I$(PAL)/unix \
+    -I$(PAL)/unix/map -I$(PAL)/unix/thread -I$(PAL)/unix/debug \
+    -I$(PAL)/unix/loader -I$(PAL)/unix/exception -I$(PAL)/unix/cruntime \
+    -I$(PAL)/unix/misc -I$(PAL)/unix/file -I$(PAL)/unix/handlemgr \
+    -I$(PAL)/unix/init -I$(PAL)/unix/locale -I$(PAL)/unix/memory \
+    -I$(PAL)/unix/poll -I$(PAL)/unix/shmemory -I$(PAL)/unix/socket \
+    -I$(PAL)/unix/sync -I$(PAL)/unix/arch/i386
+
+PAL_CFLAGS = -D__signed=signed -D__inline=inline -DPLATFORM_UNIX -D_X86_ \
+    -DUNICODE -D_UNICODE -D_GNU_SOURCE \
+    -DHAVE_CONFIG_H --instantiate=used --variadic_macros \
+    --no_wchar_t_keyword -p $(PAL_INCS)
+PAL_GFLAGS = -O -DPLATFORM_UNIX -D_X86_ -DUNICODE -D_UNICODE -D_GNU_SOURCE \
+    -DHAVE_CONFIG_H -I/mnt/edg30/c89inc $(PAL_INCS)
+
+# ---------------- palrt (Win32 runtime shim sources) ----
+PALRTSRCS := $(wildcard $(PALRT)/src/*.cpp) $(PALRT)/static/guid.cpp
+PALRT_OBJS := $(patsubst $(PALRT)/%.cpp,$(BUILD)/palrt/%.o,$(PALRTSRCS))
+
+PALRT_INCS = -I$(PALRT)/inc -I$(PALRT)/src -I$(IDL) $(PAL_INCS)
+PALRT_CFLAGS = -D__signed=signed -D__inline=inline -DPLATFORM_UNIX -D_X86_ \
+    -DUNICODE -D_UNICODE -D_GNU_SOURCE -DHAVE_CONFIG_H --instantiate=used \
+    --variadic_macros --no_wchar_t_keyword -p \
+    $(PALRT_INCS)
+PALRT_GFLAGS = -O -DPLATFORM_UNIX -D_X86_ -DUNICODE -D_UNICODE -D_GNU_SOURCE \
+    -DHAVE_CONFIG_H -I/mnt/edg30/c89inc $(PALRT_INCS)
+
+# ---------------- prebuilt MIDL IID/CLSID tables (C, via cfe: the palrt
+# headers use // comments which gcc 2.3.3 does not accept) ----
+IDLSRCS := $(wildcard $(IDL)/*_i.c)
+IDL_OBJS := $(patsubst $(IDL)/%.c,$(BUILD)/idl/%.o,$(IDLSRCS))
+IDL_CFLAGS = -D__signed=signed -D__inline=inline -DPLATFORM_UNIX -D_X86_ \
+    -DUNICODE -D_UNICODE -D_GNU_SOURCE -DHAVE_CONFIG_H --variadic_macros \
+    --no_wchar_t_keyword -p -I$(IDL) $(PALRT_INCS)
+IDL_GFLAGS = -O -DPLATFORM_UNIX -D_X86_ -DUNICODE -D_UNICODE -D_GNU_SOURCE \
+    -I/mnt/edg30/c89inc $(PALRT_INCS)
+
+# ---------------- vm/i386 GAS helpers (cpp -P then as) ----
+ASMOBJS = $(BUILD)/asm/asmhelpers.o $(BUILD)/asm/jithelp.o $(BUILD)/asm/gmsasm.o
+
+all: $(PAL_OBJS) $(PALRT_OBJS) $(IDL_OBJS) $(ASMOBJS)
+	@echo "MORE objects: pal=$(words $(PAL_OBJS)) palrt=$(words $(PALRT_OBJS)) idl=$(words $(IDL_OBJS)) asm=$(words $(ASMOBJS))"
+
+.PHONY: mkdirb
+mkdirb:
+	@/bin/mkdir -p /mnt/tmp
+	@/bin/mkdir -p $(BUILD)
+	@/bin/mkdir -p $(BUILD)/pal/unix/debug
+	@/bin/mkdir -p $(BUILD)/pal/unix/exception
+	@/bin/mkdir -p $(BUILD)/pal/unix/loader
+	@/bin/mkdir -p $(BUILD)/pal/unix/map
+	@/bin/mkdir -p $(BUILD)/palrt/src
+	@/bin/mkdir -p $(BUILD)/palrt/static
+	@/bin/mkdir -p $(BUILD)/idl
+	@/bin/mkdir -p $(BUILD)/asm
+
+$(BUILD)/pal/%.o: $(PAL)/%.cpp | mkdirb
+	@t=$(BUILD)/pal/$*.int.c; \
+	TMPDIR=/mnt/tmp $(CFE) $(PAL_CFLAGS) --gen_c_file_name=$$t $< > $$t.clr.log 2>&1 || { /bin/rm -f $$t; exit 1; }; \
+	TMPDIR=/mnt/tmp $(CC) $(PAL_GFLAGS) -c $$t -o $@ > $@.gcc.log 2>&1 || { /bin/rm -f $@; exit 1; }; \
+	/bin/rm -f $$t $$t.clr.log $@.gcc.log
+
+$(BUILD)/palrt/%.o: $(PALRT)/%.cpp | mkdirb
+	@t=$(BUILD)/palrt/$*.int.c; \
+	TMPDIR=/mnt/tmp $(CFE) $(PALRT_CFLAGS) --gen_c_file_name=$$t $< > $$t.clr.log 2>&1 || { /bin/rm -f $$t; exit 1; }; \
+	TMPDIR=/mnt/tmp $(CC) $(PALRT_GFLAGS) -c $$t -o $@ > $@.gcc.log 2>&1 || { /bin/rm -f $@ $$t; exit 1; }; \
+	/bin/rm -f $$t $$t.clr.log $@.gcc.log
+
+$(BUILD)/idl/%.o: $(IDL)/%.c | mkdirb
+	@t=$(BUILD)/idl/$*.int.c; \
+	TMPDIR=/mnt/tmp $(CFE) $(IDL_CFLAGS) --gen_c_file_name=$$t $< > $$t.clr.log 2>&1 || { /bin/rm -f $$t; exit 1; }; \
+	TMPDIR=/mnt/tmp $(CC) $(IDL_GFLAGS) -c $$t -o $@ > $@.gcc.log 2>&1 || { /bin/rm -f $@ $$t; exit 1; }; \
+	/bin/rm -f $$t $$t.clr.log $@.gcc.log
+
+$(BUILD)/asm/%.o: $(ASMDIR)/%.s | mkdirb
+	@t=$(BUILD)/asm/$*.pp.s; \
+	TMPDIR=/mnt/tmp $(CPP) -P -DPLATFORM_UNIX -D_X86_ -I$(ASMDIR) -I$(SS)/clr/src/inc $< > $$t 2> $@.cpp.log || { /bin/rm -f $$t; exit 1; }; \
+	TMPDIR=/mnt/tmp $(CC) -c $$t -o $@ > $@.as.log 2>&1 || { /bin/rm -f $@; exit 1; }; \
+	/bin/rm -f $$t $@.cpp.log $@.as.log
+
+.PHONY: all

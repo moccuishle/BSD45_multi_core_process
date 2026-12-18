@@ -42,8 +42,31 @@ do_mmap(unsigned addr, unsigned len, int prot, int flags, int fd)
 	}
 	if (flags & MAP_FIXED) {
 		start = addr;
-		if (start < mmap_base || start + len > mmap_limit ||
-		    vma_overlaps(cur, start, len)) {
+		if (start < mmap_base || start + len > mmap_limit) {
+			if (vp)
+				vn_put(vp);
+			return (-EINVAL);
+		}
+		/*
+		 * S576-20: PAL's VirtualAlloc() reserves an anonymous arena
+		 * with mmap(..., PROT_NONE) and then COMMITs a subrange with
+		 * mmap(MAP_FIXED, PROT_READ|PROT_WRITE) over it (this kernel's
+		 * mprotect() is a no-op).  Treat a MAP_FIXED anonymous map
+		 * that is fully covered by an existing anonymous VMA as a
+		 * protection update of that VMA instead of rejecting it with
+		 * EINVAL; otherwise every VirtualAlloc fails (STATUS_NO_MEMORY,
+		 * the guest saw exit status 23 = 0x17 low byte of 0xC0000017).
+		 */
+		if (!file && !(flags & MAP_SHARED)) {
+			struct kvma *ov = vma_find(cur, start);
+
+			if (ov != 0 && ov->vp == 0 &&
+			    start + len <= ov->start + ov->len) {
+				ov->prot = prot;
+				return ((int)start);
+			}
+		}
+		if (vma_overlaps(cur, start, len)) {
 			if (vp)
 				vn_put(vp);
 			return (-EINVAL);
@@ -52,6 +75,8 @@ do_mmap(unsigned addr, unsigned len, int prot, int flags, int fd)
 		start = (cur->uk_p_mmap_base + PAGE_SIZE - 1) &
 		    ~(PAGE_SIZE - 1);
 		if (start + len > mmap_limit) {
+			printf("mmap: ENOMEM limit start=%x len=%x base=%x limit=%x\n",
+			    start, len, mmap_base, mmap_limit);
 			if (vp)
 				vn_put(vp);
 			return (-ENOMEM);
@@ -59,6 +84,7 @@ do_mmap(unsigned addr, unsigned len, int prot, int flags, int fd)
 	}
 	v = vma_alloc(cur);
 	if (v == 0) {
+		printf("mmap: ENOMEM vma slots len=%x\n", len);
 		if (vp)
 			vn_put(vp);
 		return (-ENOMEM);

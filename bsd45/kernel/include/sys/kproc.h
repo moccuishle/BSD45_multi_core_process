@@ -19,7 +19,7 @@ struct kthread;
 struct vnode;
 
 #define	KPROC_NFD	16
-#define	KPROC_NMAP	8
+#define	KPROC_NMAP	64
 #define	KPROC_NSIG	32
 #define	KPROC_MAXCOMMLEN	16
 #define	KPROC_CWDLEN	128

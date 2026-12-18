@@ -44,6 +44,44 @@ kern_table_alloc(unsigned long va, unsigned size)
 
 static unsigned cd_mapped;		/* bytes mapped at CD_IMAGE_VA */
 
+/* Ports that have not enlarged the CD window keep the historical 4 MB cap. */
+#ifndef KVA_CD_IMAGE_SIZE
+#define	KVA_CD_IMAGE_SIZE	(4u * 1024 * 1024)
+#endif
+
+static int cd_pdes_open;		/* S576: upper PDEs pre-opened */
+
+/*
+ * S576: open the page-directory entries of the CD window once, before the
+ * first user page directory exists.  pmap_as_create() copies kernel PDEs
+ * 0x3ec..0x3fd into each new user directory at creation time, and
+ * syscalls/exec never switch to the kernel CR3: a PDE that
+ * pmap_as_kern_map() opened only when cd_mapped() first grew past 4 MB
+ * would land in kernel_pmap alone, and a process whose PD was copied while
+ * that slot was still empty would fault reading the image.  Mapping one
+ * page per 4 MB slot (slot 0's PDE is created by cd_map()'s own first
+ * mapping, still before user_pd_create()) puts all the PDEs in place up
+ * front; pmap_as_kern_map() reuses an existing PDE, so the shared page
+ * tables stay the same as the window grows.  The placeholder pages of the
+ * upper slots are replaced by cd_map()'s real pages when it gets there.
+ */
+static void
+cd_open_pdes(void)
+{
+	unsigned i;
+
+	if (cd_pdes_open)
+		return;
+	for (i = 4 * 1024 * 1024; i < KVA_CD_IMAGE_SIZE; i += 4 * 1024 * 1024) {
+		unsigned pa = page_alloc();
+
+		if (pa == 0)
+			return;		/* retry on a later cd_map() call */
+		pmap_as_kern_map(CD_IMAGE_VA + i, PAGE_SIZE, pa);
+	}
+	cd_pdes_open = 1;
+}
+
 
 /*
  * Map (lazily) a kernel window big enough for one image read from the
@@ -60,8 +98,9 @@ cd_map(unsigned size)
 	unsigned need = (size + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
 	unsigned i;
 
-	if (need == 0 || need > 4 * 1024 * 1024)
+	if (need == 0 || need > KVA_CD_IMAGE_SIZE)
 		return (0);
+	cd_open_pdes();
 	/*
 	 * S557: the window only ever grows.  Assigning need when the new request
 	 * is smaller used to move the cursor backwards, so the next larger

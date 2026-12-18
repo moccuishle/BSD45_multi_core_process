@@ -114,7 +114,9 @@ function Get-BuildJobs {
         $n = 0
         if ([int]::TryParse($env:BSD45_JOBS, [ref]$n) -and $n -gt 0) { return $n }
     }
-    return [Math]::Max(1, [Environment]::ProcessorCount)
+    # S576-20: the Windows host build is capped at 8 parallel compiles on the
+    # 16-thread workstation (the guest build already runs -j6 on 6 vCPUs).
+    return [Math]::Min(8, [Math]::Max(1, [Environment]::ProcessorCount))
 }
 
 # Invoke-CompileBatch - run $Exe once per spec, up to $Parallel at a time.

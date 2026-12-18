@@ -27,10 +27,31 @@ typedef char *va_list;
 #define	__gnuc_va_list	va_list
 #define	__va_size(type) \
 	(((sizeof(type) + sizeof(int) - 1) / sizeof(int)) * sizeof(int))
-#define	va_start(list, v)	((list) = (va_list) __builtin_next_arg(v))
+#define	va_copy(dst, src)	((dst) = (src))
+#endif
+/*
+ * S576-20: va_start is independent of va_arg.  PAL's palinternal.h undefines
+ * only va_start/va_end before including <stdarg.h>, so gating va_start on
+ * "#ifndef va_arg" left it undefined and every variadic function in the PAL
+ * C runtime (PAL_fprintf, DBG_printf_gcc) compiled a call to an empty
+ * va_start() stub -> va_list stayed NULL -> libc vfprintf SIGSEGV.
+ * gcc 2.3.3's __builtin_next_arg takes NO arguments.
+ */
+#ifndef va_start
+#define	va_start(list, v)	((list) = (va_list) __builtin_next_arg())
+#endif
+#ifndef __va_size
+#define	__va_size(type) \
+	(((sizeof(type) + sizeof(int) - 1) / sizeof(int)) * sizeof(int))
+#endif
+#ifndef va_arg
 #define	va_arg(ap, type) \
 	(*(type *)((ap) += __va_size(type), (ap) - __va_size(type)))
+#endif
+#ifndef va_end
 #define	va_end(list)
+#endif
+#ifndef va_copy
 #define	va_copy(dst, src)	((dst) = (src))
 #endif
 

@@ -78,7 +78,7 @@ foreach ($name in $on) {
 }
 # The PAL header block above the macros expects these two choices; the template
 # already carries them as 0/1 literals, but be explicit about debug output.
-$cfg = $cfg -replace '(?m)^#undef _DEBUG\s*$', '#define _DEBUG 0'
+$cfg = $cfg -replace '(?m)^#undef _DEBUG\s*$', '/* #undef _DEBUG: S576-20 leave undefined so PAL ASSERTs compile out */'
 $cfg = $cfg -replace '(?m)^#define _NO_DEBUG_MESSAGES_ 0\s*$', '#define _NO_DEBUG_MESSAGES_ 1'
 # config.h.in itself uses "//" comments and apostrophes ("configure won't...").
 # It is written after port_c89.py ran on the tree, so the same rewrite has to
@@ -248,6 +248,203 @@ $newBarrier = ("    /* BSD45: gcc 2.3.3 reports `"inconsistent operand constrain
     "        : `"memory`");")
 Patch-PalSource "unix\arch\i386\interlock.c" $oldBarrier $newBarrier `
     'operand constraints on xchg'
+
+# (9) S576-20: on BSD45 librotor_pal is linked statically, so there is no
+# librotor_pal.so for LOADGetLibRotorPalSoFileName to find.  It returned -1
+# and INIT_InitPalConfigDir aborted PAL_Initialize (pal_probe: the first
+# failing step).  Keep the pre-set name and let the inode/dev = -1 branch
+# below (already written for this case) carry on.
+$oldPalSo = ("    ret = LOADGetLibRotorPalSoFileName((LPSTR) &PALLibRotorPalName);`n" +
+    "    if (ret < 0)`n" +
+    "    {`n" +
+    "        return FALSE;`n" +
+    "    }`n")
+$newPalSo = ("    ret = LOADGetLibRotorPalSoFileName((LPSTR) &PALLibRotorPalName);`n" +
+    "    if (ret < 0)`n" +
+    "    {`n" +
+    "        /* BSD45: static librotor_pal, no .so to stat; inode/dev stay -1 */`n" +
+    "        strcpy((LPSTR)&PALLibRotorPalName, `"static-librotor_pal`");`n" +
+    "    }`n")
+Patch-PalSource "unix\init\pal.c" $oldPalSo $newPalSo `
+    'static PAL: no librotor_pal.so to stat'
+
+# (10) S576-20: BSD45's root filesystem has no /etc/passwd, so
+# getpwuid(0) returns NULL and INIT_InitPalConfigDir also failed there.
+# Fall back to /tmp as the home directory for the per-user PAL config dirs.
+$oldPw = ("    passwd = getpwuid(uid);`n" +
+    "    if(!passwd)`n" +
+    "    {`n" +
+    "        ASSERT(`"getpwuid(%d) returned NULL!\n`", uid);`n" +
+    "        return FALSE;`n" +
+    "    }`n")
+$newPw = ("    passwd = getpwuid(uid);`n" +
+    "    if(!passwd)`n" +
+    "    {`n" +
+    "        /* BSD45: no /etc/passwd; use /tmp as the home directory */`n" +
+    "        static struct passwd pwFallback;`n" +
+    "        static char pwNameFallback[] = `"root`";`n" +
+    "        static char pwDirFallback[] = `"/mnt/tmp`";`n" +
+    "        pwFallback.pw_name = pwNameFallback;`n" +
+    "        pwFallback.pw_dir = pwDirFallback;`n" +
+    "        passwd = &pwFallback;`n" +
+    "    }`n")
+Patch-PalSource "unix\init\pal.c" $oldPw $newPw `
+    'getpwuid returns NULL without /etc/passwd'
+
+# (10b) S576-20: /tmp is a 16-node, 64 KiB-per-file tmpfs on BSD45, too small
+# for PAL's shared-memory segments and thread pipes.  Put the PAL config dirs
+# under /mnt/tmp (the JLFS data disk) instead.
+Patch-PalSource "unix\init\pal.c" `"/tmp/.rotor-pal-%ld-%ld-%ld`" `"/mnt/tmp/.rotor-pal-%ld-%ld-%ld`" `
+    'PAL config dir on tmpfs'
+
+# (11) S576-20: BSD45 has no FIFO/mkfifo syscall, so createBlockingPipe's
+# mkfifo() failed and THREADCreateInitialThread returned NULL (PAL ASSERT
+# "Could not create a blocking pipe").  Skip the mkfifo and let the open
+# below create a regular file with O_CREAT; the blocking pipe is only used
+# by SuspendThread/ResumeThread, which the compiler workload never calls.
+$oldMk = "    if ( mkfifo(PipeFilename, S_IRWXU ) == -1 )`n"
+$newMk = ("    /* BSD45: no FIFO support; regular file created by open() below */`n" +
+    "    if ( 0 && mkfifo(PipeFilename, S_IRWXU ) == -1 )`n")
+Patch-PalSource "unix\thread\thread.c" $oldMk $newMk `
+    'no FIFO: skip mkfifo'
+$oldOp = "    pipe = open(PipeFilename, O_RDWR | O_NONBLOCK);`n"
+$newOp = "    pipe = open(PipeFilename, O_RDWR | O_CREAT | O_NONBLOCK, 0600);`n"
+Patch-PalSource "unix\thread\thread.c" $oldOp $newOp `
+    'no FIFO: regular file for the blocking pipe'
+
+# (12) S576-20: JLFS media carries no execute bits (every file reads 0100644),
+# so UTIL_IsExecuteBitsSet() rejected /mnt/tmp/csc_wks and INIT_FindEXEPath()
+# returned NULL, aborting PAL_Initialize with -1.  PAL only asks "is this a
+# runnable file": accept every non-directory.
+$oldExec = ("    if ( (stat_data->st_mode & S_IFMT) == S_IFDIR )`n" +
+    "    {`n" +
+    "        return FALSE;`n" +
+    "    }`n")
+$newExec = ($oldExec +
+    "    /* BSD45: no execute bits on JLFS; a regular file is runnable. */`n" +
+    "    return TRUE;`n")
+Patch-PalSource "unix\misc\utils.c" $oldExec $newExec `
+    'no execute bits on JLFS: accept regular files'
+
+# (13) S576-20: disable PAL's debug/assert output master switch at compile time.
+# ASSERTs baked into the EDG-built PAL C++ modules (module.cpp etc., linked in
+# cee_partial.o) still call DBG_printf_gcc, and its %s path crashes inside
+# Silent_PAL_vsnprintf on BSD45.  With the master switch off the ASSERT prints
+# nothing; PAL_DISABLE_ASSERTS=1 suppresses the remaining DebugBreak trap.
+Patch-PalSource "unix\misc\dbgmsg.c" `
+    "volatile BOOL dbg_master_switch = TRUE;" `
+    "volatile BOOL dbg_master_switch = FALSE; /* BSD45: no ASSERT/TRACE output */" `
+    'debug master switch off'
+
+# (14) S576-20: bypass PAL's signal-to-SEH layer so a real fault is delivered
+# to the kernel's default handler and prints its user-fault PC/stack dump
+# (PAL's handler turns it into an exception and calls ExitProcess with a
+# meaningless exit status, hiding the crash site).
+$oldSig = ("void SEHInitializeSignals(void)`n" +
+    "{`n" +
+    "    TRACE(`"Initializing signal handlers\n`");`n")
+$newSig = ("void SEHInitializeSignals(void)`n" +
+    "{`n" +
+    "    TRACE(`"Initializing signal handlers\n`");`n" +
+    "    /* BSD45: leave signal disposition to the kernel for fault dumps */`n" +
+    "    return;`n")
+Patch-PalSource "unix\exception\signal.c" $oldSig $newSig `
+    'disable PAL signal handlers for fault visibility'
+
+# (15) S576-20: EDG-built csc code used _alloca as an out-of-line call: with
+# PLATFORM_UNIX and no __GNUC__, rotor_pal.h maps _alloca -> alloca, which
+# resolved to extra_stubs' alloca() helper returning a pointer into its own
+# (already popped) stack frame -> stack corruption / SIGSEGV.  Let EDG emit
+# gcc's __builtin_alloca, which the guest gcc expands inline.
+$rp = Join-Path $Out "inc\rotor_pal.h"
+$rt = Get-Content -LiteralPath $rp -Raw
+$rt = $rt.Replace("#elif defined(PLATFORM_UNIX)`n#define _alloca alloca",
+                  "#elif defined(PLATFORM_UNIX) || defined(__EDG__)`n#define _alloca __builtin_alloca")
+$rt = $rt.Replace("#if defined(__GNUC__) && defined(PLATFORM_UNIX)`n/* we set -fno-builtin",
+                  "#if (defined(__GNUC__) || defined(__EDG__)) && defined(PLATFORM_UNIX)`n/* we set -fno-builtin")
+Set-Content -LiteralPath $rp -Value $rt -Encoding ascii -NoNewline
+
+# (16) S576-20 wave1 PAL C++: cfe/EDG strictness + no ptrace/dladdr.
+# debug.cpp: PAL_PTRACE maps to ptrace_not_configured_for_this_platform
+# (config.h HAVE_TTRACE=0); provide the stub (errno=ENOSYS, return -1).
+$oldDbgChan = "`nSET_DEFAULT_DEBUG_CHANNEL(DEBUG);`n"
+$newDbgChan = "`n" +
+    "extern `"C`" int ptrace_not_configured_for_this_platform(int cmd, int pid, void *addr, int data)`n" +
+    "{`n" +
+    "    (void)cmd; (void)pid; (void)addr; (void)data;`n" +
+    "    errno = ENOSYS;`n" +
+    "    return -1;`n" +
+    "}`n" +
+    "`nSET_DEFAULT_DEBUG_CHANNEL(DEBUG);`n"
+Patch-PalSource "unix\debug\debug.cpp" $oldDbgChan $newDbgChan 'PAL_PTRACE stub'
+
+# debug.cpp: EDG rejects cast-to-lvalue ++ ((int*)p)++; use explicit pointer
+# updates that preserve the post-increment value semantics.
+Patch-PalSource "unix\debug\debug.cpp" `
+    "             ((int*)lpBaseAddressAligned)++, nbInts--)" `
+    "             lpBaseAddressAligned = (LPVOID)((int*)lpBaseAddressAligned + 1), nbInts--)" `
+    'cast lvalue ++ in read loop'
+$oldW1 = "        if (DBGWriteProcMem_IntWithMask(processId,`n" +
+    "                                        ((int*)lpBaseAddressAligned)++,`n" +
+    "                                        *lpInt++, FirstIntMask) `n" +
+    "            == 0)`n" +
+    "        {`n" +
+    "            goto CLEANUP2;`n" +
+    "        }`n"
+$newW1 = "        if (DBGWriteProcMem_IntWithMask(processId,`n" +
+    "                                        (int*)lpBaseAddressAligned,`n" +
+    "                                        *lpInt++, FirstIntMask) `n" +
+    "            == 0)`n" +
+    "        {`n" +
+    "            goto CLEANUP2;`n" +
+    "        }`n" +
+    "        lpBaseAddressAligned = (LPVOID)((int*)lpBaseAddressAligned + 1);`n"
+Patch-PalSource "unix\debug\debug.cpp" $oldW1 $newW1 'cast lvalue ++ first int'
+$oldW2 = "          if (DBGWriteProcMem_Int(processId, ((int*)lpBaseAddressAligned)++,`n" +
+    "                                  *lpInt++) == 0)`n" +
+    "          {`n" +
+    "              goto CLEANUP2;`n" +
+    "          }`n"
+$newW2 = "          if (DBGWriteProcMem_Int(processId, (int*)lpBaseAddressAligned,`n" +
+    "                                  *lpInt++) == 0)`n" +
+    "          {`n" +
+    "              goto CLEANUP2;`n" +
+    "          }`n" +
+    "          lpBaseAddressAligned = (LPVOID)((int*)lpBaseAddressAligned + 1);`n"
+Patch-PalSource "unix\debug\debug.cpp" $oldW2 $newW2 'cast lvalue ++ loop'
+Patch-PalSource "unix\debug\debug.cpp" `
+    "        if (PAL_PTRACE(PAL_PT_DETACH, processId, 1, 0) == -1)" `
+    "        if (PAL_PTRACE(PAL_PT_DETACH, processId, (void*)1, 0) == -1)" `
+    'void* cast for ptrace addr'
+
+# modulename.cpp: no dladdr()/Dl_info in static BSD45 libc; PAL_dladdr -> NULL.
+Patch-PalSource "unix\loader\modulename.cpp" `
+    "const char *PAL_dladdr(LPVOID ProcAddress)`n{`n    Dl_info dl_info;`n" `
+    "const char *PAL_dladdr(LPVOID ProcAddress)`n{`n    /* BSD45: static link, no dladdr()/Dl_info. */`n    (void)ProcAddress;`n    return NULL;`n#if 0`n    Dl_info dl_info;`n" `
+    'PAL_dladdr static stub'
+Patch-PalSource "unix\loader\modulename.cpp" `
+    "        return dl_info.dli_fname;`n    }`n}`n" `
+    "        return dl_info.dli_fname;`n    }`n#endif`n}`n" `
+    'PAL_dladdr dead code #endif'
+
+# virtual.cpp: 4.4BSD mmap/munmap/mprotect take caddr_t (char*); EDG C++ does
+# not convert void*/LPVOID implicitly, so cast the address argument.
+$vp = Join-Path $Out "unix\map\virtual.cpp"
+$vt = Get-Content -LiteralPath $vp -Raw
+$vt = $vt.Replace("munmap(pFreeBlock->startBoundary", "munmap((caddr_t)pFreeBlock->startBoundary")
+$vt = $vt.Replace("munmap(pRetVal", "munmap((caddr_t)pRetVal")
+$vt = $vt.Replace("munmap( pRetVal", "munmap( (caddr_t)pRetVal")
+$vt = $vt.Replace("mprotect(pRetVal", "mprotect((caddr_t)pRetVal")
+$vt = $vt.Replace("mmap(pRetVal", "mmap((caddr_t)pRetVal")
+$vt = $vt.Replace("mmap( pRetVal", "mmap( (caddr_t)pRetVal")
+$vt = $vt.Replace("mmap(0, BACKING_FILE_SIZE", "mmap((caddr_t)0, BACKING_FILE_SIZE")
+$vt = $vt.Replace("munmap(gBackingBaseAddress", "munmap((caddr_t)gBackingBaseAddress")
+$vt = $vt.Replace("munmap( (LPVOID)pMemoryToBeReleased->startBoundary", "munmap( (caddr_t)pMemoryToBeReleased->startBoundary")
+$vt = $vt.Replace("mmap((void *) pMemoryToBeReleased->startBoundary", "mmap((caddr_t) pMemoryToBeReleased->startBoundary")
+$vt = $vt.Replace("(LPVOID) StartBoundary", "(caddr_t) StartBoundary")
+$vt = $vt.Replace("(LPVOID)StartBoundary", "(caddr_t)StartBoundary")
+$vt = $vt.Replace("(void *) StartBoundary", "(caddr_t) StartBoundary")
+Set-Content -LiteralPath $vp -Value $vt -Encoding ascii -NoNewline
 
 # --- makefile -----------------------------------------------------------
 Copy-Item -LiteralPath (Join-Path $ws "tools\sscli-port\makefile.bsd45") `

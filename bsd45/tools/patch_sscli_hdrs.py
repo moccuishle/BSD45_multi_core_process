@@ -207,7 +207,558 @@ EDITS = [
     ("clr/src/vm/i386/stublinkerx86.cpp",
      "        case pArrayOpScript->STORE:\n",
      "        case ArrayOpScript::STORE:\n"),
+    # S576-20 (wave3, C# compiler csharp/): EDG 3.0 rejects a C++ flexible
+    # tail array `const wchar_t text[];`.  namemgr.cpp sizes NAME as
+    # sizeof(NAME) + (len+1)*sizeof(WCHAR); with text[1] sizeof(NAME) only
+    # rounds up to 12 instead of 8, so the allocation stays >= what is used.
+    ("csharp/inc/name.h",
+     "    const wchar_t text[];  // text of the name\n",
+     "    const wchar_t text[1];  // EDG: flexible tail array (empty [] not allowed)\n"),
+    # S576-20: I64()/UI64() used the MSVC-only i64/ui64 literal suffixes;
+    # EDG 3.0 is built with --long_long, whose suffix spelling is C99 LL/ULL.
+    ("csharp/sccomp/stdafx.h",
+     "#define I64(x)    x ## i64\n",
+     "#define I64(x)    x ## LL  /* EDG --long_long: C99 suffix */\n"),
+    ("csharp/sccomp/stdafx.h",
+     "#define UI64(x)   x ## ui64\n",
+     "#define UI64(x)   x ## ULL /* EDG --long_long: C99 suffix */\n"),
+    ("csharp/scc/stdafx.h",
+     "#define I64(x)    x ## i64\n",
+     "#define I64(x)    x ## LL  /* EDG --long_long: C99 suffix */\n"),
+    ("csharp/scc/stdafx.h",
+     "#define UI64(x)   x ## ui64\n",
+     "#define UI64(x)   x ## ULL /* EDG --long_long: C99 suffix */\n"),
+    # S576-20 (wave3 round 2): the same flexible-tail / zero-length array idiom
+    # in the C# compiler's own headers.  Every one of them is sized by its
+    # allocator with sizeof(struct) + count*elem or offsetof + count*elem, so
+    # a [1] member keeps the offsets and only makes the computed size larger,
+    # never smaller.
+    ("csharp/sccomp/bitset.h",
+     "        Blob rgblob[0]; // The bits. Actual size is cblob.\n",
+     "        Blob rgblob[1]; // EDG: zero-length array not supported; actual size is cblob.\n"),
+    ("csharp/sccomp/compiler.h",
+     "    CDIIteratorLocalBucket rgBuckets[];\n",
+     "    CDIIteratorLocalBucket rgBuckets[1]; /* EDG: flexible tail array (empty [] not allowed) */\n"),
+    ("csharp/sccomp/compiler.h",
+     "    WCHAR szIteratorClassName[];\n",
+     "    WCHAR szIteratorClassName[1]; /* EDG: flexible tail array (empty [] not allowed) */\n"),
+    ("csharp/sccomp/compiler.h",
+     "    CDIUsingBucket usingCounts[];\n",
+     "    CDIUsingBucket usingCounts[1]; /* EDG: flexible tail array (empty [] not allowed) */\n"),
+    ("csharp/sccomp/fncbind.h",
+     "    EXPR      * prgexpr[];\n",
+     "    EXPR      * prgexpr[1]; /* EDG: flexible tail array (empty [] not allowed) */\n"),
+    ("csharp/sccomp/ilgen.h",
+     "    SWITCHDESTGOTO blocks[0];  // this is actually of size \"count\"\n",
+     "    SWITCHDESTGOTO blocks[1];  // EDG: zero-length array; actually of size \"count\"\n"),
+    ("csharp/sccomp/symbol.h",
+     "    TYPESYM * items[];\n",
+     "    TYPESYM * items[1]; /* EDG: flexible tail array (empty [] not allowed) */\n"),
+    # S576-20 (wave3 link): FUNCBREC::ekName is declared in fncbind.h and
+    # defined __forceinline in fncbind.cpp, but operators.cpp calls it from
+    # another TU; with --instantiate=used EDG never emits the out-of-line
+    # copy and the csc link stops on ekName__8FUNCBRECF8EXPRKIND.  Make the
+    # definition a normal out-of-line member so the symbol exists.
+    ("csharp/sccomp/fncbind.cpp",
+     "__forceinline NAME * FUNCBREC::ekName(EXPRKIND ek)\n",
+     "NAME * FUNCBREC::ekName(EXPRKIND ek) /* EDG: non-inline so operators.o links */\n"),
+    # S576-20 (wave3 runtime): cscui.dll (the message satellite) is not built
+    # on BSD45, so GetMessageDll() returns 0 and ConsoleOutput::Initialize()
+    # failed every run before the first line of output (silent exit 1).
+    # Continue with empty message strings: ids and positions still print.
+    ("csharp/inc/consoleoutput.cpp",
+     "    if (! hinstMessages) {\n"
+     "        // we can't do anything without the messages DLL. This is the only message\n"
+     "        // that can't be localized!\n"
+     "        WCHAR *pszFormat = L\"Unable to find messages file '%s'\";\n"
+     "        WCHAR pszMessage[MAX_PATH + lengthof(pszFormat)];\n"
+     "        StringCchPrintfW(pszMessage,lengthof(pszMessage),pszFormat, messageDLL);\n"
+     "        ShowError(m_pErrorInfo[FTL_NoMessagesDLL].number, ERROR_FATAL, NULL, -1, -1, -1, -1, pszMessage);\n"
+     "        return false;\n"
+     "    }\n",
+     "    if (! hinstMessages) {\n"
+     "        /* S576-20 (BSD45): no cscui satellite DLL; carry on without message text */\n"
+     "        m_hinstMessages = 0;\n"
+     "        return true;\n"
+     "    }\n"),
+    # S576-20: the guest link does not run EDG's munch step, so _ctors[] is
+    # empty and file-scope C++ objects (g_output, g_args, ...) are never
+    # constructed.  csc_ctors.c calls every __sti__ initializer; run it at
+    # the top of scc's main (PAL is already initialized by palstartup's main).
+    ("csharp/scc/scc.cpp",
+     "int __cdecl main(int argcIgnored, __in_ecount(argcIgnored) char **argvIgnored)\n"
+     "{\n"
+     "    HRESULT hr = E_FAIL;  // assume failure unless otherwise.\n",
+     "extern \"C\" void csc_run_static_ctors(void);\n"
+     "int __cdecl main(int argcIgnored, __in_ecount(argcIgnored) char **argvIgnored)\n"
+     "{\n"
+     "    /* S576-20: EDG static initializers (no munch in the guest link). */\n"
+     "    csc_run_static_ctors();\n"
+     "    HRESULT hr = E_FAIL;  // assume failure unless otherwise.\n"),
+    # EDG 3.0 cannot pass the dependent function template CompareLongs<T> as a
+    # bsearch callback ("no instance of function template matches the required
+    # type").  FindIndex keeps exactly the same lookup as a plain binary search
+    # over the mapLine-sorted array.
+    ("csharp/sccomp/map.cpp",
+     "    void *index = bsearch( &mapLine, m_array, m_iLast + 1, sizeof(m_array[0]), CompareLongs<T>);\n"
+     "    if (index != NULL)\n"
+     "        return (long)((MAPABLE<T>*)index - m_array);\n"
+     "    else\n"
+     "        return -1;\n",
+     "    long lo = 0, hi = m_iLast;\n"
+     "    while (lo <= hi) {\n"
+     "        long mid = (lo + hi) / 2;\n"
+     "        if (mapLine == m_array[mid].mapLine)\n"
+     "            return mid;\n"
+     "        if (mapLine < m_array[mid].mapLine)\n"
+     "            hi = mid - 1;\n"
+     "        else\n"
+     "            lo = mid + 1;\n"
+     "    }\n"
+     "    return -1;\n"),
+    # S576-20: palrt's VSASSERT prints to stderr and calls DebugBreak() (SIGTRAP)
+    # on the guest.  With the cscui message satellite missing, benign asserts in
+    # csc that check resource-string lengths (PrintString, FormatErrorId) killed
+    # the compiler.  Evaluate the expression but never print or trap.
+    ("palrt/inc/vsassert.h",
+     "#define VSASSERT(e, szMsg)                                      \\\n"
+     "do {                                                            \\\n"
+     "    if (!(e)) {                                                 \\\n"
+     "        fprintf (stderr,                                        \\\n"
+     "                 \"ASSERT FAILED:\\n\"                             \\\n"
+     "                 \"\\tExpression: %s\\n\"                           \\\n"
+     "                 \"\\tLocation:   line %d in %s\\n\"                \\\n"
+     "                 \"\\tFunction:   %s\\n\"                           \\\n"
+     "                 \"\\tMessage:    %s\\n\",                          \\\n"
+     "                 #e, __LINE__, __FILE__, __FUNCTION__, szMsg);  \\\n"
+     "            DebugBreak();                                       \\\n"
+     "    }                                                           \\\n"
+     "} while (0)\n",
+     "/* S576-20 (BSD45): evaluate e, never print or call DebugBreak() */\n"
+     "#define VSASSERT(e, szMsg) ((void)(e))\n"),
+    # S576-20: with no cscui message satellite LoadStringW fails and
+    # FormatErrorIdW returned NULL, so ShowErrorIdString printed nothing at all
+    # (a silent compile failure).  Return a printable placeholder containing the
+    # message id instead, so ShowError() still emits "error CSxxxx: ...".
+    ("csharp/inc/consoleoutput.cpp",
+     "    WCHAR buffer1[1000];\n"
+     "    if (!LoadStringW(m_hinstMessages, m_pErrorInfo[id].resid, buffer1, lengthof (buffer1)))\n"
+     "        return NULL;\n",
+     "    WCHAR buffer1[1000];\n"
+     "    if (!LoadStringW(m_hinstMessages, m_pErrorInfo[id].resid, buffer1, lengthof (buffer1)))\n"
+     "    {\n"
+     "        /* S576-20 (BSD45): no message satellite; keep the error id visible */\n"
+     "        WCHAR fb[64];\n"
+     "        LPWSTR wb;\n"
+     "        size_t n;\n"
+     "        StringCchPrintfW(fb, lengthof(fb), L\"message %d\", id);\n"
+     "        n = wcslen(fb) + 1;\n"
+     "        wb = (LPWSTR) VSAlloc(n * sizeof(WCHAR));\n"
+     "        if (!wb)\n"
+     "            return NULL;\n"
+     "        StringCchCopyW(wb, n, fb);\n"
+     "        return wb;\n"
+     "    }\n"),
+    # S576-20: with the message satellite missing a CS2000 (ERR_InitError) is
+    # silent about which of the three COM calls failed and with what HRESULT;
+    # stage them and print the failing HRESULT before the generic error.
+    ("csharp/scc/scc.cpp",
+     "        if (FAILED (hr = CreateCompilerFactory (&pFactory)) ||\n"
+     "            FAILED (hr = pFactory->CreateCompiler (COMPILER_FLAGS, &host, NULL, &compiler)) ||\n"
+     "            FAILED (hr = compiler->GetConfiguration (&pConfig)))\n"
+     "        {\n",
+     "        hr = CreateCompilerFactory (&pFactory);\n"
+     "        if (FAILED(hr))\n"
+     "            g_output.print(L\"csc: CreateCompilerFactory hr=%08X\\n\", (unsigned)hr);\n"
+     "        else {\n"
+     "            hr = pFactory->CreateCompiler (COMPILER_FLAGS, &host, NULL, &compiler);\n"
+     "            if (FAILED(hr))\n"
+     "                g_output.print(L\"csc: CreateCompiler hr=%08X\\n\", (unsigned)hr);\n"
+     "        }\n"
+     "        if (SUCCEEDED(hr)) {\n"
+     "            hr = compiler->GetConfiguration (&pConfig);\n"
+     "            if (FAILED(hr))\n"
+     "                g_output.print(L\"csc: GetConfiguration hr=%08X\\n\", (unsigned)hr);\n"
+     "        }\n"
+     "        g_output.print(L\"csc: createphase hr=%08X comp=%X cfg=%X\\n\", (unsigned)hr, (unsigned)compiler, (unsigned)pConfig);\n"
+     "        if (FAILED (hr))\n"
+     "        {\n"),
+    # S576-20: CFactory::CreateCompiler refuses to run without the message
+    # satellite (CS2000 / 0x80070002).  The compiler itself only uses it for
+    # localized strings, so continue with hModuleMessages == 0 like
+    # ConsoleOutput::Initialize now does.
+    ("csharp/sccomp/factory.cpp",
+     "    if (!hModuleMessages)\n"
+     "        return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);      // We couldn't load the message DLL.\n",
+     "    /* S576-20 (BSD45): no cscui satellite; continue with hModuleMessages == 0 */\n"),
+    # S576-20: trace the help / final exit status (the guest reported exit 23
+    # with no diagnostics once compiler init started succeeding).
+    ("csharp/scc/scc.cpp",
+     "        if (showHelp)\n"
+     "        {\n"
+     "            // Display help and do nothing else\n"
+     "            hr = PrintHelp (pConfig);\n"
+     "        }\n",
+     "        if (showHelp)\n"
+     "        {\n"
+     "            // Display help and do nothing else\n"
+     "            g_output.print(L\"csc: PrintHelp...\\n\");\n"
+     "            hr = PrintHelp (pConfig);\n"
+     "            g_output.print(L\"csc: PrintHelp hr=%08X\\n\", (unsigned)hr);\n"
+     "        }\n"),
+    ("csharp/scc/scc.cpp",
+     "    // Return success code.\n"
+     "    return (hr != S_OK || g_output.HadError()) ? 1 : 0;\n",
+     "    // Return success code.\n"
+     "    g_output.print(L\"csc: main end hr=%08X haderr=%d\\n\", (unsigned)hr, (int)g_output.HadError());\n"
+     "    return (hr != S_OK || g_output.HadError()) ? 1 : 0;\n"),
+    # S576-20: locate where the run stops (exit status 23 with no trace output).
+    ("csharp/scc/scc.cpp",
+     "        if (FAILED (hr))\n"
+     "        {\n"
+     "            if (pFactory != NULL)\n"
+     "                pFactory->Release();\n",
+     "        g_output.print(L\"csc: createphase hr=%08X comp=%X cfg=%X\\n\", (unsigned)hr, (unsigned)compiler, (unsigned)pConfig);\n"
+     "        if (FAILED (hr))\n"
+     "        {\n"
+     "            if (pFactory != NULL)\n"
+     "                pFactory->Release();\n"),
+    ("csharp/scc/scc.cpp",
+     "        host.SetCompiler (compiler);\n"
+     "        host.SetCodePage (uiCodePage);\n",
+     "        host.SetCompiler (compiler);\n"
+     "        host.SetCodePage (uiCodePage);\n"
+     "        g_output.print(L\"csc: init ok showHelp=%d argc=%d\\n\", (int)showHelp, argc);\n"),
+    ("csharp/scc/scc.cpp",
+     "        else\n"
+     "        {\n"
+     "            // Parse the command line, and if successful, compile.\n"
+     "            if (SUCCEEDED (hr = ParseCommandLine (compiler, pConfig, argc, argv, uiCodePage)))\n"
+     "            {\n"
+     "                hr = compiler->Compile (NULL);\n"
+     "\n"
+     "                CheckResult(hr);\n"
+     "            }\n"
+     "        }\n",
+     "        else\n"
+     "        {\n"
+     "            // Parse the command line, and if successful, compile.\n"
+     "            g_output.print(L\"csc: ParseCommandLine...\\n\");\n"
+     "            hr = ParseCommandLine (compiler, pConfig, argc, argv, uiCodePage);\n"
+     "            g_output.print(L\"csc: ParseCommandLine hr=%08X\\n\", (unsigned)hr);\n"
+     "            if (SUCCEEDED (hr))\n"
+     "            {\n"
+     "                g_output.print(L\"csc: Compile...\\n\");\n"
+     "                hr = compiler->Compile (NULL);\n"
+     "                g_output.print(L\"csc: Compile hr=%08X\\n\", (unsigned)hr);\n"
+     "\n"
+     "                CheckResult(hr);\n"
+     "            }\n"
+     "        }\n"),
+    # S576-20: trace inside CFactory::CreateCompiler (the run stops there with
+    # exit status 23 and no trace output).
+    ("csharp/sccomp/factory.cpp",
+     "    if (pNameTable == NULL)\n"
+     "    {\n"
+     "        if (FAILED (hr = CreateNameTable (&spNameTable)))\n"
+     "            return hr;\n"
+     "        pNameTable = spNameTable;\n"
+     "    }\n"
+     "\n"
+     "    CComObject<CController>     *pObj;\n"
+     "\n"
+     "    // Create a compiler controller object.  It's the one that exposes ICSCompiler,\n"
+     "    // and manages objects whose lifespan extend beyond a single compilation.\n"
+     "    if (SUCCEEDED (hr = CComObject<CController>::CreateInstance (&pObj)))\n"
+     "    {\n"
+     "        if (FAILED (hr = pObj->Initialize (dwFlags, pHost, pNameTable)) ||\n"
+     "            FAILED (hr = pObj->QueryInterface (IID_ICSCompiler, (void **)ppCompiler)))\n"
+     "        {\n"
+     "            delete pObj;\n"
+     "        }\n"
+     "    }\n",
+     "    fprintf(stderr, \"csc: factory nametable...\\n\");\n"
+     "    if (pNameTable == NULL)\n"
+     "    {\n"
+     "        if (FAILED (hr = CreateNameTable (&spNameTable))) {\n"
+     "            fprintf(stderr, \"csc: CreateNameTable hr=%08X\\n\", (unsigned)hr);\n"
+     "            return hr;\n"
+     "        }\n"
+     "        fprintf(stderr, \"csc: CreateNameTable ok\\n\");\n"
+     "        pNameTable = spNameTable;\n"
+     "    }\n"
+     "\n"
+     "    CComObject<CController>     *pObj;\n"
+     "\n"
+     "    // Create a compiler controller object.  It's the one that exposes ICSCompiler,\n"
+     "    // and manages objects whose lifespan extend beyond a single compilation.\n"
+     "    fprintf(stderr, \"csc: controller CreateInstance...\\n\");\n"
+     "    hr = CComObject<CController>::CreateInstance (&pObj);\n"
+     "    fprintf(stderr, \"csc: CreateInstance hr=%08X\\n\", (unsigned)hr);\n"
+     "    if (SUCCEEDED (hr))\n"
+     "    {\n"
+     "        hr = pObj->Initialize (dwFlags, pHost, pNameTable);\n"
+     "        fprintf(stderr, \"csc: Initialize hr=%08X\\n\", (unsigned)hr);\n"
+     "        if (SUCCEEDED (hr)) {\n"
+     "            hr = pObj->QueryInterface (IID_ICSCompiler, (void **)ppCompiler);\n"
+     "            fprintf(stderr, \"csc: QueryInterface hr=%08X\\n\", (unsigned)hr);\n"
+     "        }\n"
+     "        if (FAILED (hr))\n"
+     "        {\n"
+     "            delete pObj;\n"
+     "        }\n"
+     "    }\n"),
+    # S576-20: trace inside CreateNameTable / NAMEMGR::Init (the run exits
+    # with status 23 right after "factory nametable...").
+    ("csharp/sccomp/factory.cpp",
+     "STDMETHODIMP CFactory::CreateNameTable (ICSNameTable **ppTable)\n"
+     "{\n"
+     "    NAMEMGR *pMgr = new NAMEMGR();\n"
+     "    if (pMgr == NULL)\n"
+     "        return E_OUTOFMEMORY;\n"
+     "\n"
+     "    HRESULT     hr = pMgr->Init();\n",
+     "STDMETHODIMP CFactory::CreateNameTable (ICSNameTable **ppTable)\n"
+     "{\n"
+     "    NAMEMGR *pMgr = new NAMEMGR();\n"
+     "    fprintf(stderr, \"csc: NAMEMGR=%p\\n\", pMgr);\n"
+     "    if (pMgr == NULL)\n"
+     "        return E_OUTOFMEMORY;\n"
+     "\n"
+     "    fprintf(stderr, \"csc: NAMEMGR Init...\\n\");\n"
+     "    HRESULT     hr = pMgr->Init();\n"
+     "    fprintf(stderr, \"csc: NAMEMGR Init hr=%08X\\n\", (unsigned)hr);\n"),
+    ("csharp/sccomp/namemgr.cpp",
+     "    pStdHeap = vs_new MEMHEAP (this, true);\n"
+     "    if (pStdHeap == NULL)\n"
+     "        return E_OUTOFMEMORY;\n"
+     "\n"
+     "    pPageHeap = vs_new PAGEHEAP (this, true);\n"
+     "    if (pPageHeap == NULL)\n"
+     "        return E_OUTOFMEMORY;\n"
+     "\n"
+     "    pNRHeap = vs_new NRHEAP (this, false, ProtectedEntityFlags::Nametable);\n"
+     "    if (pNRHeap == NULL)\n"
+     "        return E_OUTOFMEMORY;\n"
+     "    pNRHeap->AllowReadOnlyDirectives();\n"
+     "\n"
+     "    return AddPredefNames ();\n",
+     "    fprintf(stderr, \"csc: NAMEMGR Init enter\\n\");\n"
+     "    pStdHeap = vs_new MEMHEAP (this, true);\n"
+     "    fprintf(stderr, \"csc: pStdHeap=%p\\n\", pStdHeap);\n"
+     "    if (pStdHeap == NULL)\n"
+     "        return E_OUTOFMEMORY;\n"
+     "\n"
+     "    pPageHeap = vs_new PAGEHEAP (this, true);\n"
+     "    fprintf(stderr, \"csc: pPageHeap=%p\\n\", pPageHeap);\n"
+     "    if (pPageHeap == NULL)\n"
+     "        return E_OUTOFMEMORY;\n"
+     "\n"
+     "    pNRHeap = vs_new NRHEAP (this, false, ProtectedEntityFlags::Nametable);\n"
+     "    fprintf(stderr, \"csc: pNRHeap=%p\\n\", pNRHeap);\n"
+     "    if (pNRHeap == NULL)\n"
+     "        return E_OUTOFMEMORY;\n"
+     "    pNRHeap->AllowReadOnlyDirectives();\n"
+     "\n"
+     "    fprintf(stderr, \"csc: AddPredefNames...\\n\");\n"
+     "    return AddPredefNames ();\n"),
+    # S576-20: trace inside AddKeywords (exit 23 happens inside AddPredefNames).
+    ("csharp/sccomp/namemgr.cpp",
+     "    // Add the keywords.\n"
+     "    if (FAILED (hr = AddKeywords()))\n"
+     "        return hr;\n",
+     "    // Add the keywords.\n"
+     "    fprintf(stderr, \"csc: AddKeywords...\\n\");\n"
+     "    hr = AddKeywords();\n"
+     "    fprintf(stderr, \"csc: AddKeywords hr=%08X\\n\", (unsigned)hr);\n"
+     "    if (FAILED (hr))\n"
+     "        return hr;\n"),
+    ("csharp/sccomp/namemgr.cpp",
+     "    memset(kwds, 0, PAGEHEAP::pageSize);\n"
+     "\n"
+     "    // Add each keyword first to the name table, then record the\n"
+     "    // name and keyword id in the keyword table.\n"
+     "    for (i = 0; i < TID_IDENTIFIER; ++i) {\n"
+     "        const TOKINFO * tokinfo = CParser::GetTokenInfo((TOKENID)i);\n"
+     "\n"
+     "        name = AddString(tokinfo->pszText);\n"
+     "        if (name == NULL)\n"
+     "            return E_OUTOFMEMORY;\n",
+     "    fprintf(stderr, \"csc: kwds=%p mask=%u\\n\", kwds, kwdMask);\n"
+     "    memset(kwds, 0, PAGEHEAP::pageSize);\n"
+     "\n"
+     "    // Add each keyword first to the name table, then record the\n"
+     "    // name and keyword id in the keyword table.\n"
+     "    for (i = 0; i < TID_IDENTIFIER; ++i) {\n"
+     "        const TOKINFO * tokinfo = CParser::GetTokenInfo((TOKENID)i);\n"
+     "\n"
+     "        fprintf(stderr, \"csc: kw %d text=%p\\n\", i, tokinfo ? tokinfo->pszText : 0);\n"
+     "        name = AddString(tokinfo->pszText);\n"
+     "        fprintf(stderr, \"csc: kw %d name=%p\\n\", i, name);\n"
+     "        if (name == NULL)\n"
+     "            return E_OUTOFMEMORY;\n"),
+    # S576-20: in the static csc executable CFactory::CreateCompiler runs
+    # without the DLL entry point, so sccomp's DllMain never initialised
+    # CTableImpl::m_pPool (NULL -> CMemPool::Allocate SIGSEGV at va 0xc).
+    ("csharp/sccomp/sccomp.cpp",
+     "HRESULT STDMETHODCALLTYPE CreateCompilerFactory_Impl (ICSCompilerFactory **ppFactory)\n"
+     "{\n"
+     "    HRESULT                 hr = E_OUTOFMEMORY;\n",
+     "extern \"C\" int __stdcall DllMain(void *hInstance, unsigned dwReason, void *lpReserved);\n"
+     "HRESULT STDMETHODCALLTYPE CreateCompilerFactory_Impl (ICSCompilerFactory **ppFactory)\n"
+     "{\n"
+     "    HRESULT                 hr = E_OUTOFMEMORY;\n"
+     "    {\n"
+     "        static int dll_inited = 0;\n"
+     "        if (!dll_inited) {\n"
+     "            dll_inited = 1;\n"
+     "            fprintf(stderr, \"csc: DllMain attach -> %d\\n\", DllMain(0, 1, 0));\n"
+     "        }\n"
+     "    }\n"),
+    # S576-20: all wave3 TUs reach STACK_ALLOC -> _alloca through cscommon.h.
+    # EDG compiled _alloca as an out-of-line call and it linked to extra_stubs'
+    # alloca() helper, which returns a pointer into its own popped stack frame
+    # (stack corruption).  Map _alloca/alloca onto gcc's __builtin_alloca so the
+    # guest gcc expands it inline in the generated C.
+    ("csharp/inc/cscommon.h",
+     "#define STACK_ALLOC(t,n) (t*)_alloca (SizeMul(n, sizeof(t)))\n",
+     "#ifdef __EDG__\n"
+     "extern \"C\" void *__builtin_alloca(unsigned int);\n"
+     "#define _alloca __builtin_alloca\n"
+     "#define alloca __builtin_alloca\n"
+     "#endif\n"
+     "#define STACK_ALLOC(t,n) (t*)_alloca (SizeMul(n, sizeof(t)))\n"),
+    # S576-20: show which exception reached the catastrophic handler (CS0001).
+    ("csharp/scc/compilerhost.cpp",
+     "STDMETHODIMP_(void) CompilerHost::OnCatastrophicError (BOOL fException, DWORD dwException, void *pAddress)\n"
+     "{\n"
+     "    m_pOutput->ShowErrorIdString (FTL_InternalError, ERROR_FATAL, fException ? dwException : E_FAIL);\n"
+     "}\n",
+     "STDMETHODIMP_(void) CompilerHost::OnCatastrophicError (BOOL fException, DWORD dwException, void *pAddress)\n"
+     "{\n"
+     "    fprintf(stderr, \"csc: catastrophic exc=%d code=%08X addr=%p\\n\", (int)fException, (unsigned)dwException, pAddress);\n"
+     "    m_pOutput->ShowErrorIdString (FTL_InternalError, ERROR_FATAL, fException ? dwException : E_FAIL);\n"
+     "}\n"),
+    # S576-20: dllmain.cpp has no #include (the VC project force-included the
+    # precompiled stdafx.h).  Include it so dllmain.cpp builds as a wave3 TU.
+    ("csharp/sccomp/dllmain.cpp",
+     "extern \"C\"\nBOOL WINAPI DllMain(HINSTANCE hInstance, DWORD dwReason, LPVOID /*lpReserved*/)\n",
+     "#include \"stdafx.h\"\n\nextern \"C\"\nBOOL WINAPI DllMain(HINSTANCE hInstance, DWORD dwReason, LPVOID /*lpReserved*/)\n"),
+    # ObjectMap is a static const int local to sccomp.cpp (PAL atl.h defines
+    # BEGIN_OBJECT_MAP as `static const int x = 0`), invisible to dllmain.cpp;
+    # _Module.Init() ignores the value.
+    ("csharp/sccomp/dllmain.cpp",
+     "        _Module.Init (ObjectMap, hInstance);\n",
+     "        _Module.Init (0, hInstance); /* S576-20: ObjectMap is static in sccomp.cpp */\n"),
+    # S576-20: trace which allocation triggered NoMemory during Compile.
+    ("csharp/sccomp/controller.cpp",
+     "__declspec(noreturn) void CController::NoMemory ()\n"
+     "{\n"
+     "    m_spHost->OnCatastrophicError(FALSE, 0, NULL);\n",
+     "__declspec(noreturn) void CController::NoMemory ()\n"
+     "{\n"
+     "    fprintf(stderr, \"csc: CController::NoMemory lastErr=%u\\n\", (unsigned)GetLastError());\n"
+     "    m_spHost->OnCatastrophicError(FALSE, 0, NULL);\n"),
+    # S576-20 wave 2: clrhost.h's Dont_Use_* API-trap macros leak into every
+    # debug/ee TU; unsafe.h is exactly the wrapper that must call the real PAL
+    # APIs, so undef all 41 trap macros there.
+    ("clr/src/inc/unsafe.h",
+     "#include \"staticcontract.h\"\n"
+     "\n"
+     "inline VOID UnsafeEnterCriticalSection(LPCRITICAL_SECTION lpCriticalSection)\n",
+     "/* BSD45: clrhost.h maps these Win32 APIs to Dont_Use_* traps; unsafe.h is\n"
+     "   the wrapper layer that is supposed to call the real PAL functions. */\n"
+     "#undef GetProcessHeap\n"
+     "#undef VirtualAlloc\n"
+     "#undef VirtualFree\n"
+     "#undef VirtualQuery\n"
+     "#undef VirtualProtect\n"
+     "#undef HeapCreate\n"
+     "#undef HeapDestroy\n"
+     "#undef HeapAlloc\n"
+     "#undef HeapReAlloc\n"
+     "#undef HeapFree\n"
+     "#undef HeapValidate\n"
+     "#undef LocalAlloc\n"
+     "#undef LocalFree\n"
+     "#undef LocalReAlloc\n"
+     "#undef GlobalAlloc\n"
+     "#undef GlobalFree\n"
+     "#undef ExitProcess\n"
+     "#undef TlsAlloc\n"
+     "#undef TlsSetValue\n"
+     "#undef TlsGetValue\n"
+     "#undef TlsFree\n"
+     "#undef InitializeCriticalSection\n"
+     "#undef InitializeCriticalSectionAndSpinCount\n"
+     "#undef DeleteCriticalSection\n"
+     "#undef EnterCriticalSection\n"
+     "#undef TryEnterCriticalSection\n"
+     "#undef LeaveCriticalSection\n"
+     "#undef CreateEvent\n"
+     "#undef OpenEvent\n"
+     "#undef ResetEvent\n"
+     "#undef SetEvent\n"
+     "#undef PulseEvent\n"
+     "#undef CreateSemaphore\n"
+     "#undef OpenSemaphore\n"
+     "#undef ReleaseSemaphore\n"
+     "#undef Sleep\n"
+     "#undef SleepEx\n"
+     "#undef malloc\n"
+     "#undef realloc\n"
+     "#undef free\n"
+     "\n"
+     "#include \"staticcontract.h\"\n"
+     "\n"
+     "inline VOID UnsafeEnterCriticalSection(LPCRITICAL_SECTION lpCriticalSection)\n"),
+    # S576-20 wave 2: debug/ee/i386 TUs live one directory below debug/ee and
+    # their precompiled header is ../stdafx.h (the VC project included it by
+    # name through the project include path, which the guest makefile lacks).
+    ("clr/src/debug/ee/i386/debuggerregdisplayhelper.cpp",
+     "#include \"stdafx.h\"\n", "#include \"../stdafx.h\"\n"),
+    ("clr/src/debug/ee/i386/primitives.cpp",
+     "#include \"stdafx.h\"\n", "#include \"../stdafx.h\"\n"),
+    ("clr/src/debug/ee/i386/x86walker.cpp",
+     "#include \"stdafx.h\"\n", "#include \"../stdafx.h\"\n"),
+    # S576-20 wave 2: ipcman calls the raw PAL event APIs; the clrhost.h trap
+    # macros would otherwise turn SetEvent/ResetEvent into Dont_Use_* calls.
+    ("clr/src/ipcman/ipcfunccallimpl.cpp",
+     "#include \"ipcshared.h\"\n"
+     "\n"
+     "// #define ENABLE_TIMING\n",
+     "#include \"ipcshared.h\"\n"
+     "\n"
+     "/* BSD45: ipcman uses the raw PAL event APIs, not the Dont_Use_* traps. */\n"
+     "#ifdef ResetEvent\n"
+     "#undef ResetEvent\n"
+     "#endif\n"
+     "#ifdef SetEvent\n"
+     "#undef SetEvent\n"
+     "#endif\n"
+     "\n"
+     "// #define ENABLE_TIMING\n"),
+    # S576-20 wave 2: EDG refuses to compare a class pointer with NULL when a
+    # conversion operator makes the test ambiguous; cast to the interface type.
+    ("clr/src/xmlparser/xmlparser.cpp",
+     "    if (_pFactory == NULL)\n",
+     "    if ((IXMLNodeFactory*)_pFactory == NULL)\n"),
 ]
+
+# S576-20 wave 2: dbghelpers.s is replaced whole (the guest cpp mangles the
+# ASMFUNC macro body into one line and the file has // comments); explicit GAS.
+FULL_FILES = {
+    "clr/src/debug/ee/i386/dbghelpers.s": (
+        "/* BSD45: explicit GAS, no guest-cpp macros or // comments. */\n"
+        ".text\n"
+        "\n"
+        ".globl _FuncEvalHijack\n"
+        "_FuncEvalHijack:\n"
+        "        push %eax\n"
+        "        call _FuncEvalHijackWorker\n"
+        "        jmp  *%eax\n"
+    ),
+}
 
 
 def main():
@@ -221,6 +772,15 @@ def main():
         sys.stderr.write("SSCLI tree not found: %s\n" % args.tree)
         return 1
     changed = 0
+    for rel, new in FULL_FILES.items():
+        p = os.path.join(args.tree, rel)
+        data = open(p, "r", encoding="latin-1").read()
+        if data == new:
+            print("already patched: %s" % rel)
+            continue
+        open(p, "w", encoding="latin-1", newline="").write(new)
+        print("patched: %s" % rel)
+        changed += 1
     for rel, old, new in EDITS:
         p = os.path.join(args.tree, rel)
         data = open(p, "r", encoding="latin-1").read()

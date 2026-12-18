@@ -1,0 +1,8 @@
+!wait 3
+smpon
+!wait 8
+smpuser 1
+!wait 1
+!shell
+!wait 1
+sh /mnt/edg30/run_w55.sh; echo W66Z_$(echo DONE)

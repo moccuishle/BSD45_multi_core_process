@@ -18,18 +18,28 @@
 #define	LOWPAGES	0
 #define	HIGHPAGES	UPAGES
 
-#define	MAXTSIZ		(64*1024*1024)
+/*
+ * Virtual memory related constants, all in bytes.
+ * S576: raised on user request to MAXTSIZ / DFLDSIZ / MAXDSIZ 32 GiB,
+ * DFLSSIZ 8 MiB, MAXSSIZ 512 MiB (were 64 MiB / 128 MiB / 1 GiB / 8 MiB /
+ * MAXDSIZ).  The 32 GiB values need a 64-bit literal: they do not fit in
+ * a 32-bit int.
+ * 中文：S576 按用户要求调整为 MAXTSIZ/DFLDSIZ/MAXDSIZ 32 GiB、DFLSSIZ 8 MiB、
+ * MAXSSIZ 512 MiB（原 64 MiB / 128 MiB / 1 GiB / 8 MiB / MAXDSIZ）。32 GiB
+ * 超出 32 位 int 范围，必须写成 64 位字面量。
+ */
+#define	MAXTSIZ		(32UL*1024*1024*1024)
 #ifndef DFLDSIZ
-#define	DFLDSIZ		(128*1024*1024)
+#define	DFLDSIZ		(32UL*1024*1024*1024)
 #endif
 #ifndef MAXDSIZ
-#define	MAXDSIZ		(1024*1024*1024)
+#define	MAXDSIZ		(32UL*1024*1024*1024)
 #endif
 #ifndef DFLSSIZ
 #define	DFLSSIZ		(8*1024*1024)
 #endif
 #ifndef MAXSSIZ
-#define	MAXSSIZ		MAXDSIZ
+#define	MAXSSIZ		(512*1024*1024)
 #endif
 
 #define	DMMIN	32

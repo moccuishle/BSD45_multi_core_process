@@ -10,20 +10,23 @@ CLR = /mnt/sscli/clr/src
 CSH = /mnt/sscli/csharp
 BUILD = /mnt/tmp/wave3
 
-SCC_SRCS = alloc bitset clsdrec compiler complus controller cscmgd emitter \
-    error factory fncbind fncpbind ilgen import inputset inttree lexer map \
-    memlook metaattr metahelp namemgr nullable operators options parser pefile \
-    sccomp simpleparser sourceparser srcdata srcmod symmgr textparser typebind
+SCC_SRCS = alloc bitset clsdrec compiler complus controller cscmgd dllmain \
+    emitter error factory fncbind fncpbind ilgen import inputset inttree lexer \
+    map memlook metaattr metahelp namemgr nullable operators options parser \
+    pefile sccomp simpleparser sourceparser srcdata srcmod symmgr textparser \
+    typebind
 SHARED_SRCS = checksum file locks mempool_wrap node positiondata satellite \
     strbuild table
 UNILIB_SRCS = ucase ucasemt ugentab uniapi utable utf
-INC_SRCS = consoleargs consoleoutput mempool
+# S576-20: csharp/inc/{consoleargs,consoleoutput,mempool}.cpp are NOT
+# standalone TUs - scc/scc.cpp #includes the first two after defining
+# CLIENT_IS_CSC and shared/mempool_wrap.cpp #includes mempool.cpp after its
+# pch.h.  Compiling them on their own fails (no CLIENT_IS_CSC, no context).
 SCCEXE_SRCS = scc compilerhost
 
 SRCS := $(foreach f,$(SCC_SRCS),$(CSH)/sccomp/$(f).cpp) \
         $(foreach f,$(SHARED_SRCS),$(CSH)/shared/$(f).cpp) \
         $(foreach f,$(UNILIB_SRCS),$(CSH)/unilib/$(f).cpp) \
-        $(foreach f,$(INC_SRCS),$(CSH)/inc/$(f).cpp) \
         $(foreach f,$(SCCEXE_SRCS),$(CSH)/scc/$(f).cpp)
 
 OBJS := $(patsubst $(CSH)/%.cpp,$(BUILD)/%.o,$(SRCS))
@@ -33,7 +36,12 @@ CFLAGS = -D__signed=signed -D__inline=inline -DPLATFORM_UNIX -D_X86_ \
     -D_ATL_NO_UUIDOF -D_ATL_STATIC_REGISTRY -D_ATL_NO_DEBUG_CRT \
     -D_ATL_APARTMENT_THREADED -DVOLATILEFIELDS=1 \
     -DCOR_ILEXCEPTION_OFFSETLEN_SUPPORTED=1 -D_META_DATA_NO_SCOPE_=1 \
-    --instantiate=used --no_wchar_t_keyword --variadic_macros -p \
+    --instantiate=used --no_wchar_t_keyword --variadic_macros --long_long -p \
+    -DUNIAPI_NOATL '-D__FUNCTION__="?"' \
+    -D__forceinline=inline -D__fastcall= -D__int8=char -D__int16=short \
+    -D__int32=int '-D__int64=long long' \
+    '-D__declspec(x)=' '-D__assume(x)=((void)0)' \
+    -I/mnt/edg30/stubs \
     -I$(CSH)/inc -I$(CSH)/sccomp -I$(CSH)/scc -I$(CSH)/shared \
     -I$(CSH)/unilib -I$(CSH)/alink/inc \
     -I/mnt/sscli/vscommon/inc \
@@ -45,7 +53,7 @@ CFLAGS = -D__signed=signed -D__inline=inline -DPLATFORM_UNIX -D_X86_ \
     -I/mnt/sscli/pal-c89/unix -I/mnt/sscli/hdr -I/mnt/sscli/prebuilt/idl
 
 GCFLAGS = -O -fno-builtin -DPLATFORM_UNIX -D_X86_ -DUNICODE -D_UNICODE \
-    -DHAVE_CONFIG_H -D_MBCS \
+    -DHAVE_CONFIG_H -D_MBCS -DUNIAPI_NOATL -I/mnt/edg30/stubs \
     -I/mnt/edg30/c89inc -I$(CSH)/inc -I$(CSH)/sccomp -I$(CSH)/scc \
     -I$(CSH)/shared -I$(CSH)/unilib -I$(CSH)/alink/inc \
     -I/mnt/sscli/vscommon/inc \
