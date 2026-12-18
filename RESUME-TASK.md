@@ -197,7 +197,7 @@ bash tools/check-x86-coupling.sh   # 必须 9 项 PASS / coupling gate: OK
 
 ---
 
-### ★ S576（进行中 —— 唯一恢复任务，2026-12-18 07:50 暂停断点）：阶段 D vm 全量编译 → 链接 → bcl/hello.cs
+### ★ S576（进行中 —— 唯一恢复任务，2026-12-19 暂停断点）：csc_wks 编出并运行到 Compile → 修 OOM/CS0001 → hello.cs
 
 > 硬约束：所有客机编译必须在 BSD45 客机内完成；不猜 bug、不引入新问题；
 > **用户规则（2026-12-17）：编译 CLR `.cpp` 一律用 `makefile.clr` 调 `cfe` 批量翻译/编译
