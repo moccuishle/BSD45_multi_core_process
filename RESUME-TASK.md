@@ -149,6 +149,7 @@ bash tools/check-x86-coupling.sh   # 必须 9 项 PASS / coupling gate: OK
 - S576-9：CLR utilcode 批量 **54/54 出 `.o`**（新增 `c89inc/stdarg.h` 修 gcc 2.3.3 `__builtin_next_arg()`；`mdfileformat.h pVersion[1]`、util 跳过 MSVC `__asm`、stgpool 跳过 `_msize/_expand`；排除 3 个 Win32-only 源 `overrides`/`securitywrapper`/`tls`）（`b6a4dfc`，2026-12-18）
 - S576-10：阶段 D 扩 `DIRS=utilcode vm` 基线：`makefile.clr` 加 vm/vm-i386/classlibnative/md/xmlparser/fusion/debug 头文件 `-I` 与 order-only `mkdirb` 规则，重打数据盘（`extra-sscli-now.txt` 只含 cfe/libedgrt.a）；VM 4 核实跑 `spinlock.cpp` 得 17 错，归 4 类（缺 `DEBUGGING_SUPPORTED`/`CONTRACTS_DISABLED`/`PROFILING_SUPPORTED` 宏、零长/柔性数组 `[0]`/`[]`、`#pragma pack` 被 cfe 报 unrecognized 致 `C_ASSERT(offsetof)` 失败、`threads.h` `__stdcall` 与 `eepolicy.h` 声明冲突）；未通过，留作下一恢复断点（2026-12-18）
 - S576-11：阶段 D vm 批量第一阶段通过：4 类 vm 兼容补丁全部加入 `tools/patch_sscli_hdrs.py`（`DEBUGGING_SUPPORTED`/`CONTRACTS_DISABLED`/`PROFILING_SUPPORTED`/`ENABLE_PERF_COUNTERS`/`GC_SMP`/`FJITONLY` 宏；零长/柔性数组改 `[1]`、零尺寸 pad 数组条件化/`[1]`、`method.hpp` 零尺寸成员 `#if` 包住；`#pragma pack` 的 `C_ASSERT(offsetof)` 对 `__EDG__` 屏蔽；`__stdcall` 去掉并统一 `extern "C"` 函数指针 typedef）；`makefile.clr` 改单规则「cfe→gcc 一次完成并即删 `.int.c`、成功删日志」；`vm_pipe_run.py` 加 `--wait-pipe-ms`；512 MiB 精简打盘清单（`tools/sscli_build/tree-sscli-slim.txt` 87.7 MB 源码、余 449 MB，`extra-sscli-now.txt`）；客机 6 核实测 **utilcode 54/54 + vm 39/193 = 93/247 出 `.o`、0 失败**，暂停于 6 个在编 vm 目标；新增 `tools/vm_progress/` 实时 HTML 计数看板（`serve_progress.py`/`monitor_progress.py`/`report_vm.py`/`vmbatch.txt`）（`1572ba6`、`ec228c0`，2026-12-18）
+- S576-12：阶段 D vm 193/193（utilcode 54/54），合计 **247/247 出 `.o`、0 失败**；新机器完整恢复（桌面 `shared-source-cli-2.0-master.zip` + `4.4BSD-Lite2.tar.gz` → `build/sscli-hdr`/`build/pal-c89`，宿主 16 线程 `build_all.ps1`，客机 6 vCPU `-j6`），客机内重建 `cfe` 1,449,928 B 与 `libedgrt.a` 42,436 B；修 4 个 vm 失败（`gcimpl.h` `friend struct ::alloc_context` 修 WKS `GCHeap` 抽象/不完整类型；`stackwalk.cpp` `C_ASSERT(FRAME_TOP != NULL)` 对 `__EDG__` 屏蔽；`stringliteralmap.cpp` 局部 holder 改名 `pMemoryPool`），补丁进 `tools/patch_sscli_hdrs.py`（33 处/23 文件，幂等）；`build_edg.sh`/`build_rt.sh`/`vmbatch.txt` 并行度改 `-j6`；首轮 243/247 后保留 243 个 `.o` 增量 44 秒补齐 4 个目标（2026-12-19）
 
 **更早（2026-12-11 ~ 2026-12-13）**
 
@@ -355,3 +356,16 @@ bash tools/check-x86-coupling.sh   # 必须 9 项 PASS / coupling gate: OK
 | 重打盘覆盖了含已编译 `.o` 的旧 `boot.jlfs`（回收站只有更早 01:00–01:46 的盘） | 打盘前备份当前 `boot.jlfs`；已成功 `.o` 在盘上 `/tmp/clr`，重打即清空；目前 `build/boot.jlfs` 含 93 个 `.o`，续跑勿覆盖 |
 | `.int.c` 中间文件过大撑满 512 MiB 盘 | 改 `makefile.clr` 单规则，cfe→gcc 后立即删 `.int.c`（成功也删日志），只留 `.o` 与失败日志 |
 | 硬停 VM 后 `vm_make.out` 为 0 字节、盘上残留 `.int.c` 和截断 cfe 日志 | make stdout 块缓冲丢内容；以盘上 `.o` 与各目标独立日志为准；残缺日志无 error 的是在编被杀，重跑 make 自动重做 |
+
+#### D. S576-12 已完成（2026-12-19）：247/247 对象，下一步链接阶段
+
+- 环境：Windows 宿主（Ryzen 7 7800X3D，16 逻辑核）`build_all.ps1` 全量构建内核/用户态/ISO；VMware 客机 6 vCPU、2048 MB、串口管道 `bsd45_vm_serial`；宿主编译 16 并发，客机 `-j6`。
+- 客机构建恢复：`cfe`（1,449,928 字节，EDG 3.0）与 `libedgrt.a`（42,436 字节，35 成员）在客机内重建成功；`tools/patch_sscli_hdrs.py` 33 处/23 文件补丁幂等。
+- 对象结果：`/tmp/clr/utilcode` 54/54 + `/tmp/clr/vm` 193/193 = **247/247 `.o`，0 失败**（`vm_make.out`：`CLR objects: 247`）；`gcee.cpp`/`gcsmp.cpp` 按设计由 `gceewks.cpp`/`gcwks.cpp` 内联包含，不作为独立目标。
+- 新增三类源码修复（均已加入 patch 脚本）：
+  1. `clr/src/vm/gcimpl.h`：`friend struct alloc_context;` → `friend struct ::alloc_context;`（EDG 在 namespace WKS 内把 friend 当成声明 `WKS::alloc_context`，导致 `gcsmppriv.h` 不完整类型与 `WKS::GCHeap` 未覆盖纯虚函数）。
+  2. `clr/src/vm/stackwalk.cpp`：`C_ASSERT(FRAME_TOP != NULL);` 用 `#ifndef __EDG__` 包住（EDG 拒绝指针常量 C_ASSERT 转换）。
+  3. `clr/src/vm/stringliteralmap.cpp`：局部 `NewHolder<MemoryPool> MemoryPool(...)` 改名 `pMemoryPool`（EDG 解析 `new MemoryPool` 歧义；语义不变）。
+- 并行度：`rootfs_overlay/usr/edg30/build_edg.sh`/`build_rt.sh` 与 `tools/vm_progress/vmbatch.txt` 全改 `-j6`。
+- 实测：首轮 6 核实跑约 36 分钟出 243/247；保留 243 个 `.o` 重打 512 MiB 盘后增量仅 44 秒补齐 4 个目标。
+- **下一步（链接阶段）**：在客机内构建/取回 `librotor_pal.a`（若盘上无则按 `docs/sscli-port.md` PAL 58 对象流程补建），给 `makefile.clr` 增加 CLR 对象 + `libedgrt.a` + `librotor_pal.a` 的链接目标，逐个修未定义符号；链接通过后进入 `bcl`（811 个 C# `.cs`）托管编译阶段，最终跑通 `hello.cs`。

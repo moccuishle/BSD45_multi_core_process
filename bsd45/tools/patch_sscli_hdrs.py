@@ -171,6 +171,27 @@ EDITS = [
     ("clr/src/vm/handletablepriv.h",
      "    HandleTypeCache rgMainCache[0];                         // interlocked ops used here",
      "    HandleTypeCache rgMainCache[1];                         // interlocked ops used here (EDG: size 1 tail)"),
+    # S576-12: EDG inside namespace WKS turned the friend declaration into
+    # WKS::alloc_context, so gcimpl.h/gcsmppriv.h signatures no longer matched
+    # ::alloc_context and GCHeap stayed abstract.  Qualify the friend.
+    ("clr/src/vm/gcimpl.h",
+     "    friend struct alloc_context;\n",
+     "    friend struct ::alloc_context;\n"),
+    # S576-12: EDG rejects pointer-derived constant in C_ASSERT cast.
+    ("clr/src/vm/stackwalk.cpp",
+     "    C_ASSERT(FRAME_TOP != NULL);\n",
+     "#ifndef __EDG__\n    C_ASSERT(FRAME_TOP != NULL);\n#endif\n"),
+    # S576-12: EDG parses NewHolder<MemoryPool> MemoryPool(new MemoryPool(...))
+    # ambiguously; rename the local holder (same lifetime/semantics).
+    ("clr/src/vm/stringliteralmap.cpp",
+     "    NewHolder<MemoryPool> MemoryPool( new MemoryPool (SIZEOF_EEHASH_ENTRY, EEHASH_MEMORY_POOL_GROW_COUNT, EEHASH_MEMORY_POOL_GROW_COUNT/4));\n"
+     "    m_StringToEntryHashTable =  new EEUnicodeStringLiteralHashTable ();\n"
+     "    MemoryPool.SuppressRelease();\n"
+     "    m_MemoryPool=MemoryPool;\n",
+     "    NewHolder<MemoryPool> pMemoryPool( new MemoryPool (SIZEOF_EEHASH_ENTRY, EEHASH_MEMORY_POOL_GROW_COUNT, EEHASH_MEMORY_POOL_GROW_COUNT/4));\n"
+     "    m_StringToEntryHashTable =  new EEUnicodeStringLiteralHashTable ();\n"
+     "    pMemoryPool.SuppressRelease();\n"
+     "    m_MemoryPool=pMemoryPool;\n"),
 ]
 
 

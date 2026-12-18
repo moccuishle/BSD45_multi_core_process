@@ -41,13 +41,13 @@ if [ ! -f err_codes.h ] || [ ! -f err_data.h ]; then
 fi
 echo "EDG30_MKERRINFO_DONE"
 
-# S576-D: build the 59 translation units in parallel on the 4 vCPUs with our
-# own make (-j4).  Targets are independent, so this scales over the single
+# S576-D: build the 59 translation units in parallel on the 6 vCPUs with our
+# own make (-j6).  Targets are independent, so this scales over the single
 # serial `gcc -c <59 names>` line; the link to ../cfe is the makefile's last
 # target and only runs once every object is done.
 # src/makefile.edg carries the 59 EDG objects plus lg.o (the two gcc
 # 64-bit helpers ___cmpdi2/___fixunsdfdi that /usr/lib/libgcc.a lacks).
-TMPDIR=/mnt/tmp /bin/make -j4 -f makefile.edg
+TMPDIR=/mnt/tmp /bin/make -j6 -f makefile.edg
 echo "EDG30_COMPILE_DONE"
 
 echo "EDG30_LINK_DONE"
