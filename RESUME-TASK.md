@@ -369,3 +369,17 @@ bash tools/check-x86-coupling.sh   # 必须 9 项 PASS / coupling gate: OK
 - 并行度：`rootfs_overlay/usr/edg30/build_edg.sh`/`build_rt.sh` 与 `tools/vm_progress/vmbatch.txt` 全改 `-j6`。
 - 实测：首轮 6 核实跑约 36 分钟出 243/247；保留 243 个 `.o` 重打 512 MiB 盘后增量仅 44 秒补齐 4 个目标。
 - **下一步（链接阶段）**：在客机内构建/取回 `librotor_pal.a`（若盘上无则按 `docs/sscli-port.md` PAL 58 对象流程补建），给 `makefile.clr` 增加 CLR 对象 + `libedgrt.a` + `librotor_pal.a` 的链接目标，逐个修未定义符号；链接通过后进入 `bcl`（811 个 C# `.cs`）托管编译阶段，最终跑通 `hello.cs`。
+
+#### E. S576-13/14 已完成（2026-12-19 02:53）：扩盘到 1.5 GiB + 链接去重跑通到未定义符号
+
+- **扩盘（1.5 GiB）已完成并在客机实测挂载**：
+  - 根因：`jlfs_mount()` 里 `f_cg = malloc(f_cgsize, M_TEMP, M_WAITOK)` 走的是 `kernel/sys/stubs.c` 的 256 KiB 静态堆（`HEAP_SIZE`），1.5 GiB 盘 `f_cgsize=395776` 直接失败（`jlfs: cannot allocate 395776-byte cg block`）；镜像 `.bss` 又不能涨（`atdevbase+1MB < KVA_SCRATCH_BASE` 护栏只剩约 24 KB）。
+  - 修复：`kernel/arch/i386/include/machine/kva.h` 新增 `KVA_JLFS_CG 0xFD800000u`（4 MB 对齐，位于 0xFD420000..0xFEF00000 空档）；`kernel/fs/jlfs/jlfs.c` 改用 `kern_table_alloc(KVA_JLFS_CG, f_cgsize)`（与 pipes/procs/kthreads 同模式），不再从 malloc 拿。内核重建：`sections end fe1f2014, _end fe1f3000`（16 并发）。
+  - 盘：`build/boot.vmdk` 改为 `RW 3145728 FLAT "boot.jlfs" 0`、cylinders 3120（旧 512 MiB 描述备份 `build/boot512.vmdk.bak`）；`tools/mk_ksrc_jlfs.ps1 -Size 1610612736 -Ipg 16384` 产出 `build/edg30s4.jlfs`（inode_table@frag800, data@frag4896，源+247 `.o` 共 100.7 MB，剩余约 1.51 GB），复制为 `build/boot.jlfs`。客机串口实测：`jlfs: mounted bsize 4096 fsize 512 frag 8 ipg 16384`、`ata: ATA disk 3145728 sectors, JLFS mounted (rw)`。
+- **`--instantiate=local` 一次性全量重编尝试失败（不再用）**：EDG 3.0 报 `a template argument may not reference a non-external entity`（`NEW_HOLDER_TEMPLATE1(ExceptionHolderTemplate, ...)` 以 `Exception` 等为模板实参，line 149/151），utilcode 49 个目标失败、vm 同样失败；`makefile.clr` 已回退 `--instantiate=used`，并复用之前 36 分钟编出的 247 个 `.o`（`build/guest_artifacts/objs`，`build/extra-sscli-keep.txt` 补齐 `gceewks.o/gcwks.o/stackwalk.o/stringliteralmap.o` 4 条，共 247 `.o`）。
+- **链接重定义修复（ld 支持 GNU `--allow-multiple-definitions`）**：
+  - `rootfs_overlay/usr/ld/ld.c` 新增全局 `allow_multiple_definitions`、`decode_option()` 接受单/双横线 `-allow-multiple-definitions`/`--allow-multiple-definitions`、`get_globals()` 重定义时保留首个定义且不置 `multiply_defined/multiple_def_count`（模板实例 `__tm__` 符号不再报错）。
+  - 宿主 `build_bsdtools_guest.ps1 -Tool ld` 重编并安装 `rootfs_overlay/usr/bin/ld`（179,912 字节）；`build/link_cee.sh` 的 11 个 `ld -r` 分片与末尾 `gcc` 都加该选项（`-Wl,--allow-multiple-definitions`）。
+  - 新内核 + 新 ld 重打 ISO（`build_iso.ps1`，143,661,056 字节）。
+- **实测结果**：1.5 GiB 盘 + 新 ISO 启动成功；`TMPDIR=/mnt/tmp /bin/make -f makefile.clr link` 不再报 `multiply defined`，进入最终链接；`/tmp/link.log`（125,468 字节）报 **1,269 处未定义引用 / 542 个唯一未定义符号**（如 `_main`、CryptoAPI `Crypt*`、`GetProcAddress`、`IID_IEEMemoryManager`、`PAL_*`、`FastInterlock*`、`CLRVectoredExceptionHandlerShimX86...`、`LazyMachStateCaptureState` 等）。日志已抽到 `build/guest_artifacts/diag/link15b.log`。
+- **下一步**：逐个/分类补链接期未定义符号（PAL 未覆盖的 Win32 API 桩、`_main` 入口、`libedgrt.a`/`librotor_pal.a` 缺失成员与 C++ runtime 符号），把未定义降到 0，产出 `/mnt/tmp/cee_wks`；之后进入 `bcl` 托管编译（`hello.cs`）。VM 已硬停，盘 `build/boot.jlfs`（1.5 GiB）保留全部 247 `.o`，重打盘前先备份。

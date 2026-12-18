@@ -98,6 +98,14 @@
  * 的空档，镜像不再为它付账，以后改管道代码也不会再抬 atdevbase。
  */
 #define	KVA_PIPE_TABLE		0xFD100000u	/* S574: NPIPE pipe slots */
+/* S576: JLFS cylinder-group bitmap (<= JLFS_CGMAX = 512 KB, covers 2 GiB
+ * images).  It used to come from malloc(), but the kernel heap in stubs.c is
+ * a 256 KiB .bss arena, so a 1.5 GiB image (cgsize 395,776 bytes) failed to
+ * mount with "jlfs: cannot allocate 395776-byte cg block".  The image cannot
+ * grow its .bss either (atdevbase/scratch guard), so the bitmap gets its own
+ * 4 MB-aligned window in the free gap 0xFD420000..0xFEF00000 and is mapped by
+ * kern_table_alloc() at mount time, like the pipe/proc/kthread tables. */
+#define	KVA_JLFS_CG		0xFD800000u	/* S576: JLFS cg bitmap window */
 
 /*
  * S574 item 9: per-page free bitmap.  One bit per tracked physical page,

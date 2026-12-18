@@ -13,10 +13,13 @@
 #include <sys/systm.h>
 #include <sys/types.h>
 #include <sys/malloc.h>
+#include <machine/kva.h>	/* S576: KVA_JLFS_CG */
 
 #include "ata.h"
 #include "vfs.h"
 #include "jlfs.h"
+
+extern void *kern_table_alloc(unsigned long va, unsigned size);
 
 extern void bcopy(const void *, void *, unsigned);
 extern void bzero(void *, unsigned);
@@ -312,11 +315,14 @@ jlfs_mount(void)
      * Allocated, not static: see the JLFS_CGMAX note above.  Mount runs once
      * per boot and never unmounts, so the block is kept for the kernel's
      * lifetime and never freed.
-     * ??????????????????? JLFS_CGMAX ??????????????
-     * ????????????????????????
+     * S576: never from malloc() - the kernel heap is a 256 KiB .bss arena
+     * (stubs.c), which cannot hold the ~395 KiB bitmap of a 1.5 GiB image.
+     * Map it at KVA_JLFS_CG from the bump allocator instead; the window sits
+     * outside the image, so .bss/atdevbase do not move.
      */
     if (f_cg == 0) {
-        f_cg = malloc((unsigned long)f_cgsize, M_TEMP, M_WAITOK);
+        f_cg = (unsigned char *)kern_table_alloc(KVA_JLFS_CG,
+            (unsigned long)f_cgsize);
         if (f_cg == 0) {
             printf("jlfs: cannot allocate %u-byte cg block\n", f_cgsize);
             return (-1);

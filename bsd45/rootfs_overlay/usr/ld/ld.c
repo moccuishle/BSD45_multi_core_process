@@ -581,6 +581,14 @@ int undefined_global_sym_count;
 /* Count the number of global symbols multiply defined.  */
 int multiple_def_count;
 
+/* S576: --allow-multiple-definitions, GNU ld / -z muldefs equivalent.
+   EDG 3.0 emits one global copy of every template instantiation per
+   translation unit and old a.out objects have no weak/COMDAT linkage for
+   the linker to merge, so the first definition is kept and later ones are
+   silently ignored (still counted for the report, not treated as fatal).
+   ????????????????????????????????????????????? */
+int allow_multiple_definitions;
+
 /* Count the number of defined global symbols.
    Each symbol is counted only once
    regardless of how many different nlist entries refer to it,
@@ -1314,6 +1322,14 @@ decode_option (swt, arg)
   if (! strcmp (swt + 1, "noinhibit-exec"))
     {
       force_executable = 1;
+      return;
+    }
+  /* S576: GNU ld spelling (-Wl,--allow-multiple-definitions), accepted with
+     either one or two leading dashes. */
+  if (! strcmp (swt + 1, "allow-multiple-definitions") ||
+      (swt[0] == '-' && ! strcmp (swt + 2, "allow-multiple-definitions")))
+    {
+      allow_multiple_definitions = 1;
       return;
     }
 
@@ -3113,12 +3129,23 @@ digest_symbols ()
 		  /* non-common definition */
 		  if (defs++ && sp->value != p->n_value)
 		    {
-		      sp->multiply_defined = 1;
-		      multiple_def_count++;
+		      if (allow_multiple_definitions)
+			{
+			  /* S576: keep the first definition, ignore the
+			     duplicates (template instances from EDG). */
+			}
+		      else
+			{
+			  sp->multiply_defined = 1;
+			  multiple_def_count++;
+			}
 		    }
-		  sp->value = p->n_value;
-		  sp->defined = type;
-		  first_definition = p;
+		  else
+		    {
+		      sp->value = p->n_value;
+		      sp->defined = type;
+		      first_definition = p;
+		    }
 		}
 	      next = (struct nlist *) p->n_un.n_name;
 	      p->n_un.n_name = (char *) sp;

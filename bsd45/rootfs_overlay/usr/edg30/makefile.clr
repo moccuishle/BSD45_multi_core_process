@@ -35,6 +35,12 @@ OBJS := $(patsubst $(CLR)/%.cpp,$(BUILD)/%.o,$(SRCS))
 #   __inline=inline          MS keyword not built into this cfe
 #   --no_wchar_t_keyword     PAL typedefs the 16-bit wchar_t itself
 #   -D...                    the Unix/PAL target configuration
+# S576-14: --instantiate=local was tried once (full 247-object rebuild to
+# remove duplicate template instances) and rejected by this EDG 3.0:
+#   "a template argument may not reference a non-external entity"
+# (ExceptionHolderTemplate based on Exception, etc.), 49 utilcode targets
+# failed.  Keep =used and let ld(1) merge duplicates via
+# --allow-multiple-definitions (link_cee.sh + ld.c S576 muldefs).
 CFLAGS = -D__signed=signed -D__inline=inline -DPLATFORM_UNIX -D_X86_ \
     -DUNICODE -D_UNICODE -DHAVE_CONFIG_H --instantiate=used \
     -DDEBUGGING_SUPPORTED -DCONTRACTS_DISABLED -DPROFILING_SUPPORTED \
@@ -81,3 +87,10 @@ $(BUILD)/%.o: $(CLR)/%.cpp | mkdirb
 	/bin/rm -f $$t $$t.clr.log $@.gcc.log
 
 .PHONY: all
+
+# S576-13: link gate: all CLR objects + EDG C++ runtime + PAL archive.
+# The 247-object ld command is split into 24-object partial links inside
+# link_cee.sh because the guest sh/make cannot take a 7 KB single command.
+.PHONY: link
+link: $(OBJS)
+	@TMPDIR=/mnt/tmp /bin/sh /mnt/edg30/link_cee.sh
