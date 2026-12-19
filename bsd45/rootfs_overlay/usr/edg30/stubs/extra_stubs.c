@@ -115,6 +115,7 @@ void gcleanup__Q2_3WKS11gmallocHeapFv(void *self) { (void)self; }
 void *wsbrk__Q2_3WKS11gmallocHeapFl(void *self, long size) { (void)self; (void)size; return (void *)-1; }
 
 /* ---- math gaps referenced by classlibnative/float and vm ---- */
+double fabs(double x) { return x < 0.0 ? -x : x; }
 double sqrt(double x) { return x > 0.0 ? x : 0.0; }
 double sin(double x) { (void)x; return 0.0; }
 double cos(double x) { (void)x; return 1.0; }

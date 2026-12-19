@@ -879,14 +879,23 @@ fchdir(int fd)
 char *
 getcwd(char *buf, size_t size)
 {
+	char *p = buf;
 
-	if (size < 2) {
+	/* POSIX: a NULL buffer means allocate one of the requested size. */
+	if (p == NULL) {
+		size_t n = (size >= 2) ? size : 512;
+		p = (char *)malloc(n);
+		if (p == NULL) {
+			errno = ENOMEM;
+			return (NULL);
+		}
+	} else if (size < 2) {
 		errno = ERANGE;
 		return (NULL);
 	}
-	buf[0] = '/';
-	buf[1] = 0;
-	return (buf);
+	p[0] = '/';
+	p[1] = 0;
+	return (p);
 }
 
 int

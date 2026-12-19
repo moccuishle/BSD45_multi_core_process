@@ -49,6 +49,9 @@ def main():
     for fn, edits in EDITS.items():
         p = os.path.join(VM, fn)
         s = open(p, encoding='latin-1').read()
+        if '#define STDMANGLE' not in s:
+            print('already pre-expanded', fn)
+            continue
         for old, new in edits:
             if new in s and old not in s:
                 continue

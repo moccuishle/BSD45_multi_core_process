@@ -268,6 +268,48 @@ $newPalSo = ("    ret = LOADGetLibRotorPalSoFileName((LPSTR) &PALLibRotorPalName
 Patch-PalSource "unix\init\pal.c" $oldPalSo $newPalSo `
     'static PAL: no librotor_pal.so to stat'
 
+# (9b) S576-24: PAL_GetPALDirectoryW derives the compiler's satellite/message
+# directory (and GetCORSystemDirectory) from pal_module.lib_name.  With the
+# static librotor_pal that name is "static-librotor_pal" (no slash), so the
+# lookup always failed and cscomp.satellite/mscorlib.dll were never found.
+# Fall back to the directory containing the executable (g_ExePath).
+$oldPalDirDecl = ("    LPWSTR lpFullPathAndName = NULL;`n" +
+    "    LPWSTR lpEndPoint = NULL;`n" +
+    "    BOOL bRet = FALSE;`n")
+$newPalDirDecl = ("    LPWSTR lpFullPathAndName = NULL;`n" +
+    "    LPWSTR lpEndPoint = NULL;`n" +
+    "    BOOL bRet = FALSE;`n" +
+    "    extern char g_ExePath[];`n")
+Patch-PalSource "unix\misc\miscpalapi.c" $oldPalDirDecl $newPalDirDecl `
+    'PAL_GetPALDirectoryW declares g_ExePath'
+
+$oldPalDir = ("    lpFullPathAndName = pal_module.lib_name;`n" +
+    "    lpEndPoint = PAL_wcsrchr( lpFullPathAndName, '/' );`n")
+$newPalDir = ("    lpFullPathAndName = pal_module.lib_name;`n" +
+    "    /* BSD45: static librotor_pal has no .so path; use executable dir. */`n" +
+    "    if (lpFullPathAndName == NULL || PAL_wcsrchr(lpFullPathAndName, '/') == NULL)`n" +
+    "    {`n" +
+    "        char *exeSlash = strrchr(g_ExePath, '/');`n" +
+    "        if (exeSlash != NULL)`n" +
+    "        {`n" +
+    "            size_t exeLen = (size_t)(exeSlash - g_ExePath) + 1;`n" +
+    "            size_t exeIdx;`n" +
+    "            if (exeLen < cchDirectoryName)`n" +
+    "            {`n" +
+    "                for (exeIdx = 0; exeIdx < exeLen; exeIdx++)`n" +
+    "                    lpDirectoryName[exeIdx] = (WCHAR)(unsigned char)g_ExePath[exeIdx];`n" +
+    "                lpDirectoryName[exeLen] = '\0';`n" +
+    "                bRet = TRUE;`n" +
+    "                goto EXIT;`n" +
+    "            }`n" +
+    "            SetLastError(ERROR_INSUFFICIENT_BUFFER);`n" +
+    "            goto EXIT;`n" +
+    "        }`n" +
+    "    }`n" +
+    "    lpEndPoint = PAL_wcsrchr( lpFullPathAndName, '/' );`n")
+Patch-PalSource "unix\misc\miscpalapi.c" $oldPalDir $newPalDir `
+    'PAL_GetPALDirectoryW fallback to exe dir'
+
 # (10) S576-20: BSD45's root filesystem has no /etc/passwd, so
 # getpwuid(0) returns NULL and INIT_InitPalConfigDir also failed there.
 # Fall back to /tmp as the home directory for the per-user PAL config dirs.
@@ -445,6 +487,28 @@ $vt = $vt.Replace("(LPVOID) StartBoundary", "(caddr_t) StartBoundary")
 $vt = $vt.Replace("(LPVOID)StartBoundary", "(caddr_t)StartBoundary")
 $vt = $vt.Replace("(void *) StartBoundary", "(caddr_t) StartBoundary")
 Set-Content -LiteralPath $vp -Value $vt -Encoding ascii -NoNewline
+
+# (17) S576-23: EDG 3.0 fixes for PAL C++ wave1 that the old machine had
+# applied by hand to pal-c89 and were missing from this script.
+# palinternal.h: after the PAL header block it #undefs wchar_t, but EDG was
+# invoked with --no_wchar_t_keyword and defines __cplusplus, so stdlib.h skips
+# its C++-guarded typedef and every wchar_t in the system headers is undefined.
+# Keep the macro (it maps wchar_t to the 16-bit wchar_16 typedef) for EDG.
+Patch-PalSource "unix\include\pal\palinternal.h" `
+    "#undef wchar_t`n#undef ptrdiff_t`n" `
+    "#ifndef __EDG__`n#undef wchar_t`n#endif`n#undef ptrdiff_t`n" `
+    'EDG: keep wchar_t -> wchar_16 alias'
+# dbgmsg.h: EDG 3.0's --variadic_macros accepts C99 `...`/__VA_ARGS__ but not
+# GNU named variadic macros (`args...`), so keep EDG out of the GNU branch and
+# let it use the C99 branch that is already in the header.
+Patch-PalSource "unix\include\pal\dbgmsg.h" `
+    "variable-argument macros */`n#ifdef __GNUC__`n" `
+    "variable-argument macros */`n#if defined(__GNUC__) && !defined(__EDG__)`n" `
+    'EDG: keep out of GNU named-variadic branch'
+Patch-PalSource "unix\include\pal\dbgmsg.h" `
+    "#if defined __STDC_VERSION__ && __STDC_VERSION__ >=199901L`n" `
+    "#if (defined __STDC_VERSION__ && __STDC_VERSION__ >=199901L) || defined(__EDG__)`n" `
+    'EDG: use C99 variadic macro branch'
 
 # --- makefile -----------------------------------------------------------
 Copy-Item -LiteralPath (Join-Path $ws "tools\sscli-port\makefile.bsd45") `

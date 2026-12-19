@@ -23,8 +23,20 @@ SCC_SRCS = ('alloc bitset clsdrec compiler complus controller cscmgd dllmain '
 SHARED_SRCS = 'checksum file locks mempool_wrap node positiondata satellite strbuild table'.split()
 UNILIB_SRCS = 'ucase ucasemt ugentab uniapi utable utf'.split()
 SCCEXE_SRCS = 'scc compilerhost'.split()
+ALINK_SRCS = 'alinklib asmlink assembly resfile'.split()
+ALINK_MERGE_SRCS = 'merge'.split()
 
+# S576-24: alink/dll + alink/merge are compiled against alink's OWN (non-
+# polymorphic) classes CDataMember/CTokenMap/CResource/PEFile (alink/inc/
+# merge.h).  Those collide by mangled name with sccomp's PEFile (an IUnknown
+# with a vtable).  Under guest ld "last definition wins" the trailing merge.o
+# used to override sccomp's PEFile ctor/dtor -> PEFile::PEFile() from merge.o
+# (no vptr store) ran, so the compiler's PEFile object kept vptr==0 and
+# CeeGen::AddNotificationHandler(this) crashed at va 0x8.  Keep alink objects
+# FIRST so sccomp's definitions are the ones that win.
 objs = []
+objs += ['%s/alink/dll/%s.o' % (CSH, s) for s in ALINK_SRCS]
+objs += ['%s/alink/merge/%s.o' % (CSH, s) for s in ALINK_MERGE_SRCS]
 objs += ['%s/sccomp/%s.o' % (CSH, s) for s in SCC_SRCS]
 objs += ['%s/shared/%s.o' % (CSH, s) for s in SHARED_SRCS]
 objs += ['%s/unilib/%s.o' % (CSH, s) for s in UNILIB_SRCS]

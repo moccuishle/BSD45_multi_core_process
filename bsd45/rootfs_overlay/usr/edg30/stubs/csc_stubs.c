@@ -213,3 +213,52 @@ __fixunsdfdi(double a)
     sh = 52 - e;
     return m >> sh;
 }
+
+/* ---- _lfind (Win32 CRT linear search, used by alink assembly.cpp) ---- */
+void *
+_lfind(const void *key, const void *base, unsigned int *num,
+       unsigned int width, int (*compare)(const void *, const void *))
+{
+    unsigned int i;
+    const char *p = (const char *)base;
+
+    if (num == 0)
+        return 0;
+    for (i = 0; i < *num; i++, p += width)
+        if (compare(key, p) == 0)
+            return (void *)p;
+    return 0;
+}
+
+/* ---- getcwd (BSD45 libc stub rejects buf==NULL) ----
+ * PAL's GetCurrentDirectoryA/W and directory.c call getcwd(NULL, MAX_PATH+1)
+ * expecting an allocated path.  Our root is always "/".
+ */
+char *
+getcwd(char *buf, int size)
+{
+    if (buf == 0) {
+        int n = size > 1 ? size : 512;
+        buf = (char *)malloc((unsigned)n);
+        if (buf == 0)
+            return 0;
+    }
+    if (size < 2)
+        return 0;
+    buf[0] = '/';
+    buf[1] = 0;
+    return buf;
+}
+
+/* ---- PAL_CoCreateInstance ----
+ * palrt's cocreate.cpp LoadLibraryW("mscorwks.dll") from the PAL directory;
+ * on BSD45 mscorwks and the metadata dispenser are statically linked into
+ * csc_wks, so route straight to the in-process MetaDataGetDispenser.
+ */
+extern long MetaDataGetDispenser(const void *rclsid, const void *riid, void **ppv);
+
+long
+PAL_CoCreateInstance(const void *rclsid, const void *riid, void **ppv)
+{
+    return MetaDataGetDispenser(rclsid, riid, ppv);
+}

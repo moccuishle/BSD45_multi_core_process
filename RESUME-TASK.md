@@ -588,3 +588,36 @@ bash tools/check-x86-coupling.sh   # 必须 9 项 PASS / coupling gate: OK
 - QEMU 停后 JLFS 完好：`/tmp/clr/utilcode` 54 `.o`、`/tmp/clr/vm` 47 `.o` 已保留；VMware 继续 `run_w55.sh`
   增量编译剩余 CLR → wave1/2/3 → `test_csc.sh`（输出 `build/vm1.log`）。
 - 教训：Windows 宿主务必用 VMware（6 vCPU 真并行）；`qemu_run.py` 只作无 VMware 时的烟雾验证，不用于批量编译。
+
+#### J.5 S576-24（2026-12-20）：`csc_wks` 编译 `hello.cs` 跑通（里程碑）+ PEFile ODR 冲突根因修复
+
+**结果**：`W74_O_RC=0`、`csc: Compile hr=00000000 haderr=0`，产出 `/mnt/tmp/hello.exe`（2048 字节，合法 PE32：
+`MZ`/`PE\0\0`、machine 0x14c、`.text` RVA 0x2000 size 0x344、`.reloc` RVA 0x4000、CLR header + `BSJB` v2.0.0 元数据，
+内含 UTF-16 串 `Hello from BSD45 C#`、`Console`、`WriteLine`、`Main`）。已抽取到 `build/tmp_extract/hello_w74.exe`；
+当前盘备份 `build/boot_w74_ok.jlfs`（`boot_before_w74.jlfs`）。链路见 `build/vm28.log`：
+`LINK_CSC_RC=0 / W74_O_RC=0 / W74_DONE`。
+
+**根因（S576-23 遗留 SIGSEGV）**：`csharp/alink/inc/merge.h` 定义了 alink 自己的**非多态** `class PEFile`，
+与 sccomp 的 `PEFile`（`IUnknown` 派生、带 vtable）修饰名相同（`___ct__6PEFileFv`/`___dt__6PEFileFv`）。
+`gen_link_csc.py` 把 alink 对象（含 `merge.o`）排在链接列表最后，guest ld「最后定义胜出」→ `COMPILER` 构造里对
+`0x7f4(%edi)` 调用的 `PEFile::PEFile()` 实际进了 merge.o 的版本（不写 vptr），对象 vptr 保持 0 →
+`CeeGen::AddNotificationHandler(this)` 解引用 vptr+8（va 0x8，pc 0x8721734）崩溃。
+**修复**：`tools/gen_link_csc.py` 把 `ALINK_SRCS`/`ALINK_MERGE_SRCS` 移到对象列表**最前**（在 `cee_partial.o/csc_stubs.o/csc_ctors.o`
+之后、sccomp 之前），使 sccomp 的 `PEFile`/`CTokenMap`/`CDataMember`/`CResource` 定义成为最终定义，同时保留 `scc/scc.o`
+的 `main` 晚于 `cee_partial.o` 的桩 `main` 胜出。重新生成 `link_csc.sh` 并 `jlfs_put` 热补进 `build/boot.jlfs`；
+`run_w74.sh`（`jlfs_add`）只做重链 + 编译 hello 验证。
+
+**本轮其它已落盘修复（patch_sscli_hdrs.py S576-24 条目）**：EDG 忽略 `#pragma pack(1)` 致 `STORAGESIGNATURE` 20 字节偏移错
+（`mdfileformat.h`）；alink TU 头文件包含路径（`../inc/...`，避免拿到 sccomp 同名头）；`consoleoutput.cpp` 避开 PAL `vswprintf`
+的 `%*s`/`%.*c`；`options.cpp`/`error.cpp` 缺卫星资源字符串退化为空串/`message N`；`compiler.cpp` 静态链接
+`CreateICeeFileGen`/`CreateALink`；`clrhost.cpp` 无 EE 时回退 `UtilExecutionEngine`；`scc.cpp` 加 `setvbuf` 无缓冲调试输出；
+`gen_satellite.py` 生成 `cscomp.satellite`。
+
+**下一步（收尾）**：
+1. 清理调试打印噪声（`scc.cpp` 里 `csc: createphase/init ok/ParseCommandLine/Compile hr/main end` 走 `g_output.print` 污染正常输出，
+   以及 `factory.cpp`/`namemgr.cpp`/`import.cpp`/`pefile.cpp`/`satellite.cpp`/`clrhost.cpp` 的 `fprintf(stderr,"csc: ...")`），
+   同步删改 `tools/patch_sscli_hdrs.py` 对应注入条目，客机 `build_wave3.sh`（`make -j6`）重编 + 重链后跑 `test_csc.sh` 回归
+   （期望 `H_RC=0`、`O_RC=0`、无 `csc:` 噪声）。
+2. 新机器按 I.3 全量重建验收时，确认 `patch_sscli_hdrs.py` 幂等后干净源树也能编出 `hello.exe`；
+   `run_w57..w74.sh` 为诊断临时脚本暂不入库（保留在 `rootfs_overlay/usr/edg30/` 仅本机盘）。
+3. 完成后更新 §六 并推送 `origin main` + `alloc main`。

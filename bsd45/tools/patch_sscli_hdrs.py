@@ -47,9 +47,56 @@ EDITS = [
      "Element elements[1]; /* EDG: zero-length array not supported; flexible tail */"),
     # S576-D round 2: the same trailing-array idiom in the metadata reader
     # header (blocks format1 / prettyprintsig / sighelper / sigparser / util).
+    # S576-24: EDG ignores #pragma pack(1) as well, so a pVersion[1] member
+    # would pad sizeof(STORAGESIGNATURE) 16 -> 20 and break every on-disk
+    # offset computed from it (TiggerStorage::ReadHeader read iStreams from
+    # the wrong offset => n=0 streams => STG_E_FILENOTFOUND on "#~").  Keep
+    # the struct at exactly 16 bytes and expose the trailing version string
+    # through GetVersionString() instead of the member.
     ("clr/src/md/inc/mdfileformat.h",
-     "    BYTE        pVersion[0];",
-     "    BYTE        pVersion[1]; /* EDG: zero-length array not supported; trailing data */"),
+     "    BYTE        pVersion[0];            // Version string\n",
+     "#ifdef __EDG__\n"
+     "    /* EDG 3.0 has no zero-length arrays and ignores #pragma pack(1).  A\n"
+     "       pVersion[1] member would pad sizeof(STORAGESIGNATURE) to 20, but the\n"
+     "       on-disk header is exactly 16 bytes.  Keep the struct at 16 bytes and\n"
+     "       compute the address of the trailing version string instead. */\n"
+     "    BYTE * GetVersionString() const\n"
+     "    {\n"
+     "        return ((BYTE *) this) + 16;\n"
+     "    }\n"
+     "#else\n"
+     "    BYTE        pVersion[0];            // Version string\n"
+     "    BYTE * GetVersionString() const\n"
+     "    {\n"
+     "        return (BYTE *) pVersion;\n"
+     "    }\n"
+     "#endif\n"),
+    ("clr/src/utilcode/util.cpp",
+     "    *pString = (LPCSTR) pSig->pVersion;",
+     "    *pString = (LPCSTR) pSig->GetVersionString();"),
+    ("clr/src/md/runtime/mdfileformat.cpp",
+     "        BYTE *pStart = &pSig->pVersion[0];",
+     "        BYTE *pStart = pSig->GetVersionString();"),
+    # S576-24: MAP_SHARED views pin page-cache pages; the kernel cache has
+    # only 128 entries, so a 1130-page mscorlib.dll mapping SIGSEGVs at the
+    # 129th fault.  Read metadata files into heap instead of mapping them.
+    ("clr/src/md/enc/stgio.cpp",
+     "#define SMALL_ALLOC_MAP_SIZE (64 * 1024) // 64 kb is the minimum size of virtual",
+     "/* S576-24: the kernel page cache has only 128 entries and MAP_SHARED file\n"
+     " * mappings pin one cache page per mapped page, so opening a 4.6 MB metadata\n"
+     " * file (mscorlib.dll, 1130 pages) as a shared view SIGSEGVs after the 129th\n"
+     " * page fault (pagecache_get returns 0 -> mmap_fault fails).  Read metadata\n"
+     " * files into heap memory instead of mapping them. */\n"
+     "#define SMALL_ALLOC_MAP_SIZE (64 * 1024 * 1024) // was 64 kb: read instead of mmap"),
+    ("clr/src/md/runtime/mdinternalro.cpp",
+     "reinterpret_cast<const STORAGESIGNATURE*>(m_LiteWeightStgdb.m_pvMd)->pVersion",
+     "reinterpret_cast<const STORAGESIGNATURE*>(m_LiteWeightStgdb.m_pvMd)->GetVersionString()"),
+    ("clr/src/md/enc/mdinternalrw.cpp",
+     "reinterpret_cast<const STORAGESIGNATURE*>(m_pStgdb->m_pvMd)->pVersion",
+     "reinterpret_cast<const STORAGESIGNATURE*>(m_pStgdb->m_pvMd)->GetVersionString()"),
+    ("clr/src/md/compiler/import.cpp",
+     "reinterpret_cast<const STORAGESIGNATURE*>(m_pStgdb->m_pvMd)->pVersion",
+     "reinterpret_cast<const STORAGESIGNATURE*>(m_pStgdb->m_pvMd)->GetVersionString()"),
     # util.cpp: the MSVC inline-asm branch is guarded only by !__GNUC__; EDG
     # also lacks __asm blocks, so let it take the portable spinlock branch.
     ("clr/src/utilcode/util.cpp",
@@ -752,6 +799,213 @@ EDITS = [
     ("clr/src/xmlparser/xmlparser.cpp",
      "    if (_pFactory == NULL)\n",
      "    if ((IXMLNodeFactory*)_pFactory == NULL)\n"),
+    # S576-24 (BSD45): PAL's vswprintf mishandles %*s / %.*c, so help and
+    # error indentation printed literal "*s".  Emit spaces one at a time.
+    ("csharp/inc/consoleoutput.cpp",
+     "    ASSERT(cchIndent >= m_currentColumn);\n"
+     "    print (L\"%*s\", cchIndent - m_currentColumn, L\"\");\n"
+     "    ASSERT(m_currentColumn == cchIndent);\n",
+     "    ASSERT(cchIndent >= m_currentColumn);\n"
+     "    while (m_currentColumn < cchIndent) {\n"
+     "        print(L\" \");\n"
+     "    }\n"
+     "    ASSERT(m_currentColumn == cchIndent);\n"),
+    ("csharp/inc/consoleoutput.cpp",
+     "    static const WCHAR pwszIndent[] = L\"                                                                                                    \";\n"
+     "    print(L\"%.*c%s\\n\", (int)cchIndent, pwszIndent[0], pwszText);\n",
+     "    for (size_t i = 0; i < cchIndent; i++)\n"
+     "        print(L\" \");\n"
+     "    print(L\"%s\\n\", pwszText);\n"),
+    # S576-24: cscomp.satellite supplies real message strings (gen_satellite.py);
+    # if an id is ever missing, return an empty description instead of failing
+    # the whole -help run with E_UNEXPECTED / CS2000.
+    ("csharp/sccomp/options.cpp",
+     "    sbstr.LoadString (_Module.GetResourceInstance(), iResID);\n"
+     "    if (sbstr == NULL)\n"
+     "        return E_UNEXPECTED;\n",
+     "    sbstr.LoadString (_Module.GetResourceInstance(), iResID);\n"
+     "    if (sbstr == NULL)\n"
+     "        sbstr = L\"\";\n"),
+    # S576-24: a missing resource string must not turn any reported error into
+    # a NULL CError and a bogus CS0001 (FTL_InternalError).
+    ("csharp/sccomp/error.cpp",
+     "            VSFAIL(\"FormatMessage failed to load error message\");\n"
+     "            return NULL;\n",
+     "            VSFAIL(\"FormatMessage failed to load error message\");\n"
+     "            StringCchPrintfW(pszBuffer, bufferSize, L\"message %d\", (int)iResourceID);\n"),
+    # S576-24: ICeeFileGen is already linked into the single csc binary
+    # (wave2/dlls/mscorpe/iceefilegen.o); do not try to load mscorpe.dll.
+    ("csharp/sccomp/compiler.cpp",
+     "    // Dynamically bind to ICeeFileGen functions.\n"
+     "    if (!pfnCreateCeeFileGen || !pfnDestroyCeeFileGen) {\n"
+     "\n"
+     "        HRESULT hr = LoadLibraryShim(MSCORPE_NAME, NULL, NULL, &hmodCorPE);\n"
+     "        if (SUCCEEDED(hr) && hmodCorPE) {\n"
+     "            // Get the required methods.\n"
+     "            pfnCreateCeeFileGen  = (HRESULT (__stdcall *)(ICeeFileGen **ceeFileGen)) GetProcAddress(hmodCorPE, \"CreateICeeFileGen\");\n"
+     "            pfnDestroyCeeFileGen = (HRESULT (__stdcall *)(ICeeFileGen **ceeFileGen)) GetProcAddress(hmodCorPE, \"DestroyICeeFileGen\");\n"
+     "            if (!pfnCreateCeeFileGen || !pfnDestroyCeeFileGen)\n"
+     "                Error(NULL, FTL_ComPlusInit, ErrGetLastError());\n"
+     "        }\n"
+     "        else {\n"
+     "            // MSCorPE.DLL wasn't found.\n"
+     "            Error(NULL, FTL_RequiredFileNotFound, MSCORPE_NAME);\n"
+     "        }\n"
+     "    }\n",
+     "    // BSD45: ICeeFileGen is statically linked into the single csc binary;\n"
+     "    // there is no mscorpe.dll to load with LoadLibraryShim.\n"
+     "    if (!pfnCreateCeeFileGen || !pfnDestroyCeeFileGen) {\n"
+     "        pfnCreateCeeFileGen = CreateICeeFileGen;\n"
+     "        pfnDestroyCeeFileGen = DestroyICeeFileGen;\n"
+     "    }\n"),
+    # S576-24: ALink is statically linked too; use CreateALink directly
+    # instead of looking for alink.dll.
+    ("csharp/sccomp/compiler.cpp",
+     "    // Load ALINK.DLL and initialize it. Do this in a late bound way so\n"
+     "    // we load the correct copy via the shim.\n"
+     "    ASSERT(linker == NULL);\n"
+     "    hmodALink = FindAndLoadHelperLibrary(ALINK_NAME);\n"
+     "    if (hmodALink != NULL) {\n"
+     "        HRESULT (WINAPI * pfnCreateALink)(REFIID, IUnknown**);\n"
+     "        pfnCreateALink = (HRESULT (WINAPI *)(REFIID, IUnknown**))GetProcAddress(hmodALink, \"CreateALink\");\n"
+     "        if (pfnCreateALink) {\n"
+     "            if (FAILED(hr = (*pfnCreateALink)(IID_IALink2, (IUnknown**)&linker))) \n"
+     "                goto LOAD_FAILED;\n"
+     "        }\n"
+     "    }\n"
+     "    if (linker == NULL) {\n"
+     "        hr = HRESULT_FROM_WIN32(GetLastError());\n"
+     "LOAD_FAILED:\n"
+     "        Error(NULL, FTL_RequiredFileNotFound, ALINK_NAME);\n"
+     "        return hr;\n"
+     "    }\n",
+     "    // BSD45: ALink is statically linked into the single csc binary.\n"
+     "    ASSERT(linker == NULL);\n"
+     "    hr = CreateALink(IID_IALink2, (IUnknown**)&linker);\n"
+     "    if (FAILED(hr) || linker == NULL) {\n"
+     "        hr = HRESULT_FROM_WIN32(GetLastError());\n"
+     "        Error(NULL, FTL_RequiredFileNotFound, ALINK_NAME);\n"
+     "        return hr;\n"
+     "    }\n"),
+    # S576-24: make the debug trace survive a crash (stdio files were block
+    # buffered, so the tail of the log was lost on SIGSEGV).
+    ("csharp/scc/scc.cpp",
+     "#include \"atl.h\"\n"
+     "#include <palstartup.h>\n",
+     "#include \"atl.h\"\n"
+     "#include <palstartup.h>\n"
+     "#include <stdio.h>\n"),
+    ("csharp/scc/scc.cpp",
+     "extern \"C\" void csc_run_static_ctors(void);\n"
+     "int __cdecl main(int argcIgnored, __in_ecount(argcIgnored) char **argvIgnored)\n",
+     "extern \"C\" void csc_run_static_ctors(void);\n"
+     "#ifdef __EDG__\n"
+     "/* S576-24: EDG C headers do not declare setvbuf; guest libc provides it. */\n"
+     "extern \"C\" int setvbuf(void *, char *, int, unsigned int);\n"
+     "#endif\n"
+     "int __cdecl main(int argcIgnored, __in_ecount(argcIgnored) char **argvIgnored)\n"),
+    ("csharp/scc/scc.cpp",
+     "    csc_run_static_ctors();\n"
+     "    HRESULT hr = E_FAIL;  // assume failure unless otherwise.\n",
+     "    csc_run_static_ctors();\n"
+     "    /* S576-24: unbuffered stdio so the debug trace survives a crash. */\n"
+     "    setvbuf((void *)stderr, NULL, 2, 0);\n"
+     "    setvbuf((void *)stdout, NULL, 2, 0);\n"
+     "    HRESULT hr = E_FAIL;  // assume failure unless otherwise.\n"),
+    # S576-24: standalone csc links utilcode without an ExecutionEngine shim;
+    # strong-name init calls ClrFlsAssociateCallback, GetExecutionEngine() is
+    # NULL and the unguarded call dereferenced NULL on exit (SIGSEGV 0x804efe0).
+    ("clr/src/utilcode/clrhost.cpp",
+     "void ClrFlsAssociateCallback(DWORD slot, PTLS_CALLBACK_FUNCTION callback)\n"
+     "{\n"
+     "    WRAPPER_CONTRACT;\n"
+     "\n"
+     "    GetExecutionEngine()->TLS_AssociateCallback(slot, callback);\n"
+     "}",
+     "void ClrFlsAssociateCallback(DWORD slot, PTLS_CALLBACK_FUNCTION callback)\n"
+     "{\n"
+     "    WRAPPER_CONTRACT;\n"
+     "\n"
+     "    IExecutionEngine *pEE = GetExecutionEngine();\n"
+     "    if (pEE == NULL)\n"
+     "    {\n"
+     "        // S576-24: the standalone compiler host links utilcode without an\n"
+     "        // ExecutionEngine shim (mscoree is not loadable in this process).\n"
+     "        // FLS callbacks are only used for TLS cleanup, so skip registration.\n"
+     "        fprintf(stderr, \"csc: ClrFlsAssociateCallback: no EE, slot=%u ignored\\n\", (unsigned)slot);\n"
+     "        return;\n"
+     "    }\n"
+     "    pEE->TLS_AssociateCallback(slot, callback);\n"
+     "}"),
+    # S576-24: GetExecutionEngine() returned NULL when the mscoree shim could
+    # not be loaded (standalone csc), so the first ClrFls*/strong-name call
+    # crashed dereferencing NULL (pc 0x804f069 in ClrFlsGetBlockBootstrap).
+    ("clr/src/utilcode/clrhost.cpp",
+     "        // And don't balance with a FreeLibrary\n"
+     "#ifdef _DEBUG\n"
+     "        EndIEEInit();\n"
+     "#endif\n"
+     "#endif  // SELF_NO_HOST\n"
+     "    }",
+     "        // And don't balance with a FreeLibrary\n"
+     "#ifdef _DEBUG\n"
+     "        EndIEEInit();\n"
+     "#endif\n"
+     "#endif  // SELF_NO_HOST\n"
+     "#ifndef SELF_NO_HOST\n"
+     "        // S576-24: standalone compiler host (mscoree shim not loadable in this\n"
+     "        // process).  Fall back to the in-process UtilExecutionEngine so TLS,\n"
+     "        // lock and event services work instead of dereferencing a NULL engine.\n"
+     "        if (g_pExecutionEngine == NULL)\n"
+     "        {\n"
+     "            static void *s_fallbackEngineBuf[(sizeof(UtilExecutionEngine) + sizeof(void *) - 1) / sizeof(void *)];\n"
+     "            UtilExecutionEngine local;\n"
+     "            memcpy(s_fallbackEngineBuf, &local, sizeof(UtilExecutionEngine));\n"
+     "            g_pExecutionEngine = (IExecutionEngine *)(UtilExecutionEngine *)s_fallbackEngineBuf;\n"
+     "        }\n"
+     "#endif\n"
+     "    }"),
+]
+
+# S576-24: ALink TUs must use alink/inc headers; the wave3 -I order puts
+# csharp/inc and csharp/sccomp first, where same-named csc headers live.
+EDITS += [
+    ("csharp/alink/dll/stdafx.h",
+     '#include "common.h"\n', '#include "../inc/common.h"\n'),
+    ("csharp/alink/dll/alinklib.cpp",
+     '#include "common.h"\n', '#include "../inc/common.h"\n'),
+    ("csharp/alink/dll/asmlink.h",
+     '#include "alink.h"\n', '#include "../inc/alink.h"\n'),
+    ("csharp/alink/dll/assembly.h",
+     '#include "array.h"\n', '#include "../inc/array.h"\n'),
+    ("csharp/alink/dll/assembly.h",
+     '#include "msgsids.h"\n', '#include "../inc/msgsids.h"\n'),
+    ("csharp/alink/dll/assembly.h",
+     '#include "errors.h"\n', '#include "../inc/errors.h"\n'),
+    ("csharp/alink/dll/assembly.cpp",
+     '#include "alink.h"\n', '#include "../inc/alink.h"\n'),
+    ("csharp/alink/dll/assembly.cpp",
+     '#include "msgsids.h"\n', '#include "../inc/msgsids.h"\n'),
+    ("csharp/alink/dll/assembly.cpp",
+     '#include "merge.h"\n', '#include "../inc/merge.h"\n'),
+    ("csharp/alink/dll/assembly.cpp",
+     '#include "options.h"\n', '#include "../inc/options.h"\n'),
+    ("csharp/alink/dll/assembly.cpp",
+     '#include "errors.h"\n', '#include "../inc/errors.h"\n'),
+    ("csharp/alink/merge/merge.cpp",
+     '#include "alink.h"\n', '#include "../inc/alink.h"\n'),
+    ("csharp/alink/merge/merge.cpp",
+     '#include "msgsids.h"\n', '#include "../inc/msgsids.h"\n'),
+    ("csharp/alink/merge/merge.cpp",
+     '#include "common.h"\n', '#include "../inc/common.h"\n'),
+    ("csharp/alink/merge/merge.cpp",
+     '#include "merge.h"\n', '#include "../inc/merge.h"\n'),
+]
+
+
+# AUTO_LOADSTRING_PATCH
+EDITS += [
+    ("palrt/src/loadstring.cpp", "UINT PALAPI PAL_LoadSatelliteStringW(\n    HSATELLITE  hsatResource,\n    UINT        uID,\n    LPWSTR      lpBuffer,\n    UINT        cwcBufferMax) \n{\n    PSATELLITE  psat = (PSATELLITE)hsatResource;\n    PSATTBL     psattbl;\n    LPBYTE      pb = NULL;\n    UINT        cwc = 0;\n    PSATTBL     psattblLast = NULL;\n    ULONG       iIndexMin;\n    ULONG       dAlignmentAdjust;\n\n    // Resource buffer better be valid\n    if (psat == NULL)\n    {\n        SetLastError(ERROR_INVALID_HANDLE);\n        return 0;\n    }\n\n    if (lpBuffer == NULL)\n    {\n        SetLastError(ERROR_INVALID_PARAMETER);\n        return 0;\n    }\n\n    // Validate internal data\n    if (psat->rgb == NULL || psat->cbMax <= sizeof(ULONG))\n    {\n        SetLastError(ERROR_INVALID_DATA);\n        return 0;\n    }\n\n\n    iIndexMin = VAL32(GET_UNALIGNED_32(psat->rgb + psat->cbMax - sizeof(ULONG)));\n\n    // Force WORD aligned access for beginning of table\n    dAlignmentAdjust = (iIndexMin & 1);\n    psattbl = (PSATTBL)(psat->rgb + iIndexMin + dAlignmentAdjust);\n\n    // next to last entry for bounds of binary search\n    psattblLast = (PSATTBL)(psat->rgb + psat->cbMax - sizeof(SATTBL));\n\n    // look for actual entry\n    psattbl = (PSATTBL)bsearch(\n        (const void *)uID, \n        (const void *)psattbl, \n        psattblLast - psattbl, \n        sizeof(SATTBL), \n        (int (__cdecl *)(const void*, const void*))DSatTblComp\n        );\n\n    if (psattbl == NULL)\n    {\n        SetLastError(ERROR_NOT_FOUND);\n        return 0;\n    }\n    else\n    {\n        ULONG   lOffsetCur = VAL32(psattbl->lOffset);\n        ULONG   lOffsetNext = VAL32(((psattbl + 1)->lOffset));\n        UINT    cch = lOffsetNext - lOffsetCur;\n\n        pb = psat->rgb + lOffsetCur;\n\n        // Identify length of buffer needed\n        cwc = MultiByteToWideChar(CP_UTF8, \n                0,\n                (LPCSTR)pb, \n                cch, \n                NULL, \n                0); \n\n        if (cwc > 0)\n        {\n            LPWSTR  lpwsz = lpBuffer;\n            LPWSTR  lpwszT = NULL;\n\n            if (cwc >= cwcBufferMax)\n            {\n                // Need a bigger destination buffer.  Alloca will\n                // throw on failure.  If it does everything is toast\n                lpwszT = (LPWSTR)alloca((cwc + 1) * sizeof(WCHAR));\n                lpwsz = lpwszT;\n            }\n\n            // Convert data\n            cwc = MultiByteToWideChar(CP_UTF8,\n                    0,\n                    (LPCSTR)pb, \n                    cch, \n                    lpwsz, \n                    cwc);\n\n            // How much of real string can be returned\n            cwc = min(cwc, cwcBufferMax - 1);\n\n            if (lpwsz == lpwszT)\n            {\n                // Copy partial string from temporary buffer\n                wcsncpy(lpBuffer, lpwsz, cwc);\n            }\n\n            // Always zero terminate\n            lpBuffer[cwc] = '\\0';\n        }\n    }\n\n    return cwc;\n}\n\n", "UINT PALAPI PAL_LoadSatelliteStringW(\n    HSATELLITE  hsatResource,\n    UINT        uID,\n    LPWSTR      lpBuffer,\n    UINT        cwcBufferMax) \n{\n    PSATELLITE  psat = (PSATELLITE)hsatResource;\n    LPBYTE      pb = NULL;\n    UINT        cwc = 0;\n    ULONG       iIndexMin;\n    ULONG       dAlignmentAdjust;\n    const BYTE *ptbl;\n    ULONG       lo, hi, mid;\n    ULONG       lOffsetCur, lOffsetNext;\n    UINT        cch;\n\n    // Resource buffer better be valid\n    if (psat == NULL)\n    {\n        SetLastError(ERROR_INVALID_HANDLE);\n        return 0;\n    }\n\n    if (lpBuffer == NULL)\n    {\n        SetLastError(ERROR_INVALID_PARAMETER);\n        return 0;\n    }\n\n    // Validate internal data\n    if (psat->rgb == NULL || psat->cbMax <= sizeof(ULONG))\n    {\n        SetLastError(ERROR_INVALID_DATA);\n        return 0;\n    }\n\n\n    iIndexMin = VAL32(GET_UNALIGNED_32(psat->rgb + psat->cbMax - sizeof(ULONG)));\n\n    // Force WORD aligned access for beginning of table\n    dAlignmentAdjust = (iIndexMin & 1);\n    ptbl = psat->rgb + iIndexMin + dAlignmentAdjust;\n\n    // last valid entry is the 6-byte sentinel.\n    if (ptbl < psat->rgb || ptbl > psat->rgb + psat->cbMax - 6 ||\n        ((psat->rgb + psat->cbMax - 6) - ptbl) % 6 != 0)\n    {\n        SetLastError(ERROR_INVALID_DATA);\n        return 0;\n    }\n\n    lo = 0;\n    hi = (ULONG)(((psat->rgb + psat->cbMax - 6) - ptbl) / 6);\n    while (lo < hi)\n    {\n        mid = (lo + hi) / 2;\n        if (SatGetID(ptbl + mid * 6) < (WORD)uID)\n            lo = mid + 1;\n        else\n            hi = mid;\n    }\n    if (lo >= (ULONG)(((psat->rgb + psat->cbMax - 6) - ptbl) / 6) ||\n        SatGetID(ptbl + lo * 6) != (WORD)uID)\n    {\n        SetLastError(ERROR_NOT_FOUND);\n        return 0;\n    }\n\n    lOffsetCur = SatGetOff(ptbl + lo * 6 + 2);\n    lOffsetNext = SatGetOff(ptbl + (lo + 1) * 6 + 2);\n    cch = (UINT)(lOffsetNext - lOffsetCur);\n\n    pb = psat->rgb + lOffsetCur;\n\n    // Identify length of buffer needed\n    cwc = MultiByteToWideChar(CP_UTF8, \n            0,\n            (LPCSTR)pb, \n            cch, \n            NULL, \n            0); \n\n    if (cwc > 0)\n    {\n        LPWSTR  lpwsz = lpBuffer;\n        LPWSTR  lpwszT = NULL;\n\n        if (cwc >= cwcBufferMax)\n        {\n            // Need a bigger destination buffer.  Alloca will\n            // throw on failure.  If it does everything is toast\n            lpwszT = (LPWSTR)alloca((cwc + 1) * sizeof(WCHAR));\n            lpwsz = lpwszT;\n        }\n\n        // Convert data\n        cwc = MultiByteToWideChar(CP_UTF8,\n                0,\n                (LPCSTR)pb, \n                cch, \n                lpwsz, \n                cwc);\n\n        // How much of real string can be returned\n        cwc = min(cwc, cwcBufferMax - 1);\n\n        if (lpwsz == lpwszT)\n        {\n            // Copy partial string from temporary buffer\n            wcsncpy(lpBuffer, lpwsz, cwc);\n        }\n\n        // Always zero terminate\n        lpBuffer[cwc] = '\\0';\n    }\n\n    return cwc;\n}\n\n"),
 ]
 
 # S576-20 wave 2: dbghelpers.s is replaced whole (the guest cpp mangles the
