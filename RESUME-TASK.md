@@ -621,3 +621,26 @@ bash tools/check-x86-coupling.sh   # 必须 9 项 PASS / coupling gate: OK
 2. 新机器按 I.3 全量重建验收时，确认 `patch_sscli_hdrs.py` 幂等后干净源树也能编出 `hello.exe`；
    `run_w57..w74.sh` 为诊断临时脚本暂不入库（保留在 `rootfs_overlay/usr/edg30/` 仅本机盘）。
 3. 完成后更新 §六 并推送 `origin main` + `alloc main`。
+
+#### J.6 S576-24 收尾（2026-12-20 04:42）：清理调试打印 + 覆盖写 `hello.exe` 修复，回归通过
+
+- **清理调试打印**：删除 `csharp/scc/scc.cpp`（`g_output.print("csc: ...")` 全部阶段打印）、
+  `sccomp/{factory,namemgr,import,pefile,controller,sccomp}.cpp`、`scc/compilerhost.cpp`、`shared/satellite.cpp`、
+  `clr/src/utilcode/clrhost.cpp`、`clr/src/md/enc/{stgio,stgtiggerstorage}.cpp` 的 `csc:` fprintf 调试行；
+  `tools/patch_sscli_hdrs.py` 同步删除对应注入条目（并将 `scc.cpp` 的 `csc_run_static_ctors`/`setvbuf` 合并为单条，脚本重新幂等，
+  `python tools/patch_sscli_hdrs.py` 在干净树上输出 `done (0 file(s) changed)`）。
+- **JLFS `rename()` 覆盖已存在文件**：PAL `CreateFile(CREATE_ALWAYS)` 先 `mkstemp` 再 `rename` 覆盖目标，JLFS 旧实现遇目标存在返回
+  `-EEXIST`，导致再次编译报 `CS0016 Could not write to output file '/mnt/tmp/hello.exe'`。修 `kernel/fs/jlfs/jlfs.c::jlfs_rename_op`：
+  目标存在且为普通文件时释放其数据块/inode、从目录摘除后再改名（目录仍返回 `-EISDIR`），符合 POSIX。宿主重跑
+  `build_kernel.ps1` + `build_iso.ps1`（新 ISO `out/BSD45-ELF-x86.iso`；旧内核/ISO 备份 `build/BSD45.ELF.before_w76`、
+  `build/BSD45-ELF-x86.before_w76.iso`）。
+- **客机重建（多核 `-j6`）**：`run_w76.sh` = 重编 `utilcode/clrhost.o`（`makefile.clr DIRS="utilcode"`）→ `build_more.sh`（wave1，含
+  `link_cee.sh`）→ `build_wave2.sh`（含 stgio/stgtiggerstorage 重编 + `link_cee.sh`）→ `build_wave3.sh`（含 pefile/namemgr/factory/sccomp/
+  satellite/scc/compilerhost 重编 + `link_csc.sh`）→ `test_csc.sh`。结果（`build/vm30.log`）：`CLRHOST_RC=0 / MORE_RC=0 / LINK_RC=0 /
+  W2_RC=0 / LINK_RC=0 / W3_RC=0 / LINK_CSC_RC=0 / H_RC=0 / O_RC=0`，`-help` 无 `csc:` 噪声完整输出，`hello.cs` 覆盖写成功；
+  产物抽取为 `build/tmp_extract/hello_w76.exe`（2048 B，PE32，entry 0x233e，UTF-16 `Hello from BSD45 C#` @1130）。
+  当前可用盘备份 `build/boot_w76_ok.jlfs`（`build/boot_w74_ok.jlfs` 为清理前版本）。
+- `build_wave3.sh` 强制重编清单已补 `pefile/namemgr/factory/sccomp/shared/satellite`；`clrhost.o` 由 `makefile.clr` 构建，不能放进
+  `build_more.sh` 的删除清单（否则 `link_cee.sh` 找不到该对象）。
+- 状态：S576 **已完成**（BSD45 客机内 `csc_wks -help` 与 `csc_wks -nologo -out:/mnt/tmp/hello.exe /mnt/edg30/hello.cs` 均成功，退出 0）。
+  可继续方向：`test_csc.sh` 输出回归、在客机内验证生成 PE 的元数据/错误码、或运行 `hello.exe`（需托管运行时支持）。

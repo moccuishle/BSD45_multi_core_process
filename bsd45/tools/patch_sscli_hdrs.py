@@ -346,10 +346,17 @@ EDITS = [
      "{\n"
      "    HRESULT hr = E_FAIL;  // assume failure unless otherwise.\n",
      "extern \"C\" void csc_run_static_ctors(void);\n"
+     "#ifdef __EDG__\n"
+     "/* S576-24: EDG C headers do not declare setvbuf; guest libc provides it. */\n"
+     "extern \"C\" int setvbuf(void *, char *, int, unsigned int);\n"
+     "#endif\n"
      "int __cdecl main(int argcIgnored, __in_ecount(argcIgnored) char **argvIgnored)\n"
      "{\n"
      "    /* S576-20: EDG static initializers (no munch in the guest link). */\n"
      "    csc_run_static_ctors();\n"
+     "    /* S576-24: unbuffered stdio so the debug trace survives a crash. */\n"
+     "    setvbuf((void *)stderr, NULL, 2, 0);\n"
+     "    setvbuf((void *)stdout, NULL, 2, 0);\n"
      "    HRESULT hr = E_FAIL;  // assume failure unless otherwise.\n"),
     # EDG 3.0 cannot pass the dependent function template CompareLongs<T> as a
     # bsearch callback ("no instance of function template matches the required
@@ -415,30 +422,6 @@ EDITS = [
      "        StringCchCopyW(wb, n, fb);\n"
      "        return wb;\n"
      "    }\n"),
-    # S576-20: with the message satellite missing a CS2000 (ERR_InitError) is
-    # silent about which of the three COM calls failed and with what HRESULT;
-    # stage them and print the failing HRESULT before the generic error.
-    ("csharp/scc/scc.cpp",
-     "        if (FAILED (hr = CreateCompilerFactory (&pFactory)) ||\n"
-     "            FAILED (hr = pFactory->CreateCompiler (COMPILER_FLAGS, &host, NULL, &compiler)) ||\n"
-     "            FAILED (hr = compiler->GetConfiguration (&pConfig)))\n"
-     "        {\n",
-     "        hr = CreateCompilerFactory (&pFactory);\n"
-     "        if (FAILED(hr))\n"
-     "            g_output.print(L\"csc: CreateCompilerFactory hr=%08X\\n\", (unsigned)hr);\n"
-     "        else {\n"
-     "            hr = pFactory->CreateCompiler (COMPILER_FLAGS, &host, NULL, &compiler);\n"
-     "            if (FAILED(hr))\n"
-     "                g_output.print(L\"csc: CreateCompiler hr=%08X\\n\", (unsigned)hr);\n"
-     "        }\n"
-     "        if (SUCCEEDED(hr)) {\n"
-     "            hr = compiler->GetConfiguration (&pConfig);\n"
-     "            if (FAILED(hr))\n"
-     "                g_output.print(L\"csc: GetConfiguration hr=%08X\\n\", (unsigned)hr);\n"
-     "        }\n"
-     "        g_output.print(L\"csc: createphase hr=%08X comp=%X cfg=%X\\n\", (unsigned)hr, (unsigned)compiler, (unsigned)pConfig);\n"
-     "        if (FAILED (hr))\n"
-     "        {\n"),
     # S576-20: CFactory::CreateCompiler refuses to run without the message
     # satellite (CS2000 / 0x80070002).  The compiler itself only uses it for
     # localized strings, so continue with hModuleMessages == 0 like
@@ -447,212 +430,6 @@ EDITS = [
      "    if (!hModuleMessages)\n"
      "        return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);      // We couldn't load the message DLL.\n",
      "    /* S576-20 (BSD45): no cscui satellite; continue with hModuleMessages == 0 */\n"),
-    # S576-20: trace the help / final exit status (the guest reported exit 23
-    # with no diagnostics once compiler init started succeeding).
-    ("csharp/scc/scc.cpp",
-     "        if (showHelp)\n"
-     "        {\n"
-     "            // Display help and do nothing else\n"
-     "            hr = PrintHelp (pConfig);\n"
-     "        }\n",
-     "        if (showHelp)\n"
-     "        {\n"
-     "            // Display help and do nothing else\n"
-     "            g_output.print(L\"csc: PrintHelp...\\n\");\n"
-     "            hr = PrintHelp (pConfig);\n"
-     "            g_output.print(L\"csc: PrintHelp hr=%08X\\n\", (unsigned)hr);\n"
-     "        }\n"),
-    ("csharp/scc/scc.cpp",
-     "    // Return success code.\n"
-     "    return (hr != S_OK || g_output.HadError()) ? 1 : 0;\n",
-     "    // Return success code.\n"
-     "    g_output.print(L\"csc: main end hr=%08X haderr=%d\\n\", (unsigned)hr, (int)g_output.HadError());\n"
-     "    return (hr != S_OK || g_output.HadError()) ? 1 : 0;\n"),
-    # S576-20: locate where the run stops (exit status 23 with no trace output).
-    ("csharp/scc/scc.cpp",
-     "        if (FAILED (hr))\n"
-     "        {\n"
-     "            if (pFactory != NULL)\n"
-     "                pFactory->Release();\n",
-     "        g_output.print(L\"csc: createphase hr=%08X comp=%X cfg=%X\\n\", (unsigned)hr, (unsigned)compiler, (unsigned)pConfig);\n"
-     "        if (FAILED (hr))\n"
-     "        {\n"
-     "            if (pFactory != NULL)\n"
-     "                pFactory->Release();\n"),
-    ("csharp/scc/scc.cpp",
-     "        host.SetCompiler (compiler);\n"
-     "        host.SetCodePage (uiCodePage);\n",
-     "        host.SetCompiler (compiler);\n"
-     "        host.SetCodePage (uiCodePage);\n"
-     "        g_output.print(L\"csc: init ok showHelp=%d argc=%d\\n\", (int)showHelp, argc);\n"),
-    ("csharp/scc/scc.cpp",
-     "        else\n"
-     "        {\n"
-     "            // Parse the command line, and if successful, compile.\n"
-     "            if (SUCCEEDED (hr = ParseCommandLine (compiler, pConfig, argc, argv, uiCodePage)))\n"
-     "            {\n"
-     "                hr = compiler->Compile (NULL);\n"
-     "\n"
-     "                CheckResult(hr);\n"
-     "            }\n"
-     "        }\n",
-     "        else\n"
-     "        {\n"
-     "            // Parse the command line, and if successful, compile.\n"
-     "            g_output.print(L\"csc: ParseCommandLine...\\n\");\n"
-     "            hr = ParseCommandLine (compiler, pConfig, argc, argv, uiCodePage);\n"
-     "            g_output.print(L\"csc: ParseCommandLine hr=%08X\\n\", (unsigned)hr);\n"
-     "            if (SUCCEEDED (hr))\n"
-     "            {\n"
-     "                g_output.print(L\"csc: Compile...\\n\");\n"
-     "                hr = compiler->Compile (NULL);\n"
-     "                g_output.print(L\"csc: Compile hr=%08X\\n\", (unsigned)hr);\n"
-     "\n"
-     "                CheckResult(hr);\n"
-     "            }\n"
-     "        }\n"),
-    # S576-20: trace inside CFactory::CreateCompiler (the run stops there with
-    # exit status 23 and no trace output).
-    ("csharp/sccomp/factory.cpp",
-     "    if (pNameTable == NULL)\n"
-     "    {\n"
-     "        if (FAILED (hr = CreateNameTable (&spNameTable)))\n"
-     "            return hr;\n"
-     "        pNameTable = spNameTable;\n"
-     "    }\n"
-     "\n"
-     "    CComObject<CController>     *pObj;\n"
-     "\n"
-     "    // Create a compiler controller object.  It's the one that exposes ICSCompiler,\n"
-     "    // and manages objects whose lifespan extend beyond a single compilation.\n"
-     "    if (SUCCEEDED (hr = CComObject<CController>::CreateInstance (&pObj)))\n"
-     "    {\n"
-     "        if (FAILED (hr = pObj->Initialize (dwFlags, pHost, pNameTable)) ||\n"
-     "            FAILED (hr = pObj->QueryInterface (IID_ICSCompiler, (void **)ppCompiler)))\n"
-     "        {\n"
-     "            delete pObj;\n"
-     "        }\n"
-     "    }\n",
-     "    fprintf(stderr, \"csc: factory nametable...\\n\");\n"
-     "    if (pNameTable == NULL)\n"
-     "    {\n"
-     "        if (FAILED (hr = CreateNameTable (&spNameTable))) {\n"
-     "            fprintf(stderr, \"csc: CreateNameTable hr=%08X\\n\", (unsigned)hr);\n"
-     "            return hr;\n"
-     "        }\n"
-     "        fprintf(stderr, \"csc: CreateNameTable ok\\n\");\n"
-     "        pNameTable = spNameTable;\n"
-     "    }\n"
-     "\n"
-     "    CComObject<CController>     *pObj;\n"
-     "\n"
-     "    // Create a compiler controller object.  It's the one that exposes ICSCompiler,\n"
-     "    // and manages objects whose lifespan extend beyond a single compilation.\n"
-     "    fprintf(stderr, \"csc: controller CreateInstance...\\n\");\n"
-     "    hr = CComObject<CController>::CreateInstance (&pObj);\n"
-     "    fprintf(stderr, \"csc: CreateInstance hr=%08X\\n\", (unsigned)hr);\n"
-     "    if (SUCCEEDED (hr))\n"
-     "    {\n"
-     "        hr = pObj->Initialize (dwFlags, pHost, pNameTable);\n"
-     "        fprintf(stderr, \"csc: Initialize hr=%08X\\n\", (unsigned)hr);\n"
-     "        if (SUCCEEDED (hr)) {\n"
-     "            hr = pObj->QueryInterface (IID_ICSCompiler, (void **)ppCompiler);\n"
-     "            fprintf(stderr, \"csc: QueryInterface hr=%08X\\n\", (unsigned)hr);\n"
-     "        }\n"
-     "        if (FAILED (hr))\n"
-     "        {\n"
-     "            delete pObj;\n"
-     "        }\n"
-     "    }\n"),
-    # S576-20: trace inside CreateNameTable / NAMEMGR::Init (the run exits
-    # with status 23 right after "factory nametable...").
-    ("csharp/sccomp/factory.cpp",
-     "STDMETHODIMP CFactory::CreateNameTable (ICSNameTable **ppTable)\n"
-     "{\n"
-     "    NAMEMGR *pMgr = new NAMEMGR();\n"
-     "    if (pMgr == NULL)\n"
-     "        return E_OUTOFMEMORY;\n"
-     "\n"
-     "    HRESULT     hr = pMgr->Init();\n",
-     "STDMETHODIMP CFactory::CreateNameTable (ICSNameTable **ppTable)\n"
-     "{\n"
-     "    NAMEMGR *pMgr = new NAMEMGR();\n"
-     "    fprintf(stderr, \"csc: NAMEMGR=%p\\n\", pMgr);\n"
-     "    if (pMgr == NULL)\n"
-     "        return E_OUTOFMEMORY;\n"
-     "\n"
-     "    fprintf(stderr, \"csc: NAMEMGR Init...\\n\");\n"
-     "    HRESULT     hr = pMgr->Init();\n"
-     "    fprintf(stderr, \"csc: NAMEMGR Init hr=%08X\\n\", (unsigned)hr);\n"),
-    ("csharp/sccomp/namemgr.cpp",
-     "    pStdHeap = vs_new MEMHEAP (this, true);\n"
-     "    if (pStdHeap == NULL)\n"
-     "        return E_OUTOFMEMORY;\n"
-     "\n"
-     "    pPageHeap = vs_new PAGEHEAP (this, true);\n"
-     "    if (pPageHeap == NULL)\n"
-     "        return E_OUTOFMEMORY;\n"
-     "\n"
-     "    pNRHeap = vs_new NRHEAP (this, false, ProtectedEntityFlags::Nametable);\n"
-     "    if (pNRHeap == NULL)\n"
-     "        return E_OUTOFMEMORY;\n"
-     "    pNRHeap->AllowReadOnlyDirectives();\n"
-     "\n"
-     "    return AddPredefNames ();\n",
-     "    fprintf(stderr, \"csc: NAMEMGR Init enter\\n\");\n"
-     "    pStdHeap = vs_new MEMHEAP (this, true);\n"
-     "    fprintf(stderr, \"csc: pStdHeap=%p\\n\", pStdHeap);\n"
-     "    if (pStdHeap == NULL)\n"
-     "        return E_OUTOFMEMORY;\n"
-     "\n"
-     "    pPageHeap = vs_new PAGEHEAP (this, true);\n"
-     "    fprintf(stderr, \"csc: pPageHeap=%p\\n\", pPageHeap);\n"
-     "    if (pPageHeap == NULL)\n"
-     "        return E_OUTOFMEMORY;\n"
-     "\n"
-     "    pNRHeap = vs_new NRHEAP (this, false, ProtectedEntityFlags::Nametable);\n"
-     "    fprintf(stderr, \"csc: pNRHeap=%p\\n\", pNRHeap);\n"
-     "    if (pNRHeap == NULL)\n"
-     "        return E_OUTOFMEMORY;\n"
-     "    pNRHeap->AllowReadOnlyDirectives();\n"
-     "\n"
-     "    fprintf(stderr, \"csc: AddPredefNames...\\n\");\n"
-     "    return AddPredefNames ();\n"),
-    # S576-20: trace inside AddKeywords (exit 23 happens inside AddPredefNames).
-    ("csharp/sccomp/namemgr.cpp",
-     "    // Add the keywords.\n"
-     "    if (FAILED (hr = AddKeywords()))\n"
-     "        return hr;\n",
-     "    // Add the keywords.\n"
-     "    fprintf(stderr, \"csc: AddKeywords...\\n\");\n"
-     "    hr = AddKeywords();\n"
-     "    fprintf(stderr, \"csc: AddKeywords hr=%08X\\n\", (unsigned)hr);\n"
-     "    if (FAILED (hr))\n"
-     "        return hr;\n"),
-    ("csharp/sccomp/namemgr.cpp",
-     "    memset(kwds, 0, PAGEHEAP::pageSize);\n"
-     "\n"
-     "    // Add each keyword first to the name table, then record the\n"
-     "    // name and keyword id in the keyword table.\n"
-     "    for (i = 0; i < TID_IDENTIFIER; ++i) {\n"
-     "        const TOKINFO * tokinfo = CParser::GetTokenInfo((TOKENID)i);\n"
-     "\n"
-     "        name = AddString(tokinfo->pszText);\n"
-     "        if (name == NULL)\n"
-     "            return E_OUTOFMEMORY;\n",
-     "    fprintf(stderr, \"csc: kwds=%p mask=%u\\n\", kwds, kwdMask);\n"
-     "    memset(kwds, 0, PAGEHEAP::pageSize);\n"
-     "\n"
-     "    // Add each keyword first to the name table, then record the\n"
-     "    // name and keyword id in the keyword table.\n"
-     "    for (i = 0; i < TID_IDENTIFIER; ++i) {\n"
-     "        const TOKINFO * tokinfo = CParser::GetTokenInfo((TOKENID)i);\n"
-     "\n"
-     "        fprintf(stderr, \"csc: kw %d text=%p\\n\", i, tokinfo ? tokinfo->pszText : 0);\n"
-     "        name = AddString(tokinfo->pszText);\n"
-     "        fprintf(stderr, \"csc: kw %d name=%p\\n\", i, name);\n"
-     "        if (name == NULL)\n"
-     "            return E_OUTOFMEMORY;\n"),
     # S576-20: in the static csc executable CFactory::CreateCompiler runs
     # without the DLL entry point, so sccomp's DllMain never initialised
     # CTableImpl::m_pPool (NULL -> CMemPool::Allocate SIGSEGV at va 0xc).
@@ -668,7 +445,7 @@ EDITS = [
      "        static int dll_inited = 0;\n"
      "        if (!dll_inited) {\n"
      "            dll_inited = 1;\n"
-     "            fprintf(stderr, \"csc: DllMain attach -> %d\\n\", DllMain(0, 1, 0));\n"
+     "            DllMain(0, 1, 0);\n"
      "        }\n"
      "    }\n"),
     # S576-20: all wave3 TUs reach STACK_ALLOC -> _alloca through cscommon.h.
@@ -684,17 +461,6 @@ EDITS = [
      "#define alloca __builtin_alloca\n"
      "#endif\n"
      "#define STACK_ALLOC(t,n) (t*)_alloca (SizeMul(n, sizeof(t)))\n"),
-    # S576-20: show which exception reached the catastrophic handler (CS0001).
-    ("csharp/scc/compilerhost.cpp",
-     "STDMETHODIMP_(void) CompilerHost::OnCatastrophicError (BOOL fException, DWORD dwException, void *pAddress)\n"
-     "{\n"
-     "    m_pOutput->ShowErrorIdString (FTL_InternalError, ERROR_FATAL, fException ? dwException : E_FAIL);\n"
-     "}\n",
-     "STDMETHODIMP_(void) CompilerHost::OnCatastrophicError (BOOL fException, DWORD dwException, void *pAddress)\n"
-     "{\n"
-     "    fprintf(stderr, \"csc: catastrophic exc=%d code=%08X addr=%p\\n\", (int)fException, (unsigned)dwException, pAddress);\n"
-     "    m_pOutput->ShowErrorIdString (FTL_InternalError, ERROR_FATAL, fException ? dwException : E_FAIL);\n"
-     "}\n"),
     # S576-20: dllmain.cpp has no #include (the VC project force-included the
     # precompiled stdafx.h).  Include it so dllmain.cpp builds as a wave3 TU.
     ("csharp/sccomp/dllmain.cpp",
@@ -706,15 +472,6 @@ EDITS = [
     ("csharp/sccomp/dllmain.cpp",
      "        _Module.Init (ObjectMap, hInstance);\n",
      "        _Module.Init (0, hInstance); /* S576-20: ObjectMap is static in sccomp.cpp */\n"),
-    # S576-20: trace which allocation triggered NoMemory during Compile.
-    ("csharp/sccomp/controller.cpp",
-     "__declspec(noreturn) void CController::NoMemory ()\n"
-     "{\n"
-     "    m_spHost->OnCatastrophicError(FALSE, 0, NULL);\n",
-     "__declspec(noreturn) void CController::NoMemory ()\n"
-     "{\n"
-     "    fprintf(stderr, \"csc: CController::NoMemory lastErr=%u\\n\", (unsigned)GetLastError());\n"
-     "    m_spHost->OnCatastrophicError(FALSE, 0, NULL);\n"),
     # S576-20 wave 2: clrhost.h's Dont_Use_* API-trap macros leak into every
     # debug/ee TU; unsafe.h is exactly the wrapper that must call the real PAL
     # APIs, so undef all 41 trap macros there.
@@ -895,23 +652,6 @@ EDITS = [
      "#include \"atl.h\"\n"
      "#include <palstartup.h>\n"
      "#include <stdio.h>\n"),
-    ("csharp/scc/scc.cpp",
-     "extern \"C\" void csc_run_static_ctors(void);\n"
-     "int __cdecl main(int argcIgnored, __in_ecount(argcIgnored) char **argvIgnored)\n",
-     "extern \"C\" void csc_run_static_ctors(void);\n"
-     "#ifdef __EDG__\n"
-     "/* S576-24: EDG C headers do not declare setvbuf; guest libc provides it. */\n"
-     "extern \"C\" int setvbuf(void *, char *, int, unsigned int);\n"
-     "#endif\n"
-     "int __cdecl main(int argcIgnored, __in_ecount(argcIgnored) char **argvIgnored)\n"),
-    ("csharp/scc/scc.cpp",
-     "    csc_run_static_ctors();\n"
-     "    HRESULT hr = E_FAIL;  // assume failure unless otherwise.\n",
-     "    csc_run_static_ctors();\n"
-     "    /* S576-24: unbuffered stdio so the debug trace survives a crash. */\n"
-     "    setvbuf((void *)stderr, NULL, 2, 0);\n"
-     "    setvbuf((void *)stdout, NULL, 2, 0);\n"
-     "    HRESULT hr = E_FAIL;  // assume failure unless otherwise.\n"),
     # S576-24: standalone csc links utilcode without an ExecutionEngine shim;
     # strong-name init calls ClrFlsAssociateCallback, GetExecutionEngine() is
     # NULL and the unguarded call dereferenced NULL on exit (SIGSEGV 0x804efe0).
@@ -932,7 +672,6 @@ EDITS = [
      "        // S576-24: the standalone compiler host links utilcode without an\n"
      "        // ExecutionEngine shim (mscoree is not loadable in this process).\n"
      "        // FLS callbacks are only used for TLS cleanup, so skip registration.\n"
-     "        fprintf(stderr, \"csc: ClrFlsAssociateCallback: no EE, slot=%u ignored\\n\", (unsigned)slot);\n"
      "        return;\n"
      "    }\n"
      "    pEE->TLS_AssociateCallback(slot, callback);\n"

@@ -1257,7 +1257,20 @@ jlfs_rename_op(struct vnode *dv, const char *old, const char *new)
     if (dv->type != VDIR) return (-ENOTDIR);
     if (jlfs_inode(dv->lba, ddin) < 0) return (-EIO);
     if (jlfs_dirlookup(ddin, old, &ino) < 0) return (-ENOENT);
-    if (jlfs_dirlookup(ddin, new, &ino) == 0) return (-EEXIST);
+    if (jlfs_dirlookup(ddin, new, &ino) == 0) {
+        unsigned char ndin[INOSIZE];
+        if (jlfs_inode(ino, ndin) < 0) return (-EIO);
+        if ((le16(ndin) & IFMT) == IFDIR) return (-EISDIR);
+        /* POSIX rename replaces an existing regular file (PAL's
+         * CREATE_ALWAYS creates a temp file and renames it over the
+         * target, e.g. csc overwriting hello.exe). */
+        jlfs_freefile(ndin);
+        bzero(ndin, INOSIZE);
+        if (jlfs_putinode(ino, ndin) < 0) return (-EIO);
+        cg_free_inode(ino);
+        if (jlfs_dirremove(ddin, new) < 0) return (-EIO);
+        if (jlfs_putinode(dv->lba, ddin) < 0) return (-EIO);
+    }
     if (jlfs_dirrename(ddin, old, new) < 0) return (-EIO);
     if (jlfs_putinode(dv->lba, ddin) < 0) return (-EIO);
     return (0);
