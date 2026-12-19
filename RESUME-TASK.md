@@ -8,7 +8,10 @@
 > 2048 B 合法 PE32 `hello.exe`，S576-23/24 的修复与收尾见 §六与文末 S576 的
 > **J.5/J.6**。下一任务 ★ S577 = 在 BSD45 客机内**运行 `hello.exe`（托管运行时）**：
 > 补 host/EE 入口、编 FJIT、提供 `mscorlib.dll`，验收是客机内打印
-> `Hello from BSD45 C#` 并退出 0。续跑从文末 ★ S577 开始）；
+> `Hello from BSD45 C#` 并退出 0。续跑从文末 ★ S577 开始；S577 已完成前置：
+> gdb-4.7/lex 源码入库、内核 ptrace(2) 通过客机冒烟、gdb 配置与客机 make 修复
+> （见 §六 S577-1..4）。当前断点：客机内编出 gdb（需 `TMPDIR=/mnt/tmp`），
+> 再用 gdb 修 CLR 运行时 `AppDomain::Init` 崩溃）；
 > §六 为全部**已完成任务**，一行一个（格式同 `S572` 行），完整细节看提交或
 > [`TASKDETAILS.md`](TASKDETAILS.md)。项目概览见 [`README.md`](README.md)。
 >
@@ -51,7 +54,10 @@
    `vmrun -T ws start <vmx> nogui` / `vmrun -T ws stop <vmx> hard`。
 
 4. **从哪继续**：**只从文末 `### ★ S577`（进行中）继续**。其余均已完成（含 S576-23/24），
-   一行一个见 §六；已封板项见 §五，不要重做。
+   一行一个见 §六；已封板项见 §五，不要重做。S577 的 gdb/lex 源码与 gdb 配置产物已在仓库
+   `rootfs_overlay/usr/{gdb-4.7.LBL,lex}`；盘上 `/edg30/gdb-4.7.LBL` 用
+   `MSYS2_ARG_CONV_EXCL='*' python tools/jlfs_addtree.py build/boot.jlfs /edg30/gdb-4.7.LBL rootfs_overlay/usr/gdb-4.7.LBL`
+   注入（`build/` 不入库，新机器按 §六 S576 J 节重建盘后再注入）。
 
 5. **提交约定（必须）**：每阶段同时推 `origin main` 与 `alloc main`；本机推送可用
    `GIT_SSH_COMMAND="ssh -o StrictHostKeyChecking=accept-new -p 443 -o HostName=ssh.github.com" git push ...`；
@@ -99,15 +105,22 @@
   JLFS `rename()` 覆盖修复）；当前唯一未完成任务改为 **★ S577：在 BSD45 客机内运行
   `hello.exe`（托管运行时）**，现场与步骤见文末。
 
+- **2026-12-20 S577 进展（已入库，暂停于 gdb 客机构建）**：gdb-4.7.LBL 与 4.3BSD-Reno
+  经典 lex 源码已入库；内核 `ptrace(2)` + libc `ptrace/wait/waitpid` 已实现并在客机 w96
+  冒烟通过（断点停止/读写内存/改寄存器/继续执行全通，`build/vm96.log`）；gdb 已按
+  `i386-unknown-bsd` 配置、bfd 已加 ELF32 目标、客机 make 两处规则 bug 已修；客机构建 gdb
+  失败原因已定位为 `/tmp` 是 64 KiB tmpfs（未设 `TMPDIR=/mnt/tmp` 时 gcc/as 截断在 65536 B），
+  下一步用 `run_gdb_build.sh`（已带 TMPDIR）重试。详见 §六 S577-1..4 与文末 ★ S577。
+
 ### 二、下一步
 
-只做文末 `### ★ S577` 列出的未完成项：让 `/mnt/tmp/hello.exe`（`csc_wks` 在客机内编出的
-2048 B PE32 托管程序集）在 BSD45 客机内真正执行，打印 `Hello from BSD45 C#` 并退出 0。
-起点：`/tmp/cee_wks`（9,810,796 B）已含 `_CorExeMain2`/`EEStartup`/`ExecuteMainMethod` 全套
-EE 对象，但 `main` 还是 `stubs/extra_stubs.c` 的桩；缺真实 host 入口（`clix` 路线）、
-FJIT（`clr/src/fjit` 4 个 `.cpp` + `i386/x86fjitasm.s` 尚未编译进 `cee_wks`）、以及
-SSCLI 版 `mscorlib.dll`（盘上 `/tmp/mscorlib.dll` 是桌面 .NET 2.0 拷贝，正式路线用
-`csc_wks` 编 `clr/src/bcl` 811 个 `.cs`）。
+只做文末 `### ★ S577` 列出的未完成项：先在客机内用 `TMPDIR=/mnt/tmp` 编出 gdb-4.7
+（盘上 `/edg30/run_gdb_build.sh`；源码在 `/edg30/gdb-4.7.LBL`），再用 gdb 调试并修 CLR
+运行时 `AppDomain::Init` 崩溃，最终让 `/mnt/tmp/hello.exe`（`csc_wks` 编出的 2048 B PE32
+托管程序集）在 BSD45 客机内执行，打印 `Hello from BSD45 C#` 并退出 0。
+现场：`/tmp/cee_wks`（9,810,796 B）已含 `_CorExeMain2`/`EEStartup`/`ExecuteMainMethod` 整套
+EE 对象与最小 host/FJIT 补丁，但仍崩在 `AppDomain::Init`（w94 现场）；后续仍需 FJIT 完整
+链接与 SSCLI 版 `mscorlib.dll`（`csc_wks` 编 `clr/src/bcl` 811 个 `.cs`）。
 
 ### 三、构建与验证（判据）
 
@@ -178,6 +191,13 @@ bash tools/check-x86-coupling.sh   # 必须 9 项 PASS / coupling gate: OK
 - S576-22：wave3 `csharp/` 53 目标（sccomp 36 含 dllmain + shared 9 + unilib 6 + scc 2）编过并链接出 `csc_wks`（`tools/gen_link_csc.py`：cee_partial 在前、csc 对象在后让 scc `main` 胜出；`stubs/atlbase.h`+`ver.h`+`csc_stubs.c`（GetRealProcAddress/isxdigit/`__fixunsdfdi`/realpath/PAL_RegisterLibraryW）+`csc_ctors.c`（`tools/gen_csc_ctors.py` 扫 `__sti__` 调静态构造）；`patch_sscli_hdrs.py` 扩 csharp EDG 兼容/消息表回退/DllMain+`_Module.Init`/静态构造调用 + wave2 缺失补丁 unsafe.h/debug-ee/ipc/xmlparser/dbghelpers.s）；`csc_wks` 实跑到 `ParseCommandLine hr=0` → `Compile`，`hello.cs` 仍报 `CS0001`（未完成，见 I 节）（2026-12-19，本次提交）
 - S576-23：新机器回归切回 VMware（QEMU TCG 无真并行，只作烟雾测试）+ `-help` `E_OUTOFMEMORY` 修复（无 cscui 消息卫星时 `ConsoleOutput::PrintOptionId` 对 `LoadStringWide` 失败直接返回 OOM → 空串继续打印开关；`scc.o` 重编后 `-help` 退出 0）（`588415c`、`719bbfe`，2026-12-20）
 - S576-24：`csc_wks` 编译 `hello.cs` 跑通并产出 2048 B 合法 PE32（修 alink `merge.o` 与 sccomp 同名 `PEFile` ODR 冲突：`gen_link_csc.py` 把 alink 对象排最前、guest ld 保留最后定义）；清理全部 `csc:` 调试打印 + 同步 `patch_sscli_hdrs.py`；修 JLFS `rename()` 覆盖已存在文件（`kernel/fs/jlfs/jlfs.c`，重编内核/ISO）；客机 `-j6` 回归 `H_RC=0`/`O_RC=0`（`263f9e1`、`128feac`，2026-12-20）
+
+**2026-12-20（S577 阶段，均已提交入库）**
+
+- S577-1：从 4.4BSD-Lite2 源码包定位并导入 `gdb-4.7.LBL`（自带 i386 BSD 目标 `i386-tdep.c`/`i386bsd-tdep.c`/`i386b-nat.c`/`config/i386bsd.m[t/h]`，原后端依赖 PT_READ_U/`struct user`/`-lkvm`）到 `rootfs_overlay/usr/gdb-4.7.LBL`（978 文件、15 MB）；确认 4.4BSD-Lite2 无独立 lex 源码（只有 `contrib/flex-2.5.2`，未采用 flex 换 lex）（`e98cee6`，2026-12-20）
+- S577-2：按用户提供的 4.3BSD-Reno 源码（桌面 `reno-src-main.zip`）把 `old/lex`（经典 lex，含 `libln`，20 文件；不是 `pgrm/lex` 的 flex）移植到 `rootfs_overlay/usr/lex`（未编译、仅入库）；同提交实现 BSD45 内核 `ptrace(2)`：`sys_process.c` 重写（PT_TRACE_ME/READ_I/READ_D/WRITE_I/WRITE_D/CONTINUE/STEP/KILL/DETACH/GETREGS/SETREGS，精确非对齐 4 字节读写 + COW 物理回退）、`kern_syscall.c` syscall 26、`kern_sig.c` `ptrace_stop_current`/`ptrace_trap`、`trap.c`/`kern_exec.c`/`kern_exit.c` wait4 停止上报、`kprocess.h` 字段、`machine/ptrace.h` 33/34；libc `ptrace()` 真调用，`build_bsdtools_guest.ps1` 补 `wait.c`/`waitpid.c` 到 libc 子集并修 ucrt64 `ar` 路径崩溃（`libc.a` 216,760 B/131 成员）；`gdb/i386b-nat.c` 改写为 PT_GETREGS/PT_SETREGS；新增 `tools/jlfs_addtree.py`（批量把整棵目录树写进 JLFS，自动建目录、跳过断链）；客机 w96 冒烟（`/edg30/test_ptrace.c`）通过：int3→SIGTRAP 停止、GETREGS 16 寄存器、PT_READ_I 读断点字节 0xcc、PT_WRITE_D 写回 NOP、SETREGS、CONTINUE 后子进程退出 0（`0d63450`，2026-12-20）
+- S577-3：gdb-4.7 按 `i386-unknown-bsd` 配置（旧式 configure 在宿主 Git Bash 生成 Makefile；`gdb/config/i386bsd.mt` 去 `-DKERNELDEBUG`/`-lkvm`；`bfd/config/i386-bsd.mt` 增 `SELECT_VECS='&elf_little_vec,&i386bsd_vec,&trad_core_vec'`/`TDEPFILES= i386bsd.o elf.o`/`cpu-i386.o` 使 bfd 能读 BSD45 ELF32 而非只有 a.out；生成的 `Makefile`/`config.status`/`xm.h`/`tm.h`/`nm.h` 已入库）；修客机 make 两处 bug（后缀规则 `.c.o` 把 `%.o` 写成 `%o` 致 `version..c`→改 `%.o`；空 recipe 规则 `.always.` 应视为满足）并重编 `/bin/make`（161,508 B）/ISO；新增客机脚本 `run_gdb_build.sh`（内置 `TMPDIR=/mnt/tmp`）（`63db86b`，2026-12-20）
+- S577-4：S577 现场快照入库（CLR 最小 host `stubs/run_host.c`、FJIT `makefile.fjit`/`fjit/`/`tools/prep_fjit_asm.py`、`makefile.clr`、`tools/patch_sscli_hdrs.py`、mmap/fault 诊断打印与 `run_w57..w99.sh`），保留 gdb 调试前的完整工作树供新机器续跑（`151d9c2`，2026-12-20）
 
 **更早（2026-12-11 ~ 2026-12-13）**
 
@@ -660,7 +680,7 @@ bash tools/check-x86-coupling.sh   # 必须 9 项 PASS / coupling gate: OK
 
 ---
 
-### ★ S577（进行中 —— 唯一恢复任务，2026-12-20 新立）：在 BSD45 客机内运行 `hello.exe`（托管运行时）
+### ★ S577（进行中 —— 唯一恢复任务，2026-12-20 新立/更新）：在 BSD45 客机内运行 `hello.exe`（托管运行时）
 
 **目标（验收判据）**：在 BSD45 客机（VMware，6 vCPU）里执行 `/mnt/tmp/hello.exe`
 （或经 host 如 `/mnt/tmp/clix /mnt/tmp/hello.exe`），stdout 打印 `Hello from BSD45 C#`，
@@ -669,88 +689,120 @@ bash tools/check-x86-coupling.sh   # 必须 9 项 PASS / coupling gate: OK
 > 说明：`hello.exe` 是 **PE32/ECMA-335 托管程序集**（IL + 元数据，不是 BSD45 内核直接执行的
 > ELF）；客机里原生运行的是 `csc_wks`/运行时 host 这些 ELF，托管程序集由 CLR EE 加载、
 > FJIT 编译后执行。S576 已完成（见 §六 S576-23/24 与文末 S576 的 J.5/J.6）。
+>
+> 外部源码仓库（`shared-source-cli-2.0-master`、`4.4BSD-Lite2.tar.gz`、`reno-src-main.zip` 等）
+> 由用户下次提供，不入库；我方的编译脚本、补丁、内核/libc/gdb/lex 源码与配置产物均入库。
 
-#### A. 当前现场（2026-12-20 04:52 盘点）
+#### A. 当前现场（2026-12-20 更新；上一版 04:52 盘点见 git 历史）
 
-- **盘**：`build/boot.jlfs`（1.5 GiB，w76 回归后的盘；只读备份 `build/boot_w76_ok.jlfs`；
-  改盘前再备份）。客机已停；启动/停止/串口驱动同 J.4：
-  `tools/vm_pipe_run.py --pipe bsd45_vm_serial --log build/vmNN.log --script-file build/vmNN.txt --done VMNN_DONE --timeout 1800 --wait-pipe-ms 90000`
-  （先起监听）再 `vmrun -T ws start "C:/Users/Administrator/Desktop/work/bsd45/build/vmware/bsd45/bsd45.vmx" nogui`；
-  停：`vmrun -T ws stop <vmx> hard`。
-- **已在盘上的产物**（均不入库）：
-  - `/tmp/hello.exe`（2048 B，`csc_wks` 编出的 PE32 托管程序集；宿主副本
-    `build/tmp_extract/hello_w76.exe`，UTF-16 `Hello from BSD45 C#` @1130，entry 0x233e）
-  - `/tmp/csc_wks`（C# 编译器，回归 `test_csc.sh` 用）与 `/tmp/cee_partial.o`
-  - `/tmp/clr/utilcode/*.o` 54 个 + `/tmp/clr/vm/*.o` 193 个（含 `vm/i386` 8 个）共 247 个
-  - `/tmp/more/`（wave1：PAL C++/palrt/IDL/vm-i386/asm）、`/tmp/wave2/`（128+extra_stubs+2 asm）、
-    `/tmp/wave3/`（csharp 编译器对象）
-  - `/tmp/cee_wks`（9,810,796 B ELF，宿主副本已抽到 `build/tmp_extract/cee_wks_cur`）：
-    `cee_partial.o + libedgrt.a + librotor_pal.a`（`link_cee.sh`）。`nm` 已确认含
-    `_CorExeMain2` @0x08171a4c、`_EEStartup__F11tagCOINITEE`、
-    `_ExecuteMainMethod__12SystemDomainSFPvPUs`、`_RunMain__11ClassLoader...`；
-    **`_main` @0x087cd1f0 目前是 `stubs/extra_stubs.c` 的 `int main(void){return 0;}`**，
-    只测链接不启动 EE。
-  - `/tmp/mscorlib.dll`（4,628,480 B）：早先实验从桌面 .NET Framework 2.0 拷入的桌面版，
-    **不是** SSCLI BCL 编的；仅供快速试错，不作验收依赖。
-  - `/tmp/rotor`（目录）、`/tmp/alink.satellite`、`/tmp/cscomp.satellite`。
+- **今天已完成并入库**（见 §六 S577-1..4：`e98cee6`、`0d63450`、`63db86b`、`151d9c2`）：
+  - `rootfs_overlay/usr/gdb-4.7.LBL`：gdb-4.7.LBL 源码（含已配置的 Makefile/config.status/
+    xm.h/tm.h/nm.h；`gdb/config/i386bsd.mt` 去 `-DKERNELDEBUG`/`-lkvm`；`bfd/config/i386-bsd.mt`
+    加 ELF32 目标；`gdb/i386b-nat.c` 用 PT_GETREGS/PT_SETREGS）。
+  - `rootfs_overlay/usr/lex`：4.3BSD-Reno 经典 lex 源码（`old/lex` 20 文件，含 `libln`，未编译）。
+  - 内核 ptrace(2) + libc `ptrace/wait/waitpid`（`libc.a` 131 成员）+ 客机 make 两处规则修复
+    （`rootfs_overlay/bin/make` 已重编进 ISO）。
+  - 客机 w96 冒烟通过（`build/vm96.log`）：child `int3` → wait 报 SIGTRAP 停止 → GETREGS 16
+    寄存器 → `PT_READ_I(eip-1)` 读到断点字节 `0xcc` → `PT_WRITE_D` 写回 NOP（保留相邻字节）
+    → SETREGS 改 eip → CONTINUE → child 打印 `child-after` 正常退出 0。
+  - 客机脚本 `run_gdb_build.sh`（内置 `TMPDIR=/mnt/tmp`）已入库并已在 `build/boot.jlfs`；
+    `tools/jlfs_addtree.py` 可批量注入目录树。
+- **盘与 VM**：`build/boot.jlfs`（1.5 GiB，含上轮 `/tmp/cee_wks`、`/tmp/hello.exe`、
+  `/tmp/clr/*.o` 等全部 CLR 产物，**勿重打覆盖**；本机备份 `build/boot_before_w97.jlfs`、
+  `boot_before_w96run.jlfs`，只读基线 `build/boot_w76_ok.jlfs`）。盘上已有
+  `/edg30/gdb-4.7.LBL`（988 文件；Makefile 等已用 `jlfs_put` 更新为 i386 配置）与
+  `/edg30/run_gdb_build.sh`、`/edg30/test_ptrace.c`。VM 已硬停
+  （`vmrun -T ws stop "C:/Users/Administrator/Desktop/work/bsd45/build/vmware/bsd45/bsd45.vmx" hard`）。
+- **gdb 客机构建失败原因（已定位，关键）**：w97 在客机内 `make -j6` 编 libiberty/bfd/opcodes/
+  readline/mmalloc/gdb 全部很快失败并报 `parse error at end of input` / `I/O error` /
+  `version..c`。原因不是源码损坏：**客机 `/tmp` 是 64 KiB tmpfs**（`df` 显示 `/tmp tmpfs`），
+  未设 `TMPDIR` 时 gcc/cc1/as 把临时/汇编文件写 `/tmp` 被截断（`cat elf.c > /tmp/elf_copy.c`
+  仅 65536 B，而 `wc elf.c` 是完整 2609 行/80026 B）。w97 已跑完两轮（第一轮还暴露 guest
+  make 后缀规则 bug，已修）；`TMPDIR=/mnt/tmp` 的修复尚未实跑。日志 `build/vm97.log`、
+  `build/gdb_build.log` 仅留档。
+- **未决 CLR 运行时崩溃（S577 主线）**：w94 日志显示 `PAL_Initialize` rc=0，EE `EEStartup`/
+  `AppDomain::Attach` 进入后 `CreateDefaultDomain` 内 `HndCreateHandle` 返回地址附近破坏
+  `this`/ESI（`this` 0x88eea0c → 0x809ea05），最终
+  `user fault: pid 22 tid 22 sig 11 pc 0x82a84a6 va 0x6608c483`（`_Leave__8CrstBaseFv` 内
+  `mov (%eax),%edx`；反汇编 `0x809e6a6` 处有 `rep movsl` 内联拷贝）。`build/vm94.log` 为现场；
+  `shared-source-cli-2.0-master` 内仍有本轮 DBG 打印（未入库，用户下次提供源码后按补丁重建）。
+- **其余盘上产物**（04:52 盘点仍有效）：`/tmp/hello.exe` 2048 B PE32、`/tmp/csc_wks`、
+  `/tmp/cee_wks` 9,810,796 B（已含最小 host `run_host.c` + FJIT 静态加载补丁）、
+  `/tmp/clr/{utilcode,vm}/*.o` 247 个、`/tmp/mscorlib.dll` 桌面版仅探路；
+  `/tmp/cee_partial.o`、`/tmp/more`、`/tmp/wave2`、`/tmp/wave3`。
 
-#### B. 缺什么（按依赖顺序）
+#### B. 唯一未完成清单（按顺序做）
 
-1. **FJIT 没编进运行时**：`makefile.clr` 的 `DIRS=utilcode vm` 不含 `clr/src/fjit`；
-   `cee_wks` 里没有 fjit 的 `getJit`/`compileMethod`。EE 在 `clr/src/vm/codeman.cpp`
-   （`IJitManager::LoadJIT`）里按名字 `CLRLoadSystemLibrary(L"mscorejt")` 动态加载 JIT
-   （`mscorejt.dll` = `clr/src/fjit`：`fjit.cpp`/`fjitcompiler.cpp`/`fjitencode.cpp`/
-   `fjitverifier.cpp` + `i386/x86fjitasm.s` + `x86fjit*.h`）。静态 PAL 没有 `.so` 加载
-   （S576-21 补丁），所以先把 fjit 对象静态链入，并在 `CLRLoadSystemLibrary`/
-   `GetProcAddress` 加内建分支（`"mscorejt"` → 返回 `getJit` 函数指针）。
-2. **host 入口**：`clr/src/tools/clix/clix.cpp` 是 SSCLI 应用启动器：`main` 里
-   `PAL_RegisterLibrary(L"rotor_palrt")`/`L"sscoree"` → 解析命令行成宽字符
-   `pModuleName`/`pActualCmdLine` → `_CorExeMain2(NULL, 0, pFileName, NULL, pCmdLine)`。
-   `_CorExeMain2` 已在 `ceemain.o`；用 EDG 编 `clix.cpp`（或写最小 host `main`：`argc/argv`
-   → 宽字符 → `_CorExeMain2`）替换 `extra_stubs.c` 的桩 `main`；注意 guest ld
-   「最后定义胜出」（`tools/gen_link_cee.py` 的对象顺序：host `main` 排在
-   `extra_stubs.o` 之后，或直接去掉桩 main）。`PAL_RegisterLibrary` 若缺用
-   `stubs/csc_stubs.c` 已有的 `PAL_RegisterLibraryW` 同类桩补。
-3. **`mscorlib.dll`**：
-   - 快路（只探路）：先用盘上桌面版 `/tmp/mscorlib.dll` 试跑，看 EE 报什么（版本/公钥/
-     内部调用缺失都会在加载期暴露），判断 EE 启动链路是否通。
-   - 正路：用 `csc_wks` 编 `clr/src/bcl`（811 个 `.cs`，清单 `clr/src/bcl/mscorlib.txt`）
-     产出 SSCLI 自己的 `mscorlib.dll`；编译期引用可用 `prebuilt/asmmeta/mscorlib.asmmeta`
-     （仅元数据）。可能还需跳过/实现强名校验（`clr/src/tools/strongname`），以及
-     `clr/src/ilasm`（C++，只有当 BCL 以 IL 源提供时才需要）。
-4. **EE 启动 + 运行期 PAL 缺口**（按实测逐个修）：
-   - `EEStartup`/`PAL_Initialize`、线程（PAL unix thread）、GC 堆
-     （`VirtualAlloc`/`VirtualProtect` → `mmap`/`mprotect`，S576-21 已修一部分）、
-     `PAL_RegisterLibrary`（无 `.so`）、文件/内存映射、信号/异常处理。
-   - **注意**：当前 `port_pal_bsd45.ps1` (13) 旁路了 PAL 信号处理以保留内核 fault dump；
-     运行托管代码需要 PAL 的 SEH/异常信号链路（托管异常捕获/栈展开）；先让无异常路径
-     （`Console.WriteLine`）跑通，再恢复 PAL 信号处理。
-   - `System.Console.WriteLine` 最终写 PAL 控制台 fd；确认 stdout 在串口日志 `build/vmNN.log` 可见。
-5. **回归**：每步改动用客机脚本（仿 `run_w76.sh`，`TMPDIR=/mnt/tmp`，`make -j6`）重编 + 抽取日志；
-   最终 `test_csc.sh` 回归不得退化（`H_RC=0`/`O_RC=0`）。
+1. **P0：客机内编出 gdb 并验证**（恢复第一步）
+   - 启动 VM 后执行 `sh /mnt/edg30/run_gdb_build.sh`（已 `export TMPDIR=/mnt/tmp`，逐目录
+     输出 `STEP_<dir>`/`RC_<dir>`，日志 `/mnt/tmp/gdb_<dir>.log`）。等价命令：
+     `cd /mnt/edg30/gdb-4.7.LBL/<dir> && TMPDIR=/mnt/tmp /bin/make -j6 CC=/usr/bin/gcc AR=/usr/bin/ar RANLIB=/usr/bin/ranlib AS=/usr/bin/as`，
+     顺序 `libiberty bfd opcodes readline glob mmalloc gdb`。
+   - 新机器盘上没有 gdb 源码树时：`build_iso.ps1` 后执行
+     `MSYS2_ARG_CONV_EXCL='*' python tools/jlfs_addtree.py build/boot.jlfs /edg30/gdb-4.7.LBL rootfs_overlay/usr/gdb-4.7.LBL`
+     ，再 `jlfs_add.py ... /edg30/run_gdb_build.sh rootfs_overlay/usr/edg30/run_gdb_build.sh`。
+     gdb 源码在仓库里已配置好，**不要在 Windows 上重跑 configure**（若必须重跑，在 Git Bash 用
+     `sh ./configure --host=i386-unknown-bsd --target=i386-unknown-bsd --prefix=/usr`，并将生成
+     文件 `jlfs_put` 回盘）。
+   - 预计后续错误与处理：链接 `-ltermcap` 时客机没有 `libtermcap.a` → 编最小
+     `tgetent/tgetstr/tgetnum/tgetflag/tgoto/tputs` 桩（放 `rootfs_overlay/usr/lib/libtermcap.a`
+     或客机内 `ar`）或改 readline/gdb Makefile 去掉 termcap；gcc 2.3.3 与老代码的编译错误
+     逐个按日志修（`build_iso.ps1` 注意保留 UTF-8 BOM）。验收：
+     `/mnt/edg30/gdb-4.7.LBL/gdb/gdb` 存在且可执行；用 `test_ptrace` 或带 `-g` 小程序验证
+     `break`/`run`/`bt`/`info registers`/`x`，确认能读 BSD45 ELF32（bfd ELF 目标已加）。
+2. **P0：用 gdb（或继续断点打印）修 CLR 运行时崩溃**：针对 w94 的
+   `AppDomain::Init`/`HndCreateHandle` 破坏 this/ESI、`_Leave__8CrstBaseFv` sig11 现场定位根因；
+   修 `appdomain.cpp`/`ceemain.cpp`。改动流程：宿主改 `rootfs_overlay/usr/...` 或
+   `/sscli` 文件 → 同步进 `tools/patch_sscli_hdrs.py`（幂等）→ `jlfs_put.py` 热补进盘（改盘前
+   备份 `build/boot.jlfs`）→ 客机脚本 `TMPDIR=/mnt/tmp /bin/make -j6 ...` 重编重链。
+3. **P1：原 S577 缺项（仍未完成）**
+   - FJIT 静态编进运行时：`clr/src/fjit` 4 个 `.cpp` + `i386/x86fjitasm.s`（`makefile.fjit`、
+     `fjit/`、`tools/prep_fjit_asm.py` 已在库），`CLRLoadSystemLibrary`/`GetProcAddress` 内建
+     `mscorejt` → `getJit`；重链 `/tmp/cee_wks`（guest ld 最后定义胜出，顺序见
+     `tools/gen_link_cee.py`）。
+   - host 入口：`stubs/run_host.c` 已在库并进 `/tmp/cee_wks`；若需 clix 完整路线再补
+     `PAL_RegisterLibraryW` 等桩。
+   - `mscorlib.dll`：先桌面版 `/tmp/mscorlib.dll` 探路；正路用 `csc_wks` 编 `clr/src/bcl`
+     （811 个 `.cs`，`clr/src/bcl/mscorlib.txt`，引用 `prebuilt/asmmeta/mscorlib.asmmeta`），
+     可能需跳过/实现强名校验与 `clr/src/ilasm`。
+   - EE 启动 + 运行期 PAL 缺口：线程、GC 堆（`VirtualAlloc`/`VirtualProtect` →
+     `mmap`/`mprotect`）、`PAL_RegisterLibrary`（无 `.so`）、文件映射、信号/异常；
+     `port_pal_bsd45.ps1` (13) 当前旁路 PAL 信号处理只保留内核 fault dump，先让无异常
+     `Console.WriteLine` 跑通再恢复信号链路；确认 stdout 在串口日志 `build/vmNN.log` 可见。
+4. **回归**：`TMPDIR=/mnt/tmp`、`make -j6`；最终 `test_csc.sh` 不得退化（`H_RC=0`/`O_RC=0`）。
+5. **收尾**：清理 DBG/诊断打印（`vm_mmap.c`/`vm_fault.c`/`appdomain.cpp`/`ceemain.cpp`/
+   `stubs/run_host.c` 等）、同步 `patch_sscli_hdrs.py`（幂等）、更新 §六新增 S577 完成行、
+   备份可用盘（`build/boot_w77_ok.jlfs` 等）、推送 `origin main` + `alloc main`。
 
-#### C. 建议执行顺序（每步一个可验证小目标）
+#### C. 关键坑与约束（恢复必读）
 
-1. **最小 host**：改 `rootfs_overlay/usr/edg30/stubs/extra_stubs.c` 去掉桩 `main`（或改名
-   `extra_stubs_dummy_main`），新增 `stubs/run_host.c`（最小 main：`PAL_Initialize` 后调
-   `_CorExeMain2`，需 `PAL_RegisterLibraryW` 桩）；重链产出 `/tmp/runtime_wks`（或替换
-   `cee_wks` 的 main），先用 `hello.exe` 试，失败点即下一项。
-2. **FJIT**：新增 `rootfs_overlay/usr/edg30/makefile.wave4`（或扩 `makefile.clr`）用 EDG 编
-   `clr/src/fjit` 4 个 `.cpp` + `i386/x86fjitasm.s`；静态链入 + `CLRLoadSystemLibrary`
-   内建 `getJit`。重链后重试。
-3. **mscorlib**：先桌面版探路，再编 BCL（先编核心子集看 `csc_wks` 错误分布，再全量；
-   客机 `-j6` + `TMPDIR=/mnt/tmp`；失败日志逐目标抽回诊断）。
-4. **EE 启动期 PAL 修复**：按日志逐个修（线程/GC/堆/文件映射/信号）。
-5. 跑通后：清理临时补丁与调试输出、同步 `patch_sscli_hdrs.py`（幂等）、更新 §六（新增 S577 行）、
-   备份可用盘（`build/boot_w77_ok.jlfs`）、推送 `origin main` + `alloc main`。
-
-#### D. 坑与约束（沿用）
-
-- 硬约束：所有客机编译在 BSD45 客机内完成；宿主只做内核/ISO/打盘/驱动 VM（VMware）。
-- 改源码流程：宿主 `rootfs_overlay/...` 改 → 并入 `tools/patch_sscli_hdrs.py`（幂等）→
-  `MSYS2_ARG_CONV_EXCL='*' python build/jlfs_put.py build/boot.jlfs /sscli/... <src>` 热补进盘
-  （`/tmp` 对象是恢复关键，勿重打盘；改盘前先备份 `build/boot.jlfs`）。
-- 客机脚本改 `rootfs_overlay/usr/edg30/run_wNN.sh` → `jlfs_add.py`（新文件）/`jlfs_put.py`（已有）进盘；
-  guest ld 重复定义「最后定义胜出」（`gen_link_cee.py`/`gen_link_csc.py` 的顺序约束）。
-- 新增诊断脚本继续用 `run_wNN.sh` 命名（`run_w57..w76.sh` 为临时脚本不入库，只留本机盘与盘内）。
-- 其它已知坑见 S576 的 C/J.3/J.5/J.6 与 §三、§四。
+- 硬约束：所有客机编译在 BSD45 客机内完成；宿主只做内核/ISO/打盘/JLFS 注入/驱动 VM（VMware）。
+- **客机 `/tmp` 是 64 KiB tmpfs**：所有编译/临时目录必须 `TMPDIR=/mnt/tmp`（`make ... TMPDIR=/mnt/tmp`
+  或 `export TMPDIR=/mnt/tmp`），日志放 `/mnt/tmp` 或直接串口 stdout；否则 gcc/as 会报
+  `parse error at end of input`/`I/O error` 或文件被截断到 65536 B。
+- **JLFS 热补**：Git Bash 必须 `MSYS2_ARG_CONV_EXCL='*'`，否则 `/edg30/...` 被转成
+  `C:/Program Files/Git/...`（会建出垃圾树）；`jlfs_put.py` 只改已有文件，`jlfs_add.py` 只加新文件
+  不建目录，整树用 `tools/jlfs_addtree.py`（跳过断链 `kgdb_proto.h`/`remote-sl.h`）；改盘前备份
+  `build/boot.jlfs`（含 `/tmp` 编译产物，是恢复关键）。
+- **VMware/ISO**：`build_iso.ps1` 必须保留 UTF-8 BOM；ISO 上限 `kernel LBA 70000`（143,360,000 B），
+  `$skipSub` 对 `usr` 跳过 `edg30`/`shared-source-cli-2.0-master`/`gdb-4.7.LBL`/`src`，所以 gdb 源码
+  只进 JLFS 盘不进 ISO；VM 开着时 `build_iso.ps1` 报 ISO 被占用，先 `vmrun stop hard`。
+- **串口脚本**：`!wait 3 / smpon / !wait 8 / smpuser 1 / !wait 1 / !shell / !wait 1 / sh /mnt/edg30/run_xxx.sh; echo VMNN_$(echo DONE)`；
+  用 `tools/vm_pipe_run.py --pipe bsd45_vm_serial --log build/vmNN.log --script-file build/vmNN.txt --done VMNN_DONE --timeout 600 --wait-pipe-ms 120000`（后台起）再 `vmrun -T ws start ... nogui`。
+- **客机 make**：已修 `.c.o` 后缀规则（模式 `%.o`/`%.c`）与空 recipe 规则（`.always.` 视为满足）；
+  `-j6`、大量 GNU make 函数可用但不支持 `VPATH`/`eval`/归档成员语法。
+- **gdb/bfd**：BSD45 可执行是 ELF32；bfd 的 `i386bsd_vec` 只是 a.out，所以 `bfd/config/i386-bsd.mt`
+  已设 `SELECT_VECS='&elf_little_vec,&i386bsd_vec,&trad_core_vec'`、`TDEPFILES= i386bsd.o elf.o`、
+  `BFD_MACHINES=cpu-i386.o`；`gdb/config/i386bsd.mt` 已去 `-DKERNELDEBUG`/`-lkvm`；
+  `gdb/i386b-nat.c` 用 PT_GETREGS/PT_SETREGS（16 寄存器顺序 `eax ecx edx ebx esp ebp esi edi eip
+  eflags cs ss ds es fs gs`，fs/gs 返回 0）；`gdb/tm-i386bsd.h` 等为符号链接目标，盘上已是实体文件。
+- **ptrace**：读写是“从精确地址起的 4 字节小端字”（允许非对齐/跨页，不要按 4 字节对齐降位）；
+  `PT_READ_I/D` 返回字本身、`PT_WRITE_I/D` 写整字，GDB 断点恢复需读整字改低字节再整字写回；
+  普通请求要求 tracee `P_STOPPED` 否则 `-EBUSY`；`PT_CONTINUE` 的 `addr=1` 表示不改 eip；
+  `kern_exec.c` 对 traced 进程 exec 完成后发 SIGTRAP 停止。
+- **libc/工具链**：`build_bsdtools_guest.ps1` 的 libc 子集含 `wait.c`/`waitpid.c`（131 对象）；
+  ucrt64 `ar` 吃 130+ 绝对路径会 0xC0000409 崩溃，已改为 `Push-Location $elfobj` 后传相对成员名；
+  `libc.a` 重建后需重打 ISO 才生效。
+- **仓库边界**：外部源码（SSCLI/4.4BSD-Lite2/reno-src）不入库，由用户下次提供；我方所有脚本/
+  补丁/内核/libc/gdb/lex/make 改动与配置产物必须入库并推 `origin main` + `alloc main`（身份
+  `deepseekv4flash`）。
