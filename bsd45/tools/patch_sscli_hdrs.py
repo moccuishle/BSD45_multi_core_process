@@ -77,6 +77,13 @@ EDITS = [
     ("clr/src/md/runtime/mdfileformat.cpp",
      "        BYTE *pStart = &pSig->pVersion[0];",
      "        BYTE *pStart = pSig->GetVersionString();"),
+    # S577: FJIT source typo: emit_ADD_I8 is defined with no parameters
+    # (fjitdef.h), so emit_ADD_I8(0) makes EDG 3.0 fail with "too many
+    # arguments in macro invocation".  This was the only error building
+    # clr/src/fjit/*.cpp for the in-guest JIT.
+    ("clr/src/fjit/fjit.cpp",
+     "emit_WIN32(emit_ADD_I4()) emit_WIN64(emit_ADD_I8(0));",
+     "emit_WIN32(emit_ADD_I4()) emit_WIN64(emit_ADD_I8());"),
     # S576-24: MAP_SHARED views pin page-cache pages; the kernel cache has
     # only 128 entries, so a 1130-page mscorlib.dll mapping SIGSEGVs at the
     # 129th fault.  Read metadata files into heap instead of mapping them.
@@ -745,6 +752,103 @@ EDITS += [
 # AUTO_LOADSTRING_PATCH
 EDITS += [
     ("palrt/src/loadstring.cpp", "UINT PALAPI PAL_LoadSatelliteStringW(\n    HSATELLITE  hsatResource,\n    UINT        uID,\n    LPWSTR      lpBuffer,\n    UINT        cwcBufferMax) \n{\n    PSATELLITE  psat = (PSATELLITE)hsatResource;\n    PSATTBL     psattbl;\n    LPBYTE      pb = NULL;\n    UINT        cwc = 0;\n    PSATTBL     psattblLast = NULL;\n    ULONG       iIndexMin;\n    ULONG       dAlignmentAdjust;\n\n    // Resource buffer better be valid\n    if (psat == NULL)\n    {\n        SetLastError(ERROR_INVALID_HANDLE);\n        return 0;\n    }\n\n    if (lpBuffer == NULL)\n    {\n        SetLastError(ERROR_INVALID_PARAMETER);\n        return 0;\n    }\n\n    // Validate internal data\n    if (psat->rgb == NULL || psat->cbMax <= sizeof(ULONG))\n    {\n        SetLastError(ERROR_INVALID_DATA);\n        return 0;\n    }\n\n\n    iIndexMin = VAL32(GET_UNALIGNED_32(psat->rgb + psat->cbMax - sizeof(ULONG)));\n\n    // Force WORD aligned access for beginning of table\n    dAlignmentAdjust = (iIndexMin & 1);\n    psattbl = (PSATTBL)(psat->rgb + iIndexMin + dAlignmentAdjust);\n\n    // next to last entry for bounds of binary search\n    psattblLast = (PSATTBL)(psat->rgb + psat->cbMax - sizeof(SATTBL));\n\n    // look for actual entry\n    psattbl = (PSATTBL)bsearch(\n        (const void *)uID, \n        (const void *)psattbl, \n        psattblLast - psattbl, \n        sizeof(SATTBL), \n        (int (__cdecl *)(const void*, const void*))DSatTblComp\n        );\n\n    if (psattbl == NULL)\n    {\n        SetLastError(ERROR_NOT_FOUND);\n        return 0;\n    }\n    else\n    {\n        ULONG   lOffsetCur = VAL32(psattbl->lOffset);\n        ULONG   lOffsetNext = VAL32(((psattbl + 1)->lOffset));\n        UINT    cch = lOffsetNext - lOffsetCur;\n\n        pb = psat->rgb + lOffsetCur;\n\n        // Identify length of buffer needed\n        cwc = MultiByteToWideChar(CP_UTF8, \n                0,\n                (LPCSTR)pb, \n                cch, \n                NULL, \n                0); \n\n        if (cwc > 0)\n        {\n            LPWSTR  lpwsz = lpBuffer;\n            LPWSTR  lpwszT = NULL;\n\n            if (cwc >= cwcBufferMax)\n            {\n                // Need a bigger destination buffer.  Alloca will\n                // throw on failure.  If it does everything is toast\n                lpwszT = (LPWSTR)alloca((cwc + 1) * sizeof(WCHAR));\n                lpwsz = lpwszT;\n            }\n\n            // Convert data\n            cwc = MultiByteToWideChar(CP_UTF8,\n                    0,\n                    (LPCSTR)pb, \n                    cch, \n                    lpwsz, \n                    cwc);\n\n            // How much of real string can be returned\n            cwc = min(cwc, cwcBufferMax - 1);\n\n            if (lpwsz == lpwszT)\n            {\n                // Copy partial string from temporary buffer\n                wcsncpy(lpBuffer, lpwsz, cwc);\n            }\n\n            // Always zero terminate\n            lpBuffer[cwc] = '\\0';\n        }\n    }\n\n    return cwc;\n}\n\n", "UINT PALAPI PAL_LoadSatelliteStringW(\n    HSATELLITE  hsatResource,\n    UINT        uID,\n    LPWSTR      lpBuffer,\n    UINT        cwcBufferMax) \n{\n    PSATELLITE  psat = (PSATELLITE)hsatResource;\n    LPBYTE      pb = NULL;\n    UINT        cwc = 0;\n    ULONG       iIndexMin;\n    ULONG       dAlignmentAdjust;\n    const BYTE *ptbl;\n    ULONG       lo, hi, mid;\n    ULONG       lOffsetCur, lOffsetNext;\n    UINT        cch;\n\n    // Resource buffer better be valid\n    if (psat == NULL)\n    {\n        SetLastError(ERROR_INVALID_HANDLE);\n        return 0;\n    }\n\n    if (lpBuffer == NULL)\n    {\n        SetLastError(ERROR_INVALID_PARAMETER);\n        return 0;\n    }\n\n    // Validate internal data\n    if (psat->rgb == NULL || psat->cbMax <= sizeof(ULONG))\n    {\n        SetLastError(ERROR_INVALID_DATA);\n        return 0;\n    }\n\n\n    iIndexMin = VAL32(GET_UNALIGNED_32(psat->rgb + psat->cbMax - sizeof(ULONG)));\n\n    // Force WORD aligned access for beginning of table\n    dAlignmentAdjust = (iIndexMin & 1);\n    ptbl = psat->rgb + iIndexMin + dAlignmentAdjust;\n\n    // last valid entry is the 6-byte sentinel.\n    if (ptbl < psat->rgb || ptbl > psat->rgb + psat->cbMax - 6 ||\n        ((psat->rgb + psat->cbMax - 6) - ptbl) % 6 != 0)\n    {\n        SetLastError(ERROR_INVALID_DATA);\n        return 0;\n    }\n\n    lo = 0;\n    hi = (ULONG)(((psat->rgb + psat->cbMax - 6) - ptbl) / 6);\n    while (lo < hi)\n    {\n        mid = (lo + hi) / 2;\n        if (SatGetID(ptbl + mid * 6) < (WORD)uID)\n            lo = mid + 1;\n        else\n            hi = mid;\n    }\n    if (lo >= (ULONG)(((psat->rgb + psat->cbMax - 6) - ptbl) / 6) ||\n        SatGetID(ptbl + lo * 6) != (WORD)uID)\n    {\n        SetLastError(ERROR_NOT_FOUND);\n        return 0;\n    }\n\n    lOffsetCur = SatGetOff(ptbl + lo * 6 + 2);\n    lOffsetNext = SatGetOff(ptbl + (lo + 1) * 6 + 2);\n    cch = (UINT)(lOffsetNext - lOffsetCur);\n\n    pb = psat->rgb + lOffsetCur;\n\n    // Identify length of buffer needed\n    cwc = MultiByteToWideChar(CP_UTF8, \n            0,\n            (LPCSTR)pb, \n            cch, \n            NULL, \n            0); \n\n    if (cwc > 0)\n    {\n        LPWSTR  lpwsz = lpBuffer;\n        LPWSTR  lpwszT = NULL;\n\n        if (cwc >= cwcBufferMax)\n        {\n            // Need a bigger destination buffer.  Alloca will\n            // throw on failure.  If it does everything is toast\n            lpwszT = (LPWSTR)alloca((cwc + 1) * sizeof(WCHAR));\n            lpwsz = lpwszT;\n        }\n\n        // Convert data\n        cwc = MultiByteToWideChar(CP_UTF8,\n                0,\n                (LPCSTR)pb, \n                cch, \n                lpwsz, \n                cwc);\n\n        // How much of real string can be returned\n        cwc = min(cwc, cwcBufferMax - 1);\n\n        if (lpwsz == lpwszT)\n        {\n            // Copy partial string from temporary buffer\n            wcsncpy(lpBuffer, lpwsz, cwc);\n        }\n\n        // Always zero terminate\n        lpBuffer[cwc] = '\\0';\n    }\n\n    return cwc;\n}\n\n"),
+]
+
+# S577: static FJIT on BSD45.  The static PAL build cannot dlopen
+# mscorejt.dll, so IJitManager::LoadJIT binds the in-process getJit()
+# (compiled from clr/src/fjit) instead of CLRLoadSystemLibrary/GetProcAddress.
+# codeman.cpp and fjit_eetwain.cpp must be built with -DFJIT in the guest.
+EDITS += [
+    ("clr/src/vm/codeman.cpp",
+     "BOOL IJitManager::LoadJIT(LPCWSTR szJITdll)\n"
+     "{\n"
+     "    Thread  *thread = GetThread();\n"
+     "    BOOL     toggleGC = (thread && thread->PreemptiveGCDisabled());\n"
+     "    BOOL     res = TRUE;\n"
+     "\n"
+     "    CONTRACTL {\n"
+     "        NOTHROW;\n"
+     "        if (toggleGC) GC_TRIGGERS; else GC_NOTRIGGER;\n"
+     "    } CONTRACTL_END;\n"
+     "\n"
+     "    if (toggleGC)\n"
+     "        thread->EnablePreemptiveGC();\n"
+     "\n"
+     "    m_JITCompiler = CLRLoadSystemLibrary(szJITdll);\n"
+     "\n"
+     "    if (!m_JITCompiler)\n"
+     "    {\n"
+     "        res = FALSE;\n"
+     "        goto leav;\n"
+     "    }\n"
+     "\n"
+     "    {\n"
+     "        typedef ICorJitCompiler* (__stdcall* pGetJitFn)();\n"
+     "        pGetJitFn getJitFn = (pGetJitFn) GetProcAddress(m_JITCompiler, \"getJit\");\n"
+     "\n"
+     "        SetCpuInfo();\n"
+     "\n"
+     "        EX_TRY\n"
+     "        {\n"
+     "            if (getJitFn)\n"
+     "                m_jit = (*getJitFn)();\n"
+     "        }\n"
+     "        EX_CATCH\n"
+     "        {\n"
+     "        }\n"
+     "        EX_END_CATCH(SwallowAllExceptions)\n"
+     "\n"
+     "        if (!m_jit)\n"
+     "        {\n"
+     "            res = FALSE;\n"
+     "            goto leav;\n"
+     "        }\n"
+     "    }\n"
+     "\n"
+     "leav:\n"
+     "    if (toggleGC)\n"
+     "        thread->DisablePreemptiveGC();\n"
+     "\n"
+     "    return res;\n"
+     "}\n",
+     "BOOL IJitManager::LoadJIT(LPCWSTR szJITdll)\n"
+     "{\n"
+     "    Thread  *thread = GetThread();\n"
+     "    BOOL     toggleGC = (thread && thread->PreemptiveGCDisabled());\n"
+     "    BOOL     res = TRUE;\n"
+     "\n"
+     "    CONTRACTL {\n"
+     "        NOTHROW;\n"
+     "        if (toggleGC) GC_TRIGGERS; else GC_NOTRIGGER;\n"
+     "    } CONTRACTL_END;\n"
+     "\n"
+     "    /* S577: static FJIT - no dynamic loader in the static PAL host; the\n"
+     "       fjit objects are linked in and export getJit() directly. */\n"
+     "    (void)szJITdll;\n"
+     "    m_JITCompiler = (HMODULE)(size_t)1;\n"
+     "\n"
+     "    if (toggleGC)\n"
+     "        thread->EnablePreemptiveGC();\n"
+     "\n"
+     "    SetCpuInfo();\n"
+     "\n"
+     "    EX_TRY\n"
+     "    {\n"
+     "        m_jit = ::getJit();\n"
+     "    }\n"
+     "    EX_CATCH\n"
+     "    {\n"
+     "    }\n"
+     "    EX_END_CATCH(SwallowAllExceptions)\n"
+     "\n"
+     "    if (!m_jit)\n"
+     "        res = FALSE;\n"
+     "\n"
+     "    if (toggleGC)\n"
+     "        thread->DisablePreemptiveGC();\n"
+     "\n"
+     "    return res;\n"
+     "}\n"),
 ]
 
 # S576-20 wave 2: dbghelpers.s is replaced whole (the guest cpp mangles the

@@ -44,7 +44,7 @@ OBJS := $(patsubst $(CLR)/%.cpp,$(BUILD)/%.o,$(SRCS))
 CFLAGS = -D__signed=signed -D__inline=inline -DPLATFORM_UNIX -D_X86_ \
     -DUNICODE -D_UNICODE -DHAVE_CONFIG_H --instantiate=used \
     -DDEBUGGING_SUPPORTED -DCONTRACTS_DISABLED -DPROFILING_SUPPORTED \
-    -DENABLE_PERF_COUNTERS -DGC_SMP -DFJITONLY \
+    -DENABLE_PERF_COUNTERS -DGC_SMP -DFJITONLY -DFJIT \
     --no_wchar_t_keyword -p \
     -I$(CLR)/inc -I$(CLR)/utilcode \
     -I$(CLR) -I$(CLR)/vm -I$(CLR)/vm/i386 -I$(CLR)/classlibnative/inc \

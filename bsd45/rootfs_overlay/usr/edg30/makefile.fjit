@@ -1,0 +1,54 @@
+# makefile.fjit - build SSCLI 2.0 FJIT ("mscorejt") objects with EDG 3.0 and
+# the guest gcc 2.3.3 (S577: managed code execution needs the JIT).
+#
+# Run inside the guest from /mnt/edg30:
+#   TMPDIR=/mnt/tmp /bin/make -j6 -k -f makefile.fjit
+
+CFE = /mnt/edg30/cfe
+CC  = /usr/bin/gcc
+CLR = /mnt/sscli/clr/src
+BUILD = /mnt/tmp/fjit
+
+SRCS := $(wildcard $(CLR)/fjit/*.cpp)
+OBJS := $(patsubst $(CLR)/%.cpp,$(BUILD)/%.o,$(SRCS))
+
+CFLAGS = -D__signed=signed -D__inline=inline -DPLATFORM_UNIX -D_X86_ \
+    -DUNICODE -D_UNICODE -DHAVE_CONFIG_H --instantiate=used \
+    -DDEBUGGING_SUPPORTED -DCONTRACTS_DISABLED -DPROFILING_SUPPORTED \
+    -DENABLE_PERF_COUNTERS -DGC_SMP -DFJITONLY -DFJIT \
+    --no_wchar_t_keyword -p \
+    -I$(CLR)/fjit -I$(CLR)/fjit/i386 \
+    -I$(CLR)/inc -I$(CLR)/utilcode \
+    -I$(CLR) -I$(CLR)/vm -I$(CLR)/vm/i386 -I$(CLR)/classlibnative/inc \
+    -I$(CLR)/md/inc -I$(CLR)/xmlparser -I$(CLR)/fusion/inc \
+    -I$(CLR)/debug/inc -I$(CLR)/debug/inc/i386 \
+    -I/mnt/sscli/palrt/inc \
+    -I/mnt/sscli/pal-c89/inc -I/mnt/sscli/pal-c89/unix/include \
+    -I/mnt/sscli/pal-c89/unix -I/mnt/sscli/hdr -I/mnt/sscli/prebuilt/idl
+
+GCFLAGS = -O -fno-builtin -DPLATFORM_UNIX -D_X86_ -DUNICODE -DUNICODE -DHAVE_CONFIG_H \
+    -I/mnt/edg30/c89inc -I$(CLR)/fjit -I$(CLR)/fjit/i386 \
+    -I$(CLR)/inc -I$(CLR)/utilcode \
+    -I$(CLR) -I$(CLR)/vm -I$(CLR)/vm/i386 -I$(CLR)/classlibnative/inc \
+    -I$(CLR)/md/inc -I$(CLR)/xmlparser -I$(CLR)/fusion/inc \
+    -I$(CLR)/debug/inc -I$(CLR)/debug/inc/i386 \
+    -I/mnt/sscli/pal-c89/inc -I/mnt/sscli/pal-c89/unix/include \
+    -I/mnt/sscli/pal-c89/unix -I/mnt/sscli/hdr -I/mnt/sscli/prebuilt/idl
+
+all: $(OBJS) $(BUILD)/fjit/x86fjitasm.o
+	@echo "FJIT objects: $(words $(OBJS)) asm=1"
+
+.PHONY: mkdirb
+mkdirb:
+	@/bin/mkdir -p /mnt/tmp $(BUILD)/fjit
+
+$(BUILD)/%.o: $(CLR)/%.cpp | mkdirb
+	@t=$(BUILD)/$*.int.c; \
+	TMPDIR=/mnt/tmp $(CFE) $(CFLAGS) --gen_c_file_name=$$t $< > $$t.clr.log 2>&1 || { /bin/rm -f $$t; exit 1; }; \
+	TMPDIR=/mnt/tmp $(CC) $(GCFLAGS) -c $$t -o $@ > $@.gcc.log 2>&1 || { /bin/rm -f $@ $$t; exit 1; }; \
+	/bin/rm -f $$t $$t.clr.log $@.gcc.log
+
+$(BUILD)/fjit/x86fjitasm.o: /mnt/edg30/x86fjitasm.s | mkdirb
+	@TMPDIR=/mnt/tmp $(CC) -c $< -o $@ > $@.as.log 2>&1 || { /bin/rm -f $@; exit 1; }
+
+.PHONY: all

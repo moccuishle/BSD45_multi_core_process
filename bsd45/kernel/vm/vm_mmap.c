@@ -21,6 +21,13 @@ do_mmap(unsigned addr, unsigned len, int prot, int flags, int fd)
 	int share = flags & (MAP_SHARED | MAP_PRIVATE);
 	int file = (flags & MAP_ANON) == 0;
 
+	if ((addr >= 0x49040000u && addr < 0x49070000u) ||
+	    (addr == 0 && len >= 0x10000u && len <= 0x40000u)) {
+		static int ent_log;
+		if (ent_log++ < 64)
+			printf("mmap: entry addr=%x len=%x prot=%x flags=%x\n",
+			    addr, len, prot, flags);
+	}
 	if (len == 0 || len > MMAP_MAXLEN)
 		return (-EINVAL);
 	len = (len + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
@@ -59,10 +66,48 @@ do_mmap(unsigned addr, unsigned len, int prot, int flags, int fd)
 		 */
 		if (!file && !(flags & MAP_SHARED)) {
 			struct kvma *ov = vma_find(cur, start);
+			static int fx_log;
+			if (fx_log++ < 32)
+				printf("mmap: fixed anon start=%x len=%x prot=%x ov=%x\n",
+				    start, len, prot,
+				    ov != 0 ? ov->start : 0u);
 
 			if (ov != 0 && ov->vp == 0 &&
 			    start + len <= ov->start + ov->len) {
+				unsigned a;
+				static int fupd_log;
+
+				if (fupd_log++ < 24)
+					printf("mmap: fixed update %x len=%x prot=%x (vma %x+%x)\n",
+					    start, len, prot, ov->start,
+					    ov->len);
 				ov->prot = prot;
+				/*
+				 * S577: pages already touched while the VMA
+				 * was PROT_NONE were installed read-only;
+				 * the commit only updated ov->prot, so the
+				 * next write faulted on a present ro PTE
+				 * (SIGSEGV at 0x49050f53).  Apply the new
+				 * write permission to existing private PTEs
+				 * as well and reload CR3.
+				 */
+				for (a = start; a < start + len;
+				    a += PAGE_SIZE) {
+					struct pmap_pte op;
+
+					if (!pmap_as_lookup(cur->uk_pd, a,
+					    &op))
+						continue;
+					if (op.present && !op.cow &&
+					    !op.writable &&
+					    (prot & PROT_WRITE))
+						pmap_as_make_writable(
+						    cur->uk_pd, a);
+				}
+				if (hal_address_space_current() ==
+				    cur->uk_pd)
+					hal_address_space_activate(
+					    cur->uk_pd);
 				return ((int)start);
 			}
 		}
@@ -71,12 +116,57 @@ do_mmap(unsigned addr, unsigned len, int prot, int flags, int fd)
 				vn_put(vp);
 			return (-EINVAL);
 		}
+	} else if (addr != 0) {
+		/*
+		 * S577: honour the non-MAP_FIXED hint when it is supplied.
+		 * PAL's ReserveAlignedMemory() (64 KB handle-table segments)
+		 * passes an explicit address and treats any other returned
+		 * address as failure, munmapping it and scanning on.  The old
+		 * code ignored the hint and always bumped uk_p_mmap_base; each
+		 * rejected attempt still advanced that cursor (munmap does not
+		 * roll it back), so the scan burned the whole mmap window with
+		 * phantom mappings and filled every VMA slot.  If the hint is
+		 * outside the window or already occupied, fail instead of
+		 * relocating - the caller asked for that exact address.
+		 */
+		start = addr & ~(PAGE_SIZE - 1);
+		if (start < mmap_base || start + len > mmap_limit ||
+		    vma_overlaps(cur, start, len)) {
+			if (vp)
+				vn_put(vp);
+			return (-ENOMEM);
+		}
 	} else {
+		/*
+		 * S577: skip over any hinted mapping that sits ahead of the
+		 * bump cursor so anonymous allocations cannot collide with
+		 * them.
+		 */
 		start = (cur->uk_p_mmap_base + PAGE_SIZE - 1) &
 		    ~(PAGE_SIZE - 1);
+		for (;;) {
+			unsigned jump = 0;
+			int i;
+
+			for (i = 0; i < NMAP; i++) {
+				struct kvma *ov = &cur->uk_p_vma[i];
+
+				if (!ov->used)
+					continue;
+				if (start < ov->start + ov->len &&
+				    ov->start < start + len &&
+				    ov->start + ov->len > jump)
+					jump = ov->start + ov->len;
+			}
+			if (jump == 0)
+				break;
+			start = (jump + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
+		}
 		if (start + len > mmap_limit) {
-			printf("mmap: ENOMEM limit start=%x len=%x base=%x limit=%x\n",
-			    start, len, mmap_base, mmap_limit);
+			static int enomem_log;
+			if (enomem_log++ < 8)
+				printf("mmap: ENOMEM limit start=%x len=%x base=%x limit=%x\n",
+				    start, len, mmap_base, mmap_limit);
 			if (vp)
 				vn_put(vp);
 			return (-ENOMEM);
@@ -84,7 +174,9 @@ do_mmap(unsigned addr, unsigned len, int prot, int flags, int fd)
 	}
 	v = vma_alloc(cur);
 	if (v == 0) {
-		printf("mmap: ENOMEM vma slots len=%x\n", len);
+		static int vma_log;
+		if (vma_log++ < 8)
+			printf("mmap: ENOMEM vma slots len=%x\n", len);
 		if (vp)
 			vn_put(vp);
 		return (-ENOMEM);
@@ -105,7 +197,7 @@ do_mmap(unsigned addr, unsigned len, int prot, int flags, int fd)
 	v->vp = vp;
 	v->prot = prot;
 	v->flags = flags;
-	if (!(flags & MAP_FIXED))
+	if (start + len > cur->uk_p_mmap_base)
 		cur->uk_p_mmap_base = start + len;
 	return ((int)start);
 }

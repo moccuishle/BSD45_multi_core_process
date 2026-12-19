@@ -56,8 +56,18 @@ mmap_fault(unsigned va)
 	unsigned char *src;
 	int maprc;
 
-	if (v == 0)
+	if (v == 0) {
+		static int nv_log;
+		if (nv_log++ < 8)
+			printf("mmap_fault: no vma va=%x\n", va);
 		return (0);
+	}
+	if (va >= 0x49040000 && va < 0x49070000) {
+		static int pv_log;
+		if (pv_log++ < 40)
+			printf("mmap_fault: va=%x prot=%x flags=%x vma=%x+%x\n",
+			    va, v->prot, v->flags, v->start, v->len);
+	}
 	idx = (v->off + (va - v->start)) / PAGE_SIZE;
 	if (v->vp == 0) {
 		/* anonymous mapping: zero page on first touch */

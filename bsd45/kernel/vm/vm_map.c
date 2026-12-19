@@ -810,10 +810,23 @@ user_layout_init(void)
 		heap_bytes = max_heap;
 	user_heap_max = USER_HEAP_START + heap_bytes;
 	mmap_base = (user_heap_max + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
-	if (mmap_base >= UTHREAD_STACK_BASE)
+	/*
+	 * S577: the CLR execution engine (GC heap reservation plus many small
+	 * VirtualAlloc code/data heaps) needs far more than addressable/8:
+	 * with 2 GB RAM the old window was 256 MB and EEStartup exhausted it
+	 * (uk_p_mmap_base reached 0x58ff2000, every 64 KB mmap returned
+	 * ENOMEM).  Address space is only a cap (pages are demand-paged), so
+	 * give mmap everything from the end of the heap up to the thread
+	 * stack area, keeping a 1 MB guard below UTHREAD_STACK_BASE.
+	 * S577：CLR EE 的 GC 预留 + 大量 64 KB VirtualAlloc 需要远大于
+	 * addressable/8 的窗口（2 GB 内存时旧窗口仅 256 MB，EEStartup 即耗尽）；
+	 * mmap 窗口只是地址上限、页面按需分配，这里扩到堆尾到线程栈区之间
+	 * （UTHREAD_STACK_BASE 下留 1 MB 保护区）。
+	 */
+	if (mmap_base + 0x100000u + PAGE_SIZE >= UTHREAD_STACK_BASE)
 		mmap_bytes = 0;
-	else if (mmap_bytes > UTHREAD_STACK_BASE - mmap_base)
-		mmap_bytes = UTHREAD_STACK_BASE - mmap_base;
+	else
+		mmap_bytes = UTHREAD_STACK_BASE - mmap_base - 0x100000u;
 	mmap_limit = mmap_base + mmap_bytes;
 	printf("usermode: user VA heap %x-%x (%d MB), mmap %x-%x (%d MB)\n",
 	    USER_HEAP_START, user_heap_max, (int)(heap_bytes >> 20),
