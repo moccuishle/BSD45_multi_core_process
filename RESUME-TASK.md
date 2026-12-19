@@ -528,3 +528,45 @@ bash tools/check-x86-coupling.sh   # 必须 9 项 PASS / coupling gate: OK
 | 6 核重负载偶发 `spin: lock 0xfe1a1c70 stuck`（BKL） | 内核未修；测试可单核（不 `smpon`）或重试；不是本轮 `csc` 的主要矛盾 |
 | 重打盘清 `/tmp` 产物 | 打盘前备份 `build/boot.jlfs`；当前盘上的 `/tmp/*` 对象是恢复关键，不要用 `edg30s64.jlfs` 覆盖前不备份 |
 | 宿主 `build/` 产物（objs、keep 清单、link*.sh）不入库 | 已把必要脚本/stub/link 脚本放进 `rootfs_overlay/usr/edg30/` 与 `tools/`；新机器按 I.3 全量客机重建即可 |
+
+#### J. S576-23（2026-12-20）：新机器（无 VMware，改用 QEMU）客机全量重建 + `-help` 修复（进行中）
+
+**J.1 已完成（2026-12-20）**
+- **QEMU 路线**：新机器无 VMware，用 MSYS2 `C:\msys64\ucrt64\bin\qemu-system-i386.exe`
+  （`-smp 6 -m 2048 -serial tcp:127.0.0.1:<port>,server=on,wait=on -display none -no-reboot
+  -drive file=build/boot.jlfs,format=raw,if=ide,index=0,media=disk,cache=writeback`）。新增 `tools/qemu_run.py`
+  （脚本语法同 `vm_pipe_run.py`：`!wait N`/`!shell`/逐字节 0.02s 发送，先等 `bsd45>`；`--done/--timeout/--mem/--smp/--disk/--log/--script-file`）。
+  `tools/sscli_build/extra-sscli-fresh.txt` 为无产物新机器的空 extra 清单（cfe/libedgrt 客机内生成）。
+- **Phase 1（客机内 cfe + libedgrt）通过**：`sh build_edg.sh`（59 文件 `make -j6`，约 3 分钟）`EDG_RC=0`；
+  `sh build_rt.sh` `RT_RC=0`。产出 `/edg30/cfe`（1,449,928 B）与 `/edg30/libedgrt.a`（42,436 B），
+  已抽取到 `build/guest_artifacts/{cfe,libedgrt.a}`；`build/edg30_g1.jlfs` 为 Phase 1 结束后的盘备份。
+- **`-help` E_OUTOFMEMORY 根因修复（S576-23）**：无 cscui 消息卫星时 `LoadStringWide(m_hinstMessages=0, ...)`
+  对所有选项描述失败，`ConsoleOutput::PrintOptionId`（`csharp/inc/consoleoutput.cpp`）直接 `return E_OUTOFMEMORY`，
+  `PrintHelp` 第一项就中止（`PrintHelp hr=8007000E`）。改为空串继续打印开关。补丁已加入 `tools/patch_sscli_hdrs.py`
+  （S576-23 条目）并热补进 `build/boot.jlfs`（wave3 需重编 `scc.o`）。
+- **新增临时工具 `build/jlfs_put.py`（不入库）**：停止 QEMU 后对 JLFS 镜像原地替换已存在文件
+  （从 CG 位图分配新 4K 块、写数据/间接块、更新 inode/位图/`nffree`/mtime），用于热补 `/sscli` 源码后让客机增量重编，
+  避免重打 1.5GiB 盘丢失客机已编对象。
+- **客机一键脚本 `run_w55.sh` 改为 Phase2+3 全流程**：PAL 重建（`makefile.bsd45`）→ `makefile.clr` 247 对象 →
+  `build_more.sh`（wave1，`makefile.more` 已改 `-j6`；i386 汇编 + 链接 `cee_wks`）→ `build_wave2.sh` →
+  `build_wave3.sh`（强制重编 `dllmain.o/controller.o/scc.o/compilerhost.o`，链接 `csc_wks`）→ `test_csc.sh`；
+  QEMU 后台跑（`build/g2.log`，`--done G2_DONE`）。
+
+**J.2 本机续跑（QEMU）**
+1. `python tools/qemu_run.py --disk build/boot.jlfs --log build/g2.log --script-file build/g2.txt --done G2_DONE --timeout 7200000 --mem 2048 --smp 6`
+   （`build/g2.txt`：`!wait 2 / smpon / !wait 8 / smpuser 1 / !wait 1 / !shell / !wait 1 / sh /mnt/edg30/run_w55.sh`）。
+2. 看 `build/g2.log` 的 `PAL_RC / CLR_RC / MORE_RC / I386_RC / LINK_RC / W2_RC / W3_RC / LINK_CSC_RC / H_RC / O_RC`，
+   以及 `csc: CController::NoMemory lastErr=...`、内核 `mmap: ENOMEM limit|vma slots`。
+3. 改源码后的热补流程：
+   - 客机侧文件：改 `rootfs_overlay/usr/edg30/<script>` → `MSYS2_ARG_CONV_EXCL='*' python build/jlfs_put.py build/boot.jlfs /edg30/<script> rootfs_overlay/usr/edg30/<script>`；
+   - csharp 源码：先在 `rootfs_overlay/usr/shared-source-cli-2.0-master/...` 改 → 把补丁条目并入 `tools/patch_sscli_hdrs.py` →
+     `jlfs_put` 到镜像 `/sscli/...`；
+   - 客机 `/mnt/edg30/cfe`、`libedgrt.a` 已存在，`run_w55.sh` 不重编它们。
+4. 内核改动用宿主 `build_kernel.ps1` + `build_iso.ps1`，QEMU 自动用新 `out/BSD45-ELF-x86.iso`。
+
+**J.3 本轮新坑**
+| 坑 | 真相与处置 |
+|---|---|
+| Git Bash 传 `/edg30/...` 给 `jlfs_put.py`/`jlfs_extract.py` 被改写 | 加 `MSYS2_ARG_CONV_EXCL='*'` |
+| 重打盘会丢客机所有 `.o`/`/tmp` | 不要轻易重打；用 `build/jlfs_put.py` 原地热补；重打前先抽取 `cfe`/`libedgrt.a` 进 `build/guest_artifacts/` 并更新 `extra-sscli-now.txt` |
+| 改 csharp 源后 wave3 不重编 `scc.o` | `build_wave3.sh` 已加 `rm -f /mnt/tmp/wave3/scc/scc.o /mnt/tmp/wave3/scc/compilerhost.o` |

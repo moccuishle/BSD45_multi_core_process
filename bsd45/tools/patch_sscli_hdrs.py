@@ -281,6 +281,15 @@ EDITS = [
      "        m_hinstMessages = 0;\n"
      "        return true;\n"
      "    }\n"),
+    # S576-23: same root cause for `csc -help`: with m_hinstMessages == 0
+    # LoadStringWide() fails for every option description and PrintOptionId
+    # returned E_OUTOFMEMORY, so PrintHelp aborted on the first option with
+    # hr=8007000E and printed nothing.  Use an empty description instead.
+    ("csharp/inc/consoleoutput.cpp",
+     "    if (!LoadStringWide( m_hinstMessages, dwDescId, pszBuffer))\n"
+     "        return E_OUTOFMEMORY;\n",
+     "    if (!LoadStringWide( m_hinstMessages, dwDescId, pszBuffer))\n"
+     "        pszBuffer[0] = L'\\0';\n"),
     # S576-20: the guest link does not run EDG's munch step, so _ctors[] is
     # empty and file-scope C++ objects (g_output, g_args, ...) are never
     # constructed.  csc_ctors.c calls every __sti__ initializer; run it at
