@@ -14,6 +14,8 @@
 
 #include <machine/frame.h>
 #include <machine/trap.h>
+#include <sys/kern_sig.h>	/* S577/gdb: ptrace_trap() */
+#include <machine/sysregs.h>
 
 #include "sys/smp.h"		/* kern_enter/kern_leave, cpu_id() */
 
@@ -93,6 +95,29 @@ trap(struct trapframe *frame)
 		default:
 			sig = SIGSEGV;
 			break;
+		}
+		/* S577/gdb: a traced process stops for its tracer instead of
+		 * being killed.  Copy the hardware trap frame into the saved
+		 * user context the debugger will read and resume from. */
+		{
+			struct sysregs r;
+
+			r.ds = frame->tf_ds;
+			r.es = frame->tf_es;
+			r.edi = frame->tf_edi;
+			r.esi = frame->tf_esi;
+			r.ebp = frame->tf_ebp;
+			r.esp = frame->tf_esp;
+			r.ebx = frame->tf_ebx;
+			r.edx = frame->tf_edx;
+			r.ecx = frame->tf_ecx;
+			r.eax = frame->tf_eax;
+			r.eip = frame->tf_eip;
+			r.cs = frame->tf_cs;
+			r.eflags = frame->tf_eflags;
+			r.uesp = frame->tf_esp;
+			r.ss = frame->tf_ss;
+			ptrace_trap(&r, sig);
 		}
 		user_fault(sig, frame->tf_eip, va, frame->tf_esp, frame->tf_err);
 	}

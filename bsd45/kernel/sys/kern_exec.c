@@ -480,6 +480,10 @@ exec_image(const char *path, unsigned uargv, unsigned uenvp, struct sysregs *r)
 	tf_pc(r) = entry;
 	tf_sp(r) = esp;
 	tf_ret(r) = 0;
+	/* S577/gdb: a traced process stops with SIGTRAP right after execve so
+	 * the debugger can read the new image/symbols before it runs. */
+	if (cur->uk_ptrace && !cur->uk_vfork_child)
+		ptrace_stop_current(r, SIGTRAP);
 	if (cur->uk_vfork_child) {
 		struct process *pp = proc_find(cur->uk_ppid);
 

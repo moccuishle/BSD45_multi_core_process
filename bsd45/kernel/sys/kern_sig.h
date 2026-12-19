@@ -15,5 +15,7 @@ struct pipe;
 void sig_send(struct process *p, int sig);
 void sig_send_pgrp(int pgrp, int sig);
 void sig_deliver(struct process *p, struct sysregs *r);
+void ptrace_stop_current(struct sysregs *r, int sig);
+int ptrace_trap(struct sysregs *r, int sig);
 
 #endif /* _KERN_SIG_H_ */

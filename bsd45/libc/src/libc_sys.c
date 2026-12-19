@@ -51,6 +51,7 @@
 #define	SYS_getuid	24
 #define	SYS_geteuid	25
 #define	SYS_access	33
+#define	SYS_ptrace	26
 #define	SYS_kill	37
 #define	SYS_rename	128
 #define	SYS_getppid	39
@@ -1249,16 +1250,20 @@ getcontext(ucontext_t *uc)
 }
 
 /*
- * ptrace() stub.  <sys/ptrace.h> and PAL's context.c expect the symbol to
- * exist; the kernel has no ptrace implementation yet, so answer ENOSYS
- * rather than failing to link.  PT_GETREGS/PT_SETREGS numbers exist only for
- * source compatibility (see libc/include/machine/i386/ptrace.h).
+ * S577/gdb: ptrace(2) wrapper now that the kernel implements it.
+ * A successful read can return any 32-bit word (possibly negative), so only
+ * values in the kernel's error range (-4095..-1) are treated as -1/errno.
  */
 int
 ptrace(int request, pid_t pid, caddr_t addr, int data)
 {
+	int r;
 
-	(void)request; (void)pid; (void)addr; (void)data;
-	errno = ENOSYS;
-	return (-1);
+	errno = 0;
+	r = sys4(SYS_ptrace, request, pid, (long)addr, data);
+	if (r < 0 && r >= -4095) {
+		errno = -r;
+		return (-1);
+	}
+	return (r);
 }

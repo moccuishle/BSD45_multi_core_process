@@ -93,7 +93,11 @@ $lcSrcExtra = @(
     # finally linked into cfe.
     @{ dir = "src\lib"; src = "stdio\remove.c";   out = "lc_remove.o";   inc = "stdio" },
     @{ dir = "src\lib"; src = "gen\clock.c";      out = "lc_clock.o";    inc = "" },
-    @{ dir = "src\lib"; src = "gen\difftime.c";   out = "lc_difftime.o"; inc = "" }
+    @{ dir = "src\lib"; src = "gen\difftime.c";   out = "lc_difftime.o"; inc = "" },
+    # wait()/waitpid() are needed by ptrace(2) clients (gdb, test_ptrace); the
+    # sh/flex/yacc subset only pulled in wait3().
+    @{ dir = "src\lib"; src = "gen\wait.c";      out = "lc_wait.o";     inc = "" },
+    @{ dir = "src\lib"; src = "gen\waitpid.c";   out = "lc_waitpid.o";  inc = "" }
 )
 foreach ($e in $lcSrcExtra) {
     $o = Join-Path $shobj $e.out
@@ -165,10 +169,18 @@ if ($Tool -eq "all" -or $Tool -eq "libc") {
         $dst = Join-Path $elfobj (Split-Path -Leaf $o)
         & $OC -O elf32-i386 $o $dst
         if ($LASTEXITCODE -ne 0) { throw "objcopy $o failed" }
-        $elfobjs += $dst
+        $elfobjs += (Split-Path -Leaf $dst)
     }
-    & $AR rcS $libcA @elfobjs
-    if ($LASTEXITCODE -ne 0) { throw "ar libc.a failed" }
+    # ucrt64 ar crashes (0xC0000409) when handed ~130 absolute paths on the
+    # command line; run it inside elfobj with bare member names instead.
+    Push-Location $elfobj
+    try {
+        & $AR rcS $libcA @elfobjs
+        $arRc = $LASTEXITCODE
+    } finally {
+        Pop-Location
+    }
+    if ($arRc -ne 0) { throw "ar libc.a failed" }
     Write-Host ("installed {0} ({1:N0} bytes, {2} members)" -f $libcA,
         (Get-Item $libcA).Length, $elfobjs.Count)
 

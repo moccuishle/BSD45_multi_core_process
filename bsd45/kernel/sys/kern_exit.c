@@ -479,7 +479,8 @@ wait4_reap(struct process *self, int want, unsigned statusp, int options,
 			tf_ret(r) = pid;
 			return (1);
 		}
-		if (p->uk_state == P_STOPPED && (options & WUNTRACED)) {
+		if (p->uk_state == P_STOPPED &&
+		    ((options & WUNTRACED) || p->uk_ptrace)) {
 			/*
 			 * S574/A: report a stop exactly once.  Before this marker
 			 * the scan below re-reported the same P_STOPPED pid on every

@@ -309,7 +309,7 @@ if (Test-Path $ovl) {
             # 中文：usr/edg30 只是仓库资料，客机从数据盘读它，
             # 不进 ISO —— 否则 ISO 会顶穿 kernel LBA 上限。
             $skipSub = @()
-            if ($_.Name -eq "usr") { $skipSub = @("edg30", "shared-source-cli-2.0-master") }
+            if ($_.Name -eq "usr") { $skipSub = @("edg30", "shared-source-cli-2.0-master", "gdb-4.7.LBL", "src") }
             Get-ChildItem $_.FullName -Force | ForEach-Object {
                 if ($_.Name -eq ".keep") { return }
                 if ($skipSub -contains $_.Name) { return }

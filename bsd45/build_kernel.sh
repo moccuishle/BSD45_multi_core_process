@@ -229,6 +229,7 @@ sources=(
 	"c:$src/sys/kern_fork.c"
 	"c:$src/sys/kern_exit.c"
 	"c:$src/sys/kern_sig.c"
+	"c:$src/sys/sys_process.c"
 	"c:$src/sys/kern_proc.c"
 	"c:$src/sys/kern_lock.c"
 	"c:$src/sys/kern_clock.c"

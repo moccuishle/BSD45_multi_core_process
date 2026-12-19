@@ -246,6 +246,68 @@ sig_stop(struct process *p, int sig)
 
 
 /*
+ * S577/gdb: stop the current traced process with signal SIG and report the
+ * stop to its tracer.  Called from the hardware trap path (breakpoint / step
+ * / fault) and from execve() after the new image is installed.  The context
+ * saved in uk_regs is what the tracer sees through PT_GETREGS and what
+ * resume_user() restores when PT_CONTINUE/PT_STEP wakes the process again.
+ * Never returns: the caller's kernel stack is abandoned for proc_sched().
+ */
+void
+ptrace_stop_current(struct sysregs *r, int sig)
+{
+	struct process *p = cur, *pp;
+	int st;
+
+	if (p == 0)
+		return;
+	if (r != 0) {
+		/* A debug trap (single step) clears TF before stopping so the
+		 * process does not immediately trap again on continue. */
+		if (sig == SIGTRAP)
+			r->eflags &= ~0x100;
+		p->uk_regs = *r;
+	}
+	p->uk_p_stopsig = sig;
+	p->uk_p_stopreported = 0;
+	kthread_block_tcb(0);
+	/* kthread_block_tcb() set P_BLOCKED for a single-threaded process;
+	 * override with P_STOPPED so wait4 reports it as a stop. */
+	p->uk_state = P_STOPPED;
+	pp = proc_find(p->uk_ptrace_parent != 0 ? p->uk_ptrace_parent : p->uk_ppid);
+	if (pp != 0 && pp->uk_state == P_BLOCKED && pp->uk_wait4 &&
+	    pp->uk_wait_status != 0 &&
+	    (pp->uk_wait_pid == 0 || pp->uk_wait_pid == p->uk_pid) &&
+	    user_ok(pp->uk_wait_status, 4)) {
+		st = ((sig & 0xff) << 8) | 0x7f;
+		if (user_copy_noswitch(pp->uk_pd, pp->uk_wait_status,
+		    &st, 4, 1) != 0) {
+			hal_address_space_activate(pp->uk_pd);
+			*(int *)pp->uk_wait_status = st;
+			hal_address_space_activate(cur->uk_pd);
+		}
+		p->uk_p_stopreported = 1;
+		tf_ret(&pp->uk_regs) = p->uk_pid;
+		pp->uk_wait4 = 0;
+		proc_wake(pp);
+	}
+	proc_sched();
+}
+
+/*
+ * S577/gdb: trap-path entry point.  Always called by the port's trap.c with
+ * the frame converted to sysregs; a no-op unless the current process is
+ * being traced.
+ */
+int
+ptrace_trap(struct sysregs *r, int sig)
+{
+	if (cur != 0 && cur->uk_ptrace)
+		ptrace_stop_current(r, sig);
+	return (0);
+}
+
+/*
  * Deliver at most one signal per return to user mode.  The caller must run
  * with the target process's page directory loaded.
  */

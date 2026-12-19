@@ -7,6 +7,7 @@
 
 /* static forward declarations (same file only) */
 static int path_arg(unsigned uptr, char *buf, unsigned len);
+int ptrace_call(int req, int pid, caddr_t addr, int data);
 
 /* S575: runtime KDEBUG switch, default from compile-time DEBUG_KERNEL. */
 int	debug_kernel = DEBUG_KERNEL;
@@ -724,6 +725,10 @@ bsd45_syscall(struct sysregs *r)
 		tf_ret(r) = 0;
 		break;
 	}
+	case 26:			/* ptrace(req, pid, addr, data) */
+		tf_ret(r) = (unsigned)ptrace_call((int)tf_arg1(r),
+		    (int)tf_arg2(r), (caddr_t)tf_arg3(r), (int)tf_arg4(r));
+		break;
 	case 33: {			/* access(path, mode) */
 		char path[128];
 		struct vnode *vp = 0;

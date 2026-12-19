@@ -150,6 +150,7 @@ $c_sources = [ordered]@{
     "kern_fork.o" = @("c",  "$ws\kernel\sys\kern_fork.c")
     "kern_exit.o" = @("c",  "$ws\kernel\sys\kern_exit.c")
     "kern_sig.o" = @("c",   "$ws\kernel\sys\kern_sig.c")
+    "sys_process.o" = @("c", "$ws\kernel\sys\sys_process.c")
     "kern_proc.o" = @("c",  "$ws\kernel\sys\kern_proc.c")
     "kern_lock.o" = @("c",  "$ws\kernel\sys\kern_lock.c")
     "kern_clock.o" = @("c", "$ws\kernel\sys\kern_clock.c")

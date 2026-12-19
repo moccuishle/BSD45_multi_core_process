@@ -343,6 +343,11 @@ struct	process {
 	unsigned	uk_ipc_port;		/* port being waited on / 等待的端口 */
 	/* uk_ipc_msguser：进程机器相关状态字段 uk_ipc_msguser（类型 unsigned） */
 	unsigned	uk_ipc_msguser;		/* user address of msg buffer / msg 缓冲用户地址 */
+	/* S577/gdb: ptrace state.  uk_ptrace is nonzero while a debugger
+	 * traces this process; uk_ptrace_parent is the tracer's pid (saved at
+	 * PT_TRACE_ME so an orphaned tracee still knows whom to notify). */
+	int		uk_ptrace;
+	int		uk_ptrace_parent;
 };
 
 #define	p_session	p_pgrp->pg_session
