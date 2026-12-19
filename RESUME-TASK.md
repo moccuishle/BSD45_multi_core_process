@@ -570,3 +570,21 @@ bash tools/check-x86-coupling.sh   # 必须 9 项 PASS / coupling gate: OK
 | Git Bash 传 `/edg30/...` 给 `jlfs_put.py`/`jlfs_extract.py` 被改写 | 加 `MSYS2_ARG_CONV_EXCL='*'` |
 | 重打盘会丢客机所有 `.o`/`/tmp` | 不要轻易重打；用 `build/jlfs_put.py` 原地热补；重打前先抽取 `cfe`/`libedgrt.a` 进 `build/guest_artifacts/` 并更新 `extra-sscli-now.txt` |
 | 改 csharp 源后 wave3 不重编 `scc.o` | `build_wave3.sh` 已加 `rm -f /mnt/tmp/wave3/scc/scc.o /mnt/tmp/wave3/scc/compilerhost.o` |
+
+**J.4 更正（2026-12-20 02:05）：QEMU TCG 无真并行，改用 VMware**
+- 宿主有 VMware Workstation 17（`C:\Program Files (x86)\VMware\VMware Workstation\vmrun.exe`）；Windows 上 QEMU 是 TCG 模拟，
+  `-smp 6` 并非真并行，21 分钟只编出 CLR 47 个 vm 对象（+54 utilcode），已停 QEMU。
+- 恢复 VMware 路线（`build/vmware/bsd45/bsd45.vmx` 与 `build/boot.vmdk` 不入库，需按模板重建）：
+  - `build/boot.vmdk`（monolithicFlat 描述符，与 boot.jlfs 同目录）：`RW 3145728 FLAT "boot.jlfs" 0`，
+    heads=255/sectors=63/cylinders=196（1.5 GiB 盘；512 MiB 盘用 `RW 1048576`、cylinders 1040）。
+  - `build/vmware/bsd45/bsd45.vmx`：6 vCPU、memsize 2048、`ide0:0.fileName="..\..\boot.vmdk"`、
+    `ide1:0.fileName="..\..\..\out\BSD45-ELF-x86.iso"`、`bios.bootOrder="cdrom,hdd"`、
+    `serial0.fileType="pipe"`、`serial0.fileName="\\.\pipe\bsd45_vm_serial"`、`serial0.pipe.endPoint="server"`、
+    PS/2 键鼠（`keyboard.vusb.enable="FALSE"`、`mouse.vusb.enable="FALSE"`、`usb.present="FALSE"`）。
+  - 启动：先后台 `python tools/vm_pipe_run.py --pipe bsd45_vm_serial --log build/vm1.log --script-file build/vm1.txt --done VM1_DONE --timeout 7200 --wait-pipe-ms 90000`
+    （先起监听），再 `vmrun.exe -T ws start "C:\Users\Administrator\Desktop\work\bsd45\build\vmware\bsd45\bsd45.vmx" nogui`；
+    停：`vmrun -T ws stop <vmx> hard`。
+  - `build/vm1.txt`：`!wait 3 / smpon / !wait 8 / smpuser 1 / !wait 1 / !shell / !wait 1 / sh /mnt/edg30/run_w55.sh; echo VM1_$(echo DONE)`。
+- QEMU 停后 JLFS 完好：`/tmp/clr/utilcode` 54 `.o`、`/tmp/clr/vm` 47 `.o` 已保留；VMware 继续 `run_w55.sh`
+  增量编译剩余 CLR → wave1/2/3 → `test_csc.sh`（输出 `build/vm1.log`）。
+- 教训：Windows 宿主务必用 VMware（6 vCPU 真并行）；`qemu_run.py` 只作无 VMware 时的烟雾验证，不用于批量编译。
