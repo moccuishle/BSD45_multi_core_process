@@ -1,13 +1,14 @@
 # BSD45 任务恢复文本（全项目唯一恢复入口）
 
-> ## ★ 唯一恢复入口（2026-12-17 整理，2026-12-19 更新）
+> ## ★ 唯一恢复入口（2026-12-17 整理，2026-12-20 更新）
 >
-> 新机器只读本文件即可恢复。**当前未完成的任务只有文末 `### ★ S576` 一处入口**
-> （2026-12-19 暂停断点：S576-20…22 已完成并入库——内核 CD 窗口/VM/mmap 修复、
-> 按用户指定值改 i386/amd64 `vmparam.h`、多核构建、PAL 静态运行期补丁、
-> wave3 `csharp/` 53 目标编过并链接出 `csc_wks`，可运行到 `Compile()`；
-> 未完成：`hello.cs` 编译仍报 `CS0001`/`CController::NoMemory`，`-help` 报
-> `E_OUTOFMEMORY`。续跑从文末 ★ S576 的 **I 节**开始，先跑 w66 取 OOM 诊断）；
+> 新机器只读本文件即可恢复。**当前未完成的任务只有文末 `### ★ S577` 一处入口**
+> （2026-12-20 新立：S576 已在 BSD45 客机内跑通——`csc_wks -help` 退出 0、
+> `csc_wks -nologo -out:/mnt/tmp/hello.exe /mnt/edg30/hello.cs` 退出 0 并产出
+> 2048 B 合法 PE32 `hello.exe`，S576-23/24 的修复与收尾见 §六与文末 S576 的
+> **J.5/J.6**。下一任务 ★ S577 = 在 BSD45 客机内**运行 `hello.exe`（托管运行时）**：
+> 补 host/EE 入口、编 FJIT、提供 `mscorlib.dll`，验收是客机内打印
+> `Hello from BSD45 C#` 并退出 0。续跑从文末 ★ S577 开始）；
 > §六 为全部**已完成任务**，一行一个（格式同 `S572` 行），完整细节看提交或
 > [`TASKDETAILS.md`](TASKDETAILS.md)。项目概览见 [`README.md`](README.md)。
 >
@@ -25,7 +26,7 @@
    git fetch alloc
    ```
    已配 SSH 时可用 `ssh://ssh.github.com:443/moccuishle/BSD45_multi_core_process.git`。
-   只恢复任务而暂不构建时，读本文件 §〇.4 与文末 `★ S576`。
+   只恢复任务而暂不构建时，读本文件 §〇.4 与文末 `★ S577`。
 
 2. **工具链**：
    - Windows：MSYS2 ucrt64（`make`、`gcc`、`objcopy`、`arm-none-eabi-gcc`、
@@ -49,8 +50,8 @@
    （数据盘 `build\edg30.vmdk` → `build\edg30s.jlfs`）；启动/停止：
    `vmrun -T ws start <vmx> nogui` / `vmrun -T ws stop <vmx> hard`。
 
-4. **从哪继续**：**只从文末 `### ★ S576`（进行中）继续**。其余均已完成，一行一个
-   见 §六；已封板项见 §五，不要重做。
+4. **从哪继续**：**只从文末 `### ★ S577`（进行中）继续**。其余均已完成（含 S576-23/24），
+   一行一个见 §六；已封板项见 §五，不要重做。
 
 5. **提交约定（必须）**：每阶段同时推 `origin main` 与 `alloc main`；本机推送可用
    `GIT_SSH_COMMAND="ssh -o StrictHostKeyChecking=accept-new -p 443 -o HostName=ssh.github.com" git push ...`；
@@ -60,9 +61,11 @@
 > `*.iso`、`*.img`、`rootfs_overlay\usr\shared-source-cli-2.0-master`（175 MB）
 > 均不入库，克隆后由脚本/素材重建；不要提交它们。
 
-### 一、当前状态（2026-12-18）
+### 一、当前状态（2026-12-20）
 
-- **唯一未完成任务：★ S576（见文末）**。2026-12-17 已完成：SMP 4 核 `make -j4` 挂死
+- **唯一未完成任务：★ S577（见文末）**。历史：S576 已完成（2026-12-20，S576-24 收尾
+  `128feac`：客机内 `csc_wks -help` 与编译 `hello.cs` 均退出 0，产出 2048 B 合法 PE32
+  `hello.exe`；断点留档见文末 S576 的 J.5/J.6，§六 S576-23/24）。2026-12-17 已完成：SMP 4 核 `make -j4` 挂死
   根因修复、C3 `libedgrt.a` 35/35、C4 异常/模板/静态构造通过、多 TU `munch`、
   SSCLI 2.0 源码进 512 MiB 客机 JLFS 数据盘、PAL 58 对象 + `librotor_pal.a` +
   `fcntl(F_GETFL)` 修复、`makefile.clr` 用 EDG 3.0 批量翻译 CLR utilcode 36/57
@@ -91,12 +94,20 @@
   `E_OUTOFMEMORY`。本轮所有内核/工具/脚本补丁已入库；`shared-source-cli-2.0-master`
   与 `4.4BSD-Lite2.tar` 不入库（下次由用户提供，脚本可重新打全补丁）。
 
+- **2026-12-20（S576 完成 → 新立 ★ S577）**：S576 已完成并入库（`719bbfe` S576-23 回归
+  VMware、`263f9e1` S576-24 修 `PEFile` ODR 冲突编出 `hello.exe`、`128feac` 清理调试打印 +
+  JLFS `rename()` 覆盖修复）；当前唯一未完成任务改为 **★ S577：在 BSD45 客机内运行
+  `hello.exe`（托管运行时）**，现场与步骤见文末。
+
 ### 二、下一步
 
-只做文末 `### ★ S576` 列出的未完成项（当前断点见 **I 节**：`csc_wks` 已链接并运行到
-`Compile`，先跑 w66 抓 `CController::NoMemory lastErr` 与内核 `mmap: ENOMEM` 诊断，
-修掉 `Compile` 的 OOM/CS0001，再处理 `-help` 的 `E_OUTOFMEMORY` 与 mscorlib 引用，
-目标 `csc_wks` 实际编出 `hello.exe`）。
+只做文末 `### ★ S577` 列出的未完成项：让 `/mnt/tmp/hello.exe`（`csc_wks` 在客机内编出的
+2048 B PE32 托管程序集）在 BSD45 客机内真正执行，打印 `Hello from BSD45 C#` 并退出 0。
+起点：`/tmp/cee_wks`（9,810,796 B）已含 `_CorExeMain2`/`EEStartup`/`ExecuteMainMethod` 全套
+EE 对象，但 `main` 还是 `stubs/extra_stubs.c` 的桩；缺真实 host 入口（`clix` 路线）、
+FJIT（`clr/src/fjit` 4 个 `.cpp` + `i386/x86fjitasm.s` 尚未编译进 `cee_wks`）、以及
+SSCLI 版 `mscorlib.dll`（盘上 `/tmp/mscorlib.dll` 是桌面 .NET 2.0 拷贝，正式路线用
+`csc_wks` 编 `clr/src/bcl` 811 个 `.cs`）。
 
 ### 三、构建与验证（判据）
 
@@ -165,6 +176,8 @@ bash tools/check-x86-coupling.sh   # 必须 9 项 PASS / coupling gate: OK
 - S576-20：内核 CD 映像窗口移到 `0xFB400000` 扩到 12 MB 并预开 PDE（`cd_open_pdes`，修 `cee_wks`/大 ELF `not enough memory`）；按用户指定值调整 `vmparam.h`：i386 `MAXTSIZ/DFLDSIZ=128 MiB, MAXDSIZ=512 MiB, DFLSSIZ=8 MiB, MAXSSIZ=64 MiB`，amd64 前三者 `32 GiB`、`DFLSSIZ=8 MiB, MAXSSIZ=512 MiB`（内核+libc 同步）；宿主构建并发上限 8、客机 6 vCPU `-j6`；`libc/include/stdarg.h` 修 gcc 2.3.3 `va_start` 独立定义（2026-12-19，本次提交）
 - S576-21：用户态 mmap 支撑 PAL 静态运行期：`MAP_FIXED` 匿名映射完全落在已有匿名 VMA 内时更新其 prot（修 `VirtualAlloc` commit）、`MMAP_MAXLEN=64 MB`、`KPROC_NMAP=64`、`vm_mmap.c` ENOMEM 诊断打印；`port_pal_bsd45.ps1` 补丁 (9)–(16)：静态 PAL 无 `.so`、无 passwd 回退 `/mnt/tmp`、PAL 配置目录移出 64KB tmpfs、无 FIFO 跳过 mkfifo 用普通文件、JLFS 无执行位视为可执行、PAL ASSERT/dbg 关闭、旁路 PAL 信号处理保留内核 fault dump、`__EDG__` 用 `__builtin_alloca`、PAL C++ `debug.cpp`（ptrace 桩/去强转左值++）、`modulename.cpp`（`PAL_dladdr` 返回 NULL）、`virtual.cpp`（mmap/munmap/mprotect 参数转 `caddr_t`）（2026-12-19，本次提交）
 - S576-22：wave3 `csharp/` 53 目标（sccomp 36 含 dllmain + shared 9 + unilib 6 + scc 2）编过并链接出 `csc_wks`（`tools/gen_link_csc.py`：cee_partial 在前、csc 对象在后让 scc `main` 胜出；`stubs/atlbase.h`+`ver.h`+`csc_stubs.c`（GetRealProcAddress/isxdigit/`__fixunsdfdi`/realpath/PAL_RegisterLibraryW）+`csc_ctors.c`（`tools/gen_csc_ctors.py` 扫 `__sti__` 调静态构造）；`patch_sscli_hdrs.py` 扩 csharp EDG 兼容/消息表回退/DllMain+`_Module.Init`/静态构造调用 + wave2 缺失补丁 unsafe.h/debug-ee/ipc/xmlparser/dbghelpers.s）；`csc_wks` 实跑到 `ParseCommandLine hr=0` → `Compile`，`hello.cs` 仍报 `CS0001`（未完成，见 I 节）（2026-12-19，本次提交）
+- S576-23：新机器回归切回 VMware（QEMU TCG 无真并行，只作烟雾测试）+ `-help` `E_OUTOFMEMORY` 修复（无 cscui 消息卫星时 `ConsoleOutput::PrintOptionId` 对 `LoadStringWide` 失败直接返回 OOM → 空串继续打印开关；`scc.o` 重编后 `-help` 退出 0）（`588415c`、`719bbfe`，2026-12-20）
+- S576-24：`csc_wks` 编译 `hello.cs` 跑通并产出 2048 B 合法 PE32（修 alink `merge.o` 与 sccomp 同名 `PEFile` ODR 冲突：`gen_link_csc.py` 把 alink 对象排最前、guest ld 保留最后定义）；清理全部 `csc:` 调试打印 + 同步 `patch_sscli_hdrs.py`；修 JLFS `rename()` 覆盖已存在文件（`kernel/fs/jlfs/jlfs.c`，重编内核/ISO）；客机 `-j6` 回归 `H_RC=0`/`O_RC=0`（`263f9e1`、`128feac`，2026-12-20）
 
 **更早（2026-12-11 ~ 2026-12-13）**
 
@@ -197,7 +210,7 @@ bash tools/check-x86-coupling.sh   # 必须 9 项 PASS / coupling gate: OK
 
 ---
 
-### ★ S576（进行中 —— 唯一恢复任务，2026-12-19 暂停断点）：csc_wks 编出并运行到 Compile → 修 OOM/CS0001 → hello.cs
+### ★ S576（已完成，2026-12-20；原 2026-12-19 暂停断点留档）：csc_wks 编出并运行到 Compile → 修 OOM/CS0001 → hello.cs
 
 > 硬约束：所有客机编译必须在 BSD45 客机内完成；不猜 bug、不引入新问题；
 > **用户规则（2026-12-17）：编译 CLR `.cpp` 一律用 `makefile.clr` 调 `cfe` 批量翻译/编译
@@ -644,3 +657,100 @@ bash tools/check-x86-coupling.sh   # 必须 9 项 PASS / coupling gate: OK
   `build_more.sh` 的删除清单（否则 `link_cee.sh` 找不到该对象）。
 - 状态：S576 **已完成**（BSD45 客机内 `csc_wks -help` 与 `csc_wks -nologo -out:/mnt/tmp/hello.exe /mnt/edg30/hello.cs` 均成功，退出 0）。
   可继续方向：`test_csc.sh` 输出回归、在客机内验证生成 PE 的元数据/错误码、或运行 `hello.exe`（需托管运行时支持）。
+
+---
+
+### ★ S577（进行中 —— 唯一恢复任务，2026-12-20 新立）：在 BSD45 客机内运行 `hello.exe`（托管运行时）
+
+**目标（验收判据）**：在 BSD45 客机（VMware，6 vCPU）里执行 `/mnt/tmp/hello.exe`
+（或经 host 如 `/mnt/tmp/clix /mnt/tmp/hello.exe`），stdout 打印 `Hello from BSD45 C#`，
+退出码 0；不依赖宿主代跑。
+
+> 说明：`hello.exe` 是 **PE32/ECMA-335 托管程序集**（IL + 元数据，不是 BSD45 内核直接执行的
+> ELF）；客机里原生运行的是 `csc_wks`/运行时 host 这些 ELF，托管程序集由 CLR EE 加载、
+> FJIT 编译后执行。S576 已完成（见 §六 S576-23/24 与文末 S576 的 J.5/J.6）。
+
+#### A. 当前现场（2026-12-20 04:52 盘点）
+
+- **盘**：`build/boot.jlfs`（1.5 GiB，w76 回归后的盘；只读备份 `build/boot_w76_ok.jlfs`；
+  改盘前再备份）。客机已停；启动/停止/串口驱动同 J.4：
+  `tools/vm_pipe_run.py --pipe bsd45_vm_serial --log build/vmNN.log --script-file build/vmNN.txt --done VMNN_DONE --timeout 1800 --wait-pipe-ms 90000`
+  （先起监听）再 `vmrun -T ws start "C:/Users/Administrator/Desktop/work/bsd45/build/vmware/bsd45/bsd45.vmx" nogui`；
+  停：`vmrun -T ws stop <vmx> hard`。
+- **已在盘上的产物**（均不入库）：
+  - `/tmp/hello.exe`（2048 B，`csc_wks` 编出的 PE32 托管程序集；宿主副本
+    `build/tmp_extract/hello_w76.exe`，UTF-16 `Hello from BSD45 C#` @1130，entry 0x233e）
+  - `/tmp/csc_wks`（C# 编译器，回归 `test_csc.sh` 用）与 `/tmp/cee_partial.o`
+  - `/tmp/clr/utilcode/*.o` 54 个 + `/tmp/clr/vm/*.o` 193 个（含 `vm/i386` 8 个）共 247 个
+  - `/tmp/more/`（wave1：PAL C++/palrt/IDL/vm-i386/asm）、`/tmp/wave2/`（128+extra_stubs+2 asm）、
+    `/tmp/wave3/`（csharp 编译器对象）
+  - `/tmp/cee_wks`（9,810,796 B ELF，宿主副本已抽到 `build/tmp_extract/cee_wks_cur`）：
+    `cee_partial.o + libedgrt.a + librotor_pal.a`（`link_cee.sh`）。`nm` 已确认含
+    `_CorExeMain2` @0x08171a4c、`_EEStartup__F11tagCOINITEE`、
+    `_ExecuteMainMethod__12SystemDomainSFPvPUs`、`_RunMain__11ClassLoader...`；
+    **`_main` @0x087cd1f0 目前是 `stubs/extra_stubs.c` 的 `int main(void){return 0;}`**，
+    只测链接不启动 EE。
+  - `/tmp/mscorlib.dll`（4,628,480 B）：早先实验从桌面 .NET Framework 2.0 拷入的桌面版，
+    **不是** SSCLI BCL 编的；仅供快速试错，不作验收依赖。
+  - `/tmp/rotor`（目录）、`/tmp/alink.satellite`、`/tmp/cscomp.satellite`。
+
+#### B. 缺什么（按依赖顺序）
+
+1. **FJIT 没编进运行时**：`makefile.clr` 的 `DIRS=utilcode vm` 不含 `clr/src/fjit`；
+   `cee_wks` 里没有 fjit 的 `getJit`/`compileMethod`。EE 在 `clr/src/vm/codeman.cpp`
+   （`IJitManager::LoadJIT`）里按名字 `CLRLoadSystemLibrary(L"mscorejt")` 动态加载 JIT
+   （`mscorejt.dll` = `clr/src/fjit`：`fjit.cpp`/`fjitcompiler.cpp`/`fjitencode.cpp`/
+   `fjitverifier.cpp` + `i386/x86fjitasm.s` + `x86fjit*.h`）。静态 PAL 没有 `.so` 加载
+   （S576-21 补丁），所以先把 fjit 对象静态链入，并在 `CLRLoadSystemLibrary`/
+   `GetProcAddress` 加内建分支（`"mscorejt"` → 返回 `getJit` 函数指针）。
+2. **host 入口**：`clr/src/tools/clix/clix.cpp` 是 SSCLI 应用启动器：`main` 里
+   `PAL_RegisterLibrary(L"rotor_palrt")`/`L"sscoree"` → 解析命令行成宽字符
+   `pModuleName`/`pActualCmdLine` → `_CorExeMain2(NULL, 0, pFileName, NULL, pCmdLine)`。
+   `_CorExeMain2` 已在 `ceemain.o`；用 EDG 编 `clix.cpp`（或写最小 host `main`：`argc/argv`
+   → 宽字符 → `_CorExeMain2`）替换 `extra_stubs.c` 的桩 `main`；注意 guest ld
+   「最后定义胜出」（`tools/gen_link_cee.py` 的对象顺序：host `main` 排在
+   `extra_stubs.o` 之后，或直接去掉桩 main）。`PAL_RegisterLibrary` 若缺用
+   `stubs/csc_stubs.c` 已有的 `PAL_RegisterLibraryW` 同类桩补。
+3. **`mscorlib.dll`**：
+   - 快路（只探路）：先用盘上桌面版 `/tmp/mscorlib.dll` 试跑，看 EE 报什么（版本/公钥/
+     内部调用缺失都会在加载期暴露），判断 EE 启动链路是否通。
+   - 正路：用 `csc_wks` 编 `clr/src/bcl`（811 个 `.cs`，清单 `clr/src/bcl/mscorlib.txt`）
+     产出 SSCLI 自己的 `mscorlib.dll`；编译期引用可用 `prebuilt/asmmeta/mscorlib.asmmeta`
+     （仅元数据）。可能还需跳过/实现强名校验（`clr/src/tools/strongname`），以及
+     `clr/src/ilasm`（C++，只有当 BCL 以 IL 源提供时才需要）。
+4. **EE 启动 + 运行期 PAL 缺口**（按实测逐个修）：
+   - `EEStartup`/`PAL_Initialize`、线程（PAL unix thread）、GC 堆
+     （`VirtualAlloc`/`VirtualProtect` → `mmap`/`mprotect`，S576-21 已修一部分）、
+     `PAL_RegisterLibrary`（无 `.so`）、文件/内存映射、信号/异常处理。
+   - **注意**：当前 `port_pal_bsd45.ps1` (13) 旁路了 PAL 信号处理以保留内核 fault dump；
+     运行托管代码需要 PAL 的 SEH/异常信号链路（托管异常捕获/栈展开）；先让无异常路径
+     （`Console.WriteLine`）跑通，再恢复 PAL 信号处理。
+   - `System.Console.WriteLine` 最终写 PAL 控制台 fd；确认 stdout 在串口日志 `build/vmNN.log` 可见。
+5. **回归**：每步改动用客机脚本（仿 `run_w76.sh`，`TMPDIR=/mnt/tmp`，`make -j6`）重编 + 抽取日志；
+   最终 `test_csc.sh` 回归不得退化（`H_RC=0`/`O_RC=0`）。
+
+#### C. 建议执行顺序（每步一个可验证小目标）
+
+1. **最小 host**：改 `rootfs_overlay/usr/edg30/stubs/extra_stubs.c` 去掉桩 `main`（或改名
+   `extra_stubs_dummy_main`），新增 `stubs/run_host.c`（最小 main：`PAL_Initialize` 后调
+   `_CorExeMain2`，需 `PAL_RegisterLibraryW` 桩）；重链产出 `/tmp/runtime_wks`（或替换
+   `cee_wks` 的 main），先用 `hello.exe` 试，失败点即下一项。
+2. **FJIT**：新增 `rootfs_overlay/usr/edg30/makefile.wave4`（或扩 `makefile.clr`）用 EDG 编
+   `clr/src/fjit` 4 个 `.cpp` + `i386/x86fjitasm.s`；静态链入 + `CLRLoadSystemLibrary`
+   内建 `getJit`。重链后重试。
+3. **mscorlib**：先桌面版探路，再编 BCL（先编核心子集看 `csc_wks` 错误分布，再全量；
+   客机 `-j6` + `TMPDIR=/mnt/tmp`；失败日志逐目标抽回诊断）。
+4. **EE 启动期 PAL 修复**：按日志逐个修（线程/GC/堆/文件映射/信号）。
+5. 跑通后：清理临时补丁与调试输出、同步 `patch_sscli_hdrs.py`（幂等）、更新 §六（新增 S577 行）、
+   备份可用盘（`build/boot_w77_ok.jlfs`）、推送 `origin main` + `alloc main`。
+
+#### D. 坑与约束（沿用）
+
+- 硬约束：所有客机编译在 BSD45 客机内完成；宿主只做内核/ISO/打盘/驱动 VM（VMware）。
+- 改源码流程：宿主 `rootfs_overlay/...` 改 → 并入 `tools/patch_sscli_hdrs.py`（幂等）→
+  `MSYS2_ARG_CONV_EXCL='*' python build/jlfs_put.py build/boot.jlfs /sscli/... <src>` 热补进盘
+  （`/tmp` 对象是恢复关键，勿重打盘；改盘前先备份 `build/boot.jlfs`）。
+- 客机脚本改 `rootfs_overlay/usr/edg30/run_wNN.sh` → `jlfs_add.py`（新文件）/`jlfs_put.py`（已有）进盘；
+  guest ld 重复定义「最后定义胜出」（`gen_link_cee.py`/`gen_link_csc.py` 的顺序约束）。
+- 新增诊断脚本继续用 `run_wNN.sh` 命名（`run_w57..w76.sh` 为临时脚本不入库，只留本机盘与盘内）。
+- 其它已知坑见 S576 的 C/J.3/J.5/J.6 与 §三、§四。
