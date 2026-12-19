@@ -1,13 +1,13 @@
 # This file was generated automatically by configure.  Do not edit.
 VPATH = .
 links = gdbinv-m.m4 gdbinv-s.m4
-host_alias = hp300bsd
-host_cpu = m68k
-host_vendor = hp
+host_alias = i386-unknown-bsd
+host_cpu = i386
+host_vendor = unknown
 host_os = bsd
-target_alias = hp300bsd
-target_cpu = m68k
-target_vendor = hp
+target_alias = i386-unknown-bsd
+target_cpu = i386
+target_vendor = unknown
 target_os = bsd
 ALL=all.internal
 ##Copyright (C) 1991, 1992 Free Software Foundation, Inc.
@@ -31,7 +31,7 @@ ALL=all.internal
 
 srcdir = .
 
-prefix = /usr/local
+prefix = /usr
 
 exec_prefix = $(prefix)
 bindir = $(exec_prefix)/bin
@@ -143,8 +143,8 @@ de-stage3: force
 	-rmdir stage3
 
 clean:
-	rm -f gdb.dvi rluser.texinfo inc-hist.texi gdb-all.texi gdb.info*
-	rm -f gdb-internals gdbint.?? gdbint.??? gdbint.info gdbVN.m4
+	rm -f gdb.dvi rluser.texinfo inc-hist.texi gdb-all* gdb.info* gdbVN.m4
+	rm -f gdb-internals gdbint.?? gdbint.??? gdbint.info
 	rm -f refcard.ps refcard.dvi refcard.log *~
 
 # GDB QUICK REFERENCE (TeX dvi file, CM fonts)

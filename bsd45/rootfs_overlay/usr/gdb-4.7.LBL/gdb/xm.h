@@ -1,1 +1,1 @@
-xm-hp300bsd.h
+xm-i386bsd.h

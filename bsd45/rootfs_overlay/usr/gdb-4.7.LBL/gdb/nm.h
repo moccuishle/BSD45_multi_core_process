@@ -1,1 +1,1 @@
-nm-trash.h
+nm-i386bsd.h

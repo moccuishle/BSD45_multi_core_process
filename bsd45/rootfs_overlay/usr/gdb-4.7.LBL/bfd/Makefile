@@ -1,16 +1,16 @@
 # This file was generated automatically by configure.  Do not edit.
 VPATH = .
 links = sysdep.h
-host_alias = hp300bsd
-host_cpu = m68k
-host_vendor = hp
+host_alias = i386-unknown-bsd
+host_cpu = i386
+host_vendor = unknown
 host_os = bsd
-target_alias = hp300bsd
-target_cpu = m68k
-target_vendor = hp
+target_alias = i386-unknown-bsd
+target_cpu = i386
+target_vendor = unknown
 target_os = bsd
-target_makefile_frag = config/hp300bsd.mt
-host_makefile_frag = config/hp300bsd.mh
+target_makefile_frag = config/i386-bsd.mt
+host_makefile_frag = config/i386bsd.mh
 ALL=all.internal
 #    Makefile template for Configure for the BFD library.
 #    Copyright (C) 1990, 1991, 1992 Free Software Foundation, Inc.
@@ -34,7 +34,7 @@ ALL=all.internal
 
 srcdir = .
 
-prefix = /usr/local
+prefix = /usr
 
 exec_prefix = $(prefix)
 bindir = $(exec_prefix)/bin
@@ -101,12 +101,12 @@ BFD_BACKENDS = aout32.o stab-syms.o sunos.o
 OPTIONAL_BACKENDS = trad-core.o
 
 #### host and target dependent Makefile fragments come in here.
-# Target: HP 300 running BSD Unix.
-TDEFAULTS = -DDEFAULT_VECTOR=hp300bsd_vec \
-	-DSELECT_ARCHITECTURES=bfd_m68k_arch \
-	-DSELECT_VECS='&hp300bsd_vec,&trad_core_vec'
-TDEPFILES= hp300bsd.o
-BFD_MACHINES = cpu-m68k.o
+# Target:  Intel 386 running BSD45 (ELF32), plus i386bsd a.out and trad-core.
+TDEFAULTS = -DDEFAULT_VECTOR=elf_little_vec \
+	-DSELECT_ARCHITECTURES=bfd_i386_arch \
+	-DSELECT_VECS='&elf_little_vec,&i386bsd_vec,&trad_core_vec'
+TDEPFILES= i386bsd.o elf.o
+BFD_MACHINES = cpu-i386.o
 HDEFINES=-DTRAD_CORE
 HDEPFILES=trad-core.o
 ###

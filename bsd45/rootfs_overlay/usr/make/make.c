@@ -1767,7 +1767,7 @@ suffix_rule(const char *target)
 		/* unknown source suffix: still accept it, make does */
 	}
 	pat = xmalloc(strlen(to) + 8);
-	sprintf(pat, "%%%s", to);
+	sprintf(pat, "%%.%s", to);
 	dep = xmalloc(strlen(from) + 8);
 	sprintf(dep, "%%%s", from);
 	r = rule_get(pat);
@@ -2472,11 +2472,12 @@ scheduler(void)
 			}
 			if (j->rule->ncmds == 0 && !j->exists &&
 			    !j->rule->phony) {
-				fprintf(stderr,
-				    "make: *** No rule to make target `%s'",
-				    j->target);
-				fprintf(stderr, ".  Stop.\n");
-				make_exit(2);
+				/* GNU make: a rule without a recipe (e.g. the
+				 * empty `.always.:` force target) is satisfied
+				 * once its prerequisites are done. */
+				j->state = J_DONE;
+				progressed = 1;
+				continue;
 			}
 			if (g_abort)
 				continue;

@@ -1,2 +1,6 @@
-# Target:  Intel 386 running bsd, using a.out
-TDEFAULTS = -DDEFAULT_VECTOR=i386bsd_vec
+# Target:  Intel 386 running BSD45 (ELF32), plus i386bsd a.out and trad-core.
+TDEFAULTS = -DDEFAULT_VECTOR=elf_little_vec \
+	-DSELECT_ARCHITECTURES=bfd_i386_arch \
+	-DSELECT_VECS='&elf_little_vec,&i386bsd_vec,&trad_core_vec'
+TDEPFILES= i386bsd.o elf.o
+BFD_MACHINES = cpu-i386.o

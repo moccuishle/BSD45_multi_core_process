@@ -1,1 +1,1 @@
-tm-hp300bsd.h
+tm-i386bsd.h

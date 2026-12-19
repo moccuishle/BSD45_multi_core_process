@@ -1,13 +1,13 @@
 # This file was generated automatically by configure.  Do not edit.
 VPATH = .
 links = alloca-conf.h
-host_alias = hp300bsd
-host_cpu = m68k
-host_vendor = hp
+host_alias = i386-unknown-bsd
+host_cpu = i386
+host_vendor = unknown
 host_os = bsd
-target_alias = hp300bsd
-target_cpu = m68k
-target_vendor = hp
+target_alias = i386-unknown-bsd
+target_cpu = i386
+target_vendor = unknown
 target_os = bsd
 ALL=all.internal
 #
@@ -40,7 +40,7 @@ ALL=all.internal
 
 srcdir = .
 
-prefix = /usr/local
+prefix = /usr
 
 exec_prefix = $(prefix)
 bindir = $(exec_prefix)/bin

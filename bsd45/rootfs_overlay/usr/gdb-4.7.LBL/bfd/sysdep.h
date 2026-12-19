@@ -1,1 +1,1 @@
-hosts/hp300bsd.h
+hosts/i386bsd.h

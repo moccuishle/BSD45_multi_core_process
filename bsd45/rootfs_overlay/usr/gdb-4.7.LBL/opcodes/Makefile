@@ -1,15 +1,15 @@
 # This file was generated automatically by configure.  Do not edit.
 VPATH = .
 links = sysdep.h
-host_alias = hp300bsd
-host_cpu = m68k
-host_vendor = hp
+host_alias = i386-unknown-bsd
+host_cpu = i386
+host_vendor = unknown
 host_os = bsd
-target_alias = hp300bsd
-target_cpu = m68k
-target_vendor = hp
+target_alias = i386-unknown-bsd
+target_cpu = i386
+target_vendor = unknown
 target_os = bsd
-host_makefile_frag = ../bfd/config/hp300bsd.mh
+host_makefile_frag = ../bfd/config/i386bsd.mh
 ALL=all.internal
 #    Makefile template for Configure for the opcodes library.
 #    Copyright (C) 1990, 1991, 1992 Free Software Foundation, Inc.
@@ -31,7 +31,7 @@ ALL=all.internal
 
 srcdir = .
 
-prefix = /usr/local
+prefix = /usr
 
 exec_prefix = $(prefix)
 bindir = $(exec_prefix)/bin

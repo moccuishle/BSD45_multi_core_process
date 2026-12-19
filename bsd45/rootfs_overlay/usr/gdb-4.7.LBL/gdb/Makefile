@@ -1,16 +1,16 @@
 # This file was generated automatically by configure.  Do not edit.
 VPATH = .
 links =  xm.h tm.h nm.h
-host_alias = hp300bsd
-host_cpu = m68k
-host_vendor = hp
+host_alias = i386-unknown-bsd
+host_cpu = i386
+host_vendor = unknown
 host_os = bsd
-target_alias = hp300bsd
-target_cpu = m68k
-target_vendor = hp
+target_alias = i386-unknown-bsd
+target_cpu = i386
+target_vendor = unknown
 target_os = bsd
-target_makefile_frag = config/hp300bsd.mt
-host_makefile_frag = config/hp300bsd.mh
+target_makefile_frag = config/i386bsd.mt
+host_makefile_frag = config/i386bsd.mh
 ALL=all.internal
 #Copyright 1989, 1990, 1991, 1992 Free Software Foundation, Inc.
 
@@ -30,13 +30,13 @@ ALL=all.internal
 # along with this program; if not, write to the Free Software
 # Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
 
-prefix = /usr/local
+prefix = /usr
 
 program_transform_name = 
 exec_prefix = $(prefix)
 bindir = /usr/bin
 libdir = $(exec_prefix)/lib
-tooldir = $(libdir)/hp300bsd
+tooldir = $(libdir)/i386-unknown-bsd
 
 datadir = $(prefix)/lib
 mandir = $(prefix)/man
@@ -192,16 +192,15 @@ LINTFLAGS= -I${BFD_DIR}
 
 # Host and target-dependent makefile fragments come in here.
 ####
-# Target: Hewlett-Packard 9000 series 300, running BSD
-TDEPFILES= exec.o m68k-pinsn.o m68k-tdep.o m68kbsd-tdep.o
-TM_FILE= tm-hp300bsd.h
-TM_CLIBS= -lkvm
-MT_CFLAGS = -DKERNELDEBUG
-# Host: Hewlett-Packard 9000 series 300, running BSD
-XDEPFILES= infptrace.o inftarg.o fork-child.o coredep.o corelow.o
-XM_FILE= xm-hp300bsd.h
-REGEX= regex.o
-REGEX1= regex.o
+# Target: Intel 386 running BSD
+TDEPFILES= i386-tdep.o i386bsd-tdep.o i386-pinsn.o
+TM_FILE= tm-i386bsd.h
+# Host: Intel 386 running BSD
+NATDEPFILES= exec.o fork-child.o infptrace.o inftarg.o corelow.o i386b-nat.o
+XM_FILE= xm-i386bsd.h
+NAT_FILE= nm-i386bsd.h
+REGEX=regex.o
+REGEX1=regex.o
 # End of host and target-dependent makefile fragments
 LBL_SRC = kcore.c remote-sl.c remote-fp.c kernel.c cmdparse.c
 LBL_OBJ = $(LBL_SRC:.c=.o)
