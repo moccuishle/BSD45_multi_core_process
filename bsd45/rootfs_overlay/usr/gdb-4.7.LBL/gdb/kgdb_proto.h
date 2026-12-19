@@ -1,0 +1,1 @@
+C:/Users/Administrator/AppData/Local/Programs/WorkBuddy/versions/5.13.2/resources/vendor/PortableGit/sys/hp300/hp300/kgdb_proto.h
