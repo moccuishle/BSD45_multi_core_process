@@ -49,10 +49,11 @@
    `vmrun -T ws start <vmx> nogui` / `vmrun -T ws stop <vmx> hard`。
 
 4. **从哪继续**：**只从文末 `### ★ S577`（进行中）继续**。其余均已完成（含 S576-23/24），
-   一行一个见 §六；已封板项见 §五，不要重做。S577 的 gdb/lex 源码与 gdb 配置产物已在仓库
-   `rootfs_overlay/usr/{gdb-4.7.LBL,lex}`；盘上 `/edg30/gdb-4.7.LBL` 用
-   `MSYS2_ARG_CONV_EXCL='*' python tools/jlfs_addtree.py build/boot.jlfs /edg30/gdb-4.7.LBL rootfs_overlay/usr/gdb-4.7.LBL`
-   注入（`build/` 不入库，新机器按 `TASKDETAILS.md#s576` 的 J 节重建盘后再注入）。
+   一行一个见 §六；已封板项见 §五，不要重做。S577 前置 gdb-4.7 已在客机内编出并验证
+   （S577-5，见 `TASKDETAILS.md#s577`）；gdb/lex 源码与 gdb 配置产物在仓库
+   `rootfs_overlay/usr/{gdb-4.7.LBL,lex}`；新机器按 `TASKDETAILS.md#s576` J 节重建盘/ISO 后，
+   用 `MSYS2_ARG_CONV_EXCL='*' python tools/jlfs_addtree.py build/boot.jlfs /edg30/gdb-4.7.LBL rootfs_overlay/usr/gdb-4.7.LBL`
+   注入（`build/` 不入库），再按 `TASKDETAILS.md#s577` 的 S577-5 重建。
 
 5. **提交约定（必须）**：每阶段同时推 `origin main` 与 `alloc main`；本机推送可用
    `GIT_SSH_COMMAND="ssh -o StrictHostKeyChecking=accept-new -p 443 -o HostName=ssh.github.com" git push ...`；
@@ -62,23 +63,23 @@
 > `*.iso`、`*.img`、`rootfs_overlay\usr\shared-source-cli-2.0-master`（175 MB）
 > 均不入库，克隆后由脚本/素材重建；不要提交它们。
 
-### 一、当前状态（2026-12-20）
+### 一、当前状态（2026-12-21）
 
 - **唯一未完成任务：★ S577（进行中，正文见文末）**：在 BSD45 客机内运行 `hello.exe`（托管运行时）。
 - **已完成任务**（正文全文均在 [`TASKDETAILS.md`](TASKDETAILS.md)，一行一个链接见 §六）：
   S576 客机内 CLR 全量链接与 C# 编译器链路（`TASKDETAILS.md#s576`）、S575 客机内 SSCLI PAL
-  构建链（`#s575`）、S577 已完成前置 S577-1..4（`#s577`：gdb-4.7/lex 源码入库、内核 `ptrace(2)`
-  客机冒烟通过、gdb i386 配置、bfd ELF32 目标、客机 make 修复）。
+  构建链（`#s575`）、S577 已完成前置 S577-1..5（`#s577`：gdb-4.7/lex 源码入库、内核 `ptrace(2)`
+  客机冒烟通过、gdb i386 配置、bfd ELF32 目标、客机 make 修复、客机内编出并验证 gdb-4.7
+  `break/run/bt/info registers/x`，`025017ba`）。
 - 范围口径：客户机内编译内核、`mkfs.jlfs` 都已做；ISO 打包只在宿主侧做（`build_iso.ps1`；
   VMware 用数据盘 `build\boot.jlfs`，由 `build\boot.vmdk` 指向）。
   **硬约束：所有客机编译必须在 BSD45 客机内完成**（宿主只负责构建内核/ISO/打包 JLFS 盘与驱动 VM）。
 
 ### 二、下一步
 
-只做文末 `### ★ S577` 列出的未完成项：先在客机内用 `TMPDIR=/mnt/tmp` 编出 gdb-4.7
-（盘上 `/edg30/run_gdb_build.sh`；源码在 `/edg30/gdb-4.7.LBL`），再用 gdb 调试并修 CLR
-运行时 `AppDomain::Init` 崩溃，最终让 `/mnt/tmp/hello.exe` 在 BSD45 客机内执行，打印
-`Hello from BSD45 C#` 并退出 0。
+只做文末 `### ★ S577` 列出的未完成项：gdb-4.7 已在客机内编出并验证（S577-5），现在用
+gdb 调试并修 CLR 运行时 `AppDomain::Init` 崩溃（先按 `run_w99.sh` 在客机内重建 CLR 产物），
+最终让 `/mnt/tmp/hello.exe` 在 BSD45 客机内执行，打印 `Hello from BSD45 C#` 并退出 0。
 
 ### 三、构建与验证（判据）
 
@@ -121,9 +122,9 @@ bash tools/check-x86-coupling.sh   # 必须 9 项 PASS / coupling gate: OK
 
 ### 六、已完成任务索引（一行一个，格式同 S572 行；点链接看 TASKDETAILS.md 正文全文）
 
-**近期（2026-12-15 ~ 2026-12-20）**
+**近期（2026-12-15 ~ 2026-12-21）**
 
-- [S577](TASKDETAILS.md#s577) — S577 已完成前置 S577-1..4：gdb-4.7/lex 源码入库、内核 ptrace(2) 客机冒烟通过、gdb i386 配置、bfd ELF32 目标、客机 make 修复（2026-12-20；任务本身进行中，正文见文末 ★ S577）
+- [S577](TASKDETAILS.md#s577) — S577 已完成前置 S577-1..5：gdb-4.7/lex 源码入库、内核 ptrace(2) 客机冒烟通过、gdb i386 配置、bfd ELF32 目标、客机 make 修复、客机内编出并验证 gdb-4.7（break/run/bt/info registers/x；`025017ba`，2026-12-21；任务本身进行中，已完成正文见 `TASKDETAILS.md#s577`，未完成正文见文末 ★ S577）
 - [S576](TASKDETAILS.md#s576) — 客机内 CLR 全量链接与 C# 编译器链路（S576-1..24：SMP 修复、247/247 对象、`cee_wks`、`csc_wks`、`hello.exe` 2048 B PE32；2026-12-17 ~ 2026-12-20）
 - [S575](TASKDETAILS.md#s575) — 客机内 SSCLI PAL 构建链（A 可写 JLFS 盘 + 源码进客机 / B 44 个 PAL C 对象 → `librotor_pal.a` / C EDG 3.0 编出 `cfe` + `hello.cpp` 闭环；2026-12-15 ~ 2026-12-16）
 - [S574](TASKDETAILS.md#s574) — VM 生命周期与 OOM 剩余加固（A–E 五件套封板，2026-12-15）
@@ -159,7 +160,7 @@ bash tools/check-x86-coupling.sh   # 必须 9 项 PASS / coupling gate: OK
 
 ---
 
-### ★ S577（进行中 —— 唯一恢复任务，2026-12-20 新立/更新）：在 BSD45 客机内运行 `hello.exe`（托管运行时）
+### ★ S577（进行中 —— 唯一恢复任务，2026-12-20 新立，2026-12-21 更新）：在 BSD45 客机内运行 `hello.exe`（托管运行时）
 
 **目标（验收判据）**：在 BSD45 客机（VMware，6 vCPU）里执行 `/mnt/tmp/hello.exe`
 （或经 host 如 `/mnt/tmp/clix /mnt/tmp/hello.exe`），stdout 打印 `Hello from BSD45 C#`，
@@ -167,79 +168,65 @@ bash tools/check-x86-coupling.sh   # 必须 9 项 PASS / coupling gate: OK
 
 > 说明：`hello.exe` 是 **PE32/ECMA-335 托管程序集**（IL + 元数据，不是 BSD45 内核直接执行的
 > ELF）；客机里原生运行的是 `csc_wks`/运行时 host 这些 ELF，托管程序集由 CLR EE 加载、
-> FJIT 编译后执行。S576 已完成（见 §六 S576-23/24 与文末 S576 的 J.5/J.6）。
+> FJIT 编译后执行。S576 已完成（见 §六 S576-23/24 与 TASKDETAILS `#s576`）。
 >
 > 外部源码仓库（`shared-source-cli-2.0-master`、`4.4BSD-Lite2.tar.gz`、`reno-src-main.zip` 等）
 > 由用户下次提供，不入库；我方的编译脚本、补丁、内核/libc/gdb/lex 源码与配置产物均入库。
 
-#### A. 当前现场（2026-12-20 更新；上一版 04:52 盘点见 git 历史）
+#### A. 当前现场（2026-12-21 更新）
 
-- **今天已完成并入库**（见 [`TASKDETAILS.md#s577`](TASKDETAILS.md#s577) 的 S577-1..4：`e98cee6`、`0d63450`、`63db86b`、`151d9c2`）：
-  - `rootfs_overlay/usr/gdb-4.7.LBL`：gdb-4.7.LBL 源码（含已配置的 Makefile/config.status/
-    xm.h/tm.h/nm.h；`gdb/config/i386bsd.mt` 去 `-DKERNELDEBUG`/`-lkvm`；`bfd/config/i386-bsd.mt`
-    加 ELF32 目标；`gdb/i386b-nat.c` 用 PT_GETREGS/PT_SETREGS）。
-  - `rootfs_overlay/usr/lex`：4.3BSD-Reno 经典 lex 源码（`old/lex` 20 文件，含 `libln`，未编译）。
-  - 内核 ptrace(2) + libc `ptrace/wait/waitpid`（`libc.a` 131 成员）+ 客机 make 两处规则修复
-    （`rootfs_overlay/bin/make` 已重编进 ISO）。
-  - 客机 w96 冒烟通过（`build/vm96.log`）：child `int3` → wait 报 SIGTRAP 停止 → GETREGS 16
-    寄存器 → `PT_READ_I(eip-1)` 读到断点字节 `0xcc` → `PT_WRITE_D` 写回 NOP（保留相邻字节）
-    → SETREGS 改 eip → CONTINUE → child 打印 `child-after` 正常退出 0。
-  - 客机脚本 `run_gdb_build.sh`（内置 `TMPDIR=/mnt/tmp`）已入库并已在 `build/boot.jlfs`；
-    `tools/jlfs_addtree.py` 可批量注入目录树。
-- **盘与 VM**：`build/boot.jlfs`（1.5 GiB，含上轮 `/tmp/cee_wks`、`/tmp/hello.exe`、
-  `/tmp/clr/*.o` 等全部 CLR 产物，**勿重打覆盖**；本机备份 `build/boot_before_w97.jlfs`、
-  `boot_before_w96run.jlfs`，只读基线 `build/boot_w76_ok.jlfs`）。盘上已有
-  `/edg30/gdb-4.7.LBL`（988 文件；Makefile 等已用 `jlfs_put` 更新为 i386 配置）与
-  `/edg30/run_gdb_build.sh`、`/edg30/test_ptrace.c`。VM 已硬停
-  （`vmrun -T ws stop "C:/Users/Administrator/Desktop/work/bsd45/build/vmware/bsd45/bsd45.vmx" hard`）。
-- **gdb 客机构建失败原因（已定位，关键）**：w97 在客机内 `make -j6` 编 libiberty/bfd/opcodes/
-  readline/mmalloc/gdb 全部很快失败并报 `parse error at end of input` / `I/O error` /
-  `version..c`。原因不是源码损坏：**客机 `/tmp` 是 64 KiB tmpfs**（`df` 显示 `/tmp tmpfs`），
-  未设 `TMPDIR` 时 gcc/cc1/as 把临时/汇编文件写 `/tmp` 被截断（`cat elf.c > /tmp/elf_copy.c`
-  仅 65536 B，而 `wc elf.c` 是完整 2609 行/80026 B）。w97 已跑完两轮（第一轮还暴露 guest
-  make 后缀规则 bug，已修）；`TMPDIR=/mnt/tmp` 的修复尚未实跑。日志 `build/vm97.log`、
-  `build/gdb_build.log` 仅留档。
-- **未决 CLR 运行时崩溃（S577 主线）**：w94 日志显示 `PAL_Initialize` rc=0，EE `EEStartup`/
-  `AppDomain::Attach` 进入后 `CreateDefaultDomain` 内 `HndCreateHandle` 返回地址附近破坏
-  `this`/ESI（`this` 0x88eea0c → 0x809ea05），最终
+- **已完成入库（S577-1..5，正文见 [`TASKDETAILS.md#s577`](TASKDETAILS.md#s577)）**：
+  - S577-1..4（`e98cee6`、`0d63450`、`63db86b`、`151d9c2`，2026-12-20）：gdb-4.7/lex 源码、
+    内核 `ptrace(2)` + `wait/waitpid`、gdb i386 配置/bfd ELF32 目标、客机 make 修复、
+    CLR 最小 host `run_host.c`/FJIT/wave 构建与补丁脚本现场。
+  - **S577-5（`025017ba`，2026-12-21）：客机内成功编出并验证 gdb-4.7**：
+    `/mnt/edg30/gdb-4.7.LBL/gdb/gdb` 可运行；对 `-g` 程序 `gt` 验证 `break add`/`run` 停在
+    `add`、`bt` 显示 `add`/`main`/`start`、`info registers`、`x/4x $esp` 均正常
+    （日志 `build/vm148_verify.log`）；`print x` 因客机 ld ELF 输出无 `.stab` 局部变量表不可用，
+    函数级符号足够 CLR 崩溃定位。为 gdb 构建补齐了客机 POSIX 文本工具（`sed/grep/awk/sort/uniq`
+    源码与静态 ELF 入库、`build_bsdtools_posix.ps1`、ISO 打包）、libc/头文件、客机 make 隐式规则、
+    `kern_exec.c` traced vfork exec SIGTRAP 顺序、`jlfs_put.py`/`vm_pipe_recover.py` 等。
+- **当前盘与重建状态**：`build/boot.jlfs` 仍是工作盘；2026-12-21 改盘前备份
+  `build/boot_before_clr_rebuild.jlfs`。此前恢复文本记录的 `/tmp` CLR 产物在重置后的盘上
+  已不存在（`/mnt/tmp` 只剩 gdb 日志），因此已把 `run_w99.sh` 重写为客机内全量重建脚本
+  （EDG `cfe` → EDG C++ 运行时 → PAL → `makefile.clr` utilcode/vm → wave1/more → vm/i386 →
+  wave2 → FJIT → `run_host` → `link_cee.sh` → 最终链接 `/mnt/tmp/runtime_wks`）
+  并注入客机；日志 `build/vm155_rebuild.log`，各阶段日志 `/mnt/tmp/rb_*.log`。
+  恢复时先确认 `runtime_wks` 是否已生成；若没有，在客机内 `sh /mnt/edg30/run_w99.sh`
+  （或按阶段增量重跑）。随后还需用 `build_wave3.sh`/`link_csc.sh` 重建 `csc_wks`、
+  用 `test_csc.sh` 生成 `/mnt/tmp/hello.exe`，并处理 `mscorlib.dll`。
+- **未决 CLR 运行时崩溃（S577 主线）**：w94 日志（`build/vm94.log`）显示 `PAL_Initialize` rc=0，
+  EE `EEStartup`/`AppDomain::Attach` 进入后 `CreateDefaultDomain` 内 `HndCreateHandle`
+  返回地址附近破坏 `this`/ESI（`this` 0x88eea0c → 0x809ea05），最终
   `user fault: pid 22 tid 22 sig 11 pc 0x82a84a6 va 0x6608c483`（`_Leave__8CrstBaseFv` 内
-  `mov (%eax),%edx`；反汇编 `0x809e6a6` 处有 `rep movsl` 内联拷贝）。`build/vm94.log` 为现场；
-  `shared-source-cli-2.0-master` 内仍有本轮 DBG 打印（未入库，用户下次提供源码后按补丁重建）。
-- **其余盘上产物**（04:52 盘点仍有效）：`/tmp/hello.exe` 2048 B PE32、`/tmp/csc_wks`、
-  `/tmp/cee_wks` 9,810,796 B（已含最小 host `run_host.c` + FJIT 静态加载补丁）、
-  `/tmp/clr/{utilcode,vm}/*.o` 247 个、`/tmp/mscorlib.dll` 桌面版仅探路；
-  `/tmp/cee_partial.o`、`/tmp/more`、`/tmp/wave2`、`/tmp/wave3`。
+  `mov (%eax),%edx`；反汇编 `0x809e6a6` 处有 `rep movsl` 内联拷贝）。需用客机 gdb
+  在新链接的 `runtime_wks` 上复现并定位。
+- **盘上其余**：`/mnt/edg30/gdb-4.7.LBL`（gdb 源码树与已编好的 gdb）、
+  `/mnt/edg30/run_w99.sh`、`/mnt/edg30/build_*.sh`/`makefile.*`/`link_*.sh`、
+  `/mnt/sscli`、`/mnt/tmp/hello.cs` 等源码/脚本在盘上；`build/vmware/bsd45/bsd45.vmx`
+  启动前若正在改盘需 `vmrun -T ws stop <vmx> hard`。
 
 #### B. 唯一未完成清单（按顺序做）
 
-1. **P0：客机内编出 gdb 并验证**（恢复第一步）
-   - 启动 VM 后执行 `sh /mnt/edg30/run_gdb_build.sh`（已 `export TMPDIR=/mnt/tmp`，逐目录
-     输出 `STEP_<dir>`/`RC_<dir>`，日志 `/mnt/tmp/gdb_<dir>.log`）。等价命令：
-     `cd /mnt/edg30/gdb-4.7.LBL/<dir> && TMPDIR=/mnt/tmp /bin/make -j6 CC=/usr/bin/gcc AR=/usr/bin/ar RANLIB=/usr/bin/ranlib AS=/usr/bin/as`，
-     顺序 `libiberty bfd opcodes readline glob mmalloc gdb`。
-   - 新机器盘上没有 gdb 源码树时：`build_iso.ps1` 后执行
-     `MSYS2_ARG_CONV_EXCL='*' python tools/jlfs_addtree.py build/boot.jlfs /edg30/gdb-4.7.LBL rootfs_overlay/usr/gdb-4.7.LBL`
-     ，再 `jlfs_add.py ... /edg30/run_gdb_build.sh rootfs_overlay/usr/edg30/run_gdb_build.sh`。
-     gdb 源码在仓库里已配置好，**不要在 Windows 上重跑 configure**（若必须重跑，在 Git Bash 用
-     `sh ./configure --host=i386-unknown-bsd --target=i386-unknown-bsd --prefix=/usr`，并将生成
-     文件 `jlfs_put` 回盘）。
-   - 预计后续错误与处理：链接 `-ltermcap` 时客机没有 `libtermcap.a` → 编最小
-     `tgetent/tgetstr/tgetnum/tgetflag/tgoto/tputs` 桩（放 `rootfs_overlay/usr/lib/libtermcap.a`
-     或客机内 `ar`）或改 readline/gdb Makefile 去掉 termcap；gcc 2.3.3 与老代码的编译错误
-     逐个按日志修（`build_iso.ps1` 注意保留 UTF-8 BOM）。验收：
-     `/mnt/edg30/gdb-4.7.LBL/gdb/gdb` 存在且可执行；用 `test_ptrace` 或带 `-g` 小程序验证
-     `break`/`run`/`bt`/`info registers`/`x`，确认能读 BSD45 ELF32（bfd ELF 目标已加）。
-2. **P0：用 gdb（或继续断点打印）修 CLR 运行时崩溃**：针对 w94 的
-   `AppDomain::Init`/`HndCreateHandle` 破坏 this/ESI、`_Leave__8CrstBaseFv` sig11 现场定位根因；
-   修 `appdomain.cpp`/`ceemain.cpp`。改动流程：宿主改 `rootfs_overlay/usr/...` 或
-   `/sscli` 文件 → 同步进 `tools/patch_sscli_hdrs.py`（幂等）→ `jlfs_put.py` 热补进盘（改盘前
-   备份 `build/boot.jlfs`）→ 客机脚本 `TMPDIR=/mnt/tmp /bin/make -j6 ...` 重编重链。
-3. **P1：原 S577 缺项（仍未完成）**
+1. **P0：用客机 gdb 定位并修 CLR 运行时崩溃**
+   - 先确保新盘上的 CLR 产物齐全：`run_w99.sh` 全量重建，或按 `build/vm155_rebuild.log`
+     的 `RB_*`/`RC` 标记补齐失败阶段；确认 `/mnt/tmp/runtime_wks` 存在并能运行。
+   - 在客机内用 `/mnt/edg30/gdb-4.7.LBL/gdb/gdb` 调 `/mnt/tmp/runtime_wks /mnt/tmp/hello.exe`：
+     先在 `EEDllMain__FPvUiT1`、`_CorExeMain2` 下断，再对 `HndCreateHandle` /
+     `CrstBase::Enter`/`Leave` / `AppDomain::Init`（用 `info functions` 或 `nm` 查运行时
+     实际符号名）下断；对比进入/离开 `HndCreateHandle` 前后 `this`/ESI 与栈帧，查看
+     `0x809e6a6` 附近 `rep movsl` 内联拷贝与调用约定/栈平衡；必要时单步、watchpoint、
+     `x/` 检查参数与栈。
+   - 针对现场修 `appdomain.cpp`/`ceemain.cpp` 或 EDG/gcc 生成路径；改动流程：宿主改
+     `rootfs_overlay/usr/...` 或 `/sscli` 文件 → 同步进 `tools/patch_sscli_hdrs.py`（幂等）→
+     停 VM 后 `jlfs_put.py` 热补进盘（改盘前备份 `build/boot.jlfs`）→ 客机
+     `TMPDIR=/mnt/tmp /bin/make -j6 ...` 重编重链（或 `run_w99.sh`）。
+2. **P1：原 S577 缺项（仍未完成）**
    - FJIT 静态编进运行时：`clr/src/fjit` 4 个 `.cpp` + `i386/x86fjitasm.s`（`makefile.fjit`、
-     `fjit/`、`tools/prep_fjit_asm.py` 已在库），`CLRLoadSystemLibrary`/`GetProcAddress` 内建
-     `mscorejt` → `getJit`；重链 `/tmp/cee_wks`（guest ld 最后定义胜出，顺序见
-     `tools/gen_link_cee.py`）。
-   - host 入口：`stubs/run_host.c` 已在库并进 `/tmp/cee_wks`；若需 clix 完整路线再补
+     `fjit/`、`tools/prep_fjit_asm.py` 已在库；`run_w99.sh` 已纳入 FJIT 编译与最终链接），
+     `CLRLoadSystemLibrary`/`GetProcAddress` 内建 `mscorejt` → `getJit`；验证
+     `/tmp/runtime_wks` 中 FJIT 路径真正生效。
+   - host 入口：`stubs/run_host.c` 已在库并进最终链接；若需 clix 完整路线再补
      `PAL_RegisterLibraryW` 等桩。
    - `mscorlib.dll`：先桌面版 `/tmp/mscorlib.dll` 探路；正路用 `csc_wks` 编 `clr/src/bcl`
      （811 个 `.cs`，`clr/src/bcl/mscorlib.txt`，引用 `prebuilt/asmmeta/mscorlib.asmmeta`），
@@ -248,10 +235,14 @@ bash tools/check-x86-coupling.sh   # 必须 9 项 PASS / coupling gate: OK
      `mmap`/`mprotect`）、`PAL_RegisterLibrary`（无 `.so`）、文件映射、信号/异常；
      `port_pal_bsd45.ps1` (13) 当前旁路 PAL 信号处理只保留内核 fault dump，先让无异常
      `Console.WriteLine` 跑通再恢复信号链路；确认 stdout 在串口日志 `build/vmNN.log` 可见。
-4. **回归**：`TMPDIR=/mnt/tmp`、`make -j6`；最终 `test_csc.sh` 不得退化（`H_RC=0`/`O_RC=0`）。
-5. **收尾**：清理 DBG/诊断打印（`vm_mmap.c`/`vm_fault.c`/`appdomain.cpp`/`ceemain.cpp`/
-   `stubs/run_host.c` 等）、同步 `patch_sscli_hdrs.py`（幂等）、更新 §六新增 S577 完成行、
-   备份可用盘（`build/boot_w77_ok.jlfs` 等）、推送 `origin main` + `alloc main`。
+3. **回归**：`TMPDIR=/mnt/tmp`、`make -j6`；最终 `test_csc.sh` 不得退化（`H_RC=0`/`O_RC=0`）。
+4. **收尾**：清理 DBG/诊断打印（`vm_mmap.c`/`vm_fault.c`/`appdomain.cpp`/`ceemain.cpp`/
+   `stubs/run_host.c` 等）、同步 `patch_sscli_hdrs.py`（幂等）、备份可用盘
+   （`build/boot_w77_ok.jlfs` 等）、推送 `origin main` + `alloc main`。
+   - 文档收敛（用户明确要求）：**已完成**任务在 `RESUME-TASK.md` §六只写一行概要并链接
+     `TASKDETAILS.md#s577`（格式同 line126），正文全文追加进 `TASKDETAILS.md#s577`；
+     `RESUME-TASK.md` 只保留**唯一未完成任务** `### ★ S577` 的正文全文与细节；最终完成时
+     确保 `RESUME-TASK.md` 只有一个恢复任务入口（不再并存多个 ★ 入口/进行中与已完成入口）。
 
 #### C. 关键坑与约束（恢复必读）
 

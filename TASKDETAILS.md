@@ -13,7 +13,7 @@
 
 ## 目录
 
-- **近期任务（2026-12-15 ~ 2026-12-20）**：[S577](#s577) · [S576](#s576) · [S575](#s575) · [S574](#s574)
+- **近期任务（2026-12-15 ~ 2026-12-21）**：[S577](#s577) · [S576](#s576) · [S575](#s575) · [S574](#s574)
 - **2026-12-11 ~ 2026-12-15**：[S573](#s573) · [S572](#s572) · [S567](#s567) · [S566](#s566) · [S565](#s565) · [S564](#s564) · [S563](#s563) · [S562](#s562) · [S561](#s561) · [S556](#s556) · [S557](#s557)
 - **工具链 / 客户机自举（2026-12-11）**：[S554](#s554) · [S553](#s553) · [S552](#s552) · [S551](#s551) · [S550](#s550) · [S549](#s549) · [S548](#s548)
 - **历史快照**：[一、当前状态（S506 ~ S547 提交流水）](#status) · [二、下一步（S554 暂停点）](#next-steps)
@@ -22,21 +22,22 @@
 
 ---
 
-# 第一部分：近期任务详情（2026-12-11 ~ 2026-12-20）
+# 第一部分：近期任务详情（2026-12-11 ~ 2026-12-21）
 
 ## S577
 
 **S577（进行中）：在 BSD45 客机内运行 `hello.exe`（托管运行时，2026-12-20 新立）**
 
 > 恢复入口（完整现场、未完成清单、坑与约束）仍在 [`RESUME-TASK.md`](RESUME-TASK.md) 文末 `★ S577`；
-> 本小节只记录本阶段**已完成**的 S577-1..4 正文。
+> 本小节只记录本阶段**已完成**的 S577-1..5 正文。
 
-### 已完成（S577-1..4，均已提交入库，2026-12-20）
+### 已完成（S577-1..5，均已提交入库，2026-12-20 ~ 2026-12-21）
 
 - S577-1：从 4.4BSD-Lite2 源码包定位并导入 `gdb-4.7.LBL`（自带 i386 BSD 目标 `i386-tdep.c`/`i386bsd-tdep.c`/`i386b-nat.c`/`config/i386bsd.m[t/h]`，原后端依赖 PT_READ_U/`struct user`/`-lkvm`）到 `rootfs_overlay/usr/gdb-4.7.LBL`（978 文件、15 MB）；确认 4.4BSD-Lite2 无独立 lex 源码（只有 `contrib/flex-2.5.2`，未采用 flex 换 lex）（`e98cee6`，2026-12-20）
 - S577-2：按用户提供的 4.3BSD-Reno 源码（桌面 `reno-src-main.zip`）把 `old/lex`（经典 lex，含 `libln`，20 文件；不是 `pgrm/lex` 的 flex）移植到 `rootfs_overlay/usr/lex`（未编译、仅入库）；同提交实现 BSD45 内核 `ptrace(2)`：`sys_process.c` 重写（PT_TRACE_ME/READ_I/READ_D/WRITE_I/WRITE_D/CONTINUE/STEP/KILL/DETACH/GETREGS/SETREGS，精确非对齐 4 字节读写 + COW 物理回退）、`kern_syscall.c` syscall 26、`kern_sig.c` `ptrace_stop_current`/`ptrace_trap`、`trap.c`/`kern_exec.c`/`kern_exit.c` wait4 停止上报、`kprocess.h` 字段、`machine/ptrace.h` 33/34；libc `ptrace()` 真调用，`build_bsdtools_guest.ps1` 补 `wait.c`/`waitpid.c` 到 libc 子集并修 ucrt64 `ar` 路径崩溃（`libc.a` 216,760 B/131 成员）；`gdb/i386b-nat.c` 改写为 PT_GETREGS/PT_SETREGS；新增 `tools/jlfs_addtree.py`（批量把整棵目录树写进 JLFS，自动建目录、跳过断链）；客机 w96 冒烟（`/edg30/test_ptrace.c`）通过：int3→SIGTRAP 停止、GETREGS 16 寄存器、PT_READ_I 读断点字节 0xcc、PT_WRITE_D 写回 NOP、SETREGS、CONTINUE 后子进程退出 0（`0d63450`，2026-12-20）
 - S577-3：gdb-4.7 按 `i386-unknown-bsd` 配置（旧式 configure 在宿主 Git Bash 生成 Makefile；`gdb/config/i386bsd.mt` 去 `-DKERNELDEBUG`/`-lkvm`；`bfd/config/i386-bsd.mt` 增 `SELECT_VECS='&elf_little_vec,&i386bsd_vec,&trad_core_vec'`/`TDEPFILES= i386bsd.o elf.o`/`cpu-i386.o` 使 bfd 能读 BSD45 ELF32 而非只有 a.out；生成的 `Makefile`/`config.status`/`xm.h`/`tm.h`/`nm.h` 已入库）；修客机 make 两处 bug（后缀规则 `.c.o` 把 `%.o` 写成 `%o` 致 `version..c`→改 `%.o`；空 recipe 规则 `.always.` 应视为满足）并重编 `/bin/make`（161,508 B）/ISO；新增客机脚本 `run_gdb_build.sh`（内置 `TMPDIR=/mnt/tmp`）（`63db86b`，2026-12-20）
 - S577-4：S577 现场快照入库（CLR 最小 host `stubs/run_host.c`、FJIT `makefile.fjit`/`fjit/`/`tools/prep_fjit_asm.py`、`makefile.clr`、`tools/patch_sscli_hdrs.py`、mmap/fault 诊断打印与 `run_w57..w99.sh`），保留 gdb 调试前的完整工作树供新机器续跑（`151d9c2`，2026-12-20）
+- S577-5：在客机内编出并验证 gdb-4.7（P0 完成）：移植 4.4BSD-Lite2/Reno 的 POSIX 文本工具 `sed`/`grep`/`awk`/`sort`/`uniq` 到 `rootfs_overlay/usr/{sed,grep,awk,sort,uniq}` 并编成静态 guest ELF32（`build_bsdtools_posix.ps1`、`rootfs_overlay/usr/bin/{sed,grep,awk,sort,uniq}`、`build_iso.ps1` 拷成 `SED/AWK/SORT/UNIQ.ELF`）；补客机 libc/头文件（`varargs.h`、`sys/iotty.h`、`sys/ttdef.h`、`sys/{termios,ttychars,param,ioctl}.h`，`stage_guest_headers.ps1` 加 `netinet` 与 `termios.h`）；gdb `xinit.c` 增加 `elfread` 初始化及 termcap/ctype/termios/网络/libc 桩，修 gdb/bfd/readline/mmalloc 构建配置与 `run_gdb_build.sh`（清理旧归档 + 预生成 `needed-list`/`config.h`）；修客机 make 对“仅有依赖列表的显式规则”不搜索隐式规则（`rootfs_overlay/usr/make/make.c`，重编 `/bin/make`）；修 `kern_exec.c` 中 traced vfork 子进程 exec 的 SIGTRAP 顺序（先唤醒 vfork 父进程再停止）；新增 `tools/jlfs_put.py`、`tools/vm_pipe_recover.py`、`run_w99.sh` 全量重建脚本与 `makefile.fjit` 汇编路径修复。客机实测 `/mnt/edg30/gdb-4.7.LBL/gdb/gdb --version` 正常；对带 `-g` 的 `gt` 程序验证 `break add`/`run` 停在 `add`、`bt` 显示 `add`/`main`/`start`、`info registers` 与 `x/4x $esp` 正常（日志 `build/vm148_verify.log`）；`print x` 因客机 ld 的 ELF 输出只写全局符号、无 `.stab` 局部变量表而不可用（函数级符号足够 CLR 崩溃定位，不阻塞主线）（`025017ba`，2026-12-21）
 
 ---
 
