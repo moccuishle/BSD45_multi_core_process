@@ -44,6 +44,46 @@ FIXUPS = {
     'MethodDesc_m_wSlotNumber': '0',
 }
 
+# On the original SSCLI Unix build pal_mstypes.h mapped __stdcall/__fastcall to
+# GCC's __attribute__((stdcall)), so the GAS helpers below pop their arguments
+# with `ret $N`.  The EDG/guest-gcc build treats __stdcall/__fastcall as empty
+# (pal_mstypes.h), so every C caller uses cdecl and cleans the arguments
+# itself.  These helpers are called from C/C++ (directly or via the function
+# pointers in util.hpp), so a callee `ret $N` unbalances ESP by N bytes at
+# every call.  Keep their stack-argument loads and turn the return into plain
+# cdecl `ret`.
+CDECL_FUNCS = {
+    'asmhelpers.s': {
+        'GetSpecificCpuFeaturesAsm',
+        'OrMaskUP', 'AndMaskUP', 'ExchangeUP', 'ExchangeAddUP',
+        'CompareExchangeUP', 'IncrementUP', 'DecrementUP',
+        'OrMaskMP', 'AndMaskMP', 'ExchangeMP', 'ExchangeLongMP8b',
+        'CompareExchangeMP', 'CompareExchangeLongMP8b',
+        'ExchangeAddMP', 'ExchangeAddLongMP8b',
+        'IncrementMP', 'IncrementLongMP8b', 'DecrementMP', 'DecrementLongMP8b',
+        'HelperMethodFrameRestoreState',
+        'setFPReturn', 'getFPReturn',
+        'CallDescrWorker', 'CallDescrWorkerInternal',
+    },
+    'gmsasm.s': {
+        'LazyMachStateCaptureState',
+    },
+}
+
+# C++ functions declared __stdcall/__fastcall are compiled cdecl by EDG+guest
+# gcc for the same reason, so asm callers must clean the stack after the call
+# instead of relying on the callee's `ret $N`.
+CALL_CLEANUPS = {
+    'asmhelpers.s': {
+        'StubRareEnableWorker': 4,
+        'StubRareDisableHRWorker': 8,
+        'StubRareDisableTHROWWorker': 8,
+        'StubRareDisableRETURNWorker': 8,
+        'TlsGetValue': 4,
+        'UMThunkStubRareDisableWorker': 12,
+    },
+}
+
 
 def find_cpp():
     env = os.environ.get('CPP')
@@ -92,6 +132,33 @@ def main():
                     out.append(seg)
                 else:
                     out.append('    ' + seg)
+        text = '\n'.join(out) + '\n'
+        cdecl = CDECL_FUNCS.get(fn, set())
+        if cdecl:
+            out2 = []
+            cur = None
+            for line in out:
+                if line.endswith(':'):
+                    lab = line[:-1]
+                    if not (lab.startswith('L') or lab.startswith('.L')):
+                        base = lab[1:] if lab.startswith('_') else lab
+                        cur = base if base in cdecl else None
+                elif cur and re.match(r'^ret\s+\$[0-9a-fA-Fx]+$', line.strip()):
+                    line = '    ret'
+                out2.append(line)
+            out = out2
+        cleanups = CALL_CLEANUPS.get(fn, {})
+        if cleanups:
+            out2 = []
+            call_re = re.compile(r'^\s*call\s+_?([A-Za-z_][\w]*)\s*$')
+            for i, line in enumerate(out):
+                out2.append(line)
+                m = call_re.match(line)
+                if m and m.group(1) in cleanups:
+                    add = '    add     $%d, %%esp' % cleanups[m.group(1)]
+                    if i + 1 >= len(out) or out[i + 1] != add:
+                        out2.append(add)
+            out = out2
         text = '\n'.join(out) + '\n'
         bad = [l for l in out if ';' in l or re.search(r'\w\s+:', l)]
         if bad:
