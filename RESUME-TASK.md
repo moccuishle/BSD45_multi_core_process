@@ -70,8 +70,7 @@
   S576 客机内 CLR 全量链接与 C# 编译器链路（`TASKDETAILS.md#s576`）、S575 客机内 SSCLI PAL
   构建链（`#s575`）、S577 已完成前置 S577-1..6（`#s577`：gdb-4.7/lex 源码入库、内核 `ptrace(2)`
   客机冒烟通过、gdb i386 配置、bfd ELF32 目标、客机 make 修复、客机内编出并验证 gdb-4.7
-  `break/run/bt/info registers/x`，`025017ba`；i386 GAS helper cdecl/栈平衡修正入
-  `prep_guest_asm.py`，`33399095`）。
+  `break/run/bt/info registers/x`，`025017ba`；i386 GAS helper cdecl/栈平衡修正入 `prep_guest_asm.py`，`33399095`）。
 - 范围口径：客户机内编译内核、`mkfs.jlfs` 都已做；ISO 打包只在宿主侧做（`build_iso.ps1`；
   VMware 用数据盘 `build\boot.jlfs`，由 `build\boot.vmdk` 指向）。
   **硬约束：所有客机编译必须在 BSD45 客机内完成**（宿主只负责构建内核/ISO/打包 JLFS 盘与驱动 VM）。
@@ -81,8 +80,7 @@
 只做文末 `### ★ S577` 列出的未完成项：gdb-4.7 已在客机内编出并验证（S577-5），CLR 崩溃根因
 已定位为 i386 GAS helper 与 EDG/客机 gcc 的 cdecl/stdcall ABI 不匹配（S577-6）；等当前客机内
 全量重建跑到终点后，停 VM 备份盘并注入已预展开的 `asmhelpers.s`/`jithelp.s`/`gmsasm.s`，
-重编汇编对象、重链接 `/mnt/tmp/runtime_wks`，再用 gdb 验证并继续修 CLR 运行时，最终让
-`/mnt/tmp/hello.exe` 在 BSD45 客机内执行，打印 `Hello from BSD45 C#` 并退出 0。
+重编汇编对象、重链接 `/mnt/tmp/runtime_wks`，再用 gdb 验证并继续修 CLR 运行时，最终让 `/mnt/tmp/hello.exe` 在 BSD45 客机内执行，打印 `Hello from BSD45 C#` 并退出 0。
 
 ### 三、构建与验证（判据）
 
@@ -200,10 +198,11 @@ bash tools/check-x86-coupling.sh   # 必须 9 项 PASS / coupling gate: OK
   （EDG `cfe` → EDG C++ 运行时 → PAL → `makefile.clr` utilcode/vm → wave1/more → vm/i386 →
   wave2 → FJIT → `run_host` → `link_cee.sh` → 最终链接 `/mnt/tmp/runtime_wks`）
   并注入客机；日志 `build/vm155_rebuild.log`，各阶段日志 `/mnt/tmp/rb_*.log`。
-  **2026-12-21 05:52 状态**：后台全量重建仍在运行，日志已输出
-  `RB_EDG/EDG_RC=0`、`RB_RT/RT_RC=0`、`RB_PAL/PAL_RC=0`、`RB_CLR/CLR_RC=0`、`RB_MORE`；
+  **2026-12-21 05:53 状态**：后台全量重建仍在运行，日志已输出
+  `RB_EDG/EDG_RC=0`、`RB_RT/RT_RC=0`、`RB_PAL/PAL_RC=0`、`RB_CLR/CLR_RC=0`、`RB_MORE/MORE_RC=2`、`RB_I386`；
   不要暂停或重跑该任务（`tools/vm_pipe_run.py` 后台命令仍在等 `REBUILD_DONE`）。注意
-  `make -k` 下 `CLR_RC=0` 仍需在 VM 停止后回读 `/mnt/tmp/rb_clr.log` 与对象数核实。
+  `MORE_RC=2` 与 `CLR_RC=0`（`make -k`）需在 VM 停止后回读 `/mnt/tmp/rb_more.log`/`rb_clr.log`
+  与对象数核实（`makefile.more` 用盘上旧宏版 `.s`，失败在预期内）。
   恢复时先确认 `runtime_wks` 是否已生成、查看 `build/vm155_rebuild.log` 及各阶段日志；
   若需继续，在客机内按失败阶段增量重跑（或 `sh /mnt/edg30/run_w99.sh`）。随后还需用
   `build_wave3.sh`/`link_csc.sh` 重建 `csc_wks`、用 `test_csc.sh` 生成 `/mnt/tmp/hello.exe`，
