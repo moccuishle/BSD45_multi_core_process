@@ -186,6 +186,17 @@ $wcb = Join-Path $ud "wc.elf"
 if (Test-Path $wcb)   { Copy-Item $wcb   "$isodir\bin\WC.ELF"    -Force }
 $grepb = Join-Path $ud "grep.elf"
 if (Test-Path $grepb) { Copy-Item $grepb "$isodir\bin\GREP.ELF"  -Force }
+# S577: POSIX text tools subset ported from 4.4BSD-Lite2 / 4.3BSD-Reno for
+# gdb-4.7's Makefiles (sed/awk/regex-grep/sort/uniq).  Built by
+# build_bsdtools_posix.ps1; bare names resolve via isofs upper+".ELF".
+$sedb = Join-Path $ud "sed.elf"
+if (Test-Path $sedb)  { Copy-Item $sedb  "$isodir\bin\SED.ELF"   -Force }
+$awkb = Join-Path $ud "awk.elf"
+if (Test-Path $awkb)  { Copy-Item $awkb  "$isodir\bin\AWK.ELF"   -Force }
+$sortb = Join-Path $ud "sort.elf"
+if (Test-Path $sortb) { Copy-Item $sortb "$isodir\bin\SORT.ELF"  -Force }
+$uniqb = Join-Path $ud "uniq.elf"
+if (Test-Path $uniqb) { Copy-Item $uniqb "$isodir\bin\UNIQ.ELF"  -Force }
 $headb = Join-Path $ud "head.elf"
 if (Test-Path $headb) { Copy-Item $headb "$isodir\bin\HEAD.ELF"  -Force }
 $tailb = Join-Path $ud "tail.elf"

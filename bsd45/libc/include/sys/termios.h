@@ -243,5 +243,5 @@ __END_DECLS
 #endif /* !_SYS_TERMIOS_H_ */
 
 #ifndef _POSIX_SOURCE
-#include <sys/ttydefaults.h>
+#include <sys/ttdef.h>
 #endif

@@ -3,7 +3,7 @@
 #undef vprintf
 int
 vprintf (format, ap)
-     char *format;
+     const char *format;
      va_list ap;
 {
   return vfprintf (stdout, format, ap);

@@ -63,7 +63,7 @@
 #include "remote.h"
 
 #include "wait.h"
-#include <a.out.h>
+#include <nlist.h>
 #include <sys/types.h>
 #include <sys/file.h>
 #include <sys/socket.h>

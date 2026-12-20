@@ -1,4 +1,4 @@
-# stage_guest_headers.ps1 - S574: put a usable /usr/include view into the live ISO.
+﻿# stage_guest_headers.ps1 - S574: put a usable /usr/include view into the live ISO.
 #
 # Why this exists
 #   Until now the guest had the 4.5BSD toolchain in /usr/bin but no headers, so
@@ -40,6 +40,7 @@ New-Item -ItemType Directory -Force -Path $Dest | Out-Null
 Copy-View $incs $Dest $null
 Copy-View (Join-Path $incs "sys") (Join-Path $Dest "sys") $null
 Copy-View (Join-Path $incs "net") (Join-Path $Dest "net") $null
+Copy-View (Join-Path $incs "netinet") (Join-Path $Dest "netinet") $null
 Copy-View (Join-Path $incs "arpa") (Join-Path $Dest "arpa") $null
 $mach = if ($Arch -eq "amd64") { "amd64" } else { "i386" }
 Copy-View (Join-Path $incs ("machine\" + $mach)) (Join-Path $Dest "machine") $null
@@ -54,7 +55,7 @@ if ($Arch -ne "amd64") {
 # 4.4BSD keeps the real definitions of these two in sys/; the historical
 # top-level names still have to exist because programs (and ANSI C) include
 # them unqualified.
-foreach ($pair in @(@("errno.h", "sys/errno.h"), @("fcntl.h", "sys/fcntl.h"))) {
+foreach ($pair in @(@("errno.h", "sys/errno.h"), @("fcntl.h", "sys/fcntl.h"), @("termios.h", "sys/termios.h"))) {
     $p = Join-Path $Dest $pair[0]
     if (!(Test-Path $p)) {
         $body = "/* staged by tools/stage_guest_headers.ps1: real definitions live in " +

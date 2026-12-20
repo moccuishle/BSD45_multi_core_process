@@ -2186,7 +2186,12 @@ build_graph(const char *target, const char *parent, int depth)
 	exists = (stat(target, &st) == 0);
 	r = rule_find(target);
 	stem = NULL;
-	if (r == NULL) {
+	/* BSD45 S577: GNU make still searches the pattern/suffix rules when the
+	 * explicit rule is only a dependency list (ncmds == 0), e.g. gdb's
+	 * generated "blockframe.o : blockframe.c ..." lines.  Without this the
+	 * implicit .c.o rule never fires. */
+	if (r == NULL || (r->ncmds == 0 && strchr(r->target, '%') == NULL && !r->phony)) {
+		Rule *orig = r;
 		for (pr = rules; pr != NULL; pr = pr->next) {
 			if (strchr(pr->target, '%') == NULL || pr->ncmds == 0)
 				continue;
@@ -2196,6 +2201,7 @@ build_graph(const char *target, const char *parent, int depth)
 				break;
 			}
 		}
+		if (r == orig) stem = NULL;
 	}
 	if (r == NULL && !exists) {
 		fprintf(stderr, "make: *** No rule to make target `%s'", target);

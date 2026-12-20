@@ -27,6 +27,6 @@ struct ttychars {
 	char	tc_lnextc;	/* literal next character */
 };
 #ifdef USE_OLD_TTY
-#include <sys/ttydefaults.h>	/* to pick up character defaults */
+#include <sys/ttdef.h>	/* to pick up character defaults */
 #endif
 #endif /* !_SYS_TTYCHARS_H_ */

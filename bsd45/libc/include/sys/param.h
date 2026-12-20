@@ -21,7 +21,8 @@
  * MAXCOMLEN should be >= sizeof(ac_comm) (see <acct.h>)
  * MAXLOGNAME should be >= UT_NAMESIZE (see <utmp.h>)
  */
-#include <sys/syslimits.h>
+/* BSD45: <limits.h> inlines the syslimits.h names (8.3 ISO) */
+#include <limits.h>
 
 #define	MAXCOMLEN	16		/* max command name remembered */
 #define	MAXINTERP	32		/* max interpreter file name length */

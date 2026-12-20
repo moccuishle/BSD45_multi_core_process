@@ -98,17 +98,19 @@ BFD_LIBS = libbfd.o opncls.o bfd.o archive.o targets.o cache.o \
 #	coff-z8k.o coff-we32k.o i386bsd.o
 BFD_BACKENDS = aout32.o stab-syms.o sunos.o
 
-OPTIONAL_BACKENDS = trad-core.o
+OPTIONAL_BACKENDS =
 
 #### host and target dependent Makefile fragments come in here.
-# Target:  Intel 386 running BSD45 (ELF32), plus i386bsd a.out and trad-core.
+# Target:  Intel 386 running BSD45 (ELF32), plus i386bsd a.out.
+# BSD45 S577: trad-core.o dropped - it reads host <sys/user.h> (kernel-private
+# resourcevar.h/signalvar.h/vm/vm.h are not staged into the guest /usr/include).
 TDEFAULTS = -DDEFAULT_VECTOR=elf_little_vec \
 	-DSELECT_ARCHITECTURES=bfd_i386_arch \
-	-DSELECT_VECS='&elf_little_vec,&i386bsd_vec,&trad_core_vec'
+	-DSELECT_VECS='&elf_little_vec,&i386bsd_vec'
 TDEPFILES= i386bsd.o elf.o
 BFD_MACHINES = cpu-i386.o
-HDEFINES=-DTRAD_CORE
-HDEPFILES=trad-core.o
+HDEFINES=
+HDEPFILES=
 ###
 
 FLAGS_TO_PASS = \

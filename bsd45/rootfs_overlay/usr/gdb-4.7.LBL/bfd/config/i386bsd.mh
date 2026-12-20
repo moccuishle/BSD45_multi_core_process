@@ -1,2 +1,3 @@
-HDEFINES=-DTRAD_CORE
-HDEPFILES=trad-core.o
+# BSD45 S577: no trad-core.o (needs host <sys/user.h> kernel-private headers).
+#HDEFINES=-DTRAD_CORE
+#HDEPFILES=trad-core.o

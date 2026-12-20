@@ -549,7 +549,7 @@ DESCRIPTION
 void
 psignal (signo, message)
   unsigned signo;
-  char *message;
+  const char *message;
 {
   if (signal_names == NULL)
     {

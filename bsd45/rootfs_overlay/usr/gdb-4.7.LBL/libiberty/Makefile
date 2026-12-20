@@ -87,7 +87,7 @@ NEEDED_LIST = lneeded-list
 # library (in addition to the REQUIRED_OFILES and EXTRA_OFILES).
 # A configuration may override this with a fixed list a object files
 # names (hard to maintain), or some other way to generate a list.
-HOST_OFILES=`cat needed-list`
+HOST_OFILES = $(shell cat needed-list)
 
 # Extra targets that the top-level target depends on.
 # Specifically, what needs to be made before HOST_OFILES can be used.
@@ -198,22 +198,10 @@ dummy.o: $(srcdir)/dummy.c
 errors: dummy.o $(EXTRA_OFILES)
 	-($(CC) -o dummy $(LDFLAGS) dummy.o $(EXTRA_OFILES) $(LOADLIBES)) >errors 2>&1 || true
 
-$(HOST_OFILES) $(REQUIRED_OFILES) : config.h
 
-RULE1 = $(TARGETLIB)
-$(RULE1): $(REQUIRED_OFILES) $(DO_ALSO) .always.
-	@$(MAKE) RULE1=not-used RULE2=$(TARGETLIB) \
-	     HOST_OFILES="$(HOST_OFILES)" \
-	    "CC=$(CC)" "CFLAGS=$(CFLAGS)" \
-	    "AR=$(AR)" "AR_FLAGS=$(AR_FLAGS)" "RANLIB=$(RANLIB)" \
-	    "XTRAFLAGS=$(XTRAFLAGS)"
-
-# Rule invoked by recursive make in $(RULE1).
-RULE2 = not-used
-$(RULE2): $(REQUIRED_OFILES) $(HOST_OFILES)
+$(TARGETLIB): $(REQUIRED_OFILES) $(HOST_OFILES) $(DO_ALSO)
 	rm -rf $(TARGETLIB)
-	$(AR) $(AR_FLAGS) $(TARGETLIB) \
-	  $(REQUIRED_OFILES) $(HOST_OFILES)
+	$(AR) $(AR_FLAGS) $(TARGETLIB) $(REQUIRED_OFILES) $(HOST_OFILES)
 	$(RANLIB) $(TARGETLIB)
 
 .always.:

@@ -481,17 +481,21 @@ exec_image(const char *path, unsigned uargv, unsigned uenvp, struct sysregs *r)
 	tf_sp(r) = esp;
 	tf_ret(r) = 0;
 	/* S577/gdb: a traced process stops with SIGTRAP right after execve so
-	 * the debugger can read the new image/symbols before it runs. */
-	if (cur->uk_ptrace && !cur->uk_vfork_child)
-		ptrace_stop_current(r, SIGTRAP);
+	 * the debugger can read the new image/symbols before it runs.
+	 * A traced vfork child (gdb's fork_inferior uses vfork and expects two
+	 * exec traps: /bin/sh, then the target) must wake its vfork parent
+	 * first so the debugger returns from vfork() and can wait4() the stop. */
 	if (cur->uk_vfork_child) {
 		struct process *pp = proc_find(cur->uk_ppid);
+		int traced = cur->uk_ptrace;
 
 		cur->uk_vfork_child = 0;
 		if (pp != 0 && pp->uk_state == P_BLOCKED && pp->uk_vfork_wait) {
 			pp->uk_vfork_wait = 0;
 			tf_ret(&pp->uk_regs) = cur->uk_pid;
 			proc_wake(pp);
+			if (traced)
+				ptrace_stop_current(r, SIGTRAP);
 			cur->uk_regs = *r;
 			cur->uk_state = P_RUN;
 			/*
@@ -553,7 +557,11 @@ exec_image(const char *path, unsigned uargv, unsigned uenvp, struct sysregs *r)
 				hal_kernel_stack_set(cur_thread->t_stack_top);
 				resume_user(pp->uk_pd, &pp->uk_regs);
 			}
+		} else if (traced) {
+			ptrace_stop_current(r, SIGTRAP);
 		}
+	} else if (cur->uk_ptrace) {
+		ptrace_stop_current(r, SIGTRAP);
 	}
 	return (0);
 }

@@ -48,7 +48,7 @@ $(BUILD)/%.o: $(CLR)/%.cpp | mkdirb
 	TMPDIR=/mnt/tmp $(CC) $(GCFLAGS) -c $$t -o $@ > $@.gcc.log 2>&1 || { /bin/rm -f $@ $$t; exit 1; }; \
 	/bin/rm -f $$t $$t.clr.log $@.gcc.log
 
-$(BUILD)/fjit/x86fjitasm.o: /mnt/edg30/x86fjitasm.s | mkdirb
+$(BUILD)/fjit/x86fjitasm.o: /mnt/edg30/fjit/x86fjitasm.s | mkdirb
 	@TMPDIR=/mnt/tmp $(CC) -c $< -o $@ > $@.as.log 2>&1 || { /bin/rm -f $@; exit 1; }
 
 .PHONY: all
