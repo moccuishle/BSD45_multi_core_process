@@ -79,8 +79,7 @@
 
 只做文末 `### ★ S577` 列出的未完成项：gdb-4.7 已在客机内编出并验证（S577-5），CLR 崩溃根因
 已定位为 i386 GAS helper 与 EDG/客机 gcc 的 cdecl/stdcall ABI 不匹配（S577-6）；等当前客机内
-全量重建跑到终点后，停 VM 备份盘并注入已预展开的 `asmhelpers.s`/`jithelp.s`/`gmsasm.s`，
-重编汇编对象、重链接 `/mnt/tmp/runtime_wks`，再用 gdb 验证并继续修 CLR 运行时，最终让 `/mnt/tmp/hello.exe` 在 BSD45 客机内执行，打印 `Hello from BSD45 C#` 并退出 0。
+全量重建跑到终点后，停 VM 备份盘并注入已预展开的 `asmhelpers.s`/`jithelp.s`/`gmsasm.s`，重编汇编对象、重链接 `/mnt/tmp/runtime_wks`，再用 gdb 验证并继续修 CLR 运行时，最终让 `/mnt/tmp/hello.exe` 在 BSD45 客机内执行，打印 `Hello from BSD45 C#` 并退出 0。
 
 ### 三、构建与验证（判据）
 
