@@ -1829,7 +1829,8 @@ tcb_runnable(struct kthread *t)
 		return (0);
 	p = t->t_proc;
 	if (p->uk_state == P_FREE || p->uk_state == P_ZOMBIE ||
-	    p->uk_state == P_ALLOC || p->uk_state == P_EXITING)
+	    p->uk_state == P_ALLOC || p->uk_state == P_EXITING ||
+	    p->uk_state == P_STOPPED)
 		return (0);
 	if (p->uk_state == P_BLOCKED && p->uk_p_nthreads <= 1)
 		return (0);

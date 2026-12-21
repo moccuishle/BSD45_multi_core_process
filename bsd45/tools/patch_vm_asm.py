@@ -40,9 +40,9 @@ for _fn in ('asmhelpers.s', 'jithelp.s', 'gmsasm.s'):
 # MASM had explicit dword/qword ptr; the GNU .s dropped the size suffix and
 # gas 1.38 then matches no template ("operands given don't match...").
 EDITS['asmhelpers.s'] += [
-    ("    fst     (%esp)\n", "    fsts    (%esp)\n"),
-    ("    fstp    (%esp)\n", "    fstpl   (%esp)\n"),
-    ("    fld     4(%esp)\n", "    fldl    4(%esp)\n"),
+    ("    fst     (%esp)", "    fsts    (%esp)"),
+    ("    fstp    (%esp)", "    fstpl   (%esp)"),
+    ("    fld     4(%esp)", "    fldl    4(%esp)"),
 ]
 
 def main():

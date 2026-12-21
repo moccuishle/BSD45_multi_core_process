@@ -9,6 +9,10 @@
  * runtime brings those features up.
  */
 
+/* ---- S577: kernel syscall entry points used by select() ---- */
+extern int __syscall0(int n);
+extern int __syscall3(int n, int a, int b, int c);
+
 /* ---- process / libc gaps ---- */
 int socket(int a, int b, int c) { return -1; }
 int bind(int s, void *addr, int len) { return -1; }
@@ -30,7 +34,140 @@ void *gethostbyaddr(const char *addr, int len, int type) { return (void *)0; }
 unsigned int inet_addr(const char *cp) { return 0xffffffffu; }
 int h_errno = 0;
 
-int select(int nfds, void *r, void *w, void *e, void *tv) { return -1; }
+/*
+ * S577: real select() on top of kernel syscall 470 (fd_poll) and 430
+ * (getticks).  PAL's WaitForMultipleObjects/ThreadWait polls its per-thread
+ * blocking pipe through fakepoll.c -> select(); returning -1 here made the
+ * debugger helper thread think every wait timed out, so it entered
+ * SuspendComplete -> SendSyncCompleteIPCEvent and blocked forever waiting for
+ * a managed debugger that does not exist.
+ */
+static int
+xfd_isset(void *set, int fd)
+{
+    unsigned char *p = (unsigned char *)set;
+    if (!set)
+        return 0;
+    return (p[fd >> 3] & (1 << (fd & 7))) != 0;
+}
+
+static void
+xfd_clr(void *set, int fd)
+{
+    unsigned char *p = (unsigned char *)set;
+    p[fd >> 3] &= (unsigned char)~(1 << (fd & 7));
+}
+
+/* Return number of ready fds; clear non-ready bits when clear != 0. */
+static int
+xfd_scan(int nfds, void *r, void *w, int clear)
+{
+    int fd, nready = 0;
+
+    for (fd = 0; fd < nfds; fd++) {
+        int rr = xfd_isset(r, fd);
+        int ww = xfd_isset(w, fd);
+        int rdy = 0, q;
+
+        if (rr) {
+            q = __syscall3(470, fd, 1, 0);
+            if (q < 0)
+                return -1;
+            if (q > 0)
+                rdy = 1;
+            else if (clear)
+                xfd_clr(r, fd);
+        }
+        if (ww) {
+            q = __syscall3(470, fd, 2, 0);
+            if (q < 0)
+                return -1;
+            if (q > 0)
+                rdy = 1;
+            else if (clear)
+                xfd_clr(w, fd);
+        }
+        if (rdy)
+            nready++;
+    }
+    return nready;
+}
+
+int select(int nfds, void *r, void *w, void *e, void *tv)
+{
+    int nready, infinite, nbits = 0, only_fd = -1, only_rw = 0, fd;
+    unsigned int timeout_ms = 0, ticks = 0, start = 0, now;
+
+    (void)e;
+    if (nfds < 0)
+        return -1;
+    if (nfds > 16384)
+        nfds = 16384;
+    if (tv == 0)
+        infinite = 1;
+    else {
+        unsigned int sec = ((unsigned int *)tv)[0];
+        unsigned int usec = ((unsigned int *)tv)[1];
+        timeout_ms = sec * 1000u + usec / 1000u;
+        infinite = 0;
+        ticks = (timeout_ms + 9u) / 10u;
+    }
+    for (fd = 0; fd < nfds; fd++) {
+        if (xfd_isset(r, fd)) {
+            nbits++;
+            only_fd = fd;
+            only_rw = 1;
+        }
+        if (xfd_isset(w, fd)) {
+            nbits++;
+            only_fd = fd;
+            only_rw = 2;
+        }
+    }
+    if (nbits == 0) {
+        if (infinite || timeout_ms == 0)
+            return 0;
+        start = (unsigned int)__syscall0(430);
+        for (;;) {
+            now = (unsigned int)__syscall0(430);
+            if (now - start >= ticks)
+                return 0;
+            __syscall3(444, 0, 0, 0);
+        }
+    }
+    nready = xfd_scan(nfds, r, w, 0);
+    if (nready < 0)
+        return -1;
+    if (nready > 0)
+        return xfd_scan(nfds, r, w, 1);
+    if (!infinite && timeout_ms == 0) {
+        (void)xfd_scan(nfds, r, w, 1);
+        return 0;
+    }
+    if (infinite && nbits == 1) {
+        int q = __syscall3(470, only_fd, only_rw, 1);
+        if (q < 0)
+            return -1;
+        return (q > 0) ? 1 : 0;
+    }
+    if (!infinite)
+        start = (unsigned int)__syscall0(430);
+    for (;;) {
+        nready = xfd_scan(nfds, r, w, 0);
+        if (nready < 0)
+            return -1;
+        if (nready > 0)
+            return xfd_scan(nfds, r, w, 1);
+        if (!infinite) {
+            now = (unsigned int)__syscall0(430);
+            if (now - start >= ticks) {
+                (void)xfd_scan(nfds, r, w, 1);
+                return 0;
+            }
+        }
+        __syscall3(444, 0, 0, 0);
+    }
+}
 int waitpid(int pid, int *status, int options) { return -1; }
 int sched_yield(void) { return 0; }
 int mkfifo(const char *path, int mode) { return -1; }

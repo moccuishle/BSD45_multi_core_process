@@ -62,6 +62,15 @@ extern int _CorExeMain2(void *pUnmappedPE, unsigned int cUnmappedPE,
 extern int EEDllMain__FPvUiT1(void *hInst, unsigned int dwReason, void *lpReserved);
 extern int write(int fd, const void *buf, unsigned int n);
 extern void *malloc(unsigned int n);
+/* S577: utilcode's GetExecutionEngine() cannot LoadLibrary("mscoree.dll")
+ * in this single static binary, so it falls back to UtilExecutionEngine whose
+ * ClrGetProcessExecutableHeap() returns NULL and ClrHeapAlloc() then calls
+ * HeapAlloc(NULL,...) -> NULL.  Debugger::LazyInit's first 0x70-byte
+ * allocation failed and threw OOM.  Bind the statically linked
+ * CExecutionEngine instance (IEE) before EEDllMain/_CorExeMain2 so
+ * GetEEMemoryManager() caches the real CLR memory manager instead. */
+extern void *IEE(void);
+extern void *g_pExecutionEngine;
 
 /* ---- realpath ----
  * extra_stubs.c inside cee_partial.o ships a placeholder returning NULL,
@@ -262,6 +271,10 @@ int main(int argc, char **argv)
         PAL_fprintf(PAL_get_stderr(0), "HOST: ptest %x %x %x\n",
                     0x11111111u, 0x22222222u, 0x33333333u);
     }
+    /* S577: install the real CExecutionEngine before anything in utilcode
+     * calls GetExecutionEngine()/GetEEMemoryManager(). */
+    g_pExecutionEngine = IEE();
+    LOG("HOST: bound CExecutionEngine\n");
     i = EEDllMain__FPvUiT1((void *)0, 1 /* DLL_PROCESS_ATTACH */, (void *)0);
     if (!i) {
         LOG("HOST: EEDllMain failed\n");

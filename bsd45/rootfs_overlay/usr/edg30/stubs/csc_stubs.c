@@ -214,6 +214,39 @@ __fixunsdfdi(double a)
     return m >> sh;
 }
 
+/* ---- __fixunssfdi: float -> unsigned long long (gcc 2.3.3 libgcc gap) ----
+ * Needed once the FJIT objects are linked into csc_wks (fjit.o calls it).
+ */
+u64
+__fixunssfdi(float a)
+{
+    union {
+        float f;
+        unsigned int w;
+    } u;
+    unsigned int frac;
+    int e;
+    u64 m;
+
+    u.f = a;
+    if (u.w & 0x80000000u)
+        return 0;                       /* negative */
+    if ((u.w & 0x7fffffffu) == 0)
+        return 0;
+    e = (int)((u.w >> 23) & 0xffu) - 127;
+    if (e < 0)
+        return 0;                       /* |a| < 1.0 */
+    if (e > 63)
+        return ~(u64)0;                 /* saturate */
+    frac = u.w & 0x7fffffu;
+    m = (u64)frac | 0x800000ULL;
+    if (e >= 23)
+        m <<= (e - 23);
+    else
+        m >>= (23 - e);
+    return m;
+}
+
 /* ---- _lfind (Win32 CRT linear search, used by alink assembly.cpp) ---- */
 void *
 _lfind(const void *key, const void *base, unsigned int *num,

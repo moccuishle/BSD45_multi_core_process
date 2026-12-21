@@ -285,6 +285,10 @@ struct kthread {
 	int		t_join_tid;	/* thread waiting in thread_join */
 	/* t_detached：内核字段 t_detached（类型 int） */
 	int		t_detached;
+	/* S577/gdb: thread parked because its process is stopped for ptrace;
+	 * ptrace_resume() wakes only TCBs with this marker, leaving threads
+	 * blocked on real waits (mutexes, pipes) asleep. */
+	int		t_ptrace_stop;
 	/* t_sigmask：内核字段 t_sigmask（类型 unsigned） */
 	unsigned	t_sigmask;	/* thread-directed blocked mask */
 	/* t_sig：t：信号编号 */

@@ -51,6 +51,9 @@ kthread_block_tcb(void *wchan)
 		return;
 	}
 	if (t != 0) {
+		if (cur != 0 && cur->uk_p_nthreads > 1)
+			printf("DBG KBLK tid=%d pid=%d sys=%u\n", t->t_tid,
+			    cur->uk_pid, kern_cur_sysno[cpu_id()]);
 		sched_unrunnable(t, KT_BLOCK);
 		t->t_wchan = wchan;
 	}
@@ -73,6 +76,9 @@ proc_wake(struct process *p)
 	 * concurrent wakeup really can land here) or one that is already gone.
 	 */
 	if (p->uk_state == P_FREE || p->uk_state == P_EXITING)
+		return;
+	/* A tracee parked for ptrace is resumed only by ptrace_resume(). */
+	if (p->uk_state == P_STOPPED)
 		return;
 	p->uk_state = P_RUN;
 	for (i = 0; i < nkthread; i++) {
@@ -379,6 +385,22 @@ thread_yield(struct sysregs *r)
 
 	if (cur_thread == 0)
 		return;
+	/*
+	 * S577/gdb: the process is stopped for ptrace.  A sibling that reaches
+	 * this safe point parks itself instead of resetting uk_state to P_RUN
+	 * (which used to clobber P_STOPPED and spin forever).
+	 */
+	if (cur->uk_state == P_STOPPED) {
+		if (cur_thread->t_tid == cur->uk_pid)
+			cur->uk_regs = *r;
+		else
+			cur_thread->t_regs = *r;
+		cur_thread->t_ptrace_stop = 1;
+		cur_thread->t_wchan = 0;
+		sched_unrunnable(cur_thread, KT_BLOCK);
+		proc_sched();
+		return;
+	}
 	if (cur_thread->t_tid == cur->uk_pid) {
 		cur->uk_regs = *r;
 		cur->uk_state = P_RUN;

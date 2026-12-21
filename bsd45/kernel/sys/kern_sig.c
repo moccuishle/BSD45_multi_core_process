@@ -257,17 +257,59 @@ void
 ptrace_stop_current(struct sysregs *r, int sig)
 {
 	struct process *p = cur, *pp;
-	int st;
+	struct kthread *st = 0;
+	int st_status, already;
 
 	if (p == 0)
 		return;
+	st = (cur_thread != 0 && cur_thread->t_proc == p) ? cur_thread : 0;
 	if (r != 0) {
 		/* A debug trap (single step) clears TF before stopping so the
 		 * process does not immediately trap again on continue. */
 		if (sig == SIGTRAP)
 			r->eflags &= ~0x100;
-		p->uk_regs = *r;
+		if (st != 0 && st->t_tid != p->uk_pid) {
+			st->t_regs = *r;
+			if (p->uk_state != P_STOPPED)
+				p->uk_ptrace_tid = st->t_tid;
+		} else {
+			p->uk_regs = *r;
+			if (p->uk_state != P_STOPPED)
+				p->uk_ptrace_tid = p->uk_pid;
+		}
 	}
+	already = (p->uk_state == P_STOPPED && p->uk_ptrace_tid != 0);
+	if (already) {
+		/*
+		 * S577/gdb: another thread of a tracee that is already stopped
+		 * trapped.  Keep its context in its own slot, park it, and do
+		 * not touch the stop that was reported to the tracer or send a
+		 * second wait4 status.
+		 */
+		printf("PTSTOP2 pid=%d tid=%d sig=%d keep=%d eip=%x esp=%x ebp=%x eax=%x ebx=%x ecx=%x edx=%x\n",
+		    p->uk_pid, st ? st->t_tid : -1, sig, p->uk_ptrace_tid,
+		    r ? r->eip : 0, r ? r->esp : 0, r ? r->ebp : 0,
+		    r ? r->eax : 0, r ? r->ebx : 0, r ? r->ecx : 0,
+		    r ? r->edx : 0);
+		if (st != 0) {
+			st->t_ptrace_stop = 1;
+			sched_unrunnable(st, KT_BLOCK);
+			st->t_wchan = 0;
+		} else
+			kthread_block_tcb(0);
+		proc_sched();
+		return;
+	}
+	if (st != 0)
+		st->t_ptrace_stop = 1;
+	/*
+	 * Siblings are not forcibly frozen here: tcb_runnable() refuses to
+	 * schedule any thread of a P_STOPPED process, and a sibling already
+	 * running parks itself at the next yield/syscall-exit safe point
+	 * (see thread_yield()/syscall_dispatch()).  Sending a cross-CPU
+	 * reschedule from this context preempted the sibling while it held
+	 * kernel/console locks and deadlocked the stop report.
+	 */
 	p->uk_p_stopsig = sig;
 	p->uk_p_stopreported = 0;
 	kthread_block_tcb(0);
@@ -275,15 +317,23 @@ ptrace_stop_current(struct sysregs *r, int sig)
 	 * override with P_STOPPED so wait4 reports it as a stop. */
 	p->uk_state = P_STOPPED;
 	pp = proc_find(p->uk_ptrace_parent != 0 ? p->uk_ptrace_parent : p->uk_ppid);
+	printf("PTSTOP pid=%d tid=%d sig=%d keep=%d nthreads=%d pp=%d ppst=%d wait4=%d wpid=%d tstate=%d eip=%x esp=%x ebp=%x eax=%x ebx=%x ecx=%x edx=%x\n",
+	    p->uk_pid, st ? st->t_tid : -1, sig, p->uk_ptrace_tid,
+	    p->uk_p_nthreads, pp ? pp->uk_pid : -1,
+	    pp ? pp->uk_state : -1, pp ? pp->uk_wait4 : -1,
+	    pp ? pp->uk_wait_pid : -1, st ? st->t_state : -1,
+	    r ? r->eip : 0, r ? r->esp : 0, r ? r->ebp : 0,
+	    r ? r->eax : 0, r ? r->ebx : 0, r ? r->ecx : 0,
+	    r ? r->edx : 0);
 	if (pp != 0 && pp->uk_state == P_BLOCKED && pp->uk_wait4 &&
 	    pp->uk_wait_status != 0 &&
 	    (pp->uk_wait_pid == 0 || pp->uk_wait_pid == p->uk_pid) &&
 	    user_ok(pp->uk_wait_status, 4)) {
-		st = ((sig & 0xff) << 8) | 0x7f;
+		st_status = ((sig & 0xff) << 8) | 0x7f;
 		if (user_copy_noswitch(pp->uk_pd, pp->uk_wait_status,
-		    &st, 4, 1) != 0) {
+		    &st_status, 4, 1) != 0) {
 			hal_address_space_activate(pp->uk_pd);
-			*(int *)pp->uk_wait_status = st;
+			*(int *)pp->uk_wait_status = st_status;
 			hal_address_space_activate(cur->uk_pd);
 		}
 		p->uk_p_stopreported = 1;

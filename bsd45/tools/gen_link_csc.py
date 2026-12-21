@@ -51,8 +51,15 @@ lines = ['#!/bin/sh', 'set -e', 'echo LINK_CSC_1', 'cd /mnt/edg30',
          '/mnt/tmp/cee_partial.o /mnt/tmp/csc_stubs.o /mnt/tmp/csc_ctors.o '
          + ' '.join(objs),
          'echo LINK_CSC_2',
+         # S577: cee_partial.o pulls in the JIT interface (getJit lives in
+         # fjit.o), so link the FJIT objects like runtime_wks.  Do NOT add
+         # run_host.o here: its main() would win over scc.o's main.
          'TMPDIR=/mnt/tmp /usr/bin/gcc -Wl,--allow-multiple-definitions '
-         '/mnt/tmp/csc_partial.o /mnt/edg30/libedgrt.a '
+         '/mnt/tmp/csc_partial.o '
+         '/mnt/tmp/fjit/fjit/fjit.o /mnt/tmp/fjit/fjit/fjitcompiler.o '
+         '/mnt/tmp/fjit/fjit/fjitencode.o /mnt/tmp/fjit/fjit/fjitverifier.o '
+         '/mnt/tmp/fjit/fjit/x86fjitasm.o '
+         '/mnt/edg30/libedgrt.a '
          '/mnt/sscli/pal-c89/unix/librotor_pal.a -o /mnt/tmp/csc_wks',
          'echo LINK_CSC_OK']
 data = '\n'.join(lines) + '\n'

@@ -5,6 +5,7 @@
 # run_host, then the partial and final links.
 export TMPDIR=/mnt/tmp
 export PAL_DISABLE_ASSERTS=1
+/bin/mkdir -p /mnt/tmp /mnt/tmp/more /mnt/tmp/clr/vm/i386 /mnt/tmp/wave2 /mnt/tmp/wave3 /mnt/tmp/fjit
 cd /mnt/edg30
 
 echo RB_START

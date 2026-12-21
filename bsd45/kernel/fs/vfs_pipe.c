@@ -6,6 +6,7 @@
 
 /* static forward declarations (same file only) */
 static void pipe_copy(unsigned pd, unsigned va, const void *kbuf, unsigned n, int touser);
+static struct sysregs *pipe_tcb_regs(struct kthread *t);
 
 
 /*
@@ -178,12 +179,12 @@ pipe_waiter(struct pipe *pp, int rw)
 static void
 pipe_waiter_done(struct pipe *pp, struct process *p, int rw)
 {
-	if (rw == 1) {
+	if (rw == 1 || rw == 3) {
 		if (pp->rwait > 0)
 			pp->rwait--;
 		if (p != 0 && pp->rpid == p->uk_pid)
 			pp->rpid = 0;
-	} else if (rw == 2) {
+	} else if (rw == 2 || rw == 4) {
 		if (pp->wwait > 0)
 			pp->wwait--;
 		if (p != 0 && pp->wpid == p->uk_pid)
@@ -191,6 +192,59 @@ pipe_waiter_done(struct pipe *pp, struct process *p, int rw)
 	}
 	if (p != 0)
 		p->uk_piperw = 0;
+}
+
+
+/*
+ * S577: wake processes blocked in the fd_poll() syscall (select/poll).
+ * uk_piperw 3 = waiting for data, 4 = waiting for space.  They do not consume
+ * or produce pipe bytes, so they are separate from the read/write waiters.
+ */
+static void
+pipe_wake_pollers_locked(struct pipe *pp, int rw)
+{
+	struct kthread *t;
+	struct process *p;
+	int i, want = (rw == 1) ? 3 : 4;
+
+	if ((rw == 1 ? pp->rwait : pp->wwait) <= 0)
+		return;
+	/* S577: waiters are TCBs, not processes.  kthread_block_tcb() only
+	 * marks uk_state = P_BLOCKED for single-threaded processes; in a
+	 * multi-threaded process it parks just the calling TCB and leaves the
+	 * process P_RUN, so the old proc scan never found a thread blocked in
+	 * poll() and never woke it.  Match on the TCB's own t_pipeidx/t_piperw
+	 * and wake exactly that thread instead of proc_wake() (which would
+	 * also wake every sibling blocked on something else). */
+	for (i = 0; i < nkthread; i++) {
+		t = &kthreads[i];
+		if (!t->t_used || t->t_piperw != want ||
+		    t->t_pipeidx != (int)(pp - pipes))
+			continue;
+		p = t->t_proc;
+		if (p == 0 || KT_BASE(t->t_state) != KT_BLOCK)
+			continue;
+		if (p->uk_state == P_STOPPED || p->uk_state == P_FREE ||
+		    p->uk_state == P_EXITING)
+			continue;
+		tf_ret(pipe_tcb_regs(t)) = 1;
+		t->t_piperw = 0;
+		t->t_pipeidx = -1;
+		if (rw == 1)
+			pp->rwait--;
+		else
+			pp->wwait--;
+		if (p->uk_state == P_BLOCKED)
+			p->uk_state = P_RUN;
+		t->t_sleep_ticks++;
+		sched_on_wake(t);
+		sched_runnable(t, t->t_oncpu >= 0 ? t->t_oncpu : cpu_id());
+		t->t_wchan = 0;
+		if (t->t_oncpu >= 0)
+			smp_resched_cpu(t->t_oncpu);
+		printf("DBG POLLWAKE pidx=%d tid=%d rw=%d\n",
+		    (int)(pp - pipes), t->t_tid, want);
+	}
 }
 
 
@@ -282,6 +336,7 @@ pipe_wake_reader_locked(struct pipe *pp, int eof)
 	unsigned n, first;
 	int guard;
 
+	pipe_wake_pollers_locked(pp, 1);
 	for (guard = 0; guard <= NPROC; guard++) {
 		/*
 		 * S574: check for data *before* taking a waiter.  Taking one
@@ -333,6 +388,7 @@ pipe_wake_writer_locked(struct pipe *pp, int epipe)
 	unsigned space, n, first;
 	int guard;
 
+	pipe_wake_pollers_locked(pp, 2);
 	for (guard = 0; guard <= NPROC; guard++) {
 		/* S574: same order as the reader side - space first, then take. */
 		/* 中文：与读端同序——先看有没有空间，再摘等待者。 */
@@ -373,6 +429,71 @@ pipe_wake_writer_locked(struct pipe *pp, int epipe)
  * 中文：S574：撤销某进程的管道等待。凡不是唤醒方自己结束这次睡眠的路径
  * （信号 EINTR、进程退出）都要走这里，rwait/wwait 才不会只增不减。幂等。
  */
+/*
+ * S577: check/arm a poll waiter on pipe `pidx'.
+ * rw: 1 = readable, 2 = writable.  block: 0 = non-blocking, 1 = sleep until
+ * ready (the waker writes 1 to uk_regs.eax; this function does not return
+ * when it sleeps, the process resumes through resume_user()).
+ */
+
+static struct sysregs *
+pipe_tcb_regs(struct kthread *t)
+{
+	if (t->t_proc != 0 && t->t_tid == t->t_proc->uk_pid)
+		return (&t->t_proc->uk_regs);
+	return (&t->t_regs);
+}
+
+int
+pipe_poll(int pidx, int rw, int block, struct sysregs *r)
+{
+	struct pipe *pp = &pipes[pidx];
+	int ready = 0, had;
+
+	had = smp_bkl_try_drop();
+	qspin_lock(&pipe_lock);
+	if (rw == 1) {
+		if (pp->count > 0 || pp->writers <= 0)
+			ready = 1;
+		else if (block) {
+			*pipe_tcb_regs(cur_thread) = *r;
+			cur_thread->t_pipeidx = pidx;
+			cur_thread->t_piperw = 3;
+			pp->rpid = cur->uk_pid;
+			pp->rwait++;
+			printf("DBG POLLBLK tid=%d pid=%d pidx=%d rw=1\n",
+			    cur_thread ? cur_thread->t_tid : -1, cur->uk_pid,
+			    pidx);
+			kthread_block_tcb(0);
+			qspin_unlock(&pipe_lock);
+			proc_sched();
+			return (1);
+		}
+	} else {
+		if (pp->count < PIPESZ || pp->readers <= 0)
+			ready = 1;
+		else if (block) {
+			*pipe_tcb_regs(cur_thread) = *r;
+			cur_thread->t_pipeidx = pidx;
+			cur_thread->t_piperw = 4;
+			pp->wpid = cur->uk_pid;
+			pp->wwait++;
+			printf("DBG POLLBLK tid=%d pid=%d pidx=%d rw=2\n",
+			    cur_thread ? cur_thread->t_tid : -1, cur->uk_pid,
+			    pidx);
+			kthread_block_tcb(0);
+			qspin_unlock(&pipe_lock);
+			proc_sched();
+			return (1);
+		}
+	}
+	qspin_unlock(&pipe_lock);
+	if (had)
+		smp_bkl_enter();
+	return (ready);
+}
+
+
 void
 pipe_wait_cancel(struct process *p)
 {

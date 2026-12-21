@@ -82,8 +82,12 @@ EDITS = [
     # arguments in macro invocation".  This was the only error building
     # clr/src/fjit/*.cpp for the in-guest JIT.
     ("clr/src/fjit/fjit.cpp",
-     "emit_WIN32(emit_ADD_I4()) emit_WIN64(emit_ADD_I8(0));",
-     "emit_WIN32(emit_ADD_I4()) emit_WIN64(emit_ADD_I8());"),
+     "            if (!fieldIsStatic && !isEnCField) {\n"
+     "                emit_WIN32(emit_ADD_I4()) emit_WIN64(emit_ADD_I8(0));\n"
+     "            }\n",
+     "            if (!fieldIsStatic && !isEnCField) {\n"
+     "                emit_WIN32(emit_ADD_I4()) emit_WIN64(emit_ADD_I8());\n"
+     "            }\n"),
     # S576-24: MAP_SHARED views pin page-cache pages; the kernel cache has
     # only 128 entries, so a 1130-page mscorlib.dll mapping SIGSEGVs at the
     # 129th fault.  Read metadata files into heap instead of mapping them.
@@ -849,6 +853,29 @@ EDITS += [
      "\n"
      "    return res;\n"
      "}\n"),
+    # S577: the SSCLI 2.0 binary-search rewrite of PAL_LoadSatelliteStringW
+    # reads the packed 6-byte {WORD wID; ULONG lOffset} entries via the Win32
+    # resource-table accessors SatGetID/SatGetOff, which are not defined in
+    # any header shipped in the tree (they came from a Windows SDK private
+    # header), so EDG fails with `identifier "SatGetID"` on palrt loadstring.
+    ("palrt/src/loadstring.cpp",
+     "typedef struct SATTBL\n"
+     "{\n"
+     "    WORD    wID;\n"
+     "    ULONG   lOffset;\n"
+     "} SATTBL, *PSATTBL;\n"
+     "#include <poppack.h>\n",
+     "typedef struct SATTBL\n"
+     "{\n"
+     "    WORD    wID;\n"
+     "    ULONG   lOffset;\n"
+     "} SATTBL, *PSATTBL;\n"
+     "#include <poppack.h>\n"
+     "\n"
+     "#ifndef SatGetID\n"
+     "#define SatGetID(p)  GET_UNALIGNED_VAL16(p)\n"
+     "#define SatGetOff(p) GET_UNALIGNED_VAL32(p)\n"
+     "#endif\n"),
 ]
 
 # S576-20 wave 2: dbghelpers.s is replaced whole (the guest cpp mangles the

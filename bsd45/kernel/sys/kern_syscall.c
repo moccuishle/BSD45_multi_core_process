@@ -149,7 +149,8 @@ bsd45_syscall(struct sysregs *r)
 			qspin_lock(fd_slot_lock(cur, fd));
 			if (!cur->uk_fds[fd].used ||
 			    cur->uk_fds[fd].type != FD_PIPE ||
-			    cur->uk_fds[fd].rw != 2) {
+			    (cur->uk_fds[fd].rw != 2 &&
+			     cur->uk_fds[fd].rw != 3)) {
 				qspin_unlock(fd_slot_lock(cur, fd));
 				tf_ret(r) = (unsigned)-EBADF;
 				break;
@@ -191,6 +192,9 @@ bsd45_syscall(struct sysregs *r)
 				bcopy((char *)buf + first, pp->buf, n - first);
 			pp->wpos = (pp->wpos + n) % PIPESZ;
 			pp->count += n;
+			printf("DBG PIPEWR tid=%d fd=%d pidx=%d n=%u count=%u\n",
+			    cur_thread ? cur_thread->t_tid : -1, fd,
+			    (int)(pp - pipes), n, pp->count);
 			pipe_wake_reader_locked(pp, 0);
 			qspin_unlock(&pipe_lock);
 			if (had)
@@ -485,7 +489,8 @@ bsd45_syscall(struct sysregs *r)
 			qspin_lock(fd_slot_lock(cur, fd));
 			if (!cur->uk_fds[fd].used ||
 			    cur->uk_fds[fd].type != FD_PIPE ||
-			    cur->uk_fds[fd].rw != 1) {
+			    (cur->uk_fds[fd].rw != 1 &&
+			     cur->uk_fds[fd].rw != 3)) {
 				qspin_unlock(fd_slot_lock(cur, fd));
 				tf_ret(r) = (unsigned)-EBADF;
 				break;
@@ -547,6 +552,89 @@ bsd45_syscall(struct sysregs *r)
 		if (path_arg(tf_arg1(r), path, sizeof(path)) < 0) {
 			tf_ret(r) = (unsigned)-EFAULT;
 			break;
+		}
+		/*
+		 * S577: PAL's per-thread blocking "pipe" is a regular file named
+		 * .rotor_pal_threadpipe-<pid>-<tid> because BSD45 has no FIFO.
+		 * Give that path a real in-kernel pipe instead: one bidirectional
+		 * fd (rw=3) whose read/write ends are the same pipe, so poll()
+		 * blocks until WakeUpThread writes a wake word and read() then
+		 * consumes it.  The same (pid,tid) reuses the same pipe slot.
+		 */
+		{
+			char *base = path;
+			int plen = 0, pid2 = 0, tid2 = 0, i2, pidx2 = -1, fd2 = -1;
+			const char *s2;
+			struct pipe *pp2;
+
+			while (path[plen] != 0) {
+				if (path[plen] == '/')
+					base = path + plen + 1;
+				plen++;
+			}
+			if (strncmp(base, ".rotor_pal_threadpipe-", 22) == 0) {
+				s2 = base + 22;
+				while (*s2 >= '0' && *s2 <= '9')
+					pid2 = pid2 * 10 + (*s2++ - '0');
+				if (*s2 == '-')
+					s2++;
+				while (*s2 >= '0' && *s2 <= '9')
+					tid2 = tid2 * 10 + (*s2++ - '0');
+				pp2 = 0;
+				qspin_lock(&pipe_lock);
+				for (i2 = 0; i2 < NPIPE; i2++)
+					if (pipes[i2].used &&
+					    pipes[i2].owner_pid == pid2 &&
+					    pipes[i2].owner_tid == tid2) {
+						pp2 = &pipes[i2];
+						pidx2 = i2;
+						break;
+					}
+				qspin_unlock(&pipe_lock);
+				if (pp2 == 0) {
+					pp2 = pipe_alloc();
+					if (pp2 == 0) {
+						tf_ret(r) = (unsigned)-EMFILE;
+						break;
+					}
+					pidx2 = pp2 - pipes;
+					qspin_lock(&pipe_lock);
+					pp2->readers = 1;
+					pp2->writers = 1;
+					pp2->owner_pid = pid2;
+					pp2->owner_tid = tid2;
+					qspin_unlock(&pipe_lock);
+				}
+				qspin_lock(fd_lock_of(cur));
+				for (i2 = 3; i2 < NFD; i2++) {
+					qspin_lock(fd_slot_lock(cur, i2));
+					if (!cur->uk_fds[i2].used) {
+						bzero(&cur->uk_fds[i2],
+						    sizeof(cur->uk_fds[i2]));
+						cur->uk_fds[i2].used = 1;
+						cur->uk_fds[i2].type = FD_PIPE;
+						cur->uk_fds[i2].pipeidx = pidx2;
+						cur->uk_fds[i2].rw = 3;
+						cur->uk_fds[i2].flags =
+						    O_RDWR | O_NONBLOCK;
+						cur->uk_fds[i2].node = -1;
+						cur->uk_fds[i2].vp = 0;
+						qspin_unlock(fd_slot_lock(cur, i2));
+						fd2 = i2;
+						break;
+					}
+					qspin_unlock(fd_slot_lock(cur, i2));
+				}
+				qspin_unlock(fd_lock_of(cur));
+				if (fd2 < 0) {
+					tf_ret(r) = (unsigned)-EMFILE;
+					break;
+				}
+				printf("DBG PIPEOPEN pid=%d tid=%d pidx=%d fd=%d\n",
+				    pid2, tid2, pidx2, fd2);
+				tf_ret(r) = (unsigned)fd2;
+				break;
+			}
 		}
 		/* S11: the three character devices live outside the VFS */
 		if (strcmp(path, "/dev/null") == 0 ||
@@ -1737,6 +1825,38 @@ bsd45_syscall(struct sysregs *r)
 		break;
 	}
 
+	/* ---- S577: fd readiness poll (select/poll backend) ------------ */
+	case 470: {			/* fd_poll(fd, rw, block) */
+		int fd = (int)tf_arg1(r), rw = (int)tf_arg2(r);
+		int block = (int)tf_arg3(r), pidx;
+		struct kfd *fp;
+
+		if (fd < 0 || fd >= NFD || (rw != 1 && rw != 2)) {
+			tf_ret(r) = (unsigned)-EBADF;
+			break;
+		}
+		qspin_lock(fd_slot_lock(cur, fd));
+		fp = &cur->uk_fds[fd];
+		if (!fp->used) {
+			qspin_unlock(fd_slot_lock(cur, fd));
+			tf_ret(r) = (unsigned)-EBADF;
+			break;
+		}
+		if (fp->type != FD_PIPE) {
+			qspin_unlock(fd_slot_lock(cur, fd));
+			tf_ret(r) = 1;	/* regular files/devices are ready */
+			break;
+		}
+		pidx = fp->pipeidx;
+		qspin_unlock(fd_slot_lock(cur, fd));
+		if (pidx < 0 || pidx >= NPIPE) {
+			tf_ret(r) = (unsigned)-EBADF;
+			break;
+		}
+		tf_ret(r) = (unsigned)pipe_poll(pidx, rw, block, r);
+		break;
+	}
+
 	/* ---- S300: KP-4/6/7 IPC and shared-page syscalls -------------- */
 	case SYS_IPC_PORT_REGISTER:	/* port_register(port) */
 		tf_ret(r) = (unsigned)port_register(tf_arg1(r));
@@ -1935,6 +2055,17 @@ syscall_dispatch(struct sysregs *r)
 	    cur_thread->t_preempt_cnt == 0 &&
 	    cur_thread->t_base_ipl == 0 && cur_thread->t_preemptable) {
 		need_resched = 0;
+		if (cur->uk_state == P_STOPPED) {
+			/* S577/gdb: park the sibling while the tracee is stopped. */
+			if (cur_thread->t_tid == cur->uk_pid)
+				cur->uk_regs = *r;
+			else
+				cur_thread->t_regs = *r;
+			cur_thread->t_ptrace_stop = 1;
+			cur_thread->t_wchan = 0;
+			sched_unrunnable(cur_thread, KT_BLOCK);
+			proc_sched();
+		}
 		if (cur_thread->t_tid == cur->uk_pid) {
 			cur->uk_regs = *r;
 			cur->uk_state = P_RUN;

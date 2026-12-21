@@ -332,6 +332,13 @@ fd_close_common(int fd, int bklfree)
 			pp->readers--;
 		else if (prw == 2)
 			pp->writers--;
+		else if (prw == 3) {
+			/* S577: one-fd bidirectional PAL thread pipe. */
+			pp->readers = 0;
+			pp->writers = 0;
+			pp->owner_pid = 0;
+			pp->owner_tid = 0;
+		}
 		if (pp->readers <= 0)
 			pipe_wake_writer_locked(pp, 1);
 		if (pp->writers <= 0)

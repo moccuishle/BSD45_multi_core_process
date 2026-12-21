@@ -14,6 +14,52 @@
 #include <sys/um_private.h>
 #include <sys/ptrace.h>
 #include <sys/pmap_as.h>
+#include "thread/thread_sched.h"
+
+static struct kthread *
+ptrace_thread(struct process *p)
+{
+	int tid = p->uk_ptrace_tid ? p->uk_ptrace_tid : p->uk_pid;
+	struct kthread *t = kthread_user_find(tid);
+
+	return (t != 0 && t->t_proc == p) ? t : 0;
+}
+
+static struct sysregs *
+ptrace_regs(struct process *p)
+{
+	struct kthread *t;
+
+	if (p->uk_ptrace_tid != 0 && p->uk_ptrace_tid != p->uk_pid) {
+		t = ptrace_thread(p);
+		if (t != 0)
+			return (&t->t_regs);
+	}
+	return (&p->uk_regs);
+}
+
+static void
+ptrace_resume(struct process *p)
+{
+	struct kthread *t;
+	int i;
+
+	p->uk_state = P_RUN;
+	for (i = 0; i < nkthread; i++) {
+		t = &kthreads[i];
+		if (!t->t_used || t->t_proc != p || !t->t_ptrace_stop)
+			continue;
+		t->t_ptrace_stop = 0;
+		if (KT_BASE(t->t_state) != KT_BLOCK)
+			continue;
+		t->t_sleep_ticks++;
+		sched_on_wake(t);
+		sched_runnable(t, t->t_oncpu >= 0 ? t->t_oncpu : cpu_id());
+		t->t_wchan = 0;
+		if (t->t_oncpu >= 0)
+			smp_resched_cpu(t->t_oncpu);
+	}
+}
 
 static struct process *
 ptrace_find(struct process *tr, int pid)
@@ -79,15 +125,23 @@ ptrace_call(int req, int pid, caddr_t addr, int data)
 	if (req == PT_TRACE_ME) {
 		tr->uk_ptrace = 1;
 		tr->uk_ptrace_parent = tr->uk_ppid;
+		tr->uk_ptrace_tid = tr->uk_pid;
 		tr->p_flag |= P_TRACED;
 		return (0);
 	}
 	p = ptrace_find(tr, pid);
-	if (p == 0)
+	if (p == 0) {
+		printf("PTRACE req=%d pid=%d: not found (tr %d)\n", req, pid, tr->uk_pid);
 		return (-ESRCH);
+	}
+	printf("PTRACE req=%d pid=%d state=%d parent=%d tr=%d nthreads=%d\n",
+	    req, pid, p->uk_state, p->uk_ptrace_parent, tr->uk_pid,
+	    p->uk_p_nthreads);
 	/* Everything except TRACE_ME works on a stopped tracee. */
-	if (req != PT_KILL && req != PT_ATTACH && p->uk_state != P_STOPPED)
+	if (req != PT_KILL && req != PT_ATTACH && p->uk_state != P_STOPPED) {
+		printf("PTRACE req=%d pid=%d EBUSY state=%d\n", req, pid, p->uk_state);
 		return (-EBUSY);
+	}
 
 	switch (req) {
 	case PT_READ_I:
@@ -99,77 +153,87 @@ ptrace_call(int req, int pid, caddr_t addr, int data)
 		word = (unsigned)data;
 		return (ptrace_rw(p, (unsigned)addr, &word, 1));
 	case PT_CONTINUE:
-	case PT_STEP:
+	case PT_STEP: {
+		struct sysregs *sr = ptrace_regs(p);
+
 		if (req == PT_STEP)
-			p->uk_regs.eflags |= 0x100;	/* TF */
+			sr->eflags |= 0x100;	/* TF */
 		if (addr != 0 && addr != (caddr_t)1)
-			p->uk_regs.eip = (unsigned)addr;
+			sr->eip = (unsigned)addr;
 		if (data > 0 && data < NSIG)
 			p->uk_p_sig |= SIG_TO_MASK(data);
 		p->uk_p_stopsig = 0;
 		p->uk_p_stopreported = 0;
-		p->uk_state = P_RUN;
-		proc_wake(p);
+		ptrace_resume(p);
 		return (0);
+	}
 	case PT_KILL:
 		p->uk_ptrace = 0;
 		p->p_flag &= ~P_TRACED;
 		p->uk_p_stopsig = 0;
 		p->uk_p_stopreported = 0;
 		p->uk_p_sig |= SIG_TO_MASK(SIGKILL);
-		proc_wake(p);
+		ptrace_resume(p);
 		return (0);
-	case PT_DETACH:
+	case PT_DETACH: {
+		struct sysregs *sr = ptrace_regs(p);
+
 		p->uk_ptrace = 0;
 		p->p_flag &= ~P_TRACED;
 		if (addr != 0 && addr != (caddr_t)1)
-			p->uk_regs.eip = (unsigned)addr;
+			sr->eip = (unsigned)addr;
 		if (data > 0 && data < NSIG)
 			p->uk_p_sig |= SIG_TO_MASK(data);
 		p->uk_p_stopsig = 0;
 		p->uk_p_stopreported = 0;
-		p->uk_state = P_RUN;
-		proc_wake(p);
+		ptrace_resume(p);
 		return (0);
-	case PT_GETREGS:
-		regs[0] = p->uk_regs.eax;
-		regs[1] = p->uk_regs.ecx;
-		regs[2] = p->uk_regs.edx;
-		regs[3] = p->uk_regs.ebx;
-		regs[4] = p->uk_regs.uesp;
-		regs[5] = p->uk_regs.ebp;
-		regs[6] = p->uk_regs.esi;
-		regs[7] = p->uk_regs.edi;
-		regs[8] = p->uk_regs.eip;
-		regs[9] = p->uk_regs.eflags;
-		regs[10] = p->uk_regs.cs;
-		regs[11] = p->uk_regs.ss;
-		regs[12] = p->uk_regs.ds;
-		regs[13] = p->uk_regs.es;
+	}
+	case PT_GETREGS: {
+		struct sysregs *sr = ptrace_regs(p);
+
+		regs[0] = sr->eax;
+		regs[1] = sr->ecx;
+		regs[2] = sr->edx;
+		regs[3] = sr->ebx;
+		regs[4] = sr->uesp;
+		regs[5] = sr->ebp;
+		regs[6] = sr->esi;
+		regs[7] = sr->edi;
+		regs[8] = sr->eip;
+		regs[9] = sr->eflags;
+		regs[10] = sr->cs;
+		regs[11] = sr->ss;
+		regs[12] = sr->ds;
+		regs[13] = sr->es;
 		regs[14] = 0;	/* fs/gs are not part of BSD45's user context */
 		regs[15] = 0;
 		if (ucopyout(regs, (void *)addr, sizeof(regs)) < 0)
 			return (-EFAULT);
 		return (0);
-	case PT_SETREGS:
+	}
+	case PT_SETREGS: {
+		struct sysregs *sr = ptrace_regs(p);
+
 		if (ucopyin((void *)addr, regs, sizeof(regs)) < 0)
 			return (-EFAULT);
-		p->uk_regs.eax = regs[0];
-		p->uk_regs.ecx = regs[1];
-		p->uk_regs.edx = regs[2];
-		p->uk_regs.ebx = regs[3];
-		p->uk_regs.esp = regs[4];
-		p->uk_regs.uesp = regs[4];
-		p->uk_regs.ebp = regs[5];
-		p->uk_regs.esi = regs[6];
-		p->uk_regs.edi = regs[7];
-		p->uk_regs.eip = regs[8];
-		p->uk_regs.eflags = regs[9];
-		p->uk_regs.cs = regs[10];
-		p->uk_regs.ss = regs[11];
-		p->uk_regs.ds = regs[12];
-		p->uk_regs.es = regs[13];
+		sr->eax = regs[0];
+		sr->ecx = regs[1];
+		sr->edx = regs[2];
+		sr->ebx = regs[3];
+		sr->esp = regs[4];
+		sr->uesp = regs[4];
+		sr->ebp = regs[5];
+		sr->esi = regs[6];
+		sr->edi = regs[7];
+		sr->eip = regs[8];
+		sr->eflags = regs[9];
+		sr->cs = regs[10];
+		sr->ss = regs[11];
+		sr->ds = regs[12];
+		sr->es = regs[13];
 		return (0);
+	}
 	default:
 		return (-EINVAL);
 	}

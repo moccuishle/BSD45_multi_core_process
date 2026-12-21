@@ -348,6 +348,9 @@ struct	process {
 	 * PT_TRACE_ME so an orphaned tracee still knows whom to notify). */
 	int		uk_ptrace;
 	int		uk_ptrace_parent;
+	/* S577/gdb: tid of the thread whose context is held at the stop
+	 * (equals uk_pid for the main thread). */
+	int		uk_ptrace_tid;
 };
 
 #define	p_session	p_pgrp->pg_session

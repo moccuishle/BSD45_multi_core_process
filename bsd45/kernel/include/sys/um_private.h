@@ -461,7 +461,8 @@
  */
 #define	FD_SLOT_LANES	8
 
-#define	NPIPE	8
+/* S577: PAL opens one blocking pipe per thread; 8 slots was far too few. */
+#define	NPIPE	64
 #define	PIPESZ	4096
 
 /*
@@ -841,6 +842,9 @@ struct pipe {
 	 */
 	int		rwait;
 	int		wwait;
+	/* S577: PAL per-thread blocking-pipe emulation (owner pid/tid). */
+	int		owner_pid;
+	int		owner_tid;
 	/* buf/PIPESZ：数据缓冲区；系统接口定义字段 PIPESZ（类型 unsigned） */
 	unsigned char	buf[PIPESZ];
 };
