@@ -4,8 +4,9 @@
 >
 > 新机器只读本文件即可恢复。**当前未完成的任务只有文末 `### ★ S577` 一处入口**
 > （在 BSD45 客机内运行 `hello.exe`（托管运行时）；验收：客机内打印
-> `Hello from BSD45 C#` 并退出 0）。任务 2026-12-23 暂停在 EDG C++ 异常运行时全局状态
-> 多线程踩踏崩溃（`___throw+0x571`，`va 0x56e58959`，见 ★ S577）。
+> `Hello from BSD45 C#` 并退出 0）。任务 2026-12-23 05:24 暂停在 S577-18：
+> EDG C++ EH 状态每线程化已实现（`e92e6c56`），客机 `libedgrt.a` 已重编（36 成员含 `eh_tls.o`），
+> 下一步重编 CLR/FJIT/more/wave2 对象 → 重链 → 运行验证（见 ★ S577 B.1）。
 >
 > **本文件只保留未完成任务（★ S577）的正文全文与细节**；§六 是全部**已完成任务**的
 > 索引，一行一个（`- [Sxxx](TASKDETAILS.md#sxxx) — 摘要（日期）`，格式同 `S572` 行），
@@ -51,7 +52,7 @@
    起 VM 前删 `build\*.lck`、`build\vmware\bsd45\*.lck`。
 
 4. **从哪继续（唯一未完成任务 ★ S577）**：其余均已完成（含 S576-23/24），一行一个见 §六；
-   已封板项见 §五，不要重做。S577 已完成正文（S577-1..17）见 [`TASKDETAILS.md#s577`](TASKDETAILS.md#s577)，
+   已封板项见 §五，不要重做。S577 已完成正文（S577-1..18）见 [`TASKDETAILS.md#s577`](TASKDETAILS.md#s577)，
    当前现场与未完成清单见文末 `★ S577`。新机器从零重建盘/ISO/客机环境：按
    `TASKDETAILS.md#s576` 的 I.3 节（放外部源码树→补丁→`build_kernel.ps1`/`build_iso.ps1`→
    `tools\mk_ksrc_jlfs.ps1` 打 1.5 GiB `build/boot.jlfs`），再注入 gdb 树
@@ -74,24 +75,29 @@
   改 `MAP_PRIVATE`（修 S577-10 `LayoutILOnly` `memcpy` SIGSEGV）、EDG C++ 静态构造 `rt_ctors.c`、
   `#pragma pack` 工具链修复（gcc `HANDLE_SYSV_PRAGMA` + EDG `USER_CONTROL_OF_STRUCT_PACKING`）、
   客机 `make -j6` 重建 247/247 CLR 对象、libc pthread TLS 每线程修复并重打 ISO 重启验证；
-  `hello.exe` 已推进到打开 `mscorlib`，当前停在 `___throw+0x571`（`pc 0x8820759`，
-  `va 0x56e58959`，EDG C++ 异常运行时全局状态被多线程踩踏，见 `#s577` S577-17）。
+  `hello.exe` 推进到打开 `mscorlib`，停在 `___throw+0x571`（`pc 0x8820759`，`va 0x56e58959`，
+  EDG C++ EH 全局状态被多线程踩踏，见 `#s577` S577-17）。**今日最后一段 S577-18（`e92e6c56`）**
+  已完成 EH 状态每线程化的代码/脚本入库（`eh_tls.h/.c`、`eh_fix.awk`、`fix_eh_intc.sh` + 5 个
+  makefile 后处理钩子）并在客机重编 `libedgrt.a`（36 成员含 `eh_tls.o`）；**尚未重编 CLR/FJIT/more/wave2
+  对象、尚未重链/运行验证**，精确续做步骤见文末 ★ S577 B.1。
 - **已完成任务**（正文全文均在 [`TASKDETAILS.md`](TASKDETAILS.md)，一行一个链接见 §六）：
-  S577 已完成 S577-1..17（`#s577`：gdb-4.7/lex 入库、内核 `ptrace(2)`、gdb 客机构建与 `bt`、
+  S577 已完成 S577-1..18（`#s577`：gdb-4.7/lex 入库、内核 `ptrace(2)`、gdb 客机构建与 `bt`、
   GAS helper cdecl 修正、内核 poll/select 按 TCB 唤醒修复、PAL 只读映射修复、静态构造 `rt_ctors.c`、
-  `#pragma pack` 工具链修复、247/247 CLR 对象重建、pthread TLS 每线程修复）、S576 客机内 CLR 全量
-  链接与 C# 编译器链路（`#s576`）、S575 客机内 SSCLI PAL 构建链（`#s575`）。
+  `#pragma pack` 工具链修复、247/247 CLR 对象重建、pthread TLS 每线程修复、EDG EH 状态每线程化
+  实现与 `libedgrt.a` 重编）、S576 客机内 CLR 全量链接与 C# 编译器链路（`#s576`）、S575 客机内
+  SSCLI PAL 构建链（`#s575`）。
 - 范围口径：客户机内编译内核、`mkfs.jlfs` 都已做；ISO 打包只在宿主侧做（`build_iso.ps1`；
   VMware 用数据盘 `build\boot.jlfs`，由 `build\boot.vmdk` 指向）。
   **硬约束：所有客机编译必须在 BSD45 客机内完成**（宿主只负责构建内核/ISO/打包 JLFS 盘与驱动 VM）。
 
 ### 二、下一步
 
-只做文末 `### ★ S577` 列出的未完成项：P0 先把 EDG C++ 异常运行时状态改为每线程存储
-（`src/lower_eh.c` 生成访问器调用 + `lib_src` 运行时每线程槽），客机内重编 `cfe`、`libedgrt.a`、
-247 个 CLR 对象并重链接，让 `/mnt/tmp/hello.exe` 越过 `___throw+0x571` 崩溃继续推进 CLR EE 启动
-（`mscorlib.dll`、FJIT、`_CorExeMain2`），直到在 BSD45 客机内打印 `Hello from BSD45 C#` 并退出 0；
-随后回归、清理诊断打印、备份盘并按 §四 推送。
+只做文末 `### ★ S577` 列出的未完成项。当前正是 S577-18 做到一半：EH 每线程化的库/脚本已入库、
+客机 `libedgrt.a` 已重编，直接按 ★ S577 B.1 的步骤续做——客机内逐文件删旧对象，用带
+`fix_eh_intc.sh` 的新规则重编 CLR（`utilcode vm` 与 `vm/i386`）/FJIT/more/wave2 对象，然后
+`sh /mnt/edg30/relink_rt.sh` 重链并运行 `/mnt/tmp/runtime_wks /mnt/tmp/hello.exe`，确认
+`___throw+0x571` 崩溃消失并继续推进 CLR EE 启动（`mscorlib.dll`、FJIT、`_CorExeMain2`），
+直到在 BSD45 客机内打印 `Hello from BSD45 C#` 并退出 0；随后回归、清理诊断打印、备份盘并按 §四 推送。
 ### 三、构建与验证（判据）
 
 ```bash
@@ -136,7 +142,7 @@ bash tools/check-x86-coupling.sh   # 必须 9 项 PASS / coupling gate: OK
 
 **近期（2026-12-15 ~ 2026-12-23）**
 
-- [S577](TASKDETAILS.md#s577) — S577 已完成 S577-1..17：gdb-4.7/lex 源码入库、内核 ptrace(2)、gdb 客机构建验证（`025017ba`）、GAS helper cdecl 修正（`33399095`）、内核 poll/select 按 TCB 唤醒修复（`fe687f2a`）、PAL 只读 `MapViewOfFile` 改 `MAP_PRIVATE`、EDG 静态构造 `rt_ctors.c`、`#pragma pack` 工具链修复（gcc `HANDLE_SYSV_PRAGMA` + EDG `USER_CONTROL_OF_STRUCT_PACKING` + ISO 快速打包）、247/247 CLR 对象重建与重链、libc pthread TLS 每线程修复、定位当前 `___throw`/EDG EH 全局态多线程崩溃（`86e75230`，2026-12-20 ~ 2026-12-23；任务本身进行中，已完成正文见 `TASKDETAILS.md#s577`，未完成正文见文末 ★ S577）
+- [S577](TASKDETAILS.md#s577) — S577 已完成 S577-1..18：gdb-4.7/lex 源码入库、内核 ptrace(2)、gdb 客机构建验证（`025017ba`）、GAS helper cdecl 修正（`33399095`）、内核 poll/select 按 TCB 唤醒修复（`fe687f2a`）、PAL 只读 `MapViewOfFile` 改 `MAP_PRIVATE`、EDG 静态构造 `rt_ctors.c`、`#pragma pack` 工具链修复（gcc `HANDLE_SYSV_PRAGMA` + EDG `USER_CONTROL_OF_STRUCT_PACKING` + ISO 快速打包）、247/247 CLR 对象重建与重链、libc pthread TLS 每线程修复、定位 `___throw`/EDG EH 全局态多线程崩溃、EDG EH 状态每线程化实现（`eh_tls.h/.c`、`eh_fix.awk`、`fix_eh_intc.sh`、5 个 makefile 后处理钩子；客机 `libedgrt.a` 重编为 36 成员含 `eh_tls.o`，`e92e6c56`；CLR/FJIT/more/wave2 对象重编与重链/运行验证待续；2026-12-20 ~ 2026-12-23；任务本身进行中，已完成正文见 `TASKDETAILS.md#s577`，未完成正文见文末 ★ S577）
 - [S576](TASKDETAILS.md#s576) — 客机内 CLR 全量链接与 C# 编译器链路（S576-1..24：SMP 修复、247/247 对象、`cee_wks`、`csc_wks`、`hello.exe` 2048 B PE32；2026-12-17 ~ 2026-12-20）
 - [S575](TASKDETAILS.md#s575) — 客机内 SSCLI PAL 构建链（A 可写 JLFS 盘 + 源码进客机 / B 44 个 PAL C 对象 → `librotor_pal.a` / C EDG 3.0 编出 `cfe` + `hello.cpp` 闭环；2026-12-15 ~ 2026-12-16）
 - [S574](TASKDETAILS.md#s574) — VM 生命周期与 OOM 剩余加固（A–E 五件套封板，2026-12-15）
@@ -188,67 +194,106 @@ bash tools/check-x86-coupling.sh   # 必须 9 项 PASS / coupling gate: OK
 
 #### A. 当前现场（2026-12-23 暂停点）
 
-- **已完成（S577-1..17）正文一律见 [`TASKDETAILS.md#s577`](TASKDETAILS.md#s577)**，本文件不再展开；
+- **已完成（S577-1..18）正文一律见 [`TASKDETAILS.md#s577`](TASKDETAILS.md#s577)**，本文件不再展开；
   概要：S577-1..6 完成 gdb-4.7/lex 入库、内核 `ptrace(2)`、gdb i386/bfd 配置、客机 make 修复、
   客机内编出并验证 gdb-4.7、GAS helper cdecl/栈平衡修正（`025017ba`、`33399095`）；S577-7..11
   完成内核/ISO 重建链验证、多线程 poll/select 唤醒死锁根因定位与按 TCB 修复（`fe687f2a`）、
   S577-10 崩溃现场记录；S577-12..17（今日，`86e75230`）完成 PAL 只读 `MapViewOfFile` 改
   `MAP_PRIVATE`（修 `LayoutILOnly` `memcpy` SIGSEGV）、EDG C++ 静态构造 `rt_ctors.c`、`#pragma pack`
   工具链修复（新 `cc1` + 客机重编 `cfe`，验证 `sizeof=5`）、客机 `make -j6` 重建 247/247 CLR 对象、
-  主机 `BSD45_JOBS=8` 并行构建内核、libc pthread TLS 每线程修复并重打 ISO 重启验证。
-- **当前验证现场（`build/vm50_relink_tls.log`，工作盘 `build/boot.jlfs`；备份
-  `build/boot_before_tlsfix.jlfs`、`build/boot_before_packfix.jlfs`）**：
-  - 客机 `/usr/lib/libc.a` 为 TLS 修复版（219,672 B，133 成员）；ISO `out/BSD45-ELF-x86.iso`
-    143,671,296 B。
-  - 客机 `sh /mnt/edg30/relink_rt.sh`：`STUB_CC_RC=0`/`HOST_CC_RC=0`/`CTOR_CC_RC=0`/`HOST_LINK_RC=0`，
-    `/mnt/tmp/runtime_wks` 重链成功（`link_cee.sh` 末尾 `cee_wks` 的 `_getJit` 未定义属预期）。
-  - 运行 `/mnt/tmp/runtime_wks /mnt/tmp/hello.exe`：CLR 正常创建 3 个线程（pid 43，tid 43/1688/1689），
-    完成大量 `mmap_fault` 与 `mscorlib` 打开/映射，已越过 S577-10 的 `memcpy` 崩溃。
-  - **当前崩溃**：`user fault: pid 43 tid 43 sig 11 pc 0x8820759 va 0x56e58959`，`HOST_RUN_RC=139`；
-    `pc = ___throw + 0x571`（符号由宿主 nm 表 `build/runtime_wks_tls.nm` 解析，二进制副本
-    `build/runtime_wks_tls.bin`）；`fault dump user esp bfbfedc4: 56e58955 088f2c9c bfbfee00
-    088208bc 088cc42c ...`；`mmap_fault: no vma va=56e58000`。根因：EDG C++ 异常运行时的
-    `__curr_eh_stack_entry`/`__eh_curr_region`/`__catch_clause_number`/`__caught_object_address`
-    是进程级全局变量，多线程 throw/catch 互相踩踏，`__curr_eh_stack_entry` 被写成代码字节
-    `0x56e58955`，沿其取值落在未映射的 `0x56e58959` → SIGSEGV。详见 `#s577` S577-17。
+  主机 `BSD45_JOBS=8` 并行构建内核、libc pthread TLS 每线程修复并重打 ISO 重启验证；
+  S577-18（今日最后一段，`e92e6c56`）实现 EDG C++ EH 状态每线程化（见 B.1 与 `#s577` S577-18），
+  代码/脚本已入库、客机 `libedgrt.a` 已重编，但对象重编/重链/运行验证尚未做。
+- **当前验证现场（2026-12-23 05:24 暂停点，工作盘 `build/boot.jlfs`；备份
+  `build/boot_before_ehtls.jlfs`（05:05）、`build/boot_before_tlsfix.jlfs`、`build/boot_before_packfix.jlfs`）**：
+  - 上次运行结果仍是 S577-16/17 的 `build/vm50_relink_tls.log`（旧 `runtime_wks`）：CLR 正常创建
+    3 个线程（pid 43，tid 43/1688/1689），完成大量 `mmap_fault` 与 `mscorlib` 打开/映射，越过
+    S577-10 的 `memcpy` 崩溃；随后停在 `user fault: pid 43 tid 43 sig 11 pc 0x8820759 va 0x56e58959`
+    （`HOST_RUN_RC=139`）。`pc = ___throw + 0x571`（符号由宿主 nm 表 `build/runtime_wks_tls.nm`
+    解析，二进制副本 `build/runtime_wks_tls.bin`）；`fault dump user esp bfbfedc4: 56e58955
+    088f2c9c bfbfee00 088208bc 088cc42c ...`；`mmap_fault: no vma va=56e58000`。根因：EDG C++ EH
+    运行时的 `__curr_eh_stack_entry`/`__eh_curr_region`/`__catch_clause_number`/
+    `__caught_object_address` 是进程级全局变量，多线程 throw/catch 互相踩踏，
+    `__curr_eh_stack_entry` 被写成代码字节 `0x56e58955`，沿其取值落在未映射的 `0x56e58959`
+    → SIGSEGV。详见 `#s577` S577-17。
+  - **S577-18 已做完的部分**：新文件 `rootfs_overlay/usr/edg30/{eh_tls.h,eh_tls.c,eh_fix.awk,
+    fix_eh_intc.sh}` 与 `makefile.{rt,clr,fjit,more,wave2}` 的 `fix_eh_intc.sh` 钩子已入库
+    （`e92e6c56`）并热补进客机 `/mnt/edg30`；客机已清空 `rt_out`/`libedgrt.a` 重跑
+    `sh /mnt/edg30/build_rt.sh`，`rt_out` 有 35 个运行库对象与 `eh_tls.o`，
+    `/usr/bin/ar t /mnt/edg30/libedgrt.a` 为 36 成员（末尾 `eh_tls.o`）。验证日志：
+    `build/vm68_t2.log`（中间版 awk：`FX=0`/`T2_RC=0`，有 `assignment from incompatible pointer
+    type` 警告）、`build/vm69_t3.log`（最终版：`FX=0`/`T3_RC=0` 无警告）、
+    `build/vm70_rt_rebuild4.log`（`RT_BUILD_START`，宿主采集被暂停截断但客机已跑完），状态核对
+    `build/vm71_status.log`~`build/vm75_status5.log`。
+  - **尚未做**：`/mnt/tmp/clr`（247 个 `utilcode`/`vm` + `vm/i386`）、`/mnt/tmp/fjit`、
+    `/mnt/tmp/more`、`/mnt/tmp/wave2` 里的旧对象仍是旧 cfe 产物（还引用已从 `vars.o` 删除的 4 个
+    全局符号），尚未用带 `fix_eh_intc.sh` 的新规则重编；`/mnt/tmp/runtime_wks` 仍为旧版，未重链、
+    未重跑 `hello.exe`。客机 `/usr/lib/libc.a` 为 TLS 修复版（219,672 B，133 成员）；ISO
+    `out/BSD45-ELF-x86.iso` 143,671,296 B；VM 仍在运行。精确续做命令见 B.1。
 - **gdb 现状**：客机 gdb-4.7（`/mnt/edg30/gdb-4.7.LBL/gdb/gdb`）可用 `file`/断点/`bt`/符号解析
   （gdb 4.7 无 `set pagination off`，用 `set height 0`；`Makefile` 已从 `Makefile.in` 补全后在客机重编）。
   宿主侧也可用 `/c/msys64/mingw32/bin/nm.exe -n` 对提取的 `runtime_wks` 生成符号表解析地址。
-- **工作盘/日志**：`build/boot.jlfs`（1.5 GiB，含最新 `/mnt/tmp/runtime_wks`、247 个新 CLR 对象、
-  `rt_ctors.o` 与 `hello.exe`）；`build/runtime_wks_tls.bin/.nm` 是盘上 `runtime_wks` 提取副本与符号表；
-  验证日志 `build/vm50_relink_tls.log`（另有 `build/vm41_clr_rebuild.log`、`build/vm42_watch.log`、
-  `build/vm43_relink.log`、`build/vm47_boot.log`、`build/host_kernel_j8.log`、`build/host_libc_*.log`、
+- **工作盘/日志**：`build/boot.jlfs`（1.5 GiB；盘上 `/mnt/edg30` 已是热补后的脚本/makefile 与
+  36 成员新 `libedgrt.a`，但 `/mnt/tmp/clr`、`/mnt/tmp/fjit`、`/mnt/tmp/more`、`/mnt/tmp/wave2`
+  与 `/mnt/tmp/runtime_wks` 仍是 S577-16/17 旧版）；`build/runtime_wks_tls.bin/.nm` 是旧
+  `runtime_wks` 提取副本与符号表（重链后按需重取）；日志 `build/vm50_relink_tls.log`、
+  `build/vm68_t2.log`、`build/vm69_t3.log`、`build/vm70_rt_rebuild4.log`、
+  `build/vm71_status.log`~`build/vm75_status5.log`（另有 `build/vm41_clr_rebuild.log`、
+  `build/vm47_boot.log`、`build/host_kernel_j8.log`、`build/host_libc_*.log`、
   `build/host_iso_tlsfix.log`）；`build/` 不入库，新机器按 §〇.4 重建。
 
 #### B. 唯一未完成清单（按顺序做）
 
-1. **P0：把 EDG C++ 异常运行时（EH）状态改为每线程存储（修 `___throw+0x571` SIGSEGV）**
-   - 现状：4 个进程级全局变量 `__curr_eh_stack_entry`、`__eh_curr_region`、
-     `__catch_clause_number`、`__caught_object_address`。声明在
-     `rootfs_overlay/usr/edg30/lib_src/eh.h`（`EXTERN`）；定义在 `lib_src/vars.c`
-     （`#define EXTERN` 为空 + `#define VAR_INITIALIZERS 1`）；在 `lib_src/throw.c`、
-     `lib_src/vec_newdel.c`、`lib_src/eh_util.c` 中读写；cfe 在
-     `rootfs_overlay/usr/edg30/src/lower_eh.c` 直接生成对这些符号的读写
-     （`make_eh_curr_region_var`/`make_curr_eh_stack_entry_var`/`make_catch_clause_number_var`/
-     `make_caught_object_address_var`，`assign_to_eh_curr_region`、`push_eh_stack_frame`、
-     `pop_eh_stack_frame`、`insert_var_assignment_statement`，约在 2439/2470/2936/2952/3028/3193 行）。
-   - 修法方向：
-     1) 运行库（`lib_src`，可新建 `eh_tls.c` 或改 `vars.c`/`throw.c`）为每线程存一份
-        `{ an_eh_stack_entry_ptr curr; a_region_number region; int catch_no; void *caught; }`，
-        用 `pthread_key_create` + `pthread_setspecific/getspecific`（或按 `pthread_self()` 槽位）
-        存取，首次访问懒分配并清零（主线程同样独立槽）；对外提供 `C` 链接访问器（如
-        `__edg_eh_curr_region_ptr()` 返回字段地址），保留 `__get_curr_eh_stack_entry()`。
-     2) cfe `lower_eh.c`：把 4 个全局符号的读写改为访问器调用产生的解引用（例如
-        `*__edg_eh_stack_entry_ptr()`），确保生成的 `.int.c` 有访问器声明；也可用宏把
-        原符号名重定向到 `(*__edg_eh_tls()->field)`，但 cfe 与 lib_src 必须同步改并保持一致。
-     3) 客机内重编顺序：`cfe`（`sh /mnt/edg30/build_edg.sh`）→ `libedgrt.a`
-        （`sh /mnt/edg30/build_rt.sh`，`makefile.rt` 全量/增量；注意脚本先 `rm -rf rt_out`）→
-        247 个 CLR 对象（`cd /mnt/edg30; TMPDIR=/mnt/tmp /bin/make -j6 -k -f makefile.clr
-        DIRS="utilcode vm"`，改 cfe 后保守全量重建；先循环删旧 `.o`）→
-        `sh /mnt/edg30/relink_rt.sh` 重链并运行 `hello.exe`。改盘前备份 `build/boot.jlfs`；
-        源码改动走 `rootfs_overlay` 重新注入/热补（`jlfs_put.py`/`jlfs_addtree.py`）。
-     4) 若后续还有别的进程级共享状态被多线程踩踏（如 EDG RTTI/terminate handler、PAL 全局、
-        `errno` 等），同样改每线程或启动早期只读一次。
+1. **P0（进行中）：EDG C++ 异常运行时（EH）状态每线程存储 —— 修 `___throw+0x571` SIGSEGV**
+   - 根因（S577-17）：4 个进程级全局变量 `__curr_eh_stack_entry`、`__eh_curr_region`、
+     `__catch_clause_number`、`__caught_object_address`（声明 `lib_src/eh.h`（`EXTERN`）、定义
+     `lib_src/vars.c`（`#define EXTERN` 为空 + `VAR_INITIALIZERS 1`）、读写
+     `lib_src/throw.c`/`vec_newdel.c`/`eh_util.c`，cfe `src/lower_eh.c` 生成直接符号读写）；
+     多线程 throw/catch 互相踩踏，`__curr_eh_stack_entry` 被写成代码字节 `0x56e58955`。
+   - **已实现（S577-18，`e92e6c56`，不改 cfe / `lower_eh.c`）**：cfe 产出 `.int.c` 后由
+     `rootfs_overlay/usr/edg30/fix_eh_intc.sh`（调 `eh_fix.awk`）就地改写：删 `#line` 行、全文拼成
+     一行（cfe 会在 token 中间换行）、删 4 个 `extern` 声明与 `vars.c` 的 4 个初始化定义，
+     文件头插 `#include "/mnt/edg30/eh_tls.h"` 与每文件宏
+     `#define __curr_eh_stack_entry (*(<该文件声明类型> *)__edg_eh_stack_slot())`（各翻译单元 EH
+     栈结构体类型名不同）；`eh_tls.h` 用宏把另 3 个名字映射到 `__edg_eh_state()->field`；
+     `eh_tls.c`（普通 C，gcc 直接编译）用 `pthread_key_create`+`getspecific`/`setspecific` 给每线程
+     懒分配 `calloc` 清零的 `struct __edg_eh_tls_state { unsigned short region; int
+     catch_clause_number; void *caught_object_address; void *stack_entry; }`，导出
+     `__edg_eh_state()`/`__edg_eh_stack_slot()`；`makefile.rt` 编译 `eh_tls.o` 并在
+     `%.int.c -> %.o` 前跑 `fix_eh_intc.sh`；`makefile.{clr,fjit,more,wave2}` 在 cfe 后、gcc 前插
+     `/bin/sh /mnt/edg30/fix_eh_intc.sh $$t`。客机内已热补并重编 `libedgrt.a`（36 成员含
+     `eh_tls.o`，见 A 现场）；**还差对象重编、重链、运行验证**。
+   - **接下来按顺序做（客机内，VM 还开着；命令用 `build/vm_cmd.py ... --marker ...` 或
+     `tools/vm_pipe_run.py` 下发，日志带显式 marker）**：
+     1) 删旧对象（JLFS mtime=0，make 不会因源/规则变化重编；必须逐文件删，单条 `rm` 展开超 4096 B
+        会静默失败）：
+        `for f in /mnt/tmp/clr/*/*.o /mnt/tmp/clr/*/*/*.o /mnt/tmp/fjit/*/*.o /mnt/tmp/more/*/*.o /mnt/tmp/more/*/*/*.o /mnt/tmp/more/*/*/*/*.o /mnt/tmp/more/*/*/*/*/*.o /mnt/tmp/wave2/*/*.o /mnt/tmp/wave2/*/*/*.o /mnt/tmp/wave2/*/*/*/*.o; do rm -f "$f"; done`
+        （保留 `/mnt/sscli/pal-c89/unix/librotor_pal.a`、`/mnt/edg30/libedgrt.a` 与 asm 源文件；
+        清完用 `ls /mnt/tmp/clr/utilcode` 目视确认；注意客机 `ls` 不支持 `-l`）。
+     2) 重编四类对象（`cd /mnt/edg30`，全部 `TMPDIR=/mnt/tmp /bin/make -j6 -k -f <makefile>`，
+        源码树 `/mnt/sscli`、产物在 `/mnt/tmp/{clr,fjit,more,wave2}`）：
+        `makefile.clr DIRS="utilcode vm"`（247 个，期望 `CLR objects: 247`、退出 0）；
+        `makefile.clr DIRS="vm/i386"`（i386 对象）；
+        `makefile.fjit`；`makefile.more`；`makefile.wave2`；
+        每个 make 后检查其 RC（`make -k` 收集全部失败后再逐个修，关注 `*.clr.log`/`*.gcc.log`
+        里的 `fix_eh_intc.sh` 报错与 gcc 的 `incompatible pointer type` 警告）。
+     3) `sh /mnt/edg30/relink_rt.sh`：重编 `extra_stubs.o`/`run_host.o`/`rt_ctors.o` → `link_cee.sh`
+        重建 `/mnt/tmp/cee_partial.o` → 最终链 `/mnt/tmp/runtime_wks` → 自动跑 `hello.exe`；期望
+        `STUB_CC_RC=0`/`HOST_CC_RC=0`/`CTOR_CC_RC=0`/`HOST_LINK_RC=0`。若链接报
+        `undefined symbol __curr_eh_stack_entry` / `__eh_curr_region` / `__catch_clause_number` /
+        `__caught_object_address`，说明还有旧对象没清干净：把对应 `.o` 或 `cee_partial.o` 取到宿主用
+        `/c/msys64/mingw32/bin/nm.exe` 查哪个 `ldpart_XX.o` 成员引用它，回 1) 重删重编。
+     4) 运行验证：看 `HOST_RUN_RC` 与 fault dump。若 `___throw+0x571 va=0x56e58959` 消失，EH 踩踏
+        已修，继续按 P1 推进；若出新崩溃：`MSYS2_ARG_CONV_EXCL='*' python tools/jlfs_get.py
+        build/boot.jlfs /mnt/tmp/runtime_wks build/runtime_wks_eh.bin` + `nm.exe -n` 解析 pc，
+        必要时用客机 gdb-4.7（`file`/`break *addr`/`run`/`bt`/`info registers`）；若仍是原崩溃，
+        用 gdb 断 `___throw`，查 `nm` 上 `__edg_eh_state`/`__edg_eh_stack_slot` 是否链入、
+        `eh_tls.o` 是否在最终链接里。
+     5) 通过后备份工作盘 `build/boot_before_ehok.jlfs`（或类似名），再继续 P1/回归收尾；
+        改盘前先备份 `build/boot.jlfs`。
+   - 可选：`__edg_eh_key` 首次 `pthread_key_create` 有多线程竞争（最坏多建一个 key、泄漏一块，
+     不影响正确性），需要严谨可加锁；若后续还有别的进程级共享状态被多线程踩踏（EDG RTTI/
+     terminate handler、PAL 全局、`errno` 等），同法改每线程或启动早期只读一次。
    - 修好后继续推进 CLR EE 启动：`mscorlib.dll` 加载（已在推进）→ `BindToSystem` → FJIT →
      `_CorExeMain2` → 运行期 PAL/GC 路径（见 P1 与 `#s577`）。
 2. **P1：剩余缺项（仍未完成）**
@@ -306,7 +351,7 @@ bash tools/check-x86-coupling.sh   # 必须 9 项 PASS / coupling gate: OK
   `C:/Program Files/Git/...`（会建出垃圾树）；`jlfs_put.py` 只改已有文件，`jlfs_add.py` 只加新文件
   不建目录，整树用 `tools/jlfs_addtree.py`（跳过断链 `kgdb_proto.h`/`remote-sl.h`）；读回/校验用
   `tools/jlfs_get.py`；改盘前备份 `build/boot.jlfs`（含 `/tmp` 编译产物，是恢复关键；已有备份
-  `boot_before_tlsfix.jlfs`/`boot_before_packfix.jlfs`）。
+  `boot_before_ehtls.jlfs`/`boot_before_tlsfix.jlfs`/`boot_before_packfix.jlfs`）。
 - **VMware/ISO**：`build_iso.ps1` 必须保留 UTF-8 BOM；ISO 上限 `kernel LBA 70000`（143,360,000 B），
   `$skipSub` 对 `usr` 跳过 `edg30`/`shared-source-cli-2.0-master`/`gdb-4.7.LBL`/`src`，所以 gdb 源码
   只进 JLFS 盘不进 ISO；VM 开着时 `build_iso.ps1` 报 ISO 被占用，先 `vmrun stop hard`；起 VM 前删
@@ -320,6 +365,15 @@ bash tools/check-x86-coupling.sh   # 必须 9 项 PASS / coupling gate: OK
   重编 `cfe` 用 `sh /mnt/edg30/build_edg.sh`，运行库用 `sh /mnt/edg30/build_rt.sh`，CLR 对象用
   `makefile.clr`，最后 `sh /mnt/edg30/relink_rt.sh`。`lib_src`/`src` 改动需同步进 `rootfs_overlay`
   （`/sscli` 是盘上共享源码，不入库）。
+- **EDG EH 每线程化（S577-18 起）**：cfe 产出的每个 `.int.c` 在给 gcc 前必须先跑
+  `/bin/sh /mnt/edg30/fix_eh_intc.sh <file.int.c>`（`makefile.rt/.clr/.fjit/.more/.wave2` 已内建；
+  若新增/手工跑 cfe 编译路径，别忘了这一步，否则会重新引入 4 个全局 EH 符号）。`eh_tls.c` 由 gcc
+  直接编译进 `libedgrt.a`，不走 cfe；`fix_eh_intc.sh` 依赖盘上 `/mnt/edg30/eh_fix.awk` 与
+  `/usr/bin/awk`（已移植）。改了 `eh_tls.*`/`eh_fix.awk`/`fix_eh_intc.sh` 后，所有 cfe 产出的对象
+  （CLR/FJIT/more/wave2）都要按 B.1 步骤删旧重编，只重链不够。
+- **客机命令小坑**：`/bin/ls` 不支持 `-l` 等选项（`ls -l` 报 `ls: -l: No such file or directory`），
+  `wc -l` 同样不可用，查看状态用无选项 `ls` 或 `/usr/bin/ar t`；`ar` 不在 PATH，要用 `/usr/bin/ar`；
+  观察 `/mnt/edg30/libedgrt.a` 成员用 `/usr/bin/ar t`。
 - **客机 make**：已修 `.c.o` 后缀规则（模式 `%.o`/`%.c`）与空 recipe 规则（`.always.` 视为满足）；
   `-j6`、大量 GNU make 函数可用但不支持 `VPATH`/`eval`/归档成员语法。
 - **gdb/bfd/ptrace**：客机 gdb-4.7 在 `/mnt/edg30/gdb-4.7.LBL/gdb/gdb`，`Makefile` 已从 `Makefile.in`
