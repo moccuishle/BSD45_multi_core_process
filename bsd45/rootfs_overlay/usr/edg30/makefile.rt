@@ -24,7 +24,9 @@ SRCS = main.c static_init.c dtor_list.c edg_exit.c eh_util.c error.c \
        rtti.c typeinfo.c stdexcept.c throw.c munch_ctors.c munch_dtors.c \
        c99_complex.c
 INTS = $(patsubst %.c,$(OUT)/%.int.c,$(SRCS))
-OBJS = $(patsubst %.c,$(OUT)/%.o,$(SRCS))
+# S577-18: eh_tls.c (per-thread EH state, ../eh_tls.c) is plain C, compiled
+# straight with gcc -- not translated by cfe.
+OBJS = $(patsubst %.c,$(OUT)/%.o,$(SRCS)) $(OUT)/eh_tls.o
 
 all: ../libedgrt.a
 
@@ -36,7 +38,13 @@ all: ../libedgrt.a
 $(OUT)/%.int.c: %.c
 	@TMPDIR=$(TMPDIR) $(CFE) -p --building_runtime --instantiate=used -I. -I../include_c++ --gen_c_file_name=$@ $< > $@.clr.log 2>&1 || ( /bin/rm -f $@; exit 1 )
 
+# S577-18: fix_eh_intc.sh strips the four EDG EH-state extern declarations and
+# prepends #include "/mnt/edg30/eh_tls.h" so those names use per-thread state.
 $(OUT)/%.o: $(OUT)/%.int.c
+	@/bin/sh /mnt/edg30/fix_eh_intc.sh $< || ( /bin/rm -f $@; exit 1 )
 	@TMPDIR=$(TMPDIR) $(CC) -c -I. -I../include_c++ -o $@ $< > $@.gcc.log 2>&1 || ( /bin/rm -f $@; exit 1 )
+
+$(OUT)/eh_tls.o: ../eh_tls.c ../eh_tls.h
+	@TMPDIR=$(TMPDIR) $(CC) -c -I.. -o $@ ../eh_tls.c > $@.gcc.log 2>&1 || ( /bin/rm -f $@; exit 1 )
 
 .PHONY: all

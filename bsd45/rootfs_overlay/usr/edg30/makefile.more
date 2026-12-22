@@ -83,18 +83,21 @@ mkdirb:
 $(BUILD)/pal/%.o: $(PAL)/%.cpp | mkdirb
 	@t=$(BUILD)/pal/$*.int.c; \
 	TMPDIR=/mnt/tmp $(CFE) $(PAL_CFLAGS) --gen_c_file_name=$$t $< > $$t.clr.log 2>&1 || { /bin/rm -f $$t; exit 1; }; \
+	/bin/sh /mnt/edg30/fix_eh_intc.sh $$t || { /bin/rm -f $$t; exit 1; }; \
 	TMPDIR=/mnt/tmp $(CC) $(PAL_GFLAGS) -c $$t -o $@ > $@.gcc.log 2>&1 || { /bin/rm -f $@; exit 1; }; \
 	/bin/rm -f $$t $$t.clr.log $@.gcc.log
 
 $(BUILD)/palrt/%.o: $(PALRT)/%.cpp | mkdirb
 	@t=$(BUILD)/palrt/$*.int.c; \
 	TMPDIR=/mnt/tmp $(CFE) $(PALRT_CFLAGS) --gen_c_file_name=$$t $< > $$t.clr.log 2>&1 || { /bin/rm -f $$t; exit 1; }; \
+	/bin/sh /mnt/edg30/fix_eh_intc.sh $$t || { /bin/rm -f $$t; exit 1; }; \
 	TMPDIR=/mnt/tmp $(CC) $(PALRT_GFLAGS) -c $$t -o $@ > $@.gcc.log 2>&1 || { /bin/rm -f $@ $$t; exit 1; }; \
 	/bin/rm -f $$t $$t.clr.log $@.gcc.log
 
 $(BUILD)/idl/%.o: $(IDL)/%.c | mkdirb
 	@t=$(BUILD)/idl/$*.int.c; \
 	TMPDIR=/mnt/tmp $(CFE) $(IDL_CFLAGS) --gen_c_file_name=$$t $< > $$t.clr.log 2>&1 || { /bin/rm -f $$t; exit 1; }; \
+	/bin/sh /mnt/edg30/fix_eh_intc.sh $$t || { /bin/rm -f $$t; exit 1; }; \
 	TMPDIR=/mnt/tmp $(CC) $(IDL_GFLAGS) -c $$t -o $@ > $@.gcc.log 2>&1 || { /bin/rm -f $@ $$t; exit 1; }; \
 	/bin/rm -f $$t $$t.clr.log $@.gcc.log
 

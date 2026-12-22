@@ -83,6 +83,7 @@ mkdirb:
 $(BUILD)/%.o: $(CLR)/%.cpp | mkdirb
 	@t=$(BUILD)/$*.int.c; \
 	TMPDIR=/mnt/tmp $(CFE) $(CFLAGS) --gen_c_file_name=$$t $< > $$t.clr.log 2>&1 || { /bin/rm -f $$t; exit 1; }; \
+	/bin/sh /mnt/edg30/fix_eh_intc.sh $$t || { /bin/rm -f $$t; exit 1; }; \
 	TMPDIR=/mnt/tmp $(CC) $(GCFLAGS) -c $$t -o $@ > $@.gcc.log 2>&1 || { /bin/rm -f $@ $$t; exit 1; }; \
 	/bin/rm -f $$t $$t.clr.log $@.gcc.log
 
