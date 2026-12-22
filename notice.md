@@ -7,11 +7,11 @@
 可以大胆尝试，不需要一步一步验证，可以三五步一起验证
 
 
-暂停任务，把今天完成的任务按照C:\Users\Administrator\Desktop\work\RESUME-TASK.md 文中line156 行已完成的追加写法来写进文件C:\Users\Administrator\Desktop\work\RESUME-TASK.md，未完成的作为C:\Users\Administrator\Desktop\work\RESUME-TASK.md中唯一未完成的任务，希望下次新机器我直接拉取仓库能直接恢复任务，
+暂停任务，把今天完成的任务按照C:\Users\Administrator\Desktop\work\RESUME-TASK.md 文中line143 行已完成的追加写法来写进文件C:\Users\Administrator\Desktop\work\RESUME-TASK.md，未完成的作为C:\Users\Administrator\Desktop\work\RESUME-TASK.md中唯一未完成的任务，希望下次新机器我直接拉取仓库能直接恢复任务，
 最终完成的时候确保C:\Users\Administrator\Desktop\work\RESUME-TASK.md 只有一个恢复任务的入口。
 C:\Users\Administrator\Desktop\work\RESUME-TASK.md 文件要和C:\Users\Administrator\Desktop\work\TASKDETAILS.md 配合工作，
-具体写法是C:\Users\Administrator\Desktop\work\RESUME-TASK.md 现在文中line204 行那种，RESUME-TASK.md文件中写概要，然后链接到TASKDETAILS.md 中的正文全文那种写法，
-同时你通读C:\Users\Administrator\Desktop\work\RESUME-TASK.md  全文把已经完成的任务的写法都按照，line204 行那种写法来写，
+具体写法是C:\Users\Administrator\Desktop\work\RESUME-TASK.md 现在文中文中line143 行那种，RESUME-TASK.md文件中写概要，然后链接到TASKDETAILS.md 中的正文全文那种写法，
+同时你通读C:\Users\Administrator\Desktop\work\RESUME-TASK.md  全文把已经完成的任务的写法都按照，line143 行那种写法来写，
 就是说你更新C:\Users\Administrator\Desktop\work\RESUME-TASK.md  这个文件的时候也要更新C:\Users\Administrator\Desktop\work\TASKDETAILS.md 
 
 C:\Users\Administrator\Desktop\work\RESUME-TASK.md  中唯一要保留正文全文和细节的是未完成任务的具体。完成的写法都按照我上一条的要求来做。
