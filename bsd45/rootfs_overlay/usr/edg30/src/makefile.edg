@@ -1,5 +1,5 @@
 CC = /usr/bin/gcc
-CFLAGS = -O -I. -I../include_c++ -I../include_c99
+CFLAGS = -O -I. -I../include_c++ -I../include_c99 -DUSER_CONTROL_OF_STRUCT_PACKING=1
 OBJS = attribute.o c_gen_be.o cfe.o class_decl.o cmd_line.o const_ints.o \
     cp_gen_be.o debug.o decl_inits.o decl_spec.o declarator.o decls.o \
     def_arg.o disambig.o error.o expr.o exprutil.o extasm.o fe_init.o \

@@ -510,6 +510,17 @@ Patch-PalSource "unix\include\pal\dbgmsg.h" `
     "#if (defined __STDC_VERSION__ && __STDC_VERSION__ >=199901L) || defined(__EDG__)`n" `
     'EDG: use C99 variadic macro branch'
 
+# (18) S577: MapViewOfFile mapped read-only views (FILE_MAP_READ) with
+# MAP_SHARED.  The BSD45 kernel pins one page-cache entry per faulted page of
+# a shared file VMA for the whole mapping lifetime and the cache has only 128
+# slots, so LayoutILOnly's copy of mscorlib.dll (>128 pages) SIGSEGV'd once
+# the cache was full.  Read-only views do not need cross-process write
+# visibility: MAP_PRIVATE copies the page and drops the cache pin.
+Patch-PalSource "unix\map\map.c" `
+    "            int flags = MAP_SHARED;`n" `
+    "            /* BSD45 S577: read-only views must not pin the 128-slot`n               page cache for the lifetime of the mapping. */`n            int flags = (prot == PROT_READ) ? MAP_PRIVATE : MAP_SHARED;`n" `
+    'read-only file views pin the page cache'
+
 # --- makefile -----------------------------------------------------------
 Copy-Item -LiteralPath (Join-Path $ws "tools\sscli-port\makefile.bsd45") `
     -Destination (Join-Path $Out "unix\makefile.bsd45") -Force

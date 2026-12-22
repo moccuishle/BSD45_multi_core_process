@@ -239,6 +239,20 @@ patch("unix/arch/i386/interlock.c",
       "        : \"memory\");",
       "operand constraints on xchg")
 
+# (9) S577: MapViewOfFile mapped read-only views (FILE_MAP_READ) with
+#     MAP_SHARED.  The BSD45 kernel pins one page-cache entry per faulted page
+#     of a shared file VMA for the whole mapping lifetime and the cache has
+#     only 128 slots, so LayoutILOnly's copy of mscorlib.dll (>128 pages)
+#     SIGSEGV'd once the cache was full.  Read-only views do not need
+#     cross-process write visibility: MAP_PRIVATE copies the page and drops
+#     the cache pin.
+patch("unix/map/map.c",
+      "            int flags = MAP_SHARED;\n",
+      "            /* BSD45 S577: read-only views must not pin the 128-slot\n"
+      "               page cache for the lifetime of the mapping. */\n"
+      "            int flags = (prot == PROT_READ) ? MAP_PRIVATE : MAP_SHARED;\n",
+      "read-only file views pin the page cache")
+
 # --- makefile -----------------------------------------------------------
 src_mk = os.path.join(ws, "tools", "sscli-port", "makefile.bsd45")
 if not os.path.exists(src_mk):

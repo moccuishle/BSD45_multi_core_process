@@ -3,6 +3,9 @@
 /* This is tested by i386gas.h.  */
 #define YES_UNDERSCORES
 
+/* #pragma pack(n) / #pragma pack() (emitted by EDG for pshpack*.h) */
+#define HANDLE_SYSV_PRAGMA 1
+
 #include "i386gstabs.h"
 
 #undef CPP_PREDEFINES

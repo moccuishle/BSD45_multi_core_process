@@ -80,6 +80,7 @@ $libcExtra = @(
     @{ src = "lib\gen\wait.c";        out = "lc_wait.o" },
     @{ src = "lib\gen\waitpid.c";     out = "lc_waitpid.o" },
     @{ src = "lib\compat-43\getwd.c"; out = "lc_getwd.o" }
+    @{ src = "lib/string/bcmp.c"; out = "lc_bcmp.o" }
 )
 foreach ($e in $libcExtra) {
     $o = Join-Path $shobj $e.out

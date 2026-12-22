@@ -163,12 +163,15 @@ while IFS= read -r rel; do
     OVER_HAS["$dest"]=1
 done < <(overlay_files "$OVERLAY")
 
-while IFS= read -r rel; do
-    first=$(find "$OVERLAY/$rel" -mindepth 1 -maxdepth 1 2>/dev/null | head -1)
-    if [[ -z "$first" ]]; then
-        ensure_empty_marker "$rel"
-    fi
-done < <(overlay_dirs "$OVERLAY")
+while IFS= read -r -d '' d; do
+    rel="${d#"$OVERLAY"/}"
+    [[ -z "$rel" ]] && continue
+    case "$rel" in
+        .git|.git/*|*/.git|*/.git/*) continue ;;
+        usr/edg30/*|usr/shared-source-cli-2.0-master/*|usr/C++\ 3.0.3/*) continue ;;
+    esac
+    ensure_empty_marker "$rel"
+done < <(find "$OVERLAY" -mindepth 1 -type d -empty -print0)
 
 # ------------------------------------------------------------ merge + size
 declare -a SPECS=("${OVER_SPEC[@]}")
@@ -178,12 +181,29 @@ for line in "${BASE[@]}"; do
     SPECS+=("$line")
 done
 
+# Batch stat calls: git-bash/MSYS silently drops output once the argv string
+# gets too long (~4 KiB), so accumulate a batch up to 3000 chars.
 payload=0
+declare -a _batch=()
+_batch_len=0
+flush_stat_batch() {
+    local sz
+    (( ${#_batch[@]} )) || return 0
+    for sz in $(stat -c %s "${_batch[@]}"); do
+        payload=$((payload + ((sz + 4095) / 4096) * 4096))
+    done
+    _batch=()
+    _batch_len=0
+}
 for line in "${SPECS[@]}"; do
-    src="${line#*=}"
-    sz=$(stat -c %s "$src")
-    payload=$((payload + ((sz + 4095) / 4096) * 4096))
+    _src="${line#*=}"
+    _batch+=("$_src")
+    _batch_len=$((_batch_len + ${#_src} + 1))
+    if ((_batch_len > 3000)); then
+        flush_stat_batch
+    fi
 done
+flush_stat_batch
 # inode table + superblock + directory data, generous fixed reserve
 reserve=$((4 * 1024 * 1024))
 if ((payload + reserve > SIZE)); then
@@ -199,9 +219,19 @@ done
 
 # S545: 内核不再另存裸副本；启动区间由 mkjlfs 报告，install 写进 MBR 清单。
 kbt="${OUT%.*}.KBT"
-bash "$HERE/mkjlfs.sh" -o "$OUT" -size "$SIZE" -ipg "$IPG" --spec-file "$spec" \
-    --boot-info-dest /sbin/bsd45.elf --boot-info-out "$kbt"
-rc=$?
+if [[ -n "${BSD45_PYTHON:-}" ]]; then
+    # Optional fast path: native mkjlfs.py (the bash port spawns dd per file,
+    # which is slow under MSYS2 with thousands of overlay files).
+    conv() { command -v cygpath >/dev/null 2>&1 && cygpath -m "$1" || printf '%s' "$1"; }
+    "$BSD45_PYTHON" "$HERE/mkjlfs.py" -o "$(conv "$OUT")" -size "$SIZE" -ipg "$IPG" \
+        --spec-file "$(conv "$spec")" --boot-info-dest /sbin/bsd45.elf \
+        --boot-info-out "$(conv "$kbt")"
+    rc=$?
+else
+    bash "$HERE/mkjlfs.sh" -o "$OUT" -size "$SIZE" -ipg "$IPG" --spec-file "$spec" \
+        --boot-info-dest /sbin/bsd45.elf --boot-info-out "$kbt"
+    rc=$?
+fi
 rm -f "$spec"
 [[ -n "$EMPTY_TMP" ]] && rm -f "$EMPTY_TMP"
 

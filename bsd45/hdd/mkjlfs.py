@@ -194,6 +194,19 @@ _KNOWN_DIRS = {'bin', 'sbin', 'etc', 'usr', 'home', 'tmp', 'sys', 'include',
                'lib', 'var', 'dev', 'proc'}
 
 
+_MSYS_ABS = re.compile(r'^/([A-Za-z])(?:/(.*))?$')
+
+
+def host_path(p):
+    """Translate an MSYS/Git-Bash absolute path (/c/...) for native Python."""
+    if os.name != 'nt':
+        return p
+    m = _MSYS_ABS.match(p.replace('\\', '/'))
+    if not m:
+        return p
+    return m.group(1).upper() + ':/' + (m.group(2) or '')
+
+
 def normalize_dest(dest):
     """Undo MSYS/Git-Bash path conversion on a `/path=src` argument."""
     dest = dest.replace('\\', '/')
@@ -217,7 +230,7 @@ def load_specs(args):
     """
     specs = list(args.files)
     if args.spec_file:
-        with open(args.spec_file, 'r', encoding='utf-8') as f:
+        with open(host_path(args.spec_file), 'r', encoding='utf-8') as f:
             for raw in f:
                 line = raw.strip()
                 if not line or line.startswith('#'):
@@ -233,6 +246,10 @@ def main():
     ap.add_argument('-ipg', '--ipg', type=int, default=128)
     ap.add_argument('--spec-file', default=None,
                     help='file with one dest=src per line (MSYS-safe)')
+    ap.add_argument('--boot-info-dest', default=None,
+                    help='image path of the boot program (emits KBT1)')
+    ap.add_argument('--boot-info-out', default=None,
+                    help='output file for the KBT1 boot extent')
     ap.add_argument('files', nargs='*', help='dest=src pairs, e.g. /bin/sh=sh.elf')
     args = ap.parse_args()
 
@@ -262,7 +279,7 @@ def main():
             return 2
         dest, src = spec.split('=', 1)
         dest = normalize_dest(dest)
-        src = os.path.expandvars(src)
+        src = host_path(os.path.expandvars(src))
         with open(src, 'rb') as f:
             entries.append((dest, f.read()))
 
@@ -513,8 +530,25 @@ def main():
               f'increase -size', file=sys.stderr)
         return 2
 
-    with open(args.out, 'wb') as f:
+    boot_node = None
+    if args.boot_info_dest:
+        if not args.boot_info_out:
+            print('mkjlfs.py: --boot-info-dest needs --boot-info-out',
+                  file=sys.stderr)
+            return 2
+        bdest = normalize_dest(args.boot_info_dest)
+        boot_node = nodes.get(bdest)
+        if not boot_node or boot_node['type'] != IFREG:
+            print(f'mkjlfs.py: --boot-info-dest {bdest} is not in the image',
+                  file=sys.stderr)
+            return 2
+
+    with open(host_path(args.out), 'wb') as f:
         f.write(image)
+
+    if boot_node is not None:
+        with open(host_path(args.boot_info_out), 'w', encoding='ascii') as f:
+            f.write(f'KBT1 {boot_node["direct"][0]} {boot_node["size"]}\n')
 
     print(f'JLFS image: {args.out} ({len(image)} bytes)')
     print(f'  superblock @8192  magic=0x{FS_MAGIC:06x}  bsize={BSIZE} fsize={FSIZE}')

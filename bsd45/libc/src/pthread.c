@@ -49,6 +49,7 @@ static volatile int	pt_suspended[NTHREADS];
 static void	(*pt_cleanup_fn[NTHREADS + 1][PT_CLEANUP_DEPTH])(void *);
 static void	*pt_cleanup_arg[NTHREADS + 1][PT_CLEANUP_DEPTH];
 static int	pt_cleanup_top[NTHREADS + 1];
+static void	pt_tls_destruct(int slot);
 
 static int
 pt_slot(pthread_t tid)
@@ -205,16 +206,19 @@ void
 pthread_exit(void *retval)
 {
 	pthread_t self = pthread_self();
-	int i;
+	int i, s;
 
+	s = NTHREADS;
 	for (i = 0; i < NTHREADS; i++)
 		if (tids[i] == self) {
+			s = i;
 			retv[i] = retval;
 			done[i] = 1;
 			if (detached[i])
 				used[i] = 0;
 			break;
 		}
+	pt_tls_destruct(s);	/* run key destructors for this thread's slot */
 	sc(441, (int)retval, 0, 0);
 	for (;;)
 		;
@@ -385,40 +389,80 @@ pthread_cond_destroy(pthread_cond_t *c)
 /*
  * Thread-specific data keys.
  *
- * SSCLI's PAL needs pthread_key_* to build (dbgmsg.c keeps the per-thread
- * ENTRY indent there, thread.h declares one per thread object).  Real TLS
- * needs a per-thread slot in the thread start record and a way for the kernel
- * to hand it back on thread_self(); that is not in the ABI this libc sits on
- * yet, so these four calls share ONE process-wide table.
+ * SSCLI's PAL keeps one key (thObjKey) pointing at the current PAL THREAD
+ * object; TlsGetValue/TlsSetValue then index THREAD.tlsSlots, and the CLR
+ * itself stores its Thread* through a second key.  That only works when each
+ * thread has its own value per key.
  *
- * Consequence, stated plainly: two threads that use the same key overwrite
- * each other's value.  That is fine for the PAL's debug indent and fatal for
- * anything that stores CLR state per thread, so this MUST be replaced with
- * real per-thread storage before the CLR itself runs on multiple threads.
- * ???????????PAL ? dbgmsg.c???? ENTRY ???? thread.h
- * ??? pthread_key_*????????????? TLS ??????????
- * ??????????? thread_self() ?????????? ABI ????
- * ????????????????
+ * The table used to be ONE process-wide array, so the first thread that called
+ * pthread_setspecific overwrote every other thread's value.  The CLR crashed
+ * in AppDomain::LoadDomainFile right after spawning its third thread: the main
+ * thread read the new thread's THREAD object, whose tlsSlots still held the
+ * Thread* slot as NULL (GetThread() == NULL, fault at Thread+0x94).
  *
- * ????????????? key ??????? PAL ?????????
- * ???????? CLR ???????????CLR ????????????
- * ?????????????
+ * Now each thread has a row: rows 0..NTHREADS-1 map to the pthread slots in
+ * tids[] (same slot space as the cleanup stacks), the main thread uses the
+ * extra row NTHREADS.  The worker's gate in pthread_tramp guarantees tids[i]
+ * is published before any user code runs on the new thread, so
+ * pthread_self() -> row lookup is always valid.
  */
-static void	*key_value[PTHREAD_KEYS_MAX];
+static void	*key_value[NTHREADS + 1][PTHREAD_KEYS_MAX];
 static void	(*key_destructor[PTHREAD_KEYS_MAX])(void *);
 static int	key_used[PTHREAD_KEYS_MAX];
+
+static int
+pt_tls_slot(void)
+{
+	int s;
+
+	s = pt_slot(pthread_self());
+	return (s >= 0 ? s : NTHREADS);	/* main thread uses the extra row */
+}
+
+/*
+ * Run key destructors for one thread's row and clear it.  Called from
+ * pthread_exit(); up to four passes so a destructor that re-sets a key gets a
+ * chance to clean it up, matching POSIX PTHREAD_DESTRUCTOR_ITERATIONS.
+ */
+static void
+pt_tls_destruct(int slot)
+{
+	int k, pass, ran;
+	void (*fn)(void *);
+	void *v;
+
+	for (pass = 0; pass < 4; pass++) {
+		ran = 0;
+		for (k = 0; k < PTHREAD_KEYS_MAX; k++) {
+			if (!key_used[k] || key_destructor[k] == 0)
+				continue;
+			v = key_value[slot][k];
+			if (v == 0)
+				continue;
+			fn = key_destructor[k];
+			key_value[slot][k] = 0;
+			fn(v);
+			ran = 1;
+		}
+		if (!ran)
+			break;
+	}
+	for (k = 0; k < PTHREAD_KEYS_MAX; k++)
+		key_value[slot][k] = 0;
+}
 
 int
 pthread_key_create(pthread_key_t *key, void (*destructor)(void *))
 {
-	int i;
+	int i, s;
 
 	if (key == 0)
 		return (-1);
 	for (i = 0; i < PTHREAD_KEYS_MAX; i++) {
 		if (!key_used[i]) {
 			key_used[i] = 1;
-			key_value[i] = 0;
+			for (s = 0; s <= NTHREADS; s++)
+				key_value[s][i] = 0;
 			key_destructor[i] = destructor;
 			*key = i;
 			return (0);
@@ -430,10 +474,13 @@ pthread_key_create(pthread_key_t *key, void (*destructor)(void *))
 int
 pthread_key_delete(pthread_key_t key)
 {
+	int s;
+
 	if (key < 0 || key >= PTHREAD_KEYS_MAX || !key_used[key])
 		return (-1);
 	key_used[key] = 0;
-	key_value[key] = 0;
+	for (s = 0; s <= NTHREADS; s++)
+		key_value[s][key] = 0;
 	key_destructor[key] = 0;
 	return (0);
 }
@@ -443,7 +490,7 @@ pthread_getspecific(pthread_key_t key)
 {
 	if (key < 0 || key >= PTHREAD_KEYS_MAX || !key_used[key])
 		return (0);
-	return (key_value[key]);
+	return (key_value[pt_tls_slot()][key]);
 }
 
 int
@@ -451,7 +498,7 @@ pthread_setspecific(pthread_key_t key, const void *value)
 {
 	if (key < 0 || key >= PTHREAD_KEYS_MAX || !key_used[key])
 		return (-1);
-	key_value[key] = (void *)value;
+	key_value[pt_tls_slot()][key] = (void *)value;
 	return (0);
 }
 

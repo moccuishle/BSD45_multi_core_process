@@ -16,7 +16,7 @@ set -e
 cd src
 
 CC=/usr/bin/gcc
-CFLAGS="-O -I. -I../include_c++ -I../include_c99"
+CFLAGS="-O -I. -I../include_c++ -I../include_c99 -DUSER_CONTROL_OF_STRUCT_PACKING=1"
 
 # gcc 2.3.3 writes the preprocessed source to a temp file via $TMPDIR.  In this
 # root /tmp is a 16-node x 64 KiB tmpfs: every EDG translation unit preprocesses

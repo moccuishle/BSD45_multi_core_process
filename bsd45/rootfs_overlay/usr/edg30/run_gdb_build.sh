@@ -4,6 +4,7 @@
 # tmpfs and gcc/as fail with truncated output ("I/O error"/"parse error").
 G=/mnt/edg30/gdb-4.7.LBL
 export TMPDIR=/mnt/tmp
+export PATH=/usr/bin:/bin:$PATH
 echo GDBBUILD_START
 # libiberty: regenerate the generated files with the ported awk/sed/grep and
 # pre-build needed-list + config.h.  The custom /bin/make expands HOST_OFILES

@@ -215,6 +215,8 @@ host_u64 __fixunsdfdi(double a)
     return m;
 }
 
+extern void rt_run_static_ctors(void);
+
 int main(int argc, char **argv)
 {
     static WCHAR wimage[512];
@@ -223,6 +225,9 @@ int main(int argc, char **argv)
     unsigned char *s;
 
     LOG("HOST: enter\n");
+    /* S577: EDG static initializers of cee_partial.o (MIPList etc.); the
+     * guest link has no munch step, so nothing else runs them. */
+    rt_run_static_ctors();
     if (argc < 2 || argv[1] == 0)
         return 1;
 
