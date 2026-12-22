@@ -4,9 +4,12 @@
 >
 > 新机器只读本文件即可恢复。**当前未完成的任务只有文末 `### ★ S577` 一处入口**
 > （在 BSD45 客机内运行 `hello.exe`（托管运行时）；验收：客机内打印
-> `Hello from BSD45 C#` 并退出 0）。任务 2026-12-23 05:24 暂停在 S577-18：
-> EDG C++ EH 状态每线程化已实现（`e92e6c56`），客机 `libedgrt.a` 已重编（36 成员含 `eh_tls.o`），
-> 下一步重编 CLR/FJIT/more/wave2 对象 → 重链 → 运行验证（见 ★ S577 B.1）。
+> `Hello from BSD45 C#` 并退出 0）。任务 2026-12-23 06:58 暂停在 S577-18：
+> EDG C++ EH 状态每线程化已实现（`e92e6c56`），客机 `libedgrt.a` 已重编（36 成员含 `eh_tls.o`）；
+> 客机 CLR 对象续编中（`utilcode` 54/54 已完成，`vm` 约 81/247）；`eh_fix.awk` v3 修掉 cfe 在
+> 跨行声明中间插 `#line` 导致 `codeman.int.c` 漏删 `extern int __catch_clause_number;` 的问题
+> （已在客机真实输出验证）。下一步：续编 `vm` 剩余对象 → `vm/i386` → FJIT/more/wave2 →
+> 重链 → 运行验证（见 ★ S577 B.1）。
 >
 > **本文件只保留未完成任务（★ S577）的正文全文与细节**；§六 是全部**已完成任务**的
 > 索引，一行一个（`- [Sxxx](TASKDETAILS.md#sxxx) — 摘要（日期）`，格式同 `S572` 行），
@@ -192,8 +195,39 @@ bash tools/check-x86-coupling.sh   # 必须 9 项 PASS / coupling gate: OK
 > 外部源码仓库（`shared-source-cli-2.0-master`、`4.4BSD-Lite2.tar.gz`、`reno-src-main.zip` 等）
 > 由用户下次提供，不入库；我方的编译脚本、补丁、内核/libc/gdb/lex 源码与配置产物均入库。
 
-#### A. 当前现场（2026-12-23 暂停点）
+#### A. 当前现场（2026-12-23 06:58 暂停点）
 
+- **最新（2026-12-23 06:58）**：`eh_fix.awk` 升级到 v3，`fix_eh_intc.sh` 同步（本次提交）；
+  v2 在 `codeman.cpp` 上漏删 `extern int __catch_clause_number;` 的根因与 v3 验证见下一条。
+- **v3 awk 修复（2026-12-23）**：v2 逐行版在 `codeman.cpp` 上失败，根因是 cfe 在跨行声明的两段
+  之间插了 `#line 28`：原始 `/mnt/tmp/y3.int.c` 第 6719-6723 行是
+  `extern POPTIMIZEDTHREADGETTER GetThread; ... extern struct __T152642932` /
+  `#line 28` / ` ... extern int ` / `#line 28` / `__catch_clause_number; extern struct ...`。
+  v2 在追加行里第一次见到 `;` 就 flush，结果把 6719+6721 并成一行（行尾留下悬空 `extern int `），
+  6723 行的 `__catch_clause_number;` 单独成行；gcc 展开 `eh_tls.h` 宏后报
+  `parse error before '->'`（`codeman.int.c:3699`）。
+  v3 的做法：每行（跳过 `#line`）原样累加到 `buf`，取 `buf` 最后一个语句分隔符（`;` `{` `}`）之后的文本 `t`；
+  若 `t` 含 `extern` 且不含 `;` 就继续收下一行，否则 `flushbuf(buf)` 并清空。
+  这样被 `#line` 隔开的跨行声明会完整拼回，`gsub` 能一次删掉；`#line` 在收集期间同样丢弃。
+  验证：宿主合成样本通过；v3 已用 `jlfs_put.py` 写入 `build/boot.jlfs` 的 `/edg30/eh_fix.awk`
+  （停 VM 后写，重启 VM 后客机 `grep -c 'no longer looks'` = 1）；对 codeman 原始输出
+  `y3.int.c` 的副本跑 `fix_eh_intc.sh` 得 8501 行、行首 `__catch_clause_number` 0 条、
+  行尾悬空 `extern` 0 条（`build/vm136_v3test.log`、`vm137_v3chk.log`、`vm138_v3tail.log`）。
+  未及验证：用 v3 重编 `codeman.o`（下一步第一件事）。
+- **对象续编进度与现场（2026-12-23 06:58 暂停）**：
+  - 上次清点：`/mnt/tmp/clr/utilcode` 54/54 个 `.o` 已用新规则编出；`/mnt/tmp/clr/vm` 约 81/247，
+    约 166 个待编；`/mnt/tmp/clr/vm/i386`、`/mnt/tmp/fjit`、`/mnt/tmp/more`、`/mnt/tmp/wave2`
+    尚未重编（仍是旧对象，直接重链会因 4 个 EH 全局符号已从 `libedgrt.a` 删除而 undefined）。
+    `vm` 中 `codeman.o` 因 v2 漏删 `__catch_clause_number` 编译失败（`build/snap_codeman_gcc.log`），
+    其他个别残留（如 `fusionbind`/`fusionsink` 的 `.int.c`/`.fix`）用 v3 清掉重编即可。
+  - 工作盘 `build/boot.jlfs` 已含 v3 `/edg30/eh_fix.awk`；VM 于 06:52 重启后仍在运行（串口 shell 正常），
+    尚未重链，`/mnt/tmp/runtime_wks` 仍是旧版；客机 `/mnt/tmp` 留有调试样本 `y.int.c`、`y3.int.c`
+    （原始 cfe 输出）、`y5.int.c`（v3 fix 后），不影响构建。
+  - VM 启停：本次 `vm_boot.ps1` 在发送 `shell` 后异常退出（exit 1，未留日志），改用
+    `vmrun -T ws start <vmx> nogui` + `python bsd45/tools/vm_pipe_run.py --shell --steps "echo OK"
+    --done OK --log ...` 进入 `#` 正常；改盘前必须先 `vmrun -T ws stop <vmx> hard`。
+  - 单文件调试脚本：`build/dbg_codeman{2,3}.txt`（cfe 生成 + 可选 fix），用
+    `vm_pipe_run.py --script-file ...` 下发；日志 `build/vm127`~`vm138_*.log`。
 - **已完成（S577-1..18）正文一律见 [`TASKDETAILS.md#s577`](TASKDETAILS.md#s577)**，本文件不再展开；
   概要：S577-1..6 完成 gdb-4.7/lex 入库、内核 `ptrace(2)`、gdb i386/bfd 配置、客机 make 修复、
   客机内编出并验证 gdb-4.7、GAS helper cdecl/栈平衡修正（`025017ba`、`33399095`）；S577-7..11
@@ -204,7 +238,7 @@ bash tools/check-x86-coupling.sh   # 必须 9 项 PASS / coupling gate: OK
   主机 `BSD45_JOBS=8` 并行构建内核、libc pthread TLS 每线程修复并重打 ISO 重启验证；
   S577-18（今日最后一段，`e92e6c56`）实现 EDG C++ EH 状态每线程化（见 B.1 与 `#s577` S577-18），
   代码/脚本已入库、客机 `libedgrt.a` 已重编，但对象重编/重链/运行验证尚未做。
-- **当前验证现场（2026-12-23 05:24 暂停点，工作盘 `build/boot.jlfs`；备份
+- **05:24 时点的验证现场（历史记录，最新现场见上面两条；工作盘 `build/boot.jlfs`；备份
   `build/boot_before_ehtls.jlfs`（05:05）、`build/boot_before_tlsfix.jlfs`、`build/boot_before_packfix.jlfs`）**：
   - 上次运行结果仍是 S577-16/17 的 `build/vm50_relink_tls.log`（旧 `runtime_wks`）：CLR 正常创建
     3 个线程（pid 43，tid 43/1688/1689），完成大量 `mmap_fault` 与 `mscorlib` 打开/映射，越过
@@ -251,8 +285,9 @@ bash tools/check-x86-coupling.sh   # 必须 9 项 PASS / coupling gate: OK
      `lib_src/throw.c`/`vec_newdel.c`/`eh_util.c`，cfe `src/lower_eh.c` 生成直接符号读写）；
      多线程 throw/catch 互相踩踏，`__curr_eh_stack_entry` 被写成代码字节 `0x56e58955`。
    - **已实现（S577-18，`e92e6c56`，不改 cfe / `lower_eh.c`）**：cfe 产出 `.int.c` 后由
-     `rootfs_overlay/usr/edg30/fix_eh_intc.sh`（调 `eh_fix.awk`）就地改写：删 `#line` 行、全文拼成
-     一行（cfe 会在 token 中间换行）、删 4 个 `extern` 声明与 `vars.c` 的 4 个初始化定义，
+     `rootfs_overlay/usr/edg30/fix_eh_intc.sh`（调 `eh_fix.awk` v3）就地改写：逐行流式处理，
+     把 cfe 跨行换行的声明原样拼接（连夹在中间的 `#line` 行一起丢掉）直到语句完整，
+     删 4 个 `extern` 声明与 `vars.c` 的 4 个初始化定义，
      文件头插 `#include "/mnt/edg30/eh_tls.h"` 与每文件宏
      `#define __curr_eh_stack_entry (*(<该文件声明类型> *)__edg_eh_stack_slot())`（各翻译单元 EH
      栈结构体类型名不同）；`eh_tls.h` 用宏把另 3 个名字映射到 `__edg_eh_state()->field`；
@@ -262,18 +297,23 @@ bash tools/check-x86-coupling.sh   # 必须 9 项 PASS / coupling gate: OK
      `__edg_eh_state()`/`__edg_eh_stack_slot()`；`makefile.rt` 编译 `eh_tls.o` 并在
      `%.int.c -> %.o` 前跑 `fix_eh_intc.sh`；`makefile.{clr,fjit,more,wave2}` 在 cfe 后、gcc 前插
      `/bin/sh /mnt/edg30/fix_eh_intc.sh $$t`。客机内已热补并重编 `libedgrt.a`（36 成员含
-     `eh_tls.o`，见 A 现场）；**还差对象重编、重链、运行验证**。
+     `eh_tls.o`，见 A 现场）；**还差对象重编（已续编一部分，见 A 现场与下面步骤）、重链、运行验证**。
    - **接下来按顺序做（客机内，VM 还开着；命令用 `build/vm_cmd.py ... --marker ...` 或
      `tools/vm_pipe_run.py` 下发，日志带显式 marker）**：
-     1) 删旧对象（JLFS mtime=0，make 不会因源/规则变化重编；必须逐文件删，单条 `rm` 展开超 4096 B
-        会静默失败）：
-        `for f in /mnt/tmp/clr/*/*.o /mnt/tmp/clr/*/*/*.o /mnt/tmp/fjit/*/*.o /mnt/tmp/more/*/*.o /mnt/tmp/more/*/*/*.o /mnt/tmp/more/*/*/*/*.o /mnt/tmp/more/*/*/*/*/*.o /mnt/tmp/wave2/*/*.o /mnt/tmp/wave2/*/*/*.o /mnt/tmp/wave2/*/*/*/*.o; do rm -f "$f"; done`
-        （保留 `/mnt/sscli/pal-c89/unix/librotor_pal.a`、`/mnt/edg30/libedgrt.a` 与 asm 源文件；
-        清完用 `ls /mnt/tmp/clr/utilcode` 目视确认；注意客机 `ls` 不支持 `-l`）。
+     1) 续编状态与清旧对象：`utilcode` 54/54、`vm` 约 81/247 已用新规则编好，**不要删它们**；
+        先把失败/残留的 CLR 半成品清掉（至少 `/mnt/tmp/clr/vm/codeman.o`、
+        `codeman.int.c`、`codeman.o.gcc.log`，以及 `fusionbind`/`fusionsink` 的 `.int.c`/`.fix`/`.o`
+        等，按 `*.gcc.log` 逐个看），再续跑 `makefile.clr DIRS="utilcode vm"`。
+        `vm/i386`、`fjit`、`more`、`wave2` 里的还是旧 cfe 产物，重编前整树删旧 `.o`（JLFS mtime=0，
+        make 不会因源/规则变化重编；必须逐文件删，单条 `rm` 展开超 4096 B 会静默失败）：
+        `for f in /mnt/tmp/clr/*/*/*.o /mnt/tmp/fjit/*/*.o /mnt/tmp/more/*/*.o /mnt/tmp/more/*/*/*.o /mnt/tmp/more/*/*/*/*.o /mnt/tmp/more/*/*/*/*/*.o /mnt/tmp/wave2/*/*.o /mnt/tmp/wave2/*/*/*.o /mnt/tmp/wave2/*/*/*/*.o; do rm -f "$f"; done`
+        （`/mnt/tmp/clr/*/*/*.o` 是 `vm/i386`；保留 `utilcode`/`vm` 已编好的 `.o`，
+        保留 `/mnt/sscli/pal-c89/unix/librotor_pal.a`、`/mnt/edg30/libedgrt.a` 与 asm 源文件；
+        客机 `ls` 不支持 `-l`）。
      2) 重编四类对象（`cd /mnt/edg30`，全部 `TMPDIR=/mnt/tmp /bin/make -j6 -k -f <makefile>`，
         源码树 `/mnt/sscli`、产物在 `/mnt/tmp/{clr,fjit,more,wave2}`）：
-        `makefile.clr DIRS="utilcode vm"`（247 个，期望 `CLR objects: 247`、退出 0）；
-        `makefile.clr DIRS="vm/i386"`（i386 对象）；
+        `makefile.clr DIRS="utilcode vm"`（续编 `vm` 余下约 166 个，之后 `vm` 共 247 个 `.o`，
+        期望 `CLR objects: 247`、退出 0）；`makefile.clr DIRS="vm/i386"`（i386 对象）；
         `makefile.fjit`；`makefile.more`；`makefile.wave2`；
         每个 make 后检查其 RC（`make -k` 收集全部失败后再逐个修，关注 `*.clr.log`/`*.gcc.log`
         里的 `fix_eh_intc.sh` 报错与 gcc 的 `incompatible pointer type` 警告）。
