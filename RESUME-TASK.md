@@ -1,22 +1,22 @@
 # BSD45 任务恢复文本（全项目唯一恢复入口）
 
-> ## ★ 唯一恢复入口（2026-12-17 整理，2026-12-24 更新）
+> ## ★ 唯一恢复入口（2026-12-17 整理，2026-12-24 暂停更新）
 >
 > 新机器只读本文件即可恢复。**当前未完成的任务只有文末 `### ★ S577` 一处入口**
 > （在 BSD45 客机内运行 `hello.exe`（托管运行时）；验收：客机内打印
 > `Hello from BSD45 C#` 并退出 0）。**硬约束：一定要用 BSD45 上的 gdb 调试 BSD45 上的 CLR
-> 运行 `hello.exe`；执行任务时开启多核编译（host `windows make -j6` + guest `bsd45 make -j6`）。**
+> 运行 `hello.exe`，用 `kdb` 调试内核来定位问题；执行任务时开启多核编译
+> （host `windows make -j6` + guest `bsd45 make -j6`）。**
 > 2026-12-24 已完成 [S578](TASKDETAILS.md#s578)：4.3-Reno `kdb` 移植为 BSD45 内核调试器
 > （`bsd45/kernel/kdb/` + `kernel/arch/i386/kdb_machdep.c` + `tools/gen_kdb_syms.py`，
-> 内嵌 1475 符号，QEMU 串口实测 `kdb` 进入/断点命中/寄存器/栈回溯/表达式/符号解析全通过），
-> 现在内核态故障可直接用 `kdb` 定位，CLR 仍用客机 gdb-4.7 调试。
+> 内嵌 1475 符号，QEMU 串口实测 `kdb` 进入/断点命中/寄存器/栈回溯/表达式/符号解析全通过，
+> 提交 `0170dce3` 已推 `origin main`），现在内核态故障可直接用 `kdb` 定位，CLR 仍用客机 gdb-4.7 调试。
 >
-> 任务 2026-12-23 06:58 暂停在 S577-18：
-> EDG C++ EH 状态每线程化已实现（`e92e6c56`），客机 `libedgrt.a` 已重编（36 成员含 `eh_tls.o`）；
-> 客机 CLR 对象续编中（`utilcode` 54/54 已完成，`vm` 约 81/247）；`eh_fix.awk` v3 修掉 cfe 在
-> 跨行声明中间插 `#line` 导致 `codeman.int.c` 漏删 `extern int __catch_clause_number;` 的问题
-> （已在客机真实输出验证）。下一步：续编 `vm` 剩余对象 → `vm/i386` → FJIT/more/wave2 →
-> 重链 → 运行验证（见 ★ S577 B.1）。
+> 任务 2026-12-24 暂停在 S577-19（调试定位正文见 [`TASKDETAILS.md#s577`](TASKDETAILS.md#s577)）：
+> EH 每线程化后 `___throw+0x571` 已消失；6 核 SMP 下新崩溃 `pc 08422003 va 8` =
+> `MethodTable::IsClassInited(NULL)`，客机 gdb 确认 `JIT_InitClass(NULL)` 来自 JIT 代码中
+> `CEEInfo::findClass` 返回 NULL；内核 kdb 在 `mmap_fault+244`（no-vma 分支）下断点命中，
+> fault dump 出现 `no vma va=0` 与 `no vma va=bf8cd000`（栈 VMA 丢失待查）。下一步见文末 ★ S577。
 >
 > **本文件只保留未完成任务（★ S577）的正文全文与细节**；§六 是全部**已完成任务**的
 > 索引，一行一个（`- [Sxxx](TASKDETAILS.md#sxxx) — 摘要（日期）`，格式同 `S572` 行），
@@ -78,38 +78,23 @@
 > `*.iso`、`*.img`、`rootfs_overlay\usr\shared-source-cli-2.0-master`（175 MB）
 > 均不入库，克隆后由脚本/素材重建；不要提交它们。
 
-### 一、当前状态（2026-12-24 更新；S577 现场仍为 2026-12-23 暂停点）
+### 一、当前状态（2026-12-24 暂停点）
 
-- **今日已完成（2026-12-24）**：[S578](TASKDETAILS.md#s578) — 4.3-Reno `kdb` 移植为 BSD45 i386 内核调试器（唯一命名 `kdb`），符号表内嵌 1475 符号，QEMU 串口全功能验收通过，已重编内核/ISO；配套把 scratch/zcomp 窗口挪到 `0xFE400000`/`0xFE470000` 避开镜像末尾。
-- **唯一未完成任务：★ S577（进行中，正文见文末）**：在 BSD45 客机内运行 `hello.exe`（托管运行时）。
-  最近进展：今日完成 S577-12..17（正文见 `TASKDETAILS.md#s577`）——PAL 只读 `MapViewOfFile`
-  改 `MAP_PRIVATE`（修 S577-10 `LayoutILOnly` `memcpy` SIGSEGV）、EDG C++ 静态构造 `rt_ctors.c`、
-  `#pragma pack` 工具链修复（gcc `HANDLE_SYSV_PRAGMA` + EDG `USER_CONTROL_OF_STRUCT_PACKING`）、
-  客机 `make -j6` 重建 247/247 CLR 对象、libc pthread TLS 每线程修复并重打 ISO 重启验证；
-  `hello.exe` 推进到打开 `mscorlib`，停在 `___throw+0x571`（`pc 0x8820759`，`va 0x56e58959`，
-  EDG C++ EH 全局状态被多线程踩踏，见 `#s577` S577-17）。**今日最后一段 S577-18（`e92e6c56`）**
-  已完成 EH 状态每线程化的代码/脚本入库（`eh_tls.h/.c`、`eh_fix.awk`、`fix_eh_intc.sh` + 5 个
-  makefile 后处理钩子）并在客机重编 `libedgrt.a`（36 成员含 `eh_tls.o`）；**尚未重编 CLR/FJIT/more/wave2
-  对象、尚未重链/运行验证**，精确续做步骤见文末 ★ S577 B.1。
+- **今日已完成（2026-12-24）**：[S578](TASKDETAILS.md#s578) — 4.3-Reno `kdb` 移植为 BSD45 i386 内核调试器（唯一命名 `kdb`），符号表内嵌 1475 符号，QEMU 串口全功能验收通过，已重编内核/ISO 并上库（`0170dce3`）；配套把 scratch/zcomp 窗口挪到 `0xFE400000`/`0xFE470000` 避开镜像末尾。S577 今日已完成调试定位 S577-19，正文见 `TASKDETAILS.md#s577`。
+- **唯一未完成任务：★ S577（进行中，正文见文末）**：在 BSD45 客机内运行 `hello.exe`（托管运行时），最新现场为 2026-12-24 暂停点（见文末 ★ S577 A/B）。
 - **已完成任务**（正文全文均在 [`TASKDETAILS.md`](TASKDETAILS.md)，一行一个链接见 §六）：
-  S577 已完成 S577-1..18（`#s577`：gdb-4.7/lex 入库、内核 `ptrace(2)`、gdb 客机构建与 `bt`、
-  GAS helper cdecl 修正、内核 poll/select 按 TCB 唤醒修复、PAL 只读映射修复、静态构造 `rt_ctors.c`、
-  `#pragma pack` 工具链修复、247/247 CLR 对象重建、pthread TLS 每线程修复、EDG EH 状态每线程化
-  实现与 `libedgrt.a` 重编）、S576 客机内 CLR 全量链接与 C# 编译器链路（`#s576`）、S575 客机内
-  SSCLI PAL 构建链（`#s575`）。
+  S578 内核 `kdb` 移植（`#s578`）、S577 已完成 S577-1..19（`#s577`）、S576 客机内 CLR 全量链接与 C# 编译器链路（`#s576`）、S575 客机内 SSCLI PAL 构建链（`#s575`）。
 - 范围口径：客户机内编译内核、`mkfs.jlfs` 都已做；ISO 打包只在宿主侧做（`build_iso.ps1`；
   VMware 用数据盘 `build\boot.jlfs`，由 `build\boot.vmdk` 指向）。
   **硬约束：所有客机编译必须在 BSD45 客机内完成**（宿主只负责构建内核/ISO/打包 JLFS 盘与驱动 VM）。
 
 ### 二、下一步
 
-只做文末 `### ★ S577` 列出的未完成项。内核调试已可用 [S578](TASKDETAILS.md#s578) 的 `kdb`
-（monitor 输入 `kdb`，或 panic/断点自动进入；`:b`/`:d`/`:c`/`:s`/`$r`/`$c`/`?`），
-但 CLR 调试必须用客机 gdb-4.7，编译必须 host/guest 双端 `make -j6`。当前正是 S577-18 做到一半：EH 每线程化的库/脚本已入库、
-客机 `libedgrt.a` 已重编，直接按 ★ S577 B.1 的步骤续做——客机内逐文件删旧对象，用带
-`fix_eh_intc.sh` 的新规则重编 CLR（`utilcode vm` 与 `vm/i386`）/FJIT/more/wave2 对象，然后
-`sh /mnt/edg30/relink_rt.sh` 重链并运行 `/mnt/tmp/runtime_wks /mnt/tmp/hello.exe`，确认
-`___throw+0x571` 崩溃消失并继续推进 CLR EE 启动（`mscorlib.dll`、FJIT、`_CorExeMain2`），
+只做文末 `### ★ S577` 列出的未完成项。内核调试用 [S578](TASKDETAILS.md#s578) 的 `kdb`
+（monitor 输入 `kdb`，或 panic/断点自动进入；`:b`/`:d`/`:c`/`:s`/`$r`/`$c`/`?`；地址需 `0x` 前缀），
+CLR 调试必须用客机 gdb-4.7，编译必须 host/guest 双端 `make -j6`。当前按 ★ S577 B.1：先用客机 gdb
+查 `CEEInfo::findClass` 为何对 `hello.exe` 的类 token 返回 NULL，再用 kdb 查 `mmap_fault` no-vma
+（`bf8cd000` 栈地址）的内核 VMA 丢失根因，修复后继续推进 CLR EE 启动（FJIT、`_CorExeMain2`），
 直到在 BSD45 客机内打印 `Hello from BSD45 C#` 并退出 0；随后回归、清理诊断打印、备份盘并按 §四 推送。
 ### 三、构建与验证（判据）
 
@@ -156,7 +141,7 @@ bash tools/check-x86-coupling.sh   # 必须 9 项 PASS / coupling gate: OK
 **近期（2026-12-15 ~ 2026-12-24）**
 
 - [S578](TASKDETAILS.md#s578) — 4.3-Reno `kdb` 移植为 BSD45 i386 内核调试器（`kernel/kdb/` 9 文件 + `arch/i386/kdb_machdep.c` + `tools/gen_kdb_syms.py` 内嵌 1475 符号；scratch/zcomp 窗口挪到 `0xFE400000`/`0xFE470000`；QEMU 串口实测进入/断点命中/寄存器/栈回溯/表达式/符号解析全通过；2026-12-24）
-- [S577](TASKDETAILS.md#s577) — S577 已完成 S577-1..18：gdb-4.7/lex 源码入库、内核 ptrace(2)、gdb 客机构建验证（`025017ba`）、GAS helper cdecl 修正（`33399095`）、内核 poll/select 按 TCB 唤醒修复（`fe687f2a`）、PAL 只读 `MapViewOfFile` 改 `MAP_PRIVATE`、EDG 静态构造 `rt_ctors.c`、`#pragma pack` 工具链修复（gcc `HANDLE_SYSV_PRAGMA` + EDG `USER_CONTROL_OF_STRUCT_PACKING` + ISO 快速打包）、247/247 CLR 对象重建与重链、libc pthread TLS 每线程修复、定位 `___throw`/EDG EH 全局态多线程崩溃、EDG EH 状态每线程化实现（`eh_tls.h/.c`、`eh_fix.awk`、`fix_eh_intc.sh`、5 个 makefile 后处理钩子；客机 `libedgrt.a` 重编为 36 成员含 `eh_tls.o`，`e92e6c56`；CLR/FJIT/more/wave2 对象重编与重链/运行验证待续；2026-12-20 ~ 2026-12-23；任务本身进行中，已完成正文见 `TASKDETAILS.md#s577`，未完成正文见文末 ★ S577）
+- [S577](TASKDETAILS.md#s577) — S577 已完成 S577-1..19（2026-12-20 ~ 2026-12-24；任务本身进行中，已完成正文见 `TASKDETAILS.md#s577`，唯一未完成现场见文末 ★ S577）：gdb-4.7/lex 源码入库、内核 `ptrace(2)`、GAS helper cdecl 修正、内核 poll/select 按 TCB 唤醒修复、PAL 只读 `MapViewOfFile` 改 `MAP_PRIVATE`、EDG 静态构造 `rt_ctors.c`、`#pragma pack` 工具链修复、247/247 CLR 对象重建与重链、libc pthread TLS 每线程修复、EDG EH 状态每线程化（`eh_tls.*`/`eh_fix.awk` v3/`fix_eh_intc.sh` + 5 个 makefile 钩子，`e92e6c56`）、客机 gdb 与内核 kdb 定位 `JIT_InitClass(NULL)`/`findClass` 返回 NULL 与 `mmap_fault` no-vma（S577-19）
 - [S576](TASKDETAILS.md#s576) — 客机内 CLR 全量链接与 C# 编译器链路（S576-1..24：SMP 修复、247/247 对象、`cee_wks`、`csc_wks`、`hello.exe` 2048 B PE32；2026-12-17 ~ 2026-12-20）
 - [S575](TASKDETAILS.md#s575) — 客机内 SSCLI PAL 构建链（A 可写 JLFS 盘 + 源码进客机 / B 44 个 PAL C 对象 → `librotor_pal.a` / C EDG 3.0 编出 `cfe` + `hello.cpp` 闭环；2026-12-15 ~ 2026-12-16）
 - [S574](TASKDETAILS.md#s574) — VM 生命周期与 OOM 剩余加固（A–E 五件套封板，2026-12-15）
@@ -193,7 +178,7 @@ bash tools/check-x86-coupling.sh   # 必须 9 项 PASS / coupling gate: OK
 ---
 
 
-### ★ S577（进行中 —— 唯一恢复任务，2026-12-20 新立，2026-12-23 更新）：在 BSD45 客机内运行 `hello.exe`（托管运行时）
+### ★ S577（进行中 —— 唯一恢复任务，2026-12-20 新立，2026-12-24 暂停更新）：在 BSD45 客机内运行 `hello.exe`（托管运行时）
 
 **目标（验收判据）**：在 BSD45 客机（VMware，6 vCPU）里执行 `/mnt/tmp/hello.exe`
 （或经 host 如 `/mnt/tmp/clix /mnt/tmp/hello.exe`），stdout 打印 `Hello from BSD45 C#`，
@@ -206,148 +191,61 @@ bash tools/check-x86-coupling.sh   # 必须 9 项 PASS / coupling gate: OK
 > 外部源码仓库（`shared-source-cli-2.0-master`、`4.4BSD-Lite2.tar.gz`、`reno-src-main.zip` 等）
 > 由用户下次提供，不入库；我方的编译脚本、补丁、内核/libc/gdb/lex 源码与配置产物均入库。
 
-#### A. 当前现场（2026-12-23 06:58 暂停点；2026-12-24 补充）
+#### A. 当前现场（2026-12-24 暂停点；唯一未完成任务 ★ S577 的现场细节）
 
-- **2026-12-24 补充**：[S578](TASKDETAILS.md#s578) 已完成 `kdb` 内核调试器（monitor 输入 `kdb` 进入，panic/断点自动进入，内嵌 1475 符号，`kdb_verify.py` 验收通过），内核态故障可直接用 `kdb` 定位；CLR 侧仍按硬约束用客机 gdb-4.7 调试，编译继续 host `make -j6` + guest `make -j6`。kdb 移植前主线最新现场：CLR 启动已推进到内核态 `SHMSetInfo` 崩溃（mmap/页缓存相关），恢复时先按 B.1 续做 S577-18，再用 kdb + 客机 gdb 排查该故障。
-- **最新（2026-12-23 06:58）**：`eh_fix.awk` 升级到 v3，`fix_eh_intc.sh` 同步（本次提交）；
-  v2 在 `codeman.cpp` 上漏删 `extern int __catch_clause_number;` 的根因与 v3 验证见下一条。
-- **v3 awk 修复（2026-12-23）**：v2 逐行版在 `codeman.cpp` 上失败，根因是 cfe 在跨行声明的两段
-  之间插了 `#line 28`：原始 `/mnt/tmp/y3.int.c` 第 6719-6723 行是
-  `extern POPTIMIZEDTHREADGETTER GetThread; ... extern struct __T152642932` /
-  `#line 28` / ` ... extern int ` / `#line 28` / `__catch_clause_number; extern struct ...`。
-  v2 在追加行里第一次见到 `;` 就 flush，结果把 6719+6721 并成一行（行尾留下悬空 `extern int `），
-  6723 行的 `__catch_clause_number;` 单独成行；gcc 展开 `eh_tls.h` 宏后报
-  `parse error before '->'`（`codeman.int.c:3699`）。
-  v3 的做法：每行（跳过 `#line`）原样累加到 `buf`，取 `buf` 最后一个语句分隔符（`;` `{` `}`）之后的文本 `t`；
-  若 `t` 含 `extern` 且不含 `;` 就继续收下一行，否则 `flushbuf(buf)` 并清空。
-  这样被 `#line` 隔开的跨行声明会完整拼回，`gsub` 能一次删掉；`#line` 在收集期间同样丢弃。
-  验证：宿主合成样本通过；v3 已用 `jlfs_put.py` 写入 `build/boot.jlfs` 的 `/edg30/eh_fix.awk`
-  （停 VM 后写，重启 VM 后客机 `grep -c 'no longer looks'` = 1）；对 codeman 原始输出
-  `y3.int.c` 的副本跑 `fix_eh_intc.sh` 得 8501 行、行首 `__catch_clause_number` 0 条、
-  行尾悬空 `extern` 0 条（`build/vm136_v3test.log`、`vm137_v3chk.log`、`vm138_v3tail.log`）。
-  未及验证：用 v3 重编 `codeman.o`（下一步第一件事）。
-- **对象续编进度与现场（2026-12-23 06:58 暂停）**：
-  - 上次清点：`/mnt/tmp/clr/utilcode` 54/54 个 `.o` 已用新规则编出；`/mnt/tmp/clr/vm` 约 81/247，
-    约 166 个待编；`/mnt/tmp/clr/vm/i386`、`/mnt/tmp/fjit`、`/mnt/tmp/more`、`/mnt/tmp/wave2`
-    尚未重编（仍是旧对象，直接重链会因 4 个 EH 全局符号已从 `libedgrt.a` 删除而 undefined）。
-    `vm` 中 `codeman.o` 因 v2 漏删 `__catch_clause_number` 编译失败（`build/snap_codeman_gcc.log`），
-    其他个别残留（如 `fusionbind`/`fusionsink` 的 `.int.c`/`.fix`）用 v3 清掉重编即可。
-  - 工作盘 `build/boot.jlfs` 已含 v3 `/edg30/eh_fix.awk`；VM 于 06:52 重启后仍在运行（串口 shell 正常），
-    尚未重链，`/mnt/tmp/runtime_wks` 仍是旧版；客机 `/mnt/tmp` 留有调试样本 `y.int.c`、`y3.int.c`
-    （原始 cfe 输出）、`y5.int.c`（v3 fix 后），不影响构建。
-  - VM 启停：本次 `vm_boot.ps1` 在发送 `shell` 后异常退出（exit 1，未留日志），改用
-    `vmrun -T ws start <vmx> nogui` + `python bsd45/tools/vm_pipe_run.py --shell --steps "echo OK"
-    --done OK --log ...` 进入 `#` 正常；改盘前必须先 `vmrun -T ws stop <vmx> hard`。
-  - 单文件调试脚本：`build/dbg_codeman{2,3}.txt`（cfe 生成 + 可选 fix），用
-    `vm_pipe_run.py --script-file ...` 下发；日志 `build/vm127`~`vm138_*.log`。
-- **已完成（S577-1..18）正文一律见 [`TASKDETAILS.md#s577`](TASKDETAILS.md#s577)**，本文件不再展开；
-  概要：S577-1..6 完成 gdb-4.7/lex 入库、内核 `ptrace(2)`、gdb i386/bfd 配置、客机 make 修复、
-  客机内编出并验证 gdb-4.7、GAS helper cdecl/栈平衡修正（`025017ba`、`33399095`）；S577-7..11
-  完成内核/ISO 重建链验证、多线程 poll/select 唤醒死锁根因定位与按 TCB 修复（`fe687f2a`）、
-  S577-10 崩溃现场记录；S577-12..17（今日，`86e75230`）完成 PAL 只读 `MapViewOfFile` 改
-  `MAP_PRIVATE`（修 `LayoutILOnly` `memcpy` SIGSEGV）、EDG C++ 静态构造 `rt_ctors.c`、`#pragma pack`
-  工具链修复（新 `cc1` + 客机重编 `cfe`，验证 `sizeof=5`）、客机 `make -j6` 重建 247/247 CLR 对象、
-  主机 `BSD45_JOBS=8` 并行构建内核、libc pthread TLS 每线程修复并重打 ISO 重启验证；
-  S577-18（今日最后一段，`e92e6c56`）实现 EDG C++ EH 状态每线程化（见 B.1 与 `#s577` S577-18），
-  代码/脚本已入库、客机 `libedgrt.a` 已重编，但对象重编/重链/运行验证尚未做。
-- **05:24 时点的验证现场（历史记录，最新现场见上面两条；工作盘 `build/boot.jlfs`；备份
-  `build/boot_before_ehtls.jlfs`（05:05）、`build/boot_before_tlsfix.jlfs`、`build/boot_before_packfix.jlfs`）**：
-  - 上次运行结果仍是 S577-16/17 的 `build/vm50_relink_tls.log`（旧 `runtime_wks`）：CLR 正常创建
-    3 个线程（pid 43，tid 43/1688/1689），完成大量 `mmap_fault` 与 `mscorlib` 打开/映射，越过
-    S577-10 的 `memcpy` 崩溃；随后停在 `user fault: pid 43 tid 43 sig 11 pc 0x8820759 va 0x56e58959`
-    （`HOST_RUN_RC=139`）。`pc = ___throw + 0x571`（符号由宿主 nm 表 `build/runtime_wks_tls.nm`
-    解析，二进制副本 `build/runtime_wks_tls.bin`）；`fault dump user esp bfbfedc4: 56e58955
-    088f2c9c bfbfee00 088208bc 088cc42c ...`；`mmap_fault: no vma va=56e58000`。根因：EDG C++ EH
-    运行时的 `__curr_eh_stack_entry`/`__eh_curr_region`/`__catch_clause_number`/
-    `__caught_object_address` 是进程级全局变量，多线程 throw/catch 互相踩踏，
-    `__curr_eh_stack_entry` 被写成代码字节 `0x56e58955`，沿其取值落在未映射的 `0x56e58959`
-    → SIGSEGV。详见 `#s577` S577-17。
-  - **S577-18 已做完的部分**：新文件 `rootfs_overlay/usr/edg30/{eh_tls.h,eh_tls.c,eh_fix.awk,
-    fix_eh_intc.sh}` 与 `makefile.{rt,clr,fjit,more,wave2}` 的 `fix_eh_intc.sh` 钩子已入库
-    （`e92e6c56`）并热补进客机 `/mnt/edg30`；客机已清空 `rt_out`/`libedgrt.a` 重跑
-    `sh /mnt/edg30/build_rt.sh`，`rt_out` 有 35 个运行库对象与 `eh_tls.o`，
-    `/usr/bin/ar t /mnt/edg30/libedgrt.a` 为 36 成员（末尾 `eh_tls.o`）。验证日志：
-    `build/vm68_t2.log`（中间版 awk：`FX=0`/`T2_RC=0`，有 `assignment from incompatible pointer
-    type` 警告）、`build/vm69_t3.log`（最终版：`FX=0`/`T3_RC=0` 无警告）、
-    `build/vm70_rt_rebuild4.log`（`RT_BUILD_START`，宿主采集被暂停截断但客机已跑完），状态核对
-    `build/vm71_status.log`~`build/vm75_status5.log`。
-  - **尚未做**：`/mnt/tmp/clr`（247 个 `utilcode`/`vm` + `vm/i386`）、`/mnt/tmp/fjit`、
-    `/mnt/tmp/more`、`/mnt/tmp/wave2` 里的旧对象仍是旧 cfe 产物（还引用已从 `vars.o` 删除的 4 个
-    全局符号），尚未用带 `fix_eh_intc.sh` 的新规则重编；`/mnt/tmp/runtime_wks` 仍为旧版，未重链、
-    未重跑 `hello.exe`。客机 `/usr/lib/libc.a` 为 TLS 修复版（219,672 B，133 成员）；ISO
-    `out/BSD45-ELF-x86.iso` 143,671,296 B；VM 仍在运行。精确续做命令见 B.1。
+> S577-1..19 的**已完成任务正文**一律见 [`TASKDETAILS.md#s577`](TASKDETAILS.md#s577)；
+> [S578](TASKDETAILS.md#s578) 的 `kdb` 内核调试器已上线（monitor `kdb` 或 panic/断点自动进入），
+> 本文件只保留下面这些**尚未完成问题的现场与续做信息**。
+
+- **崩溃现场（6 核 SMP，2026-12-24）**：客机内续编 CLR/FJIT/more/wave2 并重链 `/mnt/tmp/runtime_wks` 后，
+  `___throw+0x571` 已消失；稳定复现 `user fault: pid 2 tid 1032 sig 11 pc 08422003 va 8`、
+  `AFTER_RUN_RC=139`（`build/shm_smp.log`、`build/shm_repro4.log`）。宿主 `nm` 解析
+  `pc 0x8422003 = _IsClassInited__11MethodTableFP9AppDomain+7`（`this=NULL`）。
+- **客机 gdb 定位**：`Program received signal 11, SIGSEGV` at `0x8422003 in MethodTable::IsClassInited (0,0,0,0)`
+  （`build/gdb_cls_cat3.log`），栈返回 `0x083b0265`（`_JIT_InitClass`）；条件断点
+  `break *0x83b0244 if *(int*)($esp+4) == 0` 确认 `JIT_InitClass(NULL)`（`build/gdb_jitcode5.log`）。
+  JIT 生成代码 `0x4b63e0f0..0x4b63e109`：`movl $0x4b5ef8b4,%eax; call *(%eax)` 调 `CEEInfo::findClass`
+  助手返回 `%eax=0`，随后 `pushl %eax; popl %eax` 把 0 当 `CORINFO_CLASS_STRUCT` 传入 `JIT_InitClass`。
+  gdb 在 `findClassInternal`（`0x83e9104`）追踪到 token `0x2000033`/`0x200009b`/`0x200009c`
+  （`build/fc3.out`）；宿主解析 `hello.exe`/`mscorlib.dll` 元数据副本 `build/hello.exe.ext`、
+  `build/mscorlib.dll.ext` 核对 TypeRef/MemberRef/TypeDef。
+- **内核 kdb 定位**：`kdb` 断点 `0xfe11cad0`（`mmap_fault+244`，no-vma 分支）稳定命中
+  （`build/kdb_novma2.log`：`kdb: breakpoint` / `stopped at mmap_fault+244: <178080a1>`）。
+  fault dump 出现 `mmap_fault: no vma va=0` 与 `mmap_fault: no vma va=bf8cd000`
+  （用户栈地址无 VMA；`build/gdb_findcls4.log`、`build/gdb_fc_crash.log`）：`va=0` 与
+  `JIT_InitClass(NULL)` 一致，`bf8cd000` 栈 VMA 丢失原因待查。kdb 表达式须带 `0x` 前缀
+  （`0xfe11cad0:b`，写成 `fe11cad0:b` 报 symbol not found）。
 - **gdb 现状**：客机 gdb-4.7（`/mnt/edg30/gdb-4.7.LBL/gdb/gdb`）可用 `file`/断点/`bt`/符号解析
-  （gdb 4.7 无 `set pagination off`，用 `set height 0`；`Makefile` 已从 `Makefile.in` 补全后在客机重编）。
-  宿主侧也可用 `/c/msys64/mingw32/bin/nm.exe -n` 对提取的 `runtime_wks` 生成符号表解析地址。
-- **工作盘/日志**：`build/boot.jlfs`（1.5 GiB；盘上 `/mnt/edg30` 已是热补后的脚本/makefile 与
-  36 成员新 `libedgrt.a`，但 `/mnt/tmp/clr`、`/mnt/tmp/fjit`、`/mnt/tmp/more`、`/mnt/tmp/wave2`
-  与 `/mnt/tmp/runtime_wks` 仍是 S577-16/17 旧版）；`build/runtime_wks_tls.bin/.nm` 是旧
-  `runtime_wks` 提取副本与符号表（重链后按需重取）；日志 `build/vm50_relink_tls.log`、
-  `build/vm68_t2.log`、`build/vm69_t3.log`、`build/vm70_rt_rebuild4.log`、
-  `build/vm71_status.log`~`build/vm75_status5.log`（另有 `build/vm41_clr_rebuild.log`、
-  `build/vm47_boot.log`、`build/host_kernel_j8.log`、`build/host_libc_*.log`、
-  `build/host_iso_tlsfix.log`）；`build/` 不入库，新机器按 §〇.4 重建。
+  （gdb 4.7 无 `set pagination off`，用 `set height 0`）；宿主用 `/c/msys64/mingw32/bin/nm.exe -n`
+  对提取的 `runtime_wks` 生成符号表解析地址（副本 `build/runtime_wks_now.bin/.nm2`）。
+- **工作盘/日志**：`build/boot.jlfs`（1.5 GiB，含已重编的 CLR/FJIT/more/wave2 对象与
+  `/mnt/tmp/runtime_wks`；备份 `build/boot_before_ehtls.jlfs`、`build/boot_before_tlsfix.jlfs`、
+  `build/boot_before_packfix.jlfs`）；今日日志 `build/shm_smp.log`、`build/gdb_cls_cat3.log`、
+  `build/gdb_jitcode5.log`、`build/fc3.out`、`build/kdb_novma2.log`、`build/gdb_findcls4.log`、
+  `build/gdb_fc_crash.log`；ISO `out/BSD45-ELF-x86.iso` 已含 kdb；`build/` 不入库，新机器按 §〇.4 重建。
 
 #### B. 唯一未完成清单（按顺序做）
 
-1. **P0（进行中）：EDG C++ 异常运行时（EH）状态每线程存储 —— 修 `___throw+0x571` SIGSEGV**
-   - 根因（S577-17）：4 个进程级全局变量 `__curr_eh_stack_entry`、`__eh_curr_region`、
-     `__catch_clause_number`、`__caught_object_address`（声明 `lib_src/eh.h`（`EXTERN`）、定义
-     `lib_src/vars.c`（`#define EXTERN` 为空 + `VAR_INITIALIZERS 1`）、读写
-     `lib_src/throw.c`/`vec_newdel.c`/`eh_util.c`，cfe `src/lower_eh.c` 生成直接符号读写）；
-     多线程 throw/catch 互相踩踏，`__curr_eh_stack_entry` 被写成代码字节 `0x56e58955`。
-   - **已实现（S577-18，`e92e6c56`，不改 cfe / `lower_eh.c`）**：cfe 产出 `.int.c` 后由
-     `rootfs_overlay/usr/edg30/fix_eh_intc.sh`（调 `eh_fix.awk` v3）就地改写：逐行流式处理，
-     把 cfe 跨行换行的声明原样拼接（连夹在中间的 `#line` 行一起丢掉）直到语句完整，
-     删 4 个 `extern` 声明与 `vars.c` 的 4 个初始化定义，
-     文件头插 `#include "/mnt/edg30/eh_tls.h"` 与每文件宏
-     `#define __curr_eh_stack_entry (*(<该文件声明类型> *)__edg_eh_stack_slot())`（各翻译单元 EH
-     栈结构体类型名不同）；`eh_tls.h` 用宏把另 3 个名字映射到 `__edg_eh_state()->field`；
-     `eh_tls.c`（普通 C，gcc 直接编译）用 `pthread_key_create`+`getspecific`/`setspecific` 给每线程
-     懒分配 `calloc` 清零的 `struct __edg_eh_tls_state { unsigned short region; int
-     catch_clause_number; void *caught_object_address; void *stack_entry; }`，导出
-     `__edg_eh_state()`/`__edg_eh_stack_slot()`；`makefile.rt` 编译 `eh_tls.o` 并在
-     `%.int.c -> %.o` 前跑 `fix_eh_intc.sh`；`makefile.{clr,fjit,more,wave2}` 在 cfe 后、gcc 前插
-     `/bin/sh /mnt/edg30/fix_eh_intc.sh $$t`。客机内已热补并重编 `libedgrt.a`（36 成员含
-     `eh_tls.o`，见 A 现场）；**还差对象重编（已续编一部分，见 A 现场与下面步骤）、重链、运行验证**。
-   - **接下来按顺序做（客机内，VM 还开着；命令用 `build/vm_cmd.py ... --marker ...` 或
+1. **P0（进行中，S577-19）：定位并修复 `JIT_InitClass(NULL)` / `CEEInfo::findClass` 返回 NULL，以及内核 `mmap_fault` no-vma**
+   - 已完成定位（正文见 `TASKDETAILS.md#s577` S577-19，现场见 A）：EH 每线程化后 `___throw+0x571`
+     已消失；6 核下 `pc 08422003 va 8`（`MethodTable::IsClassInited(NULL)`）由客机 gdb 确认来自
+     JIT 代码 `0x4b63e0f0` 调 `CEEInfo::findClass` 得 `%eax=0` 后传给 `JIT_InitClass`；
+     `findClassInternal` 追踪到 token `0x2000033`/`0x200009b`/`0x200009c`。kdb 在 `mmap_fault+244`
+     no-vma 分支命中，fault dump 出现 `no vma va=0` 与 `no vma va=bf8cd000`（栈 VMA 丢失）。
+   - **接下来按顺序做（客机 gdb 调 CLR、kdb 调内核；命令用 `build/vm_cmd.py ... --marker ...` 或
      `tools/vm_pipe_run.py` 下发，日志带显式 marker）**：
-     1) 续编状态与清旧对象：`utilcode` 54/54、`vm` 约 81/247 已用新规则编好，**不要删它们**；
-        先把失败/残留的 CLR 半成品清掉（至少 `/mnt/tmp/clr/vm/codeman.o`、
-        `codeman.int.c`、`codeman.o.gcc.log`，以及 `fusionbind`/`fusionsink` 的 `.int.c`/`.fix`/`.o`
-        等，按 `*.gcc.log` 逐个看），再续跑 `makefile.clr DIRS="utilcode vm"`。
-        `vm/i386`、`fjit`、`more`、`wave2` 里的还是旧 cfe 产物，重编前整树删旧 `.o`（JLFS mtime=0，
-        make 不会因源/规则变化重编；必须逐文件删，单条 `rm` 展开超 4096 B 会静默失败）：
-        `for f in /mnt/tmp/clr/*/*/*.o /mnt/tmp/fjit/*/*.o /mnt/tmp/more/*/*.o /mnt/tmp/more/*/*/*.o /mnt/tmp/more/*/*/*/*.o /mnt/tmp/more/*/*/*/*/*.o /mnt/tmp/wave2/*/*.o /mnt/tmp/wave2/*/*/*.o /mnt/tmp/wave2/*/*/*/*.o; do rm -f "$f"; done`
-        （`/mnt/tmp/clr/*/*/*.o` 是 `vm/i386`；保留 `utilcode`/`vm` 已编好的 `.o`，
-        保留 `/mnt/sscli/pal-c89/unix/librotor_pal.a`、`/mnt/edg30/libedgrt.a` 与 asm 源文件；
-        客机 `ls` 不支持 `-l`）。
-     2) 重编四类对象（`cd /mnt/edg30`，全部 `TMPDIR=/mnt/tmp /bin/make -j6 -k -f <makefile>`，
-        源码树 `/mnt/sscli`、产物在 `/mnt/tmp/{clr,fjit,more,wave2}`）：
-        `makefile.clr DIRS="utilcode vm"`（续编 `vm` 余下约 166 个，之后 `vm` 共 247 个 `.o`，
-        期望 `CLR objects: 247`、退出 0）；`makefile.clr DIRS="vm/i386"`（i386 对象）；
-        `makefile.fjit`；`makefile.more`；`makefile.wave2`；
-        每个 make 后检查其 RC（`make -k` 收集全部失败后再逐个修，关注 `*.clr.log`/`*.gcc.log`
-        里的 `fix_eh_intc.sh` 报错与 gcc 的 `incompatible pointer type` 警告）。
-     3) `sh /mnt/edg30/relink_rt.sh`：重编 `extra_stubs.o`/`run_host.o`/`rt_ctors.o` → `link_cee.sh`
-        重建 `/mnt/tmp/cee_partial.o` → 最终链 `/mnt/tmp/runtime_wks` → 自动跑 `hello.exe`；期望
-        `STUB_CC_RC=0`/`HOST_CC_RC=0`/`CTOR_CC_RC=0`/`HOST_LINK_RC=0`。若链接报
-        `undefined symbol __curr_eh_stack_entry` / `__eh_curr_region` / `__catch_clause_number` /
-        `__caught_object_address`，说明还有旧对象没清干净：把对应 `.o` 或 `cee_partial.o` 取到宿主用
-        `/c/msys64/mingw32/bin/nm.exe` 查哪个 `ldpart_XX.o` 成员引用它，回 1) 重删重编。
-     4) 运行验证：看 `HOST_RUN_RC` 与 fault dump。若 `___throw+0x571 va=0x56e58959` 消失，EH 踩踏
-        已修，继续按 P1 推进；若出新崩溃：`MSYS2_ARG_CONV_EXCL='*' python tools/jlfs_get.py
-        build/boot.jlfs /mnt/tmp/runtime_wks build/runtime_wks_eh.bin` + `nm.exe -n` 解析 pc，
-        必要时用客机 gdb-4.7（`file`/`break *addr`/`run`/`bt`/`info registers`）；若仍是原崩溃，
-        用 gdb 断 `___throw`，查 `nm` 上 `__edg_eh_state`/`__edg_eh_stack_slot` 是否链入、
-        `eh_tls.o` 是否在最终链接里。
-     5) 通过后备份工作盘 `build/boot_before_ehok.jlfs`（或类似名），再继续 P1/回归收尾；
-        改盘前先备份 `build/boot.jlfs`。
-   - 可选：`__edg_eh_key` 首次 `pthread_key_create` 有多线程竞争（最坏多建一个 key、泄漏一块，
-     不影响正确性），需要严谨可加锁；若后续还有别的进程级共享状态被多线程踩踏（EDG RTTI/
-     terminate handler、PAL 全局、`errno` 等），同法改每线程或启动早期只读一次。
-   - 修好后继续推进 CLR EE 启动：`mscorlib.dll` 加载（已在推进）→ `BindToSystem` → FJIT →
-     `_CorExeMain2` → 运行期 PAL/GC 路径（见 P1 与 `#s577`）。
+     1) 客机 gdb 在 `CEEInfo::findClass` 返回点（`0x83d1bf0`）记录每次 token 与返回 `MethodTable*`，
+        并结合 `findClassInternal`（`0x83e9104`）与 `hello.exe`/`mscorlib.dll` 元数据
+        （`build/hello.exe.ext`、`build/mscorlib.dll.ext`），查清为何对 `0x2000033`/`0x200009b`/
+        `0x200009c` 返回 NULL（mscorlib 加载/系统程序集绑定/强名校验/元数据解析或内核缺页）。
+     2) 内核 kdb 在 `mmap_fault+244`（`0xfe11cad0`，no-vma 分支）和 VMA 分配/删除路径下断，
+        查 `bf8cd000` 用户栈 VMA 为何丢失（对照 `kernel/vm/vm_mmap.c`、`kernel/vm/vm_fault.c`），
+        并确认 `va=0` 是否仅由 `JIT_InitClass(NULL)` 引起；注意 kdb 地址表达式必须带 `0x` 前缀。
+     3) 按定位结果修 CLR/PAL 或内核 VMA，客机内 `TMPDIR=/mnt/tmp /bin/make -j6 -k` 重编受影响对象，
+        `sh /mnt/edg30/relink_rt.sh` 重链并运行 `/mnt/tmp/runtime_wks /mnt/tmp/hello.exe`；
+        主机侧改内核时 `$env:BSD45_JOBS='8'` 跑 `build_kernel.ps1`/`build_iso.ps1`，停 VM 后重打 ISO。
+     4) 验证后再推进 CLR EE 启动：`mscorlib.dll` 加载 → `BindToSystem` → FJIT → `_CorExeMain2` →
+        运行期 PAL/GC 路径（见 P1 与 `#s577`）；改盘前先备份 `build/boot.jlfs`。
 2. **P1：剩余缺项（仍未完成）**
    - EE 启动 + 运行期 PAL 缺口：线程/事件/管道（`select`+`fd_poll` 已支撑）、GC 堆
      （`VirtualAlloc`/`VirtualProtect` → `mmap`/`mprotect`）、`PAL_RegisterLibrary`、文件映射
