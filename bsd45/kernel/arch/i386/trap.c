@@ -21,6 +21,9 @@
 
 extern unsigned	rcr2(void);
 extern void	console_emergency(void);
+extern volatile int kdb_in_probe;
+extern int	kdb_fault_recover(void);
+extern int	kdb_trap(struct trapframe *);
 int	user_page_fault(unsigned va, unsigned err);
 void	user_fault(int sig, unsigned eip, unsigned va, unsigned usp, unsigned err);
 
@@ -41,6 +44,13 @@ trap(struct trapframe *frame)
 		"coprocessor overrun", "invalid tss", "segment not present",
 		"stack fault", "general protection", "page fault", "reserved",
 	};
+
+	/*
+	 * KDB: a fault taken while kdb is probing memory recovers by
+	 * longjmp (never returns here).
+	 */
+	if (kdb_in_probe)
+		kdb_fault_recover();
 
 	/*
 	 * os.md mechanism 1: a user-mode fault is delivered to the process,
@@ -122,6 +132,15 @@ trap(struct trapframe *frame)
 		user_fault(sig, frame->tf_eip, va, frame->tf_esp, frame->tf_err);
 	}
 	/*
+	 * KDB: breakpoint/trace traps are resumable stops; enter the debugger
+	 * before the dump.  A fatal trap prints its dump first and enters the
+	 * debugger at the bottom of this function.
+	 */
+	if (frame->tf_trapno == T_BPTFLT || frame->tf_trapno == T_TRCTRAP) {
+		if (kdb_trap(frame))
+			return;
+	}
+	/*
 	 * S439: a kernel trap is the other "the machine is going down"
 	 * entry, so it takes the console the same way panic() does - a dump
 	 * that never appears is worse than an interleaved one.
@@ -153,6 +172,8 @@ trap(struct trapframe *frame)
 	printf("cr2=%x\n", rcr2());
 
 	printf("system halted.\n");
+	if (kdb_trap(frame))
+		return;
 	for (;;)
 		;
 }

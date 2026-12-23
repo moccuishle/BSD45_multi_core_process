@@ -1,10 +1,17 @@
 # BSD45 任务恢复文本（全项目唯一恢复入口）
 
-> ## ★ 唯一恢复入口（2026-12-17 整理，2026-12-23 更新）
+> ## ★ 唯一恢复入口（2026-12-17 整理，2026-12-24 更新）
 >
 > 新机器只读本文件即可恢复。**当前未完成的任务只有文末 `### ★ S577` 一处入口**
 > （在 BSD45 客机内运行 `hello.exe`（托管运行时）；验收：客机内打印
-> `Hello from BSD45 C#` 并退出 0）。任务 2026-12-23 06:58 暂停在 S577-18：
+> `Hello from BSD45 C#` 并退出 0）。**硬约束：一定要用 BSD45 上的 gdb 调试 BSD45 上的 CLR
+> 运行 `hello.exe`；执行任务时开启多核编译（host `windows make -j6` + guest `bsd45 make -j6`）。**
+> 2026-12-24 已完成 [S578](TASKDETAILS.md#s578)：4.3-Reno `kdb` 移植为 BSD45 内核调试器
+> （`bsd45/kernel/kdb/` + `kernel/arch/i386/kdb_machdep.c` + `tools/gen_kdb_syms.py`，
+> 内嵌 1475 符号，QEMU 串口实测 `kdb` 进入/断点命中/寄存器/栈回溯/表达式/符号解析全通过），
+> 现在内核态故障可直接用 `kdb` 定位，CLR 仍用客机 gdb-4.7 调试。
+>
+> 任务 2026-12-23 06:58 暂停在 S577-18：
 > EDG C++ EH 状态每线程化已实现（`e92e6c56`），客机 `libedgrt.a` 已重编（36 成员含 `eh_tls.o`）；
 > 客机 CLR 对象续编中（`utilcode` 54/54 已完成，`vm` 约 81/247）；`eh_fix.awk` v3 修掉 cfe 在
 > 跨行声明中间插 `#line` 导致 `codeman.int.c` 漏删 `extern int __catch_clause_number;` 的问题
@@ -71,8 +78,9 @@
 > `*.iso`、`*.img`、`rootfs_overlay\usr\shared-source-cli-2.0-master`（175 MB）
 > 均不入库，克隆后由脚本/素材重建；不要提交它们。
 
-### 一、当前状态（2026-12-23 暂停点）
+### 一、当前状态（2026-12-24 更新；S577 现场仍为 2026-12-23 暂停点）
 
+- **今日已完成（2026-12-24）**：[S578](TASKDETAILS.md#s578) — 4.3-Reno `kdb` 移植为 BSD45 i386 内核调试器（唯一命名 `kdb`），符号表内嵌 1475 符号，QEMU 串口全功能验收通过，已重编内核/ISO；配套把 scratch/zcomp 窗口挪到 `0xFE400000`/`0xFE470000` 避开镜像末尾。
 - **唯一未完成任务：★ S577（进行中，正文见文末）**：在 BSD45 客机内运行 `hello.exe`（托管运行时）。
   最近进展：今日完成 S577-12..17（正文见 `TASKDETAILS.md#s577`）——PAL 只读 `MapViewOfFile`
   改 `MAP_PRIVATE`（修 S577-10 `LayoutILOnly` `memcpy` SIGSEGV）、EDG C++ 静态构造 `rt_ctors.c`、
@@ -95,7 +103,9 @@
 
 ### 二、下一步
 
-只做文末 `### ★ S577` 列出的未完成项。当前正是 S577-18 做到一半：EH 每线程化的库/脚本已入库、
+只做文末 `### ★ S577` 列出的未完成项。内核调试已可用 [S578](TASKDETAILS.md#s578) 的 `kdb`
+（monitor 输入 `kdb`，或 panic/断点自动进入；`:b`/`:d`/`:c`/`:s`/`$r`/`$c`/`?`），
+但 CLR 调试必须用客机 gdb-4.7，编译必须 host/guest 双端 `make -j6`。当前正是 S577-18 做到一半：EH 每线程化的库/脚本已入库、
 客机 `libedgrt.a` 已重编，直接按 ★ S577 B.1 的步骤续做——客机内逐文件删旧对象，用带
 `fix_eh_intc.sh` 的新规则重编 CLR（`utilcode vm` 与 `vm/i386`）/FJIT/more/wave2 对象，然后
 `sh /mnt/edg30/relink_rt.sh` 重链并运行 `/mnt/tmp/runtime_wks /mnt/tmp/hello.exe`，确认
@@ -143,8 +153,9 @@ bash tools/check-x86-coupling.sh   # 必须 9 项 PASS / coupling gate: OK
 
 ### 六、已完成任务索引（一行一个，格式同 S572 行；点链接看 TASKDETAILS.md 正文全文）
 
-**近期（2026-12-15 ~ 2026-12-23）**
+**近期（2026-12-15 ~ 2026-12-24）**
 
+- [S578](TASKDETAILS.md#s578) — 4.3-Reno `kdb` 移植为 BSD45 i386 内核调试器（`kernel/kdb/` 9 文件 + `arch/i386/kdb_machdep.c` + `tools/gen_kdb_syms.py` 内嵌 1475 符号；scratch/zcomp 窗口挪到 `0xFE400000`/`0xFE470000`；QEMU 串口实测进入/断点命中/寄存器/栈回溯/表达式/符号解析全通过；2026-12-24）
 - [S577](TASKDETAILS.md#s577) — S577 已完成 S577-1..18：gdb-4.7/lex 源码入库、内核 ptrace(2)、gdb 客机构建验证（`025017ba`）、GAS helper cdecl 修正（`33399095`）、内核 poll/select 按 TCB 唤醒修复（`fe687f2a`）、PAL 只读 `MapViewOfFile` 改 `MAP_PRIVATE`、EDG 静态构造 `rt_ctors.c`、`#pragma pack` 工具链修复（gcc `HANDLE_SYSV_PRAGMA` + EDG `USER_CONTROL_OF_STRUCT_PACKING` + ISO 快速打包）、247/247 CLR 对象重建与重链、libc pthread TLS 每线程修复、定位 `___throw`/EDG EH 全局态多线程崩溃、EDG EH 状态每线程化实现（`eh_tls.h/.c`、`eh_fix.awk`、`fix_eh_intc.sh`、5 个 makefile 后处理钩子；客机 `libedgrt.a` 重编为 36 成员含 `eh_tls.o`，`e92e6c56`；CLR/FJIT/more/wave2 对象重编与重链/运行验证待续；2026-12-20 ~ 2026-12-23；任务本身进行中，已完成正文见 `TASKDETAILS.md#s577`，未完成正文见文末 ★ S577）
 - [S576](TASKDETAILS.md#s576) — 客机内 CLR 全量链接与 C# 编译器链路（S576-1..24：SMP 修复、247/247 对象、`cee_wks`、`csc_wks`、`hello.exe` 2048 B PE32；2026-12-17 ~ 2026-12-20）
 - [S575](TASKDETAILS.md#s575) — 客机内 SSCLI PAL 构建链（A 可写 JLFS 盘 + 源码进客机 / B 44 个 PAL C 对象 → `librotor_pal.a` / C EDG 3.0 编出 `cfe` + `hello.cpp` 闭环；2026-12-15 ~ 2026-12-16）
@@ -195,8 +206,9 @@ bash tools/check-x86-coupling.sh   # 必须 9 项 PASS / coupling gate: OK
 > 外部源码仓库（`shared-source-cli-2.0-master`、`4.4BSD-Lite2.tar.gz`、`reno-src-main.zip` 等）
 > 由用户下次提供，不入库；我方的编译脚本、补丁、内核/libc/gdb/lex 源码与配置产物均入库。
 
-#### A. 当前现场（2026-12-23 06:58 暂停点）
+#### A. 当前现场（2026-12-23 06:58 暂停点；2026-12-24 补充）
 
+- **2026-12-24 补充**：[S578](TASKDETAILS.md#s578) 已完成 `kdb` 内核调试器（monitor 输入 `kdb` 进入，panic/断点自动进入，内嵌 1475 符号，`kdb_verify.py` 验收通过），内核态故障可直接用 `kdb` 定位；CLR 侧仍按硬约束用客机 gdb-4.7 调试，编译继续 host `make -j6` + guest `make -j6`。kdb 移植前主线最新现场：CLR 启动已推进到内核态 `SHMSetInfo` 崩溃（mmap/页缓存相关），恢复时先按 B.1 续做 S577-18，再用 kdb + 客机 gdb 排查该故障。
 - **最新（2026-12-23 06:58）**：`eh_fix.awk` 升级到 v3，`fix_eh_intc.sh` 同步（本次提交）；
   v2 在 `codeman.cpp` 上漏删 `extern int __catch_clause_number;` 的根因与 v3 验证见下一条。
 - **v3 awk 修复（2026-12-23）**：v2 逐行版在 `codeman.cpp` 上失败，根因是 cfe 在跨行声明的两段

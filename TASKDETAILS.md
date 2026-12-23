@@ -13,7 +13,7 @@
 
 ## 目录
 
-- **近期任务（2026-12-15 ~ 2026-12-23）**：[S577](#s577) · [S576](#s576) · [S575](#s575) · [S574](#s574)
+- **近期任务（2026-12-15 ~ 2026-12-24）**：[S578](#s578) · [S577](#s577) · [S576](#s576) · [S575](#s575) · [S574](#s574)
 - **2026-12-11 ~ 2026-12-15**：[S573](#s573) · [S572](#s572) · [S567](#s567) · [S566](#s566) · [S565](#s565) · [S564](#s564) · [S563](#s563) · [S562](#s562) · [S561](#s561) · [S556](#s556) · [S557](#s557)
 - **工具链 / 客户机自举（2026-12-11）**：[S554](#s554) · [S553](#s553) · [S552](#s552) · [S551](#s551) · [S550](#s550) · [S549](#s549) · [S548](#s548)
 - **历史快照**：[一、当前状态（S506 ~ S547 提交流水）](#status) · [二、下一步（S554 暂停点）](#next-steps)
@@ -22,7 +22,53 @@
 
 ---
 
-# 第一部分：近期任务详情（2026-12-11 ~ 2026-12-23）
+# 第一部分：近期任务详情（2026-12-11 ~ 2026-12-24）
+
+## S578
+
+**S578（已完成）：4.3-Reno `kdb` 移植到 BSD45 i386 内核调试器（2026-12-24）**
+
+> 单行索引见 [`RESUME-TASK.md`](RESUME-TASK.md) §六 S578 行；唯一未完成任务仍是文末 `★ S577`。
+
+### 目标与取舍
+
+- 用户要求：把桌面 `4.4BSD-Lite2` 与 `reno-src-main` 中的两个版本 kdb 都移植以调试内核；随后明确**只移植 Reno 版 kdb**，最终命名就叫 **`kdb`**（不改名 `kdb_core`）；4.4BSD-Lite2 的 ddb 源码（`kdb-src/4.4ddb/`）联网拉取作为特性参考，不单独移植。
+- 用途：内核态 `kdb` 负责内核故障/断点/寄存器/栈回溯调试（串口 COM1 轮询），`BSD45` 客机内的 gdb-4.7 继续负责调试 CLR 运行 `hello.exe`（S577 主线）。
+
+### 新增与改动文件
+
+- 新增 `bsd45/kernel/kdb/`（Reno 通用层 9 个文件，按 i386/32 位重写）：`kdb.h`（全局声明、`struct kdb_regs`、`KDB_BKPT`、格式/输入/表达式/符号 API、`setjmp/longjmp`；不含 `<sys/systm.h>` 以免无 include guard 重定义）、`kdb_message.c`（18 条错误消息）、`kdb_output.c`（`kdbwrite`/`kdbprintc`/`kdbprintf` 完整 Reno 格式语言 `%d %u %o %x %R %D %U %X %Z %s %c %t %T %m %M`，因 mingw `<stdarg.h>` 是 `include_next` 桩而用 `__builtin_va_list`）、`kdb_input.c`（行编辑 Ctrl-H/U/R/W + `kdbgetformat`）、`kdb_expr.c`（`+ - * / # & | ~ ! ( )`、`*addr`/`@addr`、`'c'`、`<var`/`<reg`、二/八/十六进制）、`kdb_format.c`（`kdbscanform`/`kdbexform`/`kdbinkdot`）、`kdb_sym.c`（`kdblookup`/`kdbfindsym`/`kdbpsymoff`/`kdbvalpr`/`kdb_sym_is_text`、`kdb_symdata[96KB]` 占位）、`kdb_print.c`（`$d $w $s $V $? $r $c $e $b $k`、寄存器、栈扫描、banner、32 位 `kdbprintins`）、`kdb_command.c`（Reno 命令解码、`kdbsubpcs`、16 个断点槽 `kdb_arm`/`kdb_disarm`）、`kdb_trap.c`（`kdb_main` 命令循环 + `setjmp/longjmp` 非局部退出、`kdbvar[36]`/`kdbmkfault`/`kdbmaxoff`）。
+- 新增 `bsd45/kernel/arch/i386/kdb_machdep.c`（i386 机器层）：`kdb_regs`/`kdbreglist[]`（eax..eflags、cs/ss/ds/es/fs/gs、cr2）、`kdbpeek`/`kdbpoke` 通过 `setjmp(&kdb_probe_jmp)` + `kdb_in_probe` + `trap.c` 中 `kdb_fault_recover()` 安全读写、COM1 轮询 `0x3f8/0x3fd`、`kdbprinttrap`、`kdb_fill_regs`/`kdb_store_regs`、`kdb_trap(struct trapframe*)`（处理 `T_BPTFLT`/`T_TRCTRAP`/单步 `kdb_stepping`/`kdb_step_over` 断点跳过）、`kdb_enter()`（monitor 命令进入）、`kdb_panic_entry()`（panic 进入）。
+- 新增 `bsd45/tools/gen_kdb_syms.py`：构建后解析 ELF32 `.symtab` 生成内嵌符号表（header magic `0x4b444253` + 12 字节 entry `{addr,nameoff,type,len}` + 字符串池），patch 进 `kdb_symdata`；实测 1475 symbols / 35741 bytes，patch 于 `fe134520`（文件 offset `34520`）。
+- 修改 `bsd45/kernel/arch/i386/trap.c`：顶部声明 `kdb_in_probe`/`kdb_fault_recover`/`kdb_trap`；`trap()` 开头 `if (kdb_in_probe) kdb_fault_recover();`；内核态 `T_BPTFLT`/`T_TRCTRAP` 先调 `kdb_trap(frame)` 可恢复返回；`printf("system halted.\n")` 后 `if (kdb_trap(frame)) return;`。
+- 修改 `bsd45/kernel/sys/glue.c`：`panic()` 尾部在 `for(;;);` 前调用 `kdb_panic_entry()`。
+- 修改 `bsd45/kernel/sys/mon.c`：新增 `kdb` monitor 命令并更新 help。
+- 修改 `bsd45/kernel/arch/i386/include/machine/kva.h`：把 `KVA_SCRATCH_BASE`/`KVA_SCRATCH2_BASE`/`KVA_ZCOMP` 从 `0xFE300000`/`0xFE303000`/`0xFE370000` 挪到 S576 释放的 CD 窗口 `0xFE400000`/`0xFE403000`/`0xFE470000`；原因是新增 96 KB `kdb_symdata` 与代码把镜像末尾 `_end` 推到 `0xFE214000`，随镜像末尾上浮的 1 MB 设备窗口 `atdevbase` 与 `0xFE300000` scratch 重叠触发启动 panic（`glue.c` 护栏 "device window ... overlaps scratch"）。
+- 修改 `bsd45/build_kernel.ps1`：`c_sources` 加入 `kdb_machdep.o` 与 9 个 `kdb_*.o`，链接后自动调用 `tools/gen_kdb_syms.py` 同时 patch `build/bsd45.elf` 与 `out/BSD45.ELF`。
+
+### 验收过程中修掉的 bug
+
+1. `kdb.h` 移除 `<sys/systm.h>`（无 include guard，导致 `struct sysent`/`imax` 重定义）；`kdb_output.c` 用 `__builtin_va_list`。
+2. `kdb_input.c`：`kdbreadchar()` 读入行时忘了 `*kdblp = (char)kdbreadc()`（全变 NUL）。
+3. `kdb_sym.c`：`kdbpsymoff` 把后缀格式串按 `%s` 打印改为 `kdbprintf(s)`，并过滤负偏移。
+4. `kdb_output.c`：格式化循环不再跳过 specifier 后一个字符（此前 `%16t` 等出现错位/`no symbol table embedded`）。
+5. `kdb_trap.c` `kdb_main`：补上 Reno 原版的 `kdbdot = kdb_regs.eip`（dot 从当前 PC 起）与 `if (kdbexecuting) kdb_disarm(); kdbexecuting = 0;`（`:c` 长跳转后未复位导致后续 `:` 命令被跳过并报 "newline expected"）。
+6. `kdb_input.c` `kdbgetformat`：用户未输入格式串时保留默认格式（`z` / `X"= "^i`），不再清空。
+7. `kdb_format.c` `kdbexform`：`^` 按上一个数据格式宽度回退（i386 为 4 字节，非 VAX 的 2 字节），使 `?` 显示当前 PC 处指令正确。
+8. `kdb_print.c` `kdbprintins`：显示完整 32 位指令字（此前仅低 16 位）。
+
+### 验收结果（QEMU 串口，脚本 `bsd45/build/kdb_verify.py`）
+
+`build_kernel.ps1` + `build_iso.ps1` 产出 `build/bsd45.elf`、`out/BSD45.ELF` 435,644 B 与 `out/BSD45-ELF-x86.iso` 143,796,224 B（kernel at LBA 70000），启动越过 scratch 护栏进入 `bsd45>` 监视器。实测串口交互：
+
+- `kdb` → `kdb: entered` / `stopped at      monitor+4d4:    <fffb3fe9>` / `kdb> `
+- `:b` → `$b` 显示 `00000001monitor+4d4`；`:c` → `kdb: breakpoint` / `stopped at      monitor+4d4:    <fffb3fe9>`；`:d` → `$b` 断点清空
+- `?` → `monitor+4d4:    fffb3fe9        = <fffb3fe9>`；`0x10+0x20=X` → `30`
+- `$r` → 寄存器真实值（`eip=fe11d28c monitor+4d4`、`cs=8`、`ds=10`、`es=10`、`eflags=92`）
+- `$c` → 栈扫描符号化（`kdb_enter+96`、`monitor+4d5`、`qspin_node_put+42`、`printf+48`、`main+1cb`、`begin+59`）
+- `$V` → `0 = 30`、`t = 3`；`:c` → 返回 `bsd45>` 监视器
+
+日志/脚本：`bsd45/build/kdb_verify.py`、`bsd45/build/kdb_verify.log`、`bsd45/build/kdb_test.py`。
 
 ## S577
 

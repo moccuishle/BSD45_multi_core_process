@@ -196,7 +196,14 @@ long mrand48_fallback(void) { return 0; }
 double ceil(double x) { return x; }
 double floor(double x) { return x; }
 double fmod(double x, double y) { return 0.0; }
-int finite(double x) { return 0; }
+/* PAL _finite() calls finite(); returning 0 made csc reject every float
+   literal (CS0594 FloatOverflow), so test the IEEE exponent bits instead. */
+int finite(double x)
+{
+    union { double d; unsigned int w[2]; } u;
+    u.d = x;
+    return (u.w[1] & 0x7ff00000) != 0x7ff00000;
+}
 double acos(double x) { return 0.0; }
 double asin(double x) { return 0.0; }
 double atan(double x) { return 0.0; }
@@ -241,15 +248,7 @@ int GetFileInformationByHandle(void *hFile, void *lpInfo)
     return 0;
 }
 
-/* ---- gmallocHeap::gcleanup / wsbrk (C++ mangled symbols, both namespaces).
-   guest gcc prepends '_' to C names, so write the mangled name without its
-   leading underscore.  gmheap.cpp implements these only with Windows virtual
-   memory APIs; the allocator fails allocation cleanly until an mmap-based
-   wsbrk is ported. */
-void gcleanup__11gmallocHeapFv(void *self) { (void)self; }
-void *wsbrk__11gmallocHeapFl(void *self, long size) { (void)self; (void)size; return (void *)-1; }
-void gcleanup__Q2_3WKS11gmallocHeapFv(void *self) { (void)self; }
-void *wsbrk__Q2_3WKS11gmallocHeapFl(void *self, long size) { (void)self; (void)size; return (void *)-1; }
+/* gmallocHeap::gcleanup / wsbrk are provided by vm/gmheap.o (real implementation; S577-19 removed the -1 stubs). */
 
 /* ---- math gaps referenced by classlibnative/float and vm ---- */
 double fabs(double x) { return x < 0.0 ? -x : x; }

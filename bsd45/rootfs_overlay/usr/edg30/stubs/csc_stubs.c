@@ -6,6 +6,8 @@
  * of /tmp/cee_partial.o, so these definitions win over the old extra_stubs.o
  * copy inside the wave-2 partial link.
  */
+#include <stdio.h>
+#include <stdarg.h>
 typedef unsigned long long u64;
 
 /* ---- GetRealProcAddress (csc/sccomp/import.cpp InitFusionAPIs) ----
@@ -154,11 +156,41 @@ csc_weq(const unsigned short *s, const char *a)
     return *s == 0;
 }
 
+/* palrt's DllMain does TlsAlloc(g_itlsAppData), InitNumInfo(TRUE) and
+ * PAL_Initialize(NULL, NULL); normally PAL runs it when "rotor_palrt" is
+ * loaded, but palrt is statically linked here, the real
+ * PAL_RegisterLibraryW is stubbed out, and the guest ld keeps the last
+ * DllMain definition (sccomp's, not palrt's).  Do palrt's init here.
+ * PAL's first init refuses NULL argv, so initialize with a real argv.
+ * Without g_itlsAppData every GetNumInfo/GetAppData call (e.g.
+ * VarR8FromStr for non-zero float literals) fails with E_OUTOFMEMORY. */
+extern unsigned int g_itlsAppData;
+extern unsigned int TlsAlloc(void);
+/* EDG C++ mangled name of void InitNumInfo(BOOL) in palrt/src/convert.cpp */
+extern void InitNumInfo__Fi(int fInit);
+extern int PAL_Initialize(int argc, char **argv);
+
 void *
 PAL_RegisterLibraryW(const unsigned short *name)
 {
-    if (name != 0 && (csc_weq(name, "rotor_palrt") ||
-                      csc_weq(name, "sscoree")))
+    static int palrt_inited = 0;
+
+    if (name != 0 && csc_weq(name, "rotor_palrt")) {
+        if (!palrt_inited) {
+            static char argv0[] = "/mnt/tmp/csc_wks";
+            static char *argv[2];
+            argv[0] = argv0;
+            argv[1] = 0;
+            palrt_inited = 1;
+            PAL_Initialize(1, argv);
+            if (g_itlsAppData == 0xffffffffu) {
+                g_itlsAppData = TlsAlloc();
+                InitNumInfo__Fi(1);
+            }
+        }
+        return (void *)1;
+    }
+    if (name != 0 && csc_weq(name, "sscoree"))
         return (void *)1;
     return (void *)0;
 }
@@ -294,4 +326,107 @@ long
 PAL_CoCreateInstance(const void *rclsid, const void *riid, void **ppv)
 {
     return MetaDataGetDispenser(rclsid, riid, ppv);
+}
+
+/* ---- vsnprintf ----
+ * PAL's printf.c rewrites %I64d to %lld and hands it to the host vsnprintf.
+ * The BSD45 libc vfprintf is 4.4BSD-based and has no C99 "ll" modifier: it
+ * only understands the BSD "q" (quad_t) modifier, so %lld printed garbage
+ * (e.g. 0x4000000000000000 became 0) and csc's switch-label naming
+ * (getSwitchLabelName uses L"case %I64d:") produced duplicate case labels
+ * for switch on UInt64 (BCL datetime.cs Kind).  Translate ll -> q (and hh ->
+ * h, I64 -> q) before calling vfprintf, same fake-FILE trick as libc's
+ * vsnprintf.c.
+ */
+extern void free(void *p);
+
+static int
+csc_fixfmt(const char *fmt, char *out, int cap)
+{
+    int i = 0, o = 0;
+
+    while (fmt[i] && o < cap - 12) {
+        if (fmt[i] != '%') {
+            out[o++] = fmt[i++];
+            continue;
+        }
+        out[o++] = '%';
+        i++;
+        if (fmt[i] == '%') {
+            out[o++] = '%';
+            i++;
+            continue;
+        }
+        while (fmt[i] == '-' || fmt[i] == '+' || fmt[i] == ' ' ||
+               fmt[i] == '#' || fmt[i] == '0')
+            out[o++] = fmt[i++];
+        while (fmt[i] >= '0' && fmt[i] <= '9')
+            out[o++] = fmt[i++];
+        if (fmt[i] == '*')
+            out[o++] = fmt[i++];
+        if (fmt[i] == '.') {
+            out[o++] = fmt[i++];
+            while (fmt[i] >= '0' && fmt[i] <= '9')
+                out[o++] = fmt[i++];
+            if (fmt[i] == '*')
+                out[o++] = fmt[i++];
+        }
+        for (;;) {
+            if (fmt[i] == 'I' && fmt[i + 1] == '6' && fmt[i + 2] == '4') {
+                out[o++] = 'q';
+                i += 3;
+            } else if (fmt[i] == 'l' && fmt[i + 1] == 'l') {
+                out[o++] = 'q';
+                i += 2;
+            } else if (fmt[i] == 'h' && fmt[i + 1] == 'h') {
+                out[o++] = 'h';
+                i += 2;
+            } else if (fmt[i] == 'j') {
+                out[o++] = 'q';
+                i++;
+            } else if (fmt[i] == 'z' || fmt[i] == 't') {
+                out[o++] = 'l';
+                i++;
+            } else if (fmt[i] == 'l' || fmt[i] == 'h' || fmt[i] == 'q' ||
+                       fmt[i] == 'L') {
+                out[o++] = fmt[i++];
+            } else {
+                break;
+            }
+        }
+        if (fmt[i])
+            out[o++] = fmt[i++];
+    }
+    out[o] = 0;
+    return o;
+}
+
+int
+vsnprintf(char *str, size_t n, const char *fmt, va_list ap)
+{
+    FILE f;
+    char *buf;
+    int len, ret;
+
+    if (fmt == 0)
+        return -1;
+    len = 0;
+    while (fmt[len])
+        len++;
+    buf = (char *)malloc((unsigned)(len * 2 + 16));
+    if (buf == 0)
+        return -1;
+    csc_fixfmt(fmt, buf, len * 2 + 16);
+    f._lock = f._lockown = f._lockdepth = 0;
+    if ((int)n < 1) {
+        free(buf);
+        return -1;
+    }
+    f._flags = __SWR | __SSTR;
+    f._bf._base = f._p = (unsigned char *)str;
+    f._bf._size = f._w = n - 1;
+    ret = vfprintf(&f, buf, ap);
+    *f._p = 0;
+    free(buf);
+    return ret;
 }

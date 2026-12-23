@@ -171,6 +171,17 @@ $c_sources = [ordered]@{
     "glue.o"     = @("c",   "$ws\kernel\sys\glue.c")
     # trap entry is machine-dependent and lives under arch/<port>/trap.c
     "trap.o"     = @("c",   "$ws\kernel\arch\$Arch\trap.c")
+    # KDB (Reno kdb port): generic core in kernel\kdb + i386 machine layer
+    "kdb_machdep.o" = @("c", "$ws\kernel\arch\$Arch\kdb_machdep.c")
+    "kdb_message.o" = @("c", "$ws\kernel\kdb\kdb_message.c")
+    "kdb_output.o"  = @("c", "$ws\kernel\kdb\kdb_output.c")
+    "kdb_input.o"   = @("c", "$ws\kernel\kdb\kdb_input.c")
+    "kdb_expr.o"    = @("c", "$ws\kernel\kdb\kdb_expr.c")
+    "kdb_format.o"  = @("c", "$ws\kernel\kdb\kdb_format.c")
+    "kdb_sym.o"     = @("c", "$ws\kernel\kdb\kdb_sym.c")
+    "kdb_print.o"   = @("c", "$ws\kernel\kdb\kdb_print.c")
+    "kdb_command.o" = @("c", "$ws\kernel\kdb\kdb_command.c")
+    "kdb_trap.o"    = @("c", "$ws\kernel\kdb\kdb_trap.c")
     "mon.o"      = @("c",   "$ws\kernel\sys\mon.c")
     "intr.o"     = @("c",   "$ws\kernel\sys\intr.c")
     "ipi.o"      = @("c",   "$ws\kernel\sys\ipi.c")
@@ -350,6 +361,11 @@ if ($LASTEXITCODE -ne 0) { Write-Host "objcopy failed" -ForegroundColor Red; exi
 $null = New-Item -ItemType Directory -Force -Path (Join-Path $ws "out")
 Copy-Item "$bld\bsd45.elf" (Join-Path $ws "out\BSD45.ELF") -Force
 if (!(Test-Path (Join-Path $ws "out\BSD45.ELF"))) { throw "copy to out\BSD45.ELF failed" }
+$genSyms = Join-Path $ws "tools\gen_kdb_syms.py"
+if ($py -and (Test-Path $genSyms)) {
+    & $py $genSyms "$bld\bsd45.elf" (Join-Path $ws "out\BSD45.ELF") | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "gen_kdb_syms.py failed" }
+}
 Write-Host "built $bld\bsd45.elf"
 & $OD -h "$bld\bsd45.elf" | Select-Object -First 12
 

@@ -539,6 +539,8 @@ console_write(const char *buf, unsigned len)
 
 /* 中文：内核 printf 别名，与 printf 同样经 vprintf 格式化输出 */
 /* EN: Kernel printf alias, formatting output through vprintf just like printf */
+extern void	kdb_panic_entry(void);
+
 void
 kprintf(const char *fmt, ...)
 {
@@ -586,6 +588,7 @@ panic(const char *fmt, ...)
 	printf("%s", fmt);
 	va_end(ap);
 	printf("\n");
+	kdb_panic_entry();
 	for (;;)
 		;
 }

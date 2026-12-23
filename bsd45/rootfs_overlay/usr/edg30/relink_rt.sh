@@ -14,7 +14,7 @@ gcc -c -o /mnt/tmp/rt_ctors.o /mnt/edg30/stubs/rt_ctors.c
 echo CTOR_CC_RC=$?
 sh /mnt/edg30/link_cee.sh
 echo LINK_CEE_RC=$?
-gcc -Wl,--allow-multiple-definitions /mnt/tmp/cee_partial.o /mnt/tmp/fjit/fjit/fjit.o /mnt/tmp/fjit/fjit/fjitcompiler.o /mnt/tmp/fjit/fjit/fjitencode.o /mnt/tmp/fjit/fjit/fjitverifier.o /mnt/tmp/fjit/fjit/x86fjitasm.o /mnt/tmp/run_host.o /mnt/tmp/rt_ctors.o /mnt/edg30/libedgrt.a /mnt/sscli/pal-c89/unix/librotor_pal.a -o /mnt/tmp/runtime_wks
+gcc -Wl,--allow-multiple-definitions /mnt/tmp/cee_partial.o /mnt/tmp/fjit/fjit/fjit.o /mnt/tmp/fjit/fjit/fjitcompiler.o /mnt/tmp/fjit/fjit/fjitencode.o /mnt/tmp/fjit/fjit/fjitverifier.o /mnt/tmp/fjit/fjit/x86fjitasm.o /mnt/tmp/rt_ctors.o /mnt/edg30/libedgrt.a /mnt/sscli/pal-c89/unix/librotor_pal.a /mnt/tmp/run_host.o -o /mnt/tmp/runtime_wks
 echo HOST_LINK_RC=$?
 ls -l /mnt/tmp/runtime_wks
 cd /mnt/tmp

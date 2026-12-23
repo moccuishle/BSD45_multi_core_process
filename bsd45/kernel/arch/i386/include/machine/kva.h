@@ -50,8 +50,8 @@
 #define _MACHINE_KVA_H_
 
 /* per-CPU scratch: 6 pages per CPU, 16 CPUs = 96 pages = 384 KB */
-#define	KVA_SCRATCH_BASE	0xFE300000u
-#define	KVA_SCRATCH2_BASE	0xFE303000u	/* pages 3/4/5 of the same group */
+#define	KVA_SCRATCH_BASE	0xFE400000u /* kdb port: moved into old CD window (free after S576) */
+#define	KVA_SCRATCH2_BASE	0xFE403000u	/* pages 3/4/5 of the same group */
 
 /*
  * zcomp pool.  S488: this was 0xFE300000, the same address as the scratch
@@ -60,7 +60,7 @@
  * scratch group (ends 0xFE360000) and the CD window (0xFE400000).
  * Not verified: nothing was rebuilt after the move.
  */
-#define	KVA_ZCOMP		0xFE370000u
+#define	KVA_ZCOMP		0xFE470000u
 
 /*
  * VGA text pages: the identity map above KERNBASE covers them, so the kernel

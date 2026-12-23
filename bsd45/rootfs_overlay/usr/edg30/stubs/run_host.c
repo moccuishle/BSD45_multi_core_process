@@ -217,6 +217,85 @@ host_u64 __fixunsdfdi(double a)
 
 extern void rt_run_static_ctors(void);
 
+/* Diagnostic override of PAL MessageBoxW: log caller and strings instead of
+ * printing the PAL dialog line, then return IDOK. */
+static void log_hex(unsigned int v)
+{
+    static const char hexd[] = "0123456789abcdef";
+    char b[10];
+    int i;
+    b[0] = '0';
+    b[1] = 'x';
+    for (i = 0; i < 8; i++)
+        b[2 + i] = hexd[(v >> (28 - 4 * i)) & 0xf];
+    write(2, b, 10);
+}
+
+static void log_wstr(const WCHAR *w)
+{
+    char b[256];
+    int n = 0;
+
+    if (w == 0) {
+        write(2, "(null)", 6);
+        return;
+    }
+    while (*w && n < 250) {
+        if (*w >= 32 && *w < 127)
+            b[n++] = (char)*w;
+        else
+            b[n++] = '?';
+        w++;
+    }
+    write(2, b, n);
+}
+
+void VMDumpCOMErrors(int hr) __asm__("_VMDumpCOMErrors__Fi");
+void VMDumpCOMErrors(int hr)
+{
+    write(2, "VMDumpCOMErrors hr=", 19);
+    log_hex((unsigned int)hr);
+    write(2, "\n", 1);
+}
+
+int MessageBoxW(void *hwnd, const WCHAR *text, const WCHAR *caption,
+                unsigned int type)
+{
+    unsigned int *fp;
+    unsigned int ra;
+
+    asm("movl %%ebp,%0" : "=r"(fp));
+    ra = fp[1];
+    (void)hwnd;
+    (void)type;
+    write(2, "MBW ra=", 7);
+    log_hex(ra);
+    write(2, " cap=[", 6);
+    log_wstr(caption);
+    write(2, "] text=[", 8);
+    log_wstr(text);
+    write(2, "]\n", 2);
+    {
+        int i;
+        unsigned int *f = fp;
+        for (i = 0; i < 12; i++) {
+            unsigned int next, ret;
+            next = f[0];
+            if (next < (unsigned int)f || next > 0xf0000000u)
+                break;
+            ret = ((unsigned int *)next)[1];
+            if (ret < 0x08000000u || ret > 0x09000000u)
+                break;
+            write(2, "BT ", 3);
+            log_hex(ret);
+            write(2, "\n", 1);
+            f = (unsigned int *)next;
+        }
+    }
+    return 1;
+}
+
+
 int main(int argc, char **argv)
 {
     static WCHAR wimage[512];

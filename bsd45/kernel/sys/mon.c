@@ -741,7 +741,7 @@ monitor(void)
 			continue;
 
 		if (!strcmp(line, "help"))
-			printf("help  mem  vstat  vstress  pte <addr>  map  banner  "
+			printf("help  kdb  mem  vstat  vstress  pte <addr>  map  banner  "
 			    "usermode  shell  test  cd  reboot  halt\n"
 			    			    "      kthread  softirq  kthreadtest  softirqtest\n"
 			    "      schedtest  synctest  smpinfo  cpuinfo  smpping  ipitest\n"
@@ -825,6 +825,11 @@ monitor(void)
 			    "total-reclaimed %u leaked %u qfull %u\n", r,
 			    as_pending_count(), as_diag_reclaimed, as_diag_leak,
 			    as_diag_qfull);
+		}
+		else if (!strcmp(line, "kdb")) {
+			extern void kdb_enter(void);
+
+			kdb_enter();
 		}
 		else if (!strcmp(line, "mem"))
 			cmd_mem();
