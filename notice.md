@@ -15,3 +15,40 @@ C:\Users\Administrator\Desktop\work\RESUME-TASK.md 文件要和C:\Users\Administ
 就是说你更新C:\Users\Administrator\Desktop\work\RESUME-TASK.md  这个文件的时候也要更新C:\Users\Administrator\Desktop\work\TASKDETAILS.md 
 
 C:\Users\Administrator\Desktop\work\RESUME-TASK.md  中唯一要保留正文全文和细节的是未完成任务的具体。完成的写法都按照我上一条的要求来做。
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+shared-source-cli-2.0-master  和 reno-src-main 和4.4BSD-Lite2.tar 源代码在桌面上
+
+一定要记住用bsd45的gdb 去调试bsd45-clr 的hello.exe（bsd45的内核用bsd45的kdb去调试）
+
+开启多核心编译guest(bsd45make-j6)+host(windows make -j6)
+
+vmware 已经安装了，使用nogui调试
+
+我在网吧是i5-13400kf（cpu分大小核心） ，请使用大核心多核编译。不要使用小核心
+
+这个系统有两条 构建系统windows+powershell (gcc->pe->coff->objcopy->elf),ubuntu+bash构建系统。本次只做windows.压力测试的时候，每隔 /0.5/1/1.5/2/2.5/3/3.5/4/4.5/5/5.5/6/6.5/7/7.5/8/8.5 分钟
+
+主动查询一次结果；找到 bug 不要靠猜，解决老问题 bug 不要引入新问题 bug；
+
+（SSH 已初始化）
+
+每隔45分钟自动上库到(git@github.com:moccuishle/BSD45_temporary.git)一次,不管有没有完成。
+
+每个阶段的任务完成后上库到(git@github.com:moccuishle/BSD45_multi_core_process.git)
+
+做事情，解决bug的时候，要明白一件事就是整体最优大于局部最优，如果整体能达到80%的水平(局部100%的水平没那么重要，局部最优只要能达到80%到90%的水平就行了)，一定要确保整体达到80%以上的水平也不需要局部100%的水平。懂了吗
+
+可以大胆尝试，不需要一步一步验证，可以三五步一起验证
