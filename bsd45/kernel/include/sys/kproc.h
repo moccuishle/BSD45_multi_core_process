@@ -18,7 +18,7 @@
 struct kthread;
 struct vnode;
 
-#define	KPROC_NFD	16
+#define	KPROC_NFD	64	/* S577: 64 fds/slot in the separate fd table window */
 #define	KPROC_NMAP	64
 #define	KPROC_NSIG	32
 #define	KPROC_MAXCOMMLEN	16

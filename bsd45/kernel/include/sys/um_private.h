@@ -97,7 +97,7 @@
  * the port's pmap_as.c；那里记录的全部布局禁忌仍然有效。
  */
 
-#define	NFD		16
+#define	NFD		64	/* S577: PAL holds ~13 fds at CLR startup (was 16) */
 #define	WNOHANG		1
 #define	WUNTRACED	2
 #define	MAXARG		128
@@ -448,15 +448,15 @@
  * where they invalidate a slot a hot path may hold, take the slot lock too,
  * always in the order table -> slot (a hot path takes only the slot lock, so
  * there is no cycle).
- * 8 lanes (fd & 7) per process: NFD is 16, so two descriptors share a lane;
- * fdbench mode 6's six threads take fds 3..8, whose lanes 3,4,5,6,7,0 are all
- * distinct, so the six run in parallel.
+ * 8 lanes (fd & 7) per process: NFD is 64 (S577), so eight descriptors share
+ * a lane; fdbench mode 6's six threads take fds 3..8, whose lanes
+ * 3,4,5,6,7,0 are all distinct, so the six run in parallel.
  * 中文：按槽分片。每进程一把表锁会让同进程所有线程的 read/lseek/fstat 即使
  * 用的是**不同**描述符也互相排队（fdbench mode 6 六线程仍是 1×）。热路径只
  * 碰一个描述符，所以每 (进程, fd&7) 一把就够；结构变更（alloc/close/dup/
  * dup2/pipe/open/fork 拷表）继续用表锁，需要让某槽的在飞热路径失效时再取
  * 该槽锁，顺序恒为 表→槽（热路径只取槽锁，不成环）。每进程 8 条道：
- * NFD=16，两个描述符共用一条道；mode 6 的六个线程取 fd 3..8，道号
+ * NFD=64（S577），八个描述符共用一条道；mode 6 的六个线程取 fd 3..8，道号
  * 3,4,5,6,7,0 互不相同，因此可并行。
  */
 #define	FD_SLOT_LANES	8
@@ -976,6 +976,8 @@ extern unsigned page_diag_df;
 extern struct qspinlock pipe_lock;
 extern struct pipe *pipes;
 extern struct process *procs;
+/* S577: per-process fd table (NPROC x NFD kfds) in its own VA window. */
+extern struct kfd *fd_table;
 extern char ps_snap_buf[32768];
 extern int ps_snap_len;
 extern struct file ramfs[];

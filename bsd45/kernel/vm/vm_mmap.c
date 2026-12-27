@@ -5,6 +5,9 @@
 #include <sys/um_private.h>
 #include "sys/ipi.h"
 
+/* Set to 1 to re-enable the per-mmap/per-fault diagnostic flood on serial. */
+int	bsd45_dbg_verbose = 0;
+
 /*
  * mmap(addr, len, prot, flags, fd): returns the user address or -errno.
  */
@@ -24,7 +27,7 @@ do_mmap(unsigned addr, unsigned len, int prot, int flags, int fd)
 	if ((addr >= 0x49040000u && addr < 0x49070000u) ||
 	    (addr == 0 && len >= 0x10000u && len <= 0x40000u)) {
 		static int ent_log;
-		if (ent_log++ < 64)
+		if (bsd45_dbg_verbose && ent_log++ < 64)
 			printf("mmap: entry addr=%x len=%x prot=%x flags=%x\n",
 			    addr, len, prot, flags);
 	}
@@ -67,7 +70,7 @@ do_mmap(unsigned addr, unsigned len, int prot, int flags, int fd)
 		if (!file && !(flags & MAP_SHARED)) {
 			struct kvma *ov = vma_find(cur, start);
 			static int fx_log;
-			if (fx_log++ < 32)
+			if (bsd45_dbg_verbose && fx_log++ < 32)
 				printf("mmap: fixed anon start=%x len=%x prot=%x ov=%x\n",
 				    start, len, prot,
 				    ov != 0 ? ov->start : 0u);
@@ -77,7 +80,7 @@ do_mmap(unsigned addr, unsigned len, int prot, int flags, int fd)
 				unsigned a;
 				static int fupd_log;
 
-				if (fupd_log++ < 24)
+				if (bsd45_dbg_verbose && fupd_log++ < 24)
 					printf("mmap: fixed update %x len=%x prot=%x (vma %x+%x)\n",
 					    start, len, prot, ov->start,
 					    ov->len);
@@ -164,7 +167,7 @@ do_mmap(unsigned addr, unsigned len, int prot, int flags, int fd)
 		}
 		if (start + len > mmap_limit) {
 			static int enomem_log;
-			if (enomem_log++ < 8)
+			if (bsd45_dbg_verbose && enomem_log++ < 8)
 				printf("mmap: ENOMEM limit start=%x len=%x base=%x limit=%x\n",
 				    start, len, mmap_base, mmap_limit);
 			if (vp)
@@ -175,7 +178,7 @@ do_mmap(unsigned addr, unsigned len, int prot, int flags, int fd)
 	v = vma_alloc(cur);
 	if (v == 0) {
 		static int vma_log;
-		if (vma_log++ < 8)
+		if (bsd45_dbg_verbose && vma_log++ < 8)
 			printf("mmap: ENOMEM vma slots len=%x\n", len);
 		if (vp)
 			vn_put(vp);

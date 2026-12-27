@@ -19,33 +19,42 @@ typedef unsigned short WCHAR;
 /* Remove stale PAL per-user/config dirs (hidden files inside a hidden dir
  * are skipped by the guest rm -rf, leaving SHM segment files that make
  * PAL_Initialize fail with -1 after an earlier SIGSEGV). */
-static void clean_dir(const char *d)
+static void clean_path(const char *path, int depth)
 {
     DIR *dp;
     struct dirent *de;
-    char path[512];
+    char child[512];
     int i, n;
 
-    dp = opendir(d);
-    if (!dp)
-        return;
-    while ((de = readdir(dp)) != 0) {
-        if (de->d_name[0] == '.' &&
-            (de->d_name[1] == 0 || (de->d_name[1] == '.' && de->d_name[2] == 0)))
-            continue;
-        n = 0;
-        while (d[n] && n < 500) {
-            path[n] = d[n];
-            n++;
-        }
-        path[n++] = '/';
-        for (i = 0; de->d_name[i] && n < 510; i++)
-            path[n++] = de->d_name[i];
-        path[n] = 0;
+    dp = opendir(path);
+    if (!dp) {
         unlink(path);
+        return;
+    }
+    if (depth < 6) {
+        while ((de = readdir(dp)) != 0) {
+            if (de->d_name[0] == '.' &&
+                (de->d_name[1] == 0 || (de->d_name[1] == '.' && de->d_name[2] == 0)))
+                continue;
+            n = 0;
+            while (path[n] && n < 500) {
+                child[n] = path[n];
+                n++;
+            }
+            child[n++] = '/';
+            for (i = 0; de->d_name[i] && n < 510; i++)
+                child[n++] = de->d_name[i];
+            child[n] = 0;
+            clean_path(child, depth + 1);
+        }
     }
     closedir(dp);
-    rmdir(d);
+    rmdir(path);
+}
+
+static void clean_dir(const char *d)
+{
+    clean_path(d, 0);
 }
 
 extern int PAL_Initialize(int argc, char **argv);
@@ -62,6 +71,7 @@ extern int _CorExeMain2(void *pUnmappedPE, unsigned int cUnmappedPE,
 extern int EEDllMain__FPvUiT1(void *hInst, unsigned int dwReason, void *lpReserved);
 extern int write(int fd, const void *buf, unsigned int n);
 extern void *malloc(unsigned int n);
+extern void free(void *p);
 /* S577: utilcode's GetExecutionEngine() cannot LoadLibrary("mscoree.dll")
  * in this single static binary, so it falls back to UtilExecutionEngine whose
  * ClrGetProcessExecutableHeap() returns NULL and ClrHeapAlloc() then calls
@@ -296,13 +306,280 @@ int MessageBoxW(void *hwnd, const WCHAR *text, const WCHAR *caption,
 }
 
 
+/* BSD45: 单体运行时没有动态库；BCL 的 P/Invoke（如 Console 的
+ * GetStdHandle/WriteFile）会 LoadLibrary("librotor_pal.so")。这里提供
+ * 自己的 dlopen/dlsym：对一个占位的可执行文件 librotor_pal.so 返回
+ * 非空句柄，再按符号表直接解析到已静态链接进 runtime_wks 的 PAL 函数。 */
+extern void *GetStdHandle(unsigned int nStdHandle);
+extern int WriteFile(void *h, const void *buf, unsigned int n,
+                     unsigned int *written, void *ov);
+extern int ReadFile(void *h, void *buf, unsigned int n,
+                    unsigned int *read, void *ov);
+extern unsigned int GetConsoleOutputCP(void);
+extern unsigned int GetConsoleCP(void);
+extern unsigned int GetFileType(void *h);
+extern int SetConsoleCtrlHandler(void *handler, int add);
+extern int CloseHandle();
+extern int FlushFileBuffers();
+extern unsigned int GetFileSize();
+extern int SetFilePointer();
+extern void *CreateFileW();
+extern void *CreateFileA();
+extern unsigned int GetACP();
+extern int MultiByteToWideChar();
+extern int WideCharToMultiByte();
+extern unsigned int GetLastError();
+extern void SetLastError();
+extern void *CreateFileMappingW();
+extern void *CreateFileMappingA();
+extern void *MapViewOfFile();
+extern int UnmapViewOfFile();
+
+static int host_streq(const char *a, const char *b)
+{
+    while (*a && *a == *b) {
+        a++;
+        b++;
+    }
+    return *a == *b;
+}
+
+static int host_endswith(const char *s, const char *suffix)
+{
+    int n = 0, m = 0;
+    while (s[n])
+        n++;
+    while (suffix[m])
+        m++;
+    if (m > n)
+        return 0;
+    return host_streq(s + n - m, suffix);
+}
+
+struct host_sym {
+    const char *name;
+    void *addr;
+};
+
+static const struct host_sym host_syms[] = {
+    { "GetStdHandle", (void *)GetStdHandle },
+    { "WriteFile", (void *)WriteFile },
+    { "ReadFile", (void *)ReadFile },
+    { "GetConsoleOutputCP", (void *)GetConsoleOutputCP },
+    { "GetConsoleCP", (void *)GetConsoleCP },
+    { "GetFileType", (void *)GetFileType },
+    { "SetConsoleCtrlHandler", (void *)SetConsoleCtrlHandler },
+    { "CloseHandle", (void *)CloseHandle },
+    { "FlushFileBuffers", (void *)FlushFileBuffers },
+    { "GetFileSize", (void *)GetFileSize },
+    { "SetFilePointer", (void *)SetFilePointer },
+    { "CreateFileW", (void *)CreateFileW },
+    { "CreateFileA", (void *)CreateFileA },
+    { "GetACP", (void *)GetACP },
+    { "MultiByteToWideChar", (void *)MultiByteToWideChar },
+    { "WideCharToMultiByte", (void *)WideCharToMultiByte },
+    { "GetLastError", (void *)GetLastError },
+    { "SetLastError", (void *)SetLastError },
+    { "CreateFileMappingW", (void *)CreateFileMappingW },
+    { "CreateFileMappingA", (void *)CreateFileMappingA },
+    { "MapViewOfFile", (void *)MapViewOfFile },
+    { "UnmapViewOfFile", (void *)UnmapViewOfFile },
+    { 0, 0 }
+};
+
+static char *dl_last_error = "dynamic loading is not supported on BSD45";
+
+void *dlopen(const char *file, int mode)
+{
+    (void)mode;
+    if (file == 0)
+        return (void *)1;
+    if (host_endswith(file, "librotor_pal.so") ||
+        host_endswith(file, "librotor_palrt.so") ||
+        host_endswith(file, "libsscoree.so"))
+        return (void *)1;
+    return 0;
+}
+
+int dlclose(void *handle)
+{
+    (void)handle;
+    return 0;
+}
+
+char *dlerror(void)
+{
+    return dl_last_error;
+}
+
+/* 通用回退：直接读取当前 runtime_wks ELF 的 .symtab，按名字解析任意已
+ * 静态链接的 PAL 符号，避免每缺一个 P/Invoke 符号就改表重编。 */
+struct host_elf32_ehdr {
+    unsigned char e_ident[16];
+    unsigned short e_type, e_machine;
+    unsigned int e_version, e_entry, e_phoff, e_shoff, e_flags;
+    unsigned short e_ehsize, e_phentsize, e_phnum;
+    unsigned short e_shentsize, e_shnum, e_shstrndx;
+};
+struct host_elf32_shdr {
+    unsigned int sh_name, sh_type, sh_flags, sh_addr, sh_offset;
+    unsigned int sh_size, sh_link, sh_info, sh_align, sh_entsize;
+};
+struct host_elf32_sym {
+    unsigned int st_name, st_value, st_size;
+    unsigned char st_info, st_other;
+    unsigned short st_shndx;
+};
+
+static struct host_sym *host_elf_syms = 0;
+static int host_elf_sym_count = 0;
+static int host_elf_tried = 0;
+
+static int host_read_exact(int fd, void *buf, int n)
+{
+    char *p = (char *)buf;
+    while (n > 0) {
+        int r = read(fd, p, n);
+        if (r <= 0)
+            return 0;
+        p += r;
+        n -= r;
+    }
+    return 1;
+}
+
+static void host_elf_load_syms(void)
+{
+    int fd, i, count, nsh, sym_count;
+    struct host_elf32_ehdr eh;
+    struct host_elf32_shdr *sh;
+    struct host_elf32_shdr *symsh = 0, *strsh = 0;
+    struct host_elf32_sym *raw;
+    char *strbuf;
+    int str_size;
+
+    host_elf_tried = 1;
+    fd = open("/mnt/tmp/runtime_wks", 0);
+    if (fd < 0)
+        return;
+    if (!host_read_exact(fd, &eh, sizeof(eh)) || eh.e_ident[0] != 0x7f ||
+        eh.e_ident[4] != 1 || eh.e_shoff == 0 || eh.e_shnum == 0 ||
+        eh.e_shentsize < sizeof(struct host_elf32_shdr)) {
+        close(fd);
+        return;
+    }
+    nsh = (int)eh.e_shnum;
+    sh = (struct host_elf32_shdr *)malloc((unsigned)(nsh * sizeof(*sh)));
+    if (sh == 0) {
+        close(fd);
+        return;
+    }
+    if (lseek(fd, (long)eh.e_shoff, 0) < 0 ||
+        !host_read_exact(fd, sh, nsh * (int)sizeof(*sh))) {
+        free(sh);
+        close(fd);
+        return;
+    }
+    for (i = 0; i < nsh; i++) {
+        if (sh[i].sh_type == 2) { /* SHT_SYMTAB */
+            symsh = &sh[i];
+            if (sh[i].sh_link < (unsigned int)nsh)
+                strsh = &sh[sh[i].sh_link];
+            break;
+        }
+    }
+    if (symsh == 0 || strsh == 0 || symsh->sh_entsize < sizeof(struct host_elf32_sym) ||
+        strsh->sh_size == 0) {
+        free(sh);
+        close(fd);
+        return;
+    }
+    str_size = (int)strsh->sh_size;
+    strbuf = (char *)malloc((unsigned)str_size);
+    sym_count = (int)(symsh->sh_size / symsh->sh_entsize);
+    raw = (struct host_elf32_sym *)malloc((unsigned)(sym_count * sizeof(*raw)));
+    host_elf_syms = (struct host_sym *)malloc((unsigned)((sym_count + 1) * sizeof(*host_elf_syms)));
+    if (strbuf == 0 || raw == 0 || host_elf_syms == 0) {
+        free(sh);
+        if (strbuf) free(strbuf);
+        if (raw) free(raw);
+        if (host_elf_syms) { free(host_elf_syms); host_elf_syms = 0; }
+        close(fd);
+        return;
+    }
+    if (lseek(fd, (long)strsh->sh_offset, 0) < 0 ||
+        !host_read_exact(fd, strbuf, str_size) ||
+        lseek(fd, (long)symsh->sh_offset, 0) < 0 ||
+        !host_read_exact(fd, raw, sym_count * (int)sizeof(*raw))) {
+        free(sh); free(strbuf); free(raw); free(host_elf_syms);
+        host_elf_syms = 0;
+        close(fd);
+        return;
+    }
+    count = 0;
+    for (i = 0; i < sym_count; i++) {
+        if (raw[i].st_value == 0 || raw[i].st_name == 0 ||
+            raw[i].st_name >= (unsigned int)str_size)
+            continue;
+        host_elf_syms[count].name = strbuf + raw[i].st_name;
+        host_elf_syms[count].addr = (void *)raw[i].st_value;
+        count++;
+    }
+    host_elf_syms[count].name = 0;
+    host_elf_syms[count].addr = 0;
+    host_elf_sym_count = count;
+    free(sh);
+    free(raw);
+    close(fd);
+}
+
+void *host_static_pal_lookup(const char *name)
+{
+    const struct host_sym *p;
+    if (name == 0)
+        return 0;
+    for (p = host_syms; p->name != 0; p++) {
+        if (host_streq(name, p->name))
+            return p->addr;
+    }
+    if (!host_elf_tried)
+        host_elf_load_syms();
+    for (p = host_elf_syms; p != 0 && p->name != 0; p++) {
+        if (p->name[0] == '_' && host_streq(p->name + 1, name))
+            return p->addr;
+        if (host_streq(p->name, name))
+            return p->addr;
+    }
+    return 0;
+}
+
+void *dlsym(void *handle, const char *name)
+{
+    (void)handle;
+    return host_static_pal_lookup(name);
+}
+
+extern int chmod(const char *path, int mode);
+
 int main(int argc, char **argv)
 {
     static WCHAR wimage[512];
     static WCHAR wcmd[2048];
-    int i, n;
+    int i, n, dummyfd;
     unsigned char *s;
 
+    dummyfd = open("/mnt/tmp/librotor_pal.so", 0x0601, 0755);
+    if (dummyfd >= 0)
+        close(dummyfd);
+    chmod("/mnt/tmp/librotor_pal.so", 0755);
+    dummyfd = open("/mnt/tmp/librotor_palrt.so", 0x0601, 0755);
+    if (dummyfd >= 0)
+        close(dummyfd);
+    chmod("/mnt/tmp/librotor_palrt.so", 0755);
+    dummyfd = open("/mnt/tmp/libsscoree.so", 0x0601, 0755);
+    if (dummyfd >= 0)
+        close(dummyfd);
+    chmod("/mnt/tmp/libsscoree.so", 0755);
     LOG("HOST: enter\n");
     /* S577: EDG static initializers of cee_partial.o (MIPList etc.); the
      * guest link has no munch step, so nothing else runs them. */

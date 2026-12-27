@@ -627,6 +627,7 @@ start_prog(const char *path, const char *script)
 	/* pid 1: the first user process, no parent */
 	bzero(procs, (unsigned)NPROC * (unsigned)sizeof(struct process));
 	cur = &procs[0];
+	cur->uk_fds = &fd_table[0];
 	cur->uk_state = P_RUN;
 	cur->uk_pid = 1;
 	cur->uk_ppid = 0;

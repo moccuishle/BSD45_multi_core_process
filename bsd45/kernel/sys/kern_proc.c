@@ -67,6 +67,8 @@ struct qspinlock devbuf_lock;
  * S524 把地址常量移入 <machine/kva.h>，四个端口各用自己的窗口。
  */
 struct process	*procs;
+/* S577: per-process fd table (NPROC x NFD kfds) in the KVA_FD_TABLE window. */
+struct kfd	*fd_table;
 
 /* S413: serialises slot allocation in the shared process table. */
 static struct qspinlock	proc_table_lock;
@@ -129,6 +131,15 @@ proc_table_init(void)
 	printf("usermode: %d proc slots at %x (%d KB)\n", NPROC,
 	    (unsigned)KVA_PROC_TABLE, (NPROC * sizeof(struct process)) / 1024);
 	/*
+	 * S577: fd table lives outside struct process so NFD can be 64
+	 * without growing the 1024-slot process table (see KVA_FD_TABLE).
+	 */
+	fd_table = (struct kfd *)kern_table_alloc(KVA_FD_TABLE,
+	    (unsigned)NPROC * (unsigned)NFD * (unsigned)sizeof(struct kfd));
+	printf("usermode: fd table at %x (%d fds/slot, %d KB)\n",
+	    (unsigned)KVA_FD_TABLE, NFD,
+	    (NPROC * NFD * (int)sizeof(struct kfd)) / 1024);
+	/*
 	 * S454/S463: the per-slot shard locks.  Allocated here (not .bss) so
 	 * the image and atdevbase stay small; see KVA_FD_SLOT above.
 	 */
@@ -166,6 +177,9 @@ proc_alloc(void)
 			int fd;
 
 			bzero(&procs[i], sizeof(procs[i]));
+			procs[i].uk_fds = &fd_table[(unsigned)i * NFD];
+			bzero(procs[i].uk_fds,
+			    (unsigned)NFD * (unsigned)sizeof(struct kfd));
 			procs[i].uk_p_cwd[0] = '/';
 			procs[i].uk_p_cwd[1] = 0;
 			procs[i].uk_p_mmap_base = mmap_base;

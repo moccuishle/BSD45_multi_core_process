@@ -38,8 +38,9 @@
  *   0xFEB00000  AP_TRAMP_WIN                  arch/i386/smp.c
  *   0xFEC00000  KVA_PAGE_REF                  2 MB ("2 B/page -> 4 GB")
  *   0xFEF00000  KTHREAD_TABLE_VA              TCB pool
- *   0xFB000000  KVA_PROC_TABLE                1.77 MB (1024 x sizeof process)
- *   0xFD000000  KVA_FD_SLOT                   512 KB (NPROC x 64 x 64 B)
+ *   0xFB000000  KVA_PROC_TABLE                ~2.75 MB (1024 x sizeof process)
+ *   0xFD000000  KVA_FD_SLOT                   512 KB (NPROC x 8 x 64 B)
+ *   0xFD420000  KVA_FD_TABLE                  3.25 MB (NPROC x NFD x sizeof kfd, NFD=64)
  *
  * 0xFEC00000 is also the IOAPIC MMIO base on real x86.  They do not collide
  * here because one is a kernel VA and the other a physical address mapped by
@@ -179,5 +180,23 @@
  * 由 kern_table_alloc() 映射到此固定 VA。
  */
 #define	KVA_FREE_BITMAP	0xFD400000u	/* S574 item 9: 1 bit/page, up to 128 KiB, 4 MB aligned */
+/*
+ * S577: per-process fd table moved out of struct process (pointer uk_fds)
+ * so NFD can be 64 (PAL holds ~13 fds during CLR startup; NFD=16 gave only
+ * 13 usable slots and open(hello.exe) failed with EMFILE).  NPROC x NFD x
+ * sizeof(struct kfd) = 1024 x 64 x 52 = 3,407,872 B = 0x340000, mapped at
+ * 0x420000..0x760000 inside the 4 MB PDE opened by KVA_FREE_BITMAP: right
+ * after the bitmap (0xFD400000..0xFD420000) and before KVA_JLFS_CG
+ * (0xFD800000).  page_free_bitmap_init() runs at glue.c:744, before
+ * proc_table_init() at 907, so that PDE is already shared into the page
+ * directories when the fd table is mapped.
+ * 中文：S577 每进程 fd 表移出 struct process（uk_fds 改为指针），NFD 可增至
+ * 64（CLR 启动时 PAL 占约 13 个 fd，NFD=16 只有 13 个可用槽，open(hello.exe)
+ * 报 EMFILE）。表大小 1024x64x52=0x340000，映射在 KVA_FREE_BITMAP 已开的
+ * 4MB 页表内 0x420000..0x760000：紧接空闲位图（0xFD400000..0xFD420000）、
+ * 止于 KVA_JLFS_CG（0xFD800000）。page_free_bitmap_init 在 glue.c:744 先于
+ * proc_table_init 的 907 运行，映射 fd 表时该 PDE 已被共享进用户页目录。
+ */
+#define	KVA_FD_TABLE	0xFD420000u
 
 #endif /* !_MACHINE_KVA_H_ */

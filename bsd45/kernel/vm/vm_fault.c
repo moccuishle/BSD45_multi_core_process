@@ -3,6 +3,7 @@
  * 由 usermode.c 按 4.5BSD 模块拆分，逻辑与拆分前逐行等价。
  */
 #include <sys/um_private.h>
+extern int bsd45_dbg_verbose;
 
 /* static forward declarations (same file only) */
 static int demand_zero_addr(unsigned va);
@@ -58,13 +59,13 @@ mmap_fault(unsigned va)
 
 	if (v == 0) {
 		static int nv_log;
-		if (nv_log++ < 8)
+		if (bsd45_dbg_verbose && nv_log++ < 8)
 			printf("mmap_fault: no vma va=%x\n", va);
 		return (0);
 	}
 	if (va >= 0x49040000 && va < 0x49070000) {
 		static int pv_log;
-		if (pv_log++ < 40)
+		if (bsd45_dbg_verbose && pv_log++ < 40)
 			printf("mmap_fault: va=%x prot=%x flags=%x vma=%x+%x\n",
 			    va, v->prot, v->flags, v->start, v->len);
 	}

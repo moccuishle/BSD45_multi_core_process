@@ -1,1 +1,2 @@
 # fresh machine: cfe/libedgrt built in guest
+/sscli/env/bin=rootfs_overlay/usr/shared-source-cli-2.0-master/env/bin

@@ -1250,20 +1250,20 @@ getcontext(ucontext_t *uc)
 }
 
 /*
- * S577/gdb: ptrace(2) wrapper now that the kernel implements it.
- * A successful read can return any 32-bit word (possibly negative), so only
- * values in the kernel's error range (-4095..-1) are treated as -1/errno.
+ * S577-9/gdb: ptrace(2) wrapper now that the kernel implements it.
+ * Read errors come back encoded as 0x7FF00xxx (errno in low 12 bits);
+ * any other return value is a data word and is returned verbatim.
  */
 int
 ptrace(int request, pid_t pid, caddr_t addr, int data)
 {
-	int r;
+	unsigned r;
 
 	errno = 0;
-	r = sys4(SYS_ptrace, request, pid, (long)addr, data);
-	if (r < 0 && r >= -4095) {
-		errno = -r;
+	r = (unsigned)sys4(SYS_ptrace, request, pid, (long)addr, data);
+	if (r >= 0x7FF00000u && r <= 0x7FF00FFFu) {
+		errno = (int)(r & 0xFFFu);
 		return (-1);
 	}
-	return (r);
+	return ((int)r);
 }

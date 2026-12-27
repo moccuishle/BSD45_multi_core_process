@@ -13,6 +13,7 @@
 #include <sys/param.h>
 #include <sys/um_private.h>
 #include <sys/ptrace.h>
+extern int bsd45_dbg_verbose;
 #include <sys/pmap_as.h>
 #include "thread/thread_sched.h"
 
@@ -131,15 +132,18 @@ ptrace_call(int req, int pid, caddr_t addr, int data)
 	}
 	p = ptrace_find(tr, pid);
 	if (p == 0) {
-		printf("PTRACE req=%d pid=%d: not found (tr %d)\n", req, pid, tr->uk_pid);
+		if (bsd45_dbg_verbose)
+			printf("PTRACE req=%d pid=%d: not found (tr %d)\n", req, pid, tr->uk_pid);
 		return (-ESRCH);
 	}
-	printf("PTRACE req=%d pid=%d state=%d parent=%d tr=%d nthreads=%d\n",
-	    req, pid, p->uk_state, p->uk_ptrace_parent, tr->uk_pid,
-	    p->uk_p_nthreads);
+	if (bsd45_dbg_verbose)
+		printf("PTRACE req=%d pid=%d state=%d parent=%d tr=%d nthreads=%d\n",
+		    req, pid, p->uk_state, p->uk_ptrace_parent, tr->uk_pid,
+		    p->uk_p_nthreads);
 	/* Everything except TRACE_ME works on a stopped tracee. */
 	if (req != PT_KILL && req != PT_ATTACH && p->uk_state != P_STOPPED) {
-		printf("PTRACE req=%d pid=%d EBUSY state=%d\n", req, pid, p->uk_state);
+		if (bsd45_dbg_verbose)
+			printf("PTRACE req=%d pid=%d EBUSY state=%d\n", req, pid, p->uk_state);
 		return (-EBUSY);
 	}
 
@@ -147,7 +151,13 @@ ptrace_call(int req, int pid, caddr_t addr, int data)
 	case PT_READ_I:
 	case PT_READ_D:
 		rv = ptrace_rw(p, (unsigned)addr, &word, 0);
-		return (rv != 0 ? rv : (int)word);
+		/* S577-9: a successful read can return any 32-bit word (stack
+		 * pointers, -1, etc).  Encode read errors in the unused
+		 * 0x7FF00xxx sentinel range so the libc wrapper can tell them
+		 * apart from data words. */
+		if (rv != 0)
+			return ((int)(0x7FF00000u | (unsigned)(-rv)));
+		return ((int)word);
 	case PT_WRITE_I:
 	case PT_WRITE_D:
 		word = (unsigned)data;

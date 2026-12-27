@@ -3,6 +3,7 @@
  * 由 usermode.c 按 4.5BSD 模块拆分，逻辑与拆分前逐行等价。
  */
 #include <sys/um_private.h>
+extern int bsd45_dbg_verbose;
 
 /* static forward declarations (same file only) */
 static int sig_default(int sig);
@@ -286,11 +287,12 @@ ptrace_stop_current(struct sysregs *r, int sig)
 		 * not touch the stop that was reported to the tracer or send a
 		 * second wait4 status.
 		 */
-		printf("PTSTOP2 pid=%d tid=%d sig=%d keep=%d eip=%x esp=%x ebp=%x eax=%x ebx=%x ecx=%x edx=%x\n",
-		    p->uk_pid, st ? st->t_tid : -1, sig, p->uk_ptrace_tid,
-		    r ? r->eip : 0, r ? r->esp : 0, r ? r->ebp : 0,
-		    r ? r->eax : 0, r ? r->ebx : 0, r ? r->ecx : 0,
-		    r ? r->edx : 0);
+		if (bsd45_dbg_verbose)
+			printf("PTSTOP2 pid=%d tid=%d sig=%d keep=%d eip=%x esp=%x ebp=%x eax=%x ebx=%x ecx=%x edx=%x\n",
+			    p->uk_pid, st ? st->t_tid : -1, sig, p->uk_ptrace_tid,
+			    r ? r->eip : 0, r ? r->esp : 0, r ? r->ebp : 0,
+			    r ? r->eax : 0, r ? r->ebx : 0, r ? r->ecx : 0,
+			    r ? r->edx : 0);
 		if (st != 0) {
 			st->t_ptrace_stop = 1;
 			sched_unrunnable(st, KT_BLOCK);
@@ -317,14 +319,15 @@ ptrace_stop_current(struct sysregs *r, int sig)
 	 * override with P_STOPPED so wait4 reports it as a stop. */
 	p->uk_state = P_STOPPED;
 	pp = proc_find(p->uk_ptrace_parent != 0 ? p->uk_ptrace_parent : p->uk_ppid);
-	printf("PTSTOP pid=%d tid=%d sig=%d keep=%d nthreads=%d pp=%d ppst=%d wait4=%d wpid=%d tstate=%d eip=%x esp=%x ebp=%x eax=%x ebx=%x ecx=%x edx=%x\n",
-	    p->uk_pid, st ? st->t_tid : -1, sig, p->uk_ptrace_tid,
-	    p->uk_p_nthreads, pp ? pp->uk_pid : -1,
-	    pp ? pp->uk_state : -1, pp ? pp->uk_wait4 : -1,
-	    pp ? pp->uk_wait_pid : -1, st ? st->t_state : -1,
-	    r ? r->eip : 0, r ? r->esp : 0, r ? r->ebp : 0,
-	    r ? r->eax : 0, r ? r->ebx : 0, r ? r->ecx : 0,
-	    r ? r->edx : 0);
+	if (bsd45_dbg_verbose)
+		printf("PTSTOP pid=%d tid=%d sig=%d keep=%d nthreads=%d pp=%d ppst=%d wait4=%d wpid=%d tstate=%d eip=%x esp=%x ebp=%x eax=%x ebx=%x ecx=%x edx=%x\n",
+		    p->uk_pid, st ? st->t_tid : -1, sig, p->uk_ptrace_tid,
+		    p->uk_p_nthreads, pp ? pp->uk_pid : -1,
+		    pp ? pp->uk_state : -1, pp ? pp->uk_wait4 : -1,
+		    pp ? pp->uk_wait_pid : -1, st ? st->t_state : -1,
+		    r ? r->eip : 0, r ? r->esp : 0, r ? r->ebp : 0,
+		    r ? r->eax : 0, r ? r->ebx : 0, r ? r->ecx : 0,
+		    r ? r->edx : 0);
 	if (pp != 0 && pp->uk_state == P_BLOCKED && pp->uk_wait4 &&
 	    pp->uk_wait_status != 0 &&
 	    (pp->uk_wait_pid == 0 || pp->uk_wait_pid == p->uk_pid) &&

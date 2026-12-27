@@ -114,6 +114,14 @@ foreach ($e in $extraEntries) {
     if ($e -notmatch '^(/[^=]*)=(.+)$') { throw "bad -Extra entry (want /guest/path=host\path): $e" }
     $gd = $Matches[1]; $hs = $Matches[2]
     if (!(Test-Path -LiteralPath $hs)) { throw "extra file not found: $hs" }
+    # A directory entry (e.g. /sscli/env/bin=...\env\bin from extra-sscli-fresh.txt)
+    # is packed as a whole tree; a plain file stays a single entry.
+    if ((Get-Item -LiteralPath $hs).PSIsContainer) {
+        $gdt = $gd
+        if ($gdt.StartsWith('/')) { $gdt = $gdt.Substring(1) }
+        Add-Tree -GuestDir $gdt.TrimEnd('/') -HostDir $hs
+        continue
+    }
     $leaf = Split-Path $gd -Leaf
     if ($leaf.Length -ge 95) { throw "component too long for the guest: $gd" }
     if ($gd.Length -ge 120) { throw "path too long for the guest: $gd" }

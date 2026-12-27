@@ -4,6 +4,7 @@
  */
 #include <sys/um_private.h>
 #include <sys/kdebug.h>
+extern int bsd45_dbg_verbose;
 
 /* static forward declarations (same file only) */
 static int wait4_reap(struct process *self, int want, unsigned statusp, int options, struct sysregs *r);
@@ -497,8 +498,9 @@ wait4_reap(struct process *self, int want, unsigned statusp, int options,
 			if (statusp != 0 && user_ok(statusp, 4))
 				*(int *)statusp =
 				    ((p->uk_p_stopsig & 0xff) << 8) | 0x7f;
-			printf("WAIT4REAP pid=%d st=%d sig=%d ptrace=%d\n",
-			    pid, p->uk_state, p->uk_p_stopsig, p->uk_ptrace);
+			if (bsd45_dbg_verbose)
+				printf("WAIT4REAP pid=%d st=%d sig=%d ptrace=%d\n",
+				    pid, p->uk_state, p->uk_p_stopsig, p->uk_ptrace);
 			p->uk_p_stopreported = 1;
 			tf_ret(r) = pid;
 			return (1);

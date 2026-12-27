@@ -430,3 +430,17 @@ vsnprintf(char *str, size_t n, const char *fmt, va_list ap)
     free(buf);
     return ret;
 }
+
+/* ---- host_static_pal_lookup (run_host.c) ----
+ * cee_partial.o (linked into csc_partial.o) now references the P/Invoke
+ * host shim host_static_pal_lookup() that lives in run_host.c; csc_wks is
+ * linked without run_host.o (it has its own main), so provide a stub here.
+ * The C# compiler does not perform P/Invoke lookups while compiling
+ * hello.cs, so returning NULL is enough to satisfy the link.
+ */
+void *
+host_static_pal_lookup(const char *name)
+{
+    (void)name;
+    return (void *)0;
+}

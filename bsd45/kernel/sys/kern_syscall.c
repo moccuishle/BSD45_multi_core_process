@@ -4,6 +4,7 @@
  */
 #include <sys/um_private.h>
 #include <ata.h>
+extern int bsd45_dbg_verbose;
 
 /* static forward declarations (same file only) */
 static int path_arg(unsigned uptr, char *buf, unsigned len);
@@ -192,9 +193,10 @@ bsd45_syscall(struct sysregs *r)
 				bcopy((char *)buf + first, pp->buf, n - first);
 			pp->wpos = (pp->wpos + n) % PIPESZ;
 			pp->count += n;
-			printf("DBG PIPEWR tid=%d fd=%d pidx=%d n=%u count=%u\n",
-			    cur_thread ? cur_thread->t_tid : -1, fd,
-			    (int)(pp - pipes), n, pp->count);
+			if (bsd45_dbg_verbose)
+				printf("DBG PIPEWR tid=%d fd=%d pidx=%d n=%u count=%u\n",
+				    cur_thread ? cur_thread->t_tid : -1, fd,
+				    (int)(pp - pipes), n, pp->count);
 			pipe_wake_reader_locked(pp, 0);
 			qspin_unlock(&pipe_lock);
 			if (had)
@@ -630,8 +632,9 @@ bsd45_syscall(struct sysregs *r)
 					tf_ret(r) = (unsigned)-EMFILE;
 					break;
 				}
-				printf("DBG PIPEOPEN pid=%d tid=%d pidx=%d fd=%d\n",
-				    pid2, tid2, pidx2, fd2);
+				if (bsd45_dbg_verbose)
+					printf("DBG PIPEOPEN pid=%d tid=%d pidx=%d fd=%d\n",
+					    pid2, tid2, pidx2, fd2);
 				tf_ret(r) = (unsigned)fd2;
 				break;
 			}

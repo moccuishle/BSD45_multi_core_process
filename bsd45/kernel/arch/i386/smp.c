@@ -572,14 +572,23 @@ lock_audit_print(void)
 void
 spin_lock(struct spinlock *lk)
 {
+	extern void kdbprintf(const char *, ...);
 	int prev;
 	unsigned spins = 0;
 	static volatile int spin_stuck;	/* probe: report a wedged lock once */
+	static volatile int spin_self_reported;
 
 	if (lk == 0)
 		return;
 	lock_audit_note(lk, lk->locked != 0 && lk->holder == cpu_id());
 	for (;;) {
+		if (lk->locked != 0 && lk->holder == cpu_id() &&
+		    !spin_self_reported) {
+			spin_self_reported = 1;
+			kdbprintf("spin: SELF-DEADLOCK lock %x cpu %d ra %x\n",
+			    (unsigned)lk, cpu_id(),
+			    (unsigned)__builtin_return_address(0));
+		}
 		prev = 0;
 		__asm __volatile("xchgl %0,%1"
 		    : "=r" (prev) : "m" (lk->locked), "0" (1) : "memory");

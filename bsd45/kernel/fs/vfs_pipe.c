@@ -3,6 +3,7 @@
  * 由 usermode.c 按 4.5BSD 模块拆分，逻辑与拆分前逐行等价。
  */
 #include <sys/um_private.h>
+extern int bsd45_dbg_verbose;
 
 /* static forward declarations (same file only) */
 static void pipe_copy(unsigned pd, unsigned va, const void *kbuf, unsigned n, int touser);
@@ -242,8 +243,9 @@ pipe_wake_pollers_locked(struct pipe *pp, int rw)
 		t->t_wchan = 0;
 		if (t->t_oncpu >= 0)
 			smp_resched_cpu(t->t_oncpu);
-		printf("DBG POLLWAKE pidx=%d tid=%d rw=%d\n",
-		    (int)(pp - pipes), t->t_tid, want);
+		if (bsd45_dbg_verbose)
+			printf("DBG POLLWAKE pidx=%d tid=%d rw=%d\n",
+			    (int)(pp - pipes), t->t_tid, want);
 	}
 }
 
@@ -461,9 +463,10 @@ pipe_poll(int pidx, int rw, int block, struct sysregs *r)
 			cur_thread->t_piperw = 3;
 			pp->rpid = cur->uk_pid;
 			pp->rwait++;
-			printf("DBG POLLBLK tid=%d pid=%d pidx=%d rw=1\n",
-			    cur_thread ? cur_thread->t_tid : -1, cur->uk_pid,
-			    pidx);
+			if (bsd45_dbg_verbose)
+				printf("DBG POLLBLK tid=%d pid=%d pidx=%d rw=1\n",
+				    cur_thread ? cur_thread->t_tid : -1, cur->uk_pid,
+				    pidx);
 			kthread_block_tcb(0);
 			qspin_unlock(&pipe_lock);
 			proc_sched();
@@ -478,9 +481,10 @@ pipe_poll(int pidx, int rw, int block, struct sysregs *r)
 			cur_thread->t_piperw = 4;
 			pp->wpid = cur->uk_pid;
 			pp->wwait++;
-			printf("DBG POLLBLK tid=%d pid=%d pidx=%d rw=2\n",
-			    cur_thread ? cur_thread->t_tid : -1, cur->uk_pid,
-			    pidx);
+			if (bsd45_dbg_verbose)
+				printf("DBG POLLBLK tid=%d pid=%d pidx=%d rw=2\n",
+				    cur_thread ? cur_thread->t_tid : -1, cur->uk_pid,
+				    pidx);
 			kthread_block_tcb(0);
 			qspin_unlock(&pipe_lock);
 			proc_sched();

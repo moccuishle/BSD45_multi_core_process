@@ -3,6 +3,7 @@
  * 由 usermode.c 按 4.5BSD 模块拆分，逻辑与拆分前逐行等价。
  */
 #include <sys/um_private.h>
+extern int bsd45_dbg_verbose;
 
 
 /* EN: Accessor for the current user thread's TCB (used by preemption core). */
@@ -51,7 +52,7 @@ kthread_block_tcb(void *wchan)
 		return;
 	}
 	if (t != 0) {
-		if (cur != 0 && cur->uk_p_nthreads > 1)
+		if (bsd45_dbg_verbose && cur != 0 && cur->uk_p_nthreads > 1)
 			printf("DBG KBLK tid=%d pid=%d sys=%u\n", t->t_tid,
 			    cur->uk_pid, kern_cur_sysno[cpu_id()]);
 		sched_unrunnable(t, KT_BLOCK);

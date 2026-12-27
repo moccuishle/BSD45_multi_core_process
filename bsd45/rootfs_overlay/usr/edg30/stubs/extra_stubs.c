@@ -248,7 +248,51 @@ int GetFileInformationByHandle(void *hFile, void *lpInfo)
     return 0;
 }
 
-/* gmallocHeap::gcleanup / wsbrk are provided by vm/gmheap.o (real implementation; S577-19 removed the -1 stubs). */
+/* ---- gmallocHeap::gcleanup / wsbrk (C++ mangled symbols, both namespaces).
+   gmheap.cpp only implements these under #ifdef WIN32 (ClrVirtualAlloc), so
+   on BSD45 the GC's dlmalloc MORECORE has no definition.  Provide a real
+   arena-backed emulation of sbrk: mmap one 32 MiB private anonymous region
+   per heap namespace and hand out contiguous growth (size > 0) or shrink
+   (size < 0).  guest gcc prepends '_' to C names, so write the mangled name
+   without its leading underscore. */
+extern void *mmap(void *addr, unsigned int len, int prot, int flags, int fd, long off);
+
+struct gm_arena { unsigned char *base; unsigned long used; unsigned long cap; };
+static struct gm_arena gm_arenas[2];
+#define GM_ARENA_CAP 0x02000000UL	/* 32 MiB per namespace */
+static void *gm_brk(int k, long size)
+{
+    struct gm_arena *a = &gm_arenas[k];
+    if (a->base == 0) {
+        void *p = mmap((void *)0, GM_ARENA_CAP, 0x1 | 0x2, 0x1000 | 0x2, -1, 0);
+        if (p == (void *)-1)
+            return (void *)-1;
+        a->base = (unsigned char *)p;
+        a->used = 0;
+        a->cap = GM_ARENA_CAP;
+    }
+    if (size > 0) {
+        if (size > (long)(a->cap - a->used))
+            return (void *)-1;
+        {
+            unsigned char *q = a->base + a->used;
+            a->used += (unsigned long)size;
+            return (void *)q;
+        }
+    }
+    if (size < 0) {
+        unsigned long d = (unsigned long)(-size);
+        if (d > a->used)
+            return (void *)-1;
+        a->used -= d;
+        return (void *)(a->base + a->used);
+    }
+    return (void *)(a->base + a->used);
+}
+void *wsbrk__11gmallocHeapFl(void *self, long size) { (void)self; return gm_brk(1, size); }
+void gcleanup__11gmallocHeapFv(void *self) { (void)self; }
+void *wsbrk__Q2_3WKS11gmallocHeapFl(void *self, long size) { (void)self; return gm_brk(0, size); }
+void gcleanup__Q2_3WKS11gmallocHeapFv(void *self) { (void)self; }
 
 /* ---- math gaps referenced by classlibnative/float and vm ---- */
 double fabs(double x) { return x < 0.0 ? -x : x; }

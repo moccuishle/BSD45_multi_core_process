@@ -78,6 +78,8 @@ def main():
     ap.add_argument("--shell", action="store_true",
                     help="enter 'shell' first and wait for the # prompt")
     ap.add_argument("--step-delay", type=float, default=1.0)
+    ap.add_argument("--byte-delay", type=float, default=0.02,
+                    help="per-byte pacing for typed lines (guest 100Hz RX tick)")
     ap.add_argument("--wait-pipe-ms", type=int, default=0,
                     help="retry opening the serial pipe for this long")
     args = ap.parse_args()
@@ -126,7 +128,7 @@ def main():
         # burst loses its tail ("cd /mnt/edg30" arrives as "cd /mn").
         for b in (step + "\r").encode():
             write_pipe(h, bytes([b]))
-            time.sleep(0.02)
+            time.sleep(args.byte_delay)
         pump(args.step_delay)
 
     if args.done:

@@ -245,10 +245,12 @@ struct	process {
 	unsigned	uk_pd;			/* page directory = address space */
 	/* uk_brk_mapped：进程机器相关状态字段 uk_brk_mapped（类型 unsigned） */
 	unsigned	uk_brk_mapped;
-	/* kfd/uk_fds/KPROC_NFD：进程机器相关状态字段 kfd（类型 struct）；进程机器相关状态字段
-	 * uk_fds（类型 struct）；进程机器相关状态字段 KPROC_NFD（类型 struct）
-	 */
-	struct kfd	uk_fds[KPROC_NFD];
+	/* kfd/uk_fds：S577 per-process fd table pointer into fd_table[]
+	 * (slot i -> &fd_table[i * NFD]); kept out of struct process so NFD
+	 * can grow without inflating the 1024-slot process table.
+	 * 中文：S577 每进程 fd 表改为指向 fd_table[]（槽 i -> &fd_table[i*NFD]）；
+	 * 移出 struct process 后 NFD 可扩大而不再撑大 1024 槽进程表。 */
+	struct kfd	*uk_fds;
 	/* sysregs/uk_regs：进程机器相关状态字段 sysregs（类型 struct）；进程机器相关状态字段 uk_regs（类型 struct） */
 	struct sysregs	uk_regs;	/* main thread's resume context */
 	/* uk_exitcode：进程机器相关状态字段 uk_exitcode（类型 int） */
