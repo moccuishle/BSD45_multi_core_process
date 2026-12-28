@@ -48,12 +48,16 @@ echo RB_HOST
 TMPDIR=/mnt/tmp /usr/bin/gcc -c -o /mnt/tmp/run_host.o /mnt/edg30/stubs/run_host.c > /mnt/tmp/rb_host.log 2>&1
 echo HOST_CC_RC=$?
 
+echo RB_CTORS
+TMPDIR=/mnt/tmp /usr/bin/gcc -c -o /mnt/tmp/rt_ctors.o /mnt/edg30/stubs/rt_ctors.c > /mnt/tmp/rb_ctors.log 2>&1
+echo CTOR_CC_RC=$?
+
 echo RB_LINK
 TMPDIR=/mnt/tmp /bin/sh /mnt/edg30/link_cee.sh > /mnt/tmp/rb_link_cee.log 2>&1
 echo LINK_CEE_RC=$?
 
 echo RB_LINK2
-TMPDIR=/mnt/tmp /usr/bin/gcc -Wl,--allow-multiple-definitions /mnt/tmp/cee_partial.o /mnt/tmp/fjit/fjit/fjit.o /mnt/tmp/fjit/fjit/fjitcompiler.o /mnt/tmp/fjit/fjit/fjitencode.o /mnt/tmp/fjit/fjit/fjitverifier.o /mnt/tmp/fjit/fjit/x86fjitasm.o /mnt/tmp/run_host.o /mnt/edg30/libedgrt.a /mnt/sscli/pal-c89/unix/librotor_pal.a -o /mnt/tmp/runtime_wks > /mnt/tmp/rb_link2.log 2>&1
+TMPDIR=/mnt/tmp /usr/bin/gcc -Wl,--allow-multiple-definitions /mnt/tmp/cee_partial.o /mnt/tmp/fjit/fjit/fjit.o /mnt/tmp/fjit/fjit/fjitcompiler.o /mnt/tmp/fjit/fjit/fjitencode.o /mnt/tmp/fjit/fjit/fjitverifier.o /mnt/tmp/fjit/fjit/x86fjitasm.o /mnt/tmp/rt_ctors.o /mnt/tmp/run_host.o /mnt/edg30/libedgrt.a /mnt/sscli/pal-c89/unix/librotor_pal.a -o /mnt/tmp/runtime_wks > /mnt/tmp/rb_link2.log 2>&1
 echo LINK_RUNTIME_RC=$?
 ls /mnt/tmp/runtime_wks
 

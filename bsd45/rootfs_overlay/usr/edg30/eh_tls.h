@@ -39,6 +39,7 @@ struct __edg_eh_tls_state {
 
 extern struct __edg_eh_tls_state *__edg_eh_state(void);
 extern void *__edg_eh_stack_slot(void);
+extern void __edg_eh_stack_trim(void *new_esp, void *new_ebp);
 
 #define __eh_curr_region        (__edg_eh_state()->region)
 #define __catch_clause_number   (__edg_eh_state()->catch_clause_number)

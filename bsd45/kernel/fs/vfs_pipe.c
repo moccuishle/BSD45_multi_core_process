@@ -498,21 +498,62 @@ pipe_poll(int pidx, int rw, int block, struct sysregs *r)
 }
 
 
+/*
+ * S582: cancel one TCB's poll wait credit (t_piperw 3/4).  Poll waiters are
+ * counted in rwait/wwait but recorded only on the TCB, so neither
+ * pipe_wait_cancel() nor thread exit used to give the credit back: a process
+ * exiting with a thread parked in fd_poll() leaked the pipe slot forever
+ * (used=1 stuck because rwait>0).  Two such slots per runtime_wks run filled
+ * all 64 slots after ~31 runs.  Caller must not hold pipe_lock.
+ */
+void
+pipe_tcb_wait_cancel(struct kthread *t)
+{
+	struct pipe *pp;
+	int pidx, rw;
+
+	if (t == 0)
+		return;
+	qspin_lock(&pipe_lock);
+	rw = t->t_piperw;
+	pidx = t->t_pipeidx;
+	if ((rw == 3 || rw == 4) && pidx >= 0 && pidx < NPIPE) {
+		pp = &pipes[pidx];
+		if (rw == 3) {
+			if (pp->rwait > 0)
+				pp->rwait--;
+		} else {
+			if (pp->wwait > 0)
+				pp->wwait--;
+		}
+		t->t_piperw = 0;
+		t->t_pipeidx = -1;
+	}
+	qspin_unlock(&pipe_lock);
+}
+
 void
 pipe_wait_cancel(struct process *p)
 {
 	struct pipe *pp;
+	struct kthread *t;
+	int i;
 
 	if (p == 0)
 		return;
-	if (p->uk_piperw == 0)
-		return;
-	if (p->uk_pipeidx < 0 || p->uk_pipeidx >= NPIPE) {
+	if (p->uk_piperw != 0 && p->uk_pipeidx >= 0 &&
+	    p->uk_pipeidx < NPIPE) {
+		pp = &pipes[p->uk_pipeidx];
+		qspin_lock(&pipe_lock);
+		pipe_waiter_done(pp, p, p->uk_piperw);
+		qspin_unlock(&pipe_lock);
+	} else if (p->uk_piperw != 0) {
 		p->uk_piperw = 0;
-		return;
 	}
-	pp = &pipes[p->uk_pipeidx];
-	qspin_lock(&pipe_lock);
-	pipe_waiter_done(pp, p, p->uk_piperw);
-	qspin_unlock(&pipe_lock);
+	/* S582: give back poll-wait credit held by any of this process' TCBs */
+	for (i = 0; i < nkthread; i++) {
+		t = &kthreads[i];
+		if (t->t_used && t->t_proc == p)
+			pipe_tcb_wait_cancel(t);
+	}
 }

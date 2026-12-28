@@ -20,6 +20,7 @@ void ipc_fail_waiters(unsigned port);
 void pipe_wake_reader_locked(struct pipe *pp, int eof);
 void pipe_wake_writer_locked(struct pipe *pp, int epipe);
 void pipe_wait_cancel(struct process *p);
+void pipe_tcb_wait_cancel(struct kthread *t);
 int pipe_poll(int pidx, int rw, int block, struct sysregs *r);
 
 #endif /* _VFS_PIPE_H_ */

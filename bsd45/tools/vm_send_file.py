@@ -18,9 +18,10 @@ k32.CreateFileW.argtypes = [wt.LPCWSTR, wt.DWORD, wt.DWORD, ctypes.c_void_p,
                             wt.DWORD, wt.DWORD, wt.HANDLE]
 
 if len(sys.argv) < 4:
-    sys.exit("usage: vm_send_file.py <pipe> <guest_path> <host_file> [log]")
+    sys.exit("usage: vm_send_file.py <pipe> <guest_path> <host_file> [log] [pace]")
 pipe, guest_path, host_file = sys.argv[1], sys.argv[2], sys.argv[3]
 logpath = sys.argv[4] if len(sys.argv) > 4 else "vm_send.log"
+pace = float(sys.argv[5]) if len(sys.argv) > 5 else 0.001
 
 path = r"\\.\pipe" + "\\" + pipe
 h = k32.CreateFileW(path, GENERIC_READ | GENERIC_WRITE, 0, None, OPEN_EXISTING, 0, None)
@@ -76,12 +77,12 @@ if b"XFER_READY" not in buf:
     logf.close()
     sys.exit("xfer did not become ready")
 
-send_raw(("XFER %d %s\n" % (len(data), guest_path)).encode())
+send_text("XFER %d %s\r" % (len(data), guest_path), pace)
 pump(0.02)
 for i in range(0, len(data), 64):
-    line = data[i:i + 64].hex() + "\n"
-    send_raw(line.encode())
-    pump(0.01)
+    line = data[i:i + 64].hex() + "\r"
+    send_text(line, pace)
+    pump(0.02)
 end = time.time() + 20
 while b"XFER_DONE" not in buf and b"XFER_ERR" not in buf and time.time() < end:
     pump(0.1)

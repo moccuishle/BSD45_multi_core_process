@@ -874,7 +874,8 @@ kthread_dump_all(const char *why)
 		 */
 		printf("  tid %d pid %d %-10s state %d%s oncpu %d rq %d"
 		    " last %s/%d st %d oc %d rqc %d"
-		    " pstate %d nthr %d join %d wchan %p sc %u%s\n", t->t_tid,
+		    " pstate %d nthr %d join %d wchan %p sc %u"
+		    " pipe %d/%d eax %u eip %x%s\n", t->t_tid,
 		    t->t_proc != 0 ? t->t_proc->uk_pid : -1,
 		    t->t_name != 0 ? t->t_name : "?",
 		    KT_BASE(t->t_state),
@@ -887,6 +888,8 @@ kthread_dump_all(const char *why)
 		    t->t_proc != 0 ? t->t_proc->uk_p_nthreads : -1,
 		    t->t_join_tid, t->t_wchan,
 		    t->t_syscalls,
+		    t->t_pipeidx, t->t_piperw,
+		    tf_sysno(&t->t_regs), tf_pc(&t->t_regs),
 		    t == curk ? " <running>" : "");
 	}
 }

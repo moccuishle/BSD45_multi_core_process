@@ -984,6 +984,7 @@ extern struct file ramfs[];
 extern struct sched_cpu sched_cpu[MAXCPU];
 extern unsigned sched_switches;
 extern int sched_trace_on;
+extern int sched_idle_dump;
 extern int smp_bal;
 extern unsigned umask_val;
 extern unsigned user_heap_max;

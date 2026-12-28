@@ -13,7 +13,7 @@
 
 ## 目录
 
-- **近期任务（2026-12-15 ~ 2026-12-28）**：[S580](#s580) · [S579](#s579) · [S578](#s578) · [S577](#s577) · [S576](#s576) · [S575](#s575) · [S574](#s574)
+- **近期任务（2026-12-15 ~ 2026-12-29）**：[S582](#s582) · [S581](#s581) · [S580](#s580) · [S579](#s579) · [S578](#s578) · [S577](#s577) · [S576](#s576) · [S575](#s575) · [S574](#s574)
 - **2026-12-11 ~ 2026-12-15**：[S573](#s573) · [S572](#s572) · [S567](#s567) · [S566](#s566) · [S565](#s565) · [S564](#s564) · [S563](#s563) · [S562](#s562) · [S561](#s561) · [S556](#s556) · [S557](#s557)
 - **工具链 / 客户机自举（2026-12-11）**：[S554](#s554) · [S553](#s553) · [S552](#s552) · [S551](#s551) · [S550](#s550) · [S549](#s549) · [S548](#s548)
 - **历史快照**：[一、当前状态（S506 ~ S547 提交流水）](#status) · [二、下一步（S554 暂停点）](#next-steps)
@@ -22,7 +22,52 @@
 
 ---
 
-# 第一部分：近期任务详情（2026-12-11 ~ 2026-12-28）
+# 第一部分：近期任务详情（2026-12-11 ~ 2026-12-29）
+
+## S582
+
+**S582（已完成）：CLR 多线程启动压力 hang 根因（guest libc `malloc` 无锁导致同一块重复分配）与 pipe poll 等待信用泄漏修复（2026-12-29）**
+
+> 单行索引见 [`RESUME-TASK.md`](RESUME-TASK.md) §六 S582 行；相关证据日志在 `bsd45/build/vm_s582_*.log`，诊断后快照已删除、源码/日志留存。
+
+### A. pipe poll 等待信用泄漏（S582 前半，内核）
+
+- 现象：`/mnt/tmp/runtime_wks /mnt/tmp/hello.exe` 连续运行约 31 轮后启动全部失败 `rc=255`（`CoInitializeEE` 返回 `0x80004005`），同进程/客机 shell heredoc 报 `Pipe call failed`。
+- 根因：`pipes[]`（`NPIPE=64`）槽释放要求 `rwait/wwait` 归零；`poll()` 阻塞等待只登记在 TCB 的 `t_piperw=3/4` 与 `t_pipeidx`，进程退出时 `pipe_wait_cancel()` 只撤销进程级 `uk_piperw`，不归还 TCB 侧等待信用，槽永久 `used=1`。
+- 修复：`kernel/fs/vfs_pipe.c` 新增 `pipe_tcb_wait_cancel()` 退还 `rwait/wwait` 并清 `t_piperw/t_pipeidx`；`pipe_wait_cancel()` 扫描进程全部 TCB；`thread_exit_current()` 顶部调用 `pipe_tcb_wait_cancel()`；`kernel/sys/kern_syscall.c` 中 threadpipe 打开失败回滚 `pipes[pidx].used=0`。
+
+### B. 压力 hang 复现与快照定位
+
+- pipe 修复后压力测试（100 轮/组）出现间歇挂死：`vm_s582_stress_dbg7.log` 约 22 轮后挂死并触发 `idledump`；加 `kthread_trace` 后 `vm_s582_stress_dbg8.log` 在 `ITER 7-3`（64 轮）后挂住、CPU5 用户态持续自旋且不再触发 idle dump（仅 CPU0-4 parked，CPU5 未 parked）。
+- 离线解析 VMware 快照 `bsd45-Snapshot1.vmem`：
+  - 进程 pid=456（主线程 tid456 + worker tid8296/tid8297），CPU5 运行主线程；两 worker 阻塞在各自 threadpipe 的 `pipe_poll`（`eax=470`，state=BLOCK，trace ring 显示正常 block/wake，排除单次 lost-wakeup）。
+  - 主线程用户栈：`AddAppDomainToIPC` → `AppDomainEnumerationIPCBlock::Lock()` → `WaitForSingleObject(handle 0x2ac, 3000)` → `WFMO_WaitForProcess` → `GetExitCodeProcess` → 静态 `PROCGetProcessStatus(0x88a5130)` → `SYNCEnterCriticalSection(0x09001718)` → `pthread_mutex_lock(LockSemaphore=0x088a0508)`；`0x088a0508` 落在 `.text`（`CloseEventHandle` 函数首），`pthread_mutex_lock` 用 `xchg 1` 把代码首 dword 写成 `1`，此后永久 `pthread_yield`（syscall 444）自旋。
+  - handle 0x2ac（idx=170，handle_table 0x09006000）对象指针 `0x09001700` 本应是 `HOBJ_MUTEX`，实际首 dword 为 `1`（`HOBJ_PROCESS`）、`Ref_Count` 为 `0xb11ffe7c`，其余 `MutexDuplicateHandle=0x88a0d04`/`MutexCloseHandle=0x88a0e3c`/`ShmKernelObject=0x204c0` 正确；共享内存互斥体 `0x490204c0` 本身合法（owner pid/tid=456）。
+  - `0x09001700` 同时是 worker tid8296 的 pthread key0（EDG C++ 异常状态 `___edg_eh_state()` 的 `calloc(1,0x10)` 块）：`+0x0` 被 C++ prologue 写成状态（1/0xffff），`+0xc` 是 `___edg_eh_stack_slot()` 写入的 worker 栈地址 `0xb11ffe7c`。即同一 0x20 字节块被 `calloc`（worker）与 `malloc(sizeof(MUTEX_HANDLE_OBJECT))`（主线程创建 AppDomain IPC mutex）重复分配，两个使用者互相覆盖字段。
+- 根因：guest libc `libc/src/lib/stdlib/malloc.c`（Caltech allocator）的 `nextf[]` 空闲链表与 `morecore()/sbrk` 无任何互斥，多内核线程并发 `malloc/calloc/free` 时两个线程可读到同一空闲链头并弹出同一块。
+
+### C. 修复（guest libc，线程安全）
+
+- `libc/src/lib/stdlib/malloc.c`：新增 `malloc_lock` 原子自旋锁（`__sync_lock_test_and_set` → `xchg`，争用时调用 `pthread_yield()`；释放 `__sync_lock_release`）；原 `malloc/free/realloc` 改名为 `malloc_unlocked/free_unlocked/realloc_unlocked`，公开函数统一加锁/解锁，内部递归改用 unlocked 版本。
+- 重建：`build_sh.ps1 -Target test` → `build_bsdtools_guest.ps1 -Tool libc` 生成新 `rootfs_overlay/usr/lib/libc.a`（217,608 B）→ `build_iso.ps1`；客机内用现有 `cee_partial.o + fjit + libedgrt.a + librotor_pal.a + run_host.o` 重新链接 `/mnt/tmp/runtime_wks_new`（`/mnt/tmp/relink_fix1.sh`）。
+- 核对：从客机盘提取的新 `/mnt/tmp/runtime_wks`（保存为 `bsd45/build/guest_artifacts/runtime_wks_s582`）反汇编确认 `_malloc` 含 `xchg $1, 0x8958ef8` + `call _pthread_yield` + 释放清零；旧版 `_malloc=0x88ad46c` 无锁，新版 `_malloc=0x88ad5ec`。
+
+### D. 验证结果（2026-12-29 最终验收）
+
+- 单次运行（修复后 runtime_wks，`build/vm_s582_fix_hello2.log`）：`/mnt/tmp/runtime_wks /mnt/tmp/hello.exe` 输出 `Hello from BSD45 C#`，`HELLO_RC=0`。
+- traced 内核压力验证（`build/vm_s582_stress_fix1.log`）：100/100 轮 `ok=YES rc=0`，`STRESS_DONE`；期间按 0.5/1/1.5/.../9.5 分钟主动查询均无失败（旧版 dbg8 在 64 轮内挂死）。
+- 调试插桩清理与干净构建：反向应用补丁移除 `kthread_trace`/`t_block_sysno`/`t_tr[]`（`nm build/bsd45.elf | grep kthread_trace` 为 0）；`build/s582_build_kernel_clean.log` → `build/bsd45.elf`（436,276 B）；`build/s582_build_iso_clean.log` → 干净 ISO（143,798,272 B，已落盘 `out/BSD45-ELF-x86.iso`，traced ISO 留档 `build/BSD45-ELF-x86-traced.iso`）。
+- 干净内核最终验证（`build/vm_s582_final_tests.log`）：`HELLO_RC=0`/`HELLO_OK`（`Hello from BSD45 C#`）；`BCL_RC=0`/`BCL_OK`/`BCLTEST done fc=3`；`FINAL_TESTS_DONE`，无 panic/idledump。
+- 干净内核最终 100 轮压力测试（`build/vm_s582_stress_final.log`）：100/100 轮全部通过，`ITER 1-0`..`ITER 10-9` 均为 `ok=YES rc=0`，`STRESS_DONE`；运行期间按 0.5/1/1.5/.../12.0 分钟主动查询进度均无失败（日志 `build/vm_s582_stress_final.log`，`done: True`）。。
+- 产物留档：`build/guest_artifacts/runtime_wks_s582`（10,570,836 B）；新 `rootfs_overlay/usr/lib/libc.a`（217,608 B，131 members）。
+
+
+## S581
+
+**S581（已完成）：2026-12-29 新机器从零重建环境 + 12-28 WIP 改动验证（Windows + PowerShell 路线）**
+
+- 按 `RESUME-TASK.md` §〇 在新机器仅用 P-cores（affinity `0xFFF`）重建：宿主 `tools/build_all_pcores.ps1 -Jobs 6` 产出 userland/kernel/ISO；客机内 `sh /mnt/edg30/run_w99.sh` 全量重建 `/mnt/tmp/runtime_wks`（`csc_wks`/`hello.exe` 按 `build_wave3.sh`/`link_csc.sh`/`test_csc.sh`）。
+- 验证 2026-12-28 05:35~07:05 WIP 改动：`eh_tls.c` 异常处理栈修剪、`JIT_EndCatch`、`libc_sys.c` `fcntl` vararg、`run_host.c` 符号回退、`tools/vm_send_file.py` 节流；`/mnt/tmp/runtime_wks /mnt/tmp/hello.exe` 稳定打印 `Hello from BSD45 C#` 且退出码 0，`bcltest.exe` `BCL_EXIT=0`，客机 gdb 与 `test_csc.sh` 回归通过；保存 `bsd45/build/guest_artifacts/runtime_wks_s581` 与 `vm_s582_verify.log`。
 
 ## S580
 
@@ -112,6 +157,18 @@
 - **2026-12-28 02:34 快照**：2026-12-28 重建环境完成（ISO/1.5GiB 盘/gdb 树），客机 run_w99.sh 全量重建中（RB_CLR）；g116 定位：SetupDomain/SetupFusionStore 未出现在 547 条 JITM 中，_FusionStore 疑似从未赋值
 - **2026-12-28 03:19 快照**：2026-12-28 重建环境完成（ISO/1.5GiB 盘/gdb 树），客机 run_w99.sh 全量重建进行中；g116 定位：SetupDomain/SetupFusionStore 未出现在 547 条 JITM 中，_FusionStore 疑似从未赋值
 - **2026-12-28 04:04 快照**：2026-12-28 重建环境完成（ISO/1.5GiB 盘/gdb 树），客机 run_w99.sh 全量重建进行中；g116 定位：SetupDomain/SetupFusionStore 未出现在 547 条 JITM 中，_FusionStore 疑似从未赋值
+- **2026-12-28 04:49 快照**：2026-12-28 04:40 最终验收：内核 NFD/KPROC_NFD 16→64、struct process.uk_fds 改指针、KVA_FD_TABLE=0xFD420000（3.25MB）；/mnt/tmp/runtime_wks /mnt/tmp/hello.exe 打印 Hello from BSD45 C# 且 EXIT=0；客机 gdb 命中 InitializeDefaultDomain/InitializeDomainContext；test_csc H_RC=0 O_RC=0；S577 完成
+- **2026-12-28 05:35 快照**：2026-12-28 04:40 最终验收：内核 NFD/KPROC_NFD 16→64、struct process.uk_fds 改指针、KVA_FD_TABLE=0xFD420000（3.25MB）；/mnt/tmp/runtime_wks /mnt/tmp/hello.exe 打印 Hello from BSD45 C# 且 EXIT=0；客机 gdb 命中 InitializeDefaultDomain/InitializeDomainContext；test_csc H_RC=0 O_RC=0；S577 完成
+- **2026-12-28 06:20 快照**：2026-12-28 04:40 最终验收：内核 NFD/KPROC_NFD 16→64、struct process.uk_fds 改指针、KVA_FD_TABLE=0xFD420000（3.25MB）；/mnt/tmp/runtime_wks /mnt/tmp/hello.exe 打印 Hello from BSD45 C# 且 EXIT=0；客机 gdb 命中 InitializeDefaultDomain/InitializeDomainContext；test_csc H_RC=0 O_RC=0；S577 完成
+- **2026-12-28 07:05 快照**：2026-12-28 04:40 最终验收：内核 NFD/KPROC_NFD 16→64、struct process.uk_fds 改指针、KVA_FD_TABLE=0xFD420000（3.25MB）；/mnt/tmp/runtime_wks /mnt/tmp/hello.exe 打印 Hello from BSD45 C# 且 EXIT=0；客机 gdb 命中 InitializeDefaultDomain/InitializeDomainContext；test_csc H_RC=0 O_RC=0；S577 完成
+- **2026-12-29 01:44 快照**：S581（进行中）：新机器从零重建环境（host build_all + guest run_w99/wave3/test_csc/gdb），随后验证 12-28 05:35-07:05 的 WIP 改动（eh_tls 栈修剪、JIT_EndCatch、fcntl vararg、run_host 符号回退、vm_send_file 节流）
+- **2026-12-29 02:29 快照**：S581（进行中）：新机器从零重建环境（host build_all + guest run_w99/wave3/test_csc/gdb），随后验证 12-28 05:35-07:05 的 WIP 改动（eh_tls 栈修剪、JIT_EndCatch、fcntl vararg、run_host 符号回退、vm_send_file 节流）
+- **2026-12-29 03:14 快照**：S581（进行中）：新机器从零重建环境（host build_all + guest run_w99/wave3/test_csc/gdb），随后验证 12-28 05:35-07:05 的 WIP 改动（eh_tls 栈修剪、JIT_EndCatch、fcntl vararg、run_host 符号回退、vm_send_file 节流）
+- **2026-12-29 03:59 快照**：S581（进行中）：新机器从零重建环境（host build_all + guest run_w99/wave3/test_csc/gdb），随后验证 12-28 05:35-07:05 的 WIP 改动（eh_tls 栈修剪、JIT_EndCatch、fcntl vararg、run_host 符号回退、vm_send_file 节流）
+- **2026-12-29 04:45 快照**：S581（进行中）：新机器从零重建环境（host build_all + guest run_w99/wave3/test_csc/gdb），随后验证 12-28 05:35-07:05 的 WIP 改动（eh_tls 栈修剪、JIT_EndCatch、fcntl vararg、run_host 符号回退、vm_send_file 节流）
+- **2026-12-29 05:30 快照**：S581（进行中）：新机器从零重建环境（host build_all + guest run_w99/wave3/test_csc/gdb），随后验证 12-28 05:35-07:05 的 WIP 改动（eh_tls 栈修剪、JIT_EndCatch、fcntl vararg、run_host 符号回退、vm_send_file 节流）
+- **2026-12-29 06:15 快照**：S581（进行中）：新机器从零重建环境（host build_all + guest run_w99/wave3/test_csc/gdb），随后验证 12-28 05:35-07:05 的 WIP 改动（eh_tls 栈修剪、JIT_EndCatch、fcntl vararg、run_host 符号回退、vm_send_file 节流）
+- **2026-12-29 07:00 快照**：S582：已定位并修复 CLR 多线程启动间歇 hang（guest libc malloc 无锁导致 EDG 异常状态块与 mutex 对象重复分配）及 pipe poll 等待信用泄漏；traced 内核 100/100 压测通过，干净内核 hello/bcltest 通过，最终 100 轮压测进行中（清单见 TASKDETAILS.md#s582）
 <!-- AUTO-S580:END -->
 
 ### E. 2026-12-28 最终验收（S577 通过）

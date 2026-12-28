@@ -536,19 +536,34 @@ static void host_elf_load_syms(void)
 void *host_static_pal_lookup(const char *name)
 {
     const struct host_sym *p;
+    char alt[200];
+    int i;
+
     if (name == 0)
         return 0;
-    for (p = host_syms; p->name != 0; p++) {
-        if (host_streq(name, p->name))
-            return p->addr;
-    }
-    if (!host_elf_tried)
-        host_elf_load_syms();
-    for (p = host_elf_syms; p != 0 && p->name != 0; p++) {
-        if (p->name[0] == '_' && host_streq(p->name + 1, name))
-            return p->addr;
-        if (host_streq(p->name, name))
-            return p->addr;
+    for (i = 0; i < 3; i++) {
+        const char *q = name;
+        if (i == 1) {
+            int n = 0;
+            while (name[n] && n < 190) { alt[n] = name[n]; n++; }
+            alt[n++] = 'W'; alt[n] = 0; q = alt;
+        } else if (i == 2) {
+            int n = 0;
+            while (name[n] && n < 190) { alt[n] = name[n]; n++; }
+            alt[n++] = 'A'; alt[n] = 0; q = alt;
+        }
+        for (p = host_syms; p->name != 0; p++) {
+            if (host_streq(q, p->name))
+                return p->addr;
+        }
+        if (!host_elf_tried)
+            host_elf_load_syms();
+        for (p = host_elf_syms; p != 0 && p->name != 0; p++) {
+            if (p->name[0] == '_' && host_streq(p->name + 1, q))
+                return p->addr;
+            if (host_streq(p->name, q))
+                return p->addr;
+        }
     }
     return 0;
 }

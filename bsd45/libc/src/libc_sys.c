@@ -350,8 +350,20 @@ pipe(int *fds)
 int
 fcntl(int fd, int cmd, ...)
 {
+	va_list ap;
 	int arg = 0;
 
+	switch (cmd) {
+	case F_GETFD:
+	case F_GETFL:
+	case F_GETOWN:
+		break;
+	default:
+		va_start(ap, cmd);
+		arg = va_arg(ap, int);
+		va_end(ap);
+		break;
+	}
 	return (syscall_rv(sys3(SYS_fcntl, fd, cmd, arg)));
 }
 

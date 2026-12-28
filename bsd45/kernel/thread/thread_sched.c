@@ -235,6 +235,7 @@ static int smt_affinity_score(struct kthread *t, int cid);
  * 而不是对着 "state 1, rq -1, oncpu -1" 猜。只跟踪低 tid（真实进程）。
  */
 int sched_trace_on = 0;		/* monitor `schedtrace` turns it on */
+int sched_idle_dump = 0;	/* monitor `idledump`: idle-state dump only */
 
 
 /*
@@ -1507,7 +1508,16 @@ proc_sched(void)
 			 * 排查挂死时打开轨迹才需要它；下面 `[no runnable process]`
 			 * 的硬停机转储仍然无条件打印。
 			 */
-			if (!idle_dumped && sched_trace_on &&
+			{
+				int ci2, allp = 1;
+
+				for (ci2 = 0; ci2 < ncpu; ci2++)
+					if (ci2 != cid && !sched_cpu[ci2].sc_parked) {
+						allp = 0;
+						break;
+					}
+			if (allp && !idle_dumped &&
+			    (sched_trace_on || sched_idle_dump) &&
 			    (unsigned)(clock_get_ticks() - idle_tick_start) > 200) {
 				int pi;
 
@@ -1529,15 +1539,36 @@ proc_sched(void)
 					if (pp->uk_state == P_FREE || pp->uk_pid == 0)
 						continue;
 					printf("  proc %d state %d nthreads %d "
-					    "main %d ppid %d wait %d/%d cwd %s\n",
+					    "main %d ppid %d wait %d/%d "
+					    "wait4 %d ipcw %d piperw %d pidx %d "
+					    "regs eax %u eip %x uesp %x cwd %s\n",
 					    pp->uk_pid, pp->uk_state,
 					    pp->uk_p_nthreads,
 					    pp->uk_p_thread != 0 ?
 					    pp->uk_p_thread->t_tid : -1,
 					    pp->uk_ppid, pp->uk_wait_pid,
 					    pp->uk_wait_status,
+					    pp->uk_wait4, pp->uk_ipc_waiting,
+					    pp->uk_piperw, pp->uk_pipeidx,
+					    tf_sysno(&pp->uk_regs),
+					    tf_pc(&pp->uk_regs),
+					    tf_sp(&pp->uk_regs),
 					    pp->uk_p_cwd);
 				}
+				for (pi = 0; pi < NPIPE; pi++) {
+					struct pipe *pp = &pipes[pi];
+
+					if (!pp->used)
+						continue;
+					printf("  pipe %d rd %d wr %d cnt %u "
+					    "rwait %d wwait %d rpid %d wpid %d "
+					    "owner %d/%d\n",
+					    pi, pp->readers, pp->writers,
+					    pp->count, pp->rwait, pp->wwait,
+					    pp->rpid, pp->wpid,
+					    pp->owner_pid, pp->owner_tid);
+				}
+			}
 			}
 			/*
 			 * S432: `sti; hlt` used to be inlined here; it is now

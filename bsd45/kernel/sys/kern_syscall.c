@@ -566,6 +566,7 @@ bsd45_syscall(struct sysregs *r)
 		{
 			char *base = path;
 			int plen = 0, pid2 = 0, tid2 = 0, i2, pidx2 = -1, fd2 = -1;
+			int created = 0;
 			const char *s2;
 			struct pipe *pp2;
 
@@ -600,6 +601,7 @@ bsd45_syscall(struct sysregs *r)
 						break;
 					}
 					pidx2 = pp2 - pipes;
+					created = 1;
 					qspin_lock(&pipe_lock);
 					pp2->readers = 1;
 					pp2->writers = 1;
@@ -629,6 +631,11 @@ bsd45_syscall(struct sysregs *r)
 				}
 				qspin_unlock(fd_lock_of(cur));
 				if (fd2 < 0) {
+					if (created) {
+						qspin_lock(&pipe_lock);
+						pp2->used = 0;
+						qspin_unlock(&pipe_lock);
+					}
 					tf_ret(r) = (unsigned)-EMFILE;
 					break;
 				}

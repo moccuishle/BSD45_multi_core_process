@@ -179,6 +179,7 @@ thread_exit_current(int code)
 	struct kthread *t = cur_thread;
 	int i;
 
+	pipe_tcb_wait_cancel(t);	/* S582: refund poll wait credit */
 	if (t == 0 || t->t_tid == cur->uk_pid) {
 		if (t == 0 || cur->uk_p_nthreads <= 1) {
 			proc_exit(code);

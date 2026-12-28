@@ -1,19 +1,15 @@
 # BSD45 任务恢复文本（全项目唯一恢复入口）
 
-> ## ★ 最终验收结论（2026-12-28）：全部任务已完成，唯一恢复入口是文末 `### ★ S577`
+> ## ★ 最终验收结论（2026-12-29）：全部任务已完成，唯一恢复入口是文末 `### ★ S582`
 >
-> **S577 已于 2026-12-28 验收通过**：BSD45 客机（VMware 6 vCPU，新内核）里执行
-> `/mnt/tmp/runtime_wks /mnt/tmp/hello.exe`，stdout 打印 `Hello from BSD45 C#`，退出码 0。
-> 客机 gdb-4.7 验证日志 `bsd45/build/vm_s577gdb_run.log`：命中 `InitializeDefaultDomain`(0x080c8c34)
-> 与 `InitializeDomainContext`(0x080b58dc)，无 `ERRNO_MAP_FAIL`，随后打印目标输出并退出；
-> 普通运行日志 `bsd45/build/vm_s577a_run.log` 显示 `Hello from BSD45 C#` 与 `EXIT=0`。
-> 根因：内核 fd 表 `NFD=16`（仅 13 个可用槽）在 CLR 启动时被 PAL 的 SHM/线程管道/mscorlib 句柄占满，
-> `open("/mnt/tmp/hello.exe")` 返回 `EMFILE(24)` → PAL 映射为 `ERROR_INTERNAL_ERROR(0x54f)` →
-> 抛 `COMException 0x8007054f`，默认域 `SetupDomain` 从未执行 → `_FusionStore==NULL` → SIGSEGV。
-> 修复（2026-12-28）：`NFD`/`KPROC_NFD` 16→64，`struct process.uk_fds` 改为指向独立窗口
-> `KVA_FD_TABLE`(0xFD420000, 1024×64×52 B=3.25 MB) 的指针；`build_kernel.ps1` + `build_iso.ps1`
-> 重建内核/ISO 后验收。回归 `test_csc.sh`：`H_RC=0`、`O_RC=0`。正文全文见
-> [`TASKDETAILS.md#s580`](TASKDETAILS.md#s580) 与 [`TASKDETAILS.md#s577`](TASKDETAILS.md#s577)。
+> **S582 已于 2026-12-29 验收通过**：修复 guest libc `malloc` 无锁导致的 CLR 多线程并发重复分配
+> （worker 的 EDG 异常状态块与主线程 `MUTEX_HANDLE_OBJECT` 指向同一 `0x09001700` 块 → mutex 类型被覆盖成
+> `HOBJ_PROCESS` → `WaitForSingleObject` 进入 `PROCGetProcessStatus` → `pthread_mutex_lock` 把代码首 dword
+> 当锁自旋），同时修复 pipe `poll` 等待信用泄漏（TCB `t_piperw` 未归还导致 64 个管道槽耗尽）。
+> 清理 `kthread_trace` 调试插桩后重建干净内核（436,276 B）/ISO（143,798,272 B）；客机最终验证：
+> `hello.exe` 打印 `Hello from BSD45 C#`（`HELLO_RC=0`/`HELLO_OK`）、`bcltest.exe` `BCLTEST done fc=3`
+> （`BCL_RC=0`/`BCL_OK`）、100/100 轮压力测试通过（`build/vm_s582_stress_final.log`）；traced 内核
+> 100/100 轮验证通过（`build/vm_s582_stress_fix1.log`）。正文全文见 [`TASKDETAILS.md#s582`](TASKDETAILS.md#s582)。
 >
 > **硬约束（保持）**：CLR/`hello.exe` 必须用 BSD45 客机 gdb 调试，内核用 BSD45 `kdb` 调试；
 > 双端多核编译（host 用 P-cores 0-11 / affinity 0xFFF；guest `make -j6`）；本次只走
@@ -30,7 +26,7 @@
    git fetch alloc
    ```
    已配 SSH 时可用 `ssh://ssh.github.com:443/moccuishle/BSD45_multi_core_process.git`。
-   只恢复任务而暂不构建时，读本文件 §〇.4 与文末 `★ S577`。
+   只恢复任务而暂不构建时，读本文件 §〇.4 与文末 `★ S582`。
 
 2. **工具链**：
    - Windows：MSYS2 ucrt64（`make`、`gcc`、`objcopy`、`arm-none-eabi-gcc`、
@@ -55,8 +51,10 @@
    （1.5 GiB）；启动/停止：`vmrun -T ws start <vmx> nogui` / `vmrun -T ws stop <vmx> hard`；
    起 VM 前删 `build\*.lck`、`build\vmware\bsd45\*.lck`。
 
-4. **从哪继续（全部任务已完成，S577 最终验收于 2026-12-28 通过）**：其余均已完成（含 S576-23/24、
-   12-26 的 S579、12-28 的 S580）；一行一个见 §六；已封板项见 §五，不要重做。S577 的完整历史正文
+4. **从哪继续（全部任务已完成，S582 最终验收于 2026-12-29 通过）**：其余均已完成（含 S576-23/24、
+   12-26 的 S579、12-28 的 S580、12-29 的 S581/S582）；一行一个见 §六；已封板项见 §五，不要重做。
+   12-29 的 S582 修复与最终验收见 [`TASKDETAILS.md#s582`](TASKDETAILS.md#s582)，S581 重建环境见
+   [`TASKDETAILS.md#s581`](TASKDETAILS.md#s581)。S577 的完整历史正文
    （S577-1..19）见 [`TASKDETAILS.md#s577`](TASKDETAILS.md#s577)，12-26 续做见
    [`TASKDETAILS.md#s579`](TASKDETAILS.md#s579)，12-28 重建、EMFILE 根因、NFD=64 修复与最终验收见
    [`TASKDETAILS.md#s580`](TASKDETAILS.md#s580)（旧 ★S577 现场/清单/约束已原样归档在 `#s577` 末尾）。
@@ -81,9 +79,21 @@
 > `*.iso`、`*.img`、`rootfs_overlay\usr\shared-source-cli-2.0-master`（175 MB）
 > 均不入库，克隆后由脚本/素材重建；不要提交它们。
 
-### 一、当前状态（2026-12-28 最终验收）
+### 一、当前状态（2026-12-29 最终验收）
 
-- **全部任务已完成，无未完成任务**。最新里程碑 [S580](TASKDETAILS.md#s580)（2026-12-28）：
+- **全部任务已完成，无未完成任务**。最新里程碑 [S582](TASKDETAILS.md#s582)（2026-12-29）：
+  ① 修复 pipe `poll` 等待信用泄漏（TCB `t_piperw` 等待信用未归还，64 个管道槽耗尽后 `hello.exe` 启动失败）；
+  ② 修复压力测试间歇 hang 根因——guest libc Caltech `malloc` 无锁，并发 `calloc`（worker EDG 异常状态）
+  与 `malloc`（主线程 `MUTEX_HANDLE_OBJECT`）重复分配同一块 `0x09001700`，mutex 类型被覆盖成 `HOBJ_PROCESS`
+  后 `WaitForSingleObject` 走到 `PROCGetProcessStatus`/`SYNCEnterCriticalSection`，把代码地址当
+  `LockSemaphore` 在 `pthread_mutex_lock` 中永久自旋；给 `malloc/free/realloc` 加 `malloc_lock` 原子锁；
+  ③ 清理 `kthread_trace` 调试插桩后重建干净内核（436,276 B）/ISO（143,798,272 B），客机最终验证
+  `hello.exe`（`Hello from BSD45 C#`，`HELLO_RC=0`/`HELLO_OK`）、`bcltest.exe`（`BCLTEST done fc=3`，
+  `BCL_RC=0`/`BCL_OK`）、100/100 轮压力测试通过（traced 内核亦 100/100 通过）。
+- 2026-12-29 已完成 [S581](TASKDETAILS.md#s581)：新机器仅用 P-cores 从零重建环境（host build + guest
+  `run_w99.sh` 全量重建 runtime_wks），并验证 12-28 WIP 改动（eh_tls 栈修剪、JIT_EndCatch、fcntl vararg、
+  run_host 符号回退、vm_send_file 节流），`hello.exe`/`bcltest.exe` 通过。
+- 2026-12-28 已完成 [S580](TASKDETAILS.md#s580)：
   从新机器重新构建环境，定位 g116 SIGSEGV 根因为内核 `NFD=16` 导致 `open(hello.exe)` 返回
   `EMFILE(24)`（PAL 映射为 `0x54f` → 抛 COMException → 默认域未初始化 → `_FusionStore==NULL`），
   将 `NFD`/`KPROC_NFD` 提至 64 并把每进程 fd 表移到独立窗口 `KVA_FD_TABLE=0xFD420000`（指针
@@ -101,9 +111,10 @@
 
 ### 二、下一步
 
-- **无未完成任务**：`hello.exe` 已在 BSD45 客机打印 `Hello from BSD45 C#` 并退出 0（2026-12-28，
-  最终验收结论见文末 `### ★ S577` 与 [`TASKDETAILS.md#s580`](TASKDETAILS.md#s580)）。
-- 可选后续维护（非验收阻塞，见 [`TASKDETAILS.md#s580`](TASKDETAILS.md#s580) §E）：
+- **无未完成任务**：`hello.exe` 在 BSD45 客机打印 `Hello from BSD45 C#` 并退出 0，`bcltest.exe`
+  `BCLTEST done fc=3`，100/100 压力测试通过（2026-12-29，最终验收结论见文末 `### ★ S582` 与
+  [`TASKDETAILS.md#s582`](TASKDETAILS.md#s582)）。
+- 可选后续维护（非验收阻塞，见 [`TASKDETAILS.md#s582`](TASKDETAILS.md#s582) 末尾）：
   libc `fcntl` vararg 读取修复（`libc/src/libc_sys.c:351` 目前 arg 恒 0，`F_SETFD` 因内核忽略 arg 仍可用）；
   `run_host.c clean_path` 在 `opendir` 失败时补显式 unlink PAL 残留文件；把手工 SSCLI 改动并回补丁脚本；
   按需清理 CLR 诊断打印（`JITM`/`SEC`/`CTOR`）。复验命令见 §〇.4 与 §三。
@@ -151,8 +162,10 @@ bash tools/check-x86-coupling.sh   # 必须 9 项 PASS / coupling gate: OK
 
 ### 六、已完成任务索引（一行一个，格式同 S572 行；点链接看 TASKDETAILS.md 正文全文）
 
-**近期（2026-12-15 ~ 2026-12-28）**
+**近期（2026-12-15 ~ 2026-12-29）**
 
+- [S582](TASKDETAILS.md#s582) — CLR 多线程启动压力 hang 根因与 pipe poll 信用泄漏修复（2026-12-29）：`vfs_pipe.c` 新增 `pipe_tcb_wait_cancel()` 退还 TCB `rwait/wwait`、`pipe_wait_cancel()` 扫描全部 TCB、`thread_exit_current()` 调用；快照离线解析定位 `0x09001700` 同时被 worker EDG 异常状态 `calloc(1,0x10)` 与主线程 `MUTEX_HANDLE_OBJECT` 分配，根因是 guest libc Caltech `malloc` 无锁并发重复分配；`malloc.c` 新增 `malloc_lock` 原子 xchg 自旋锁（争用 `pthread_yield()`）并重编 `libc.a`/客机重链 `runtime_wks`；清理 `kthread_trace` 后重建干净内核 436,276 B/ISO 143,798,272 B；验证 `hello.exe` `Hello from BSD45 C#`（RC=0）、`bcltest.exe` `BCLTEST done fc=3`（RC=0）、traced 与干净内核各 100/100 轮压测通过（2026-12-29）
+- [S581](TASKDETAILS.md#s581) — 新机器从零重建环境 + 12-28 WIP 改动验证（2026-12-29）：仅 P-cores（affinity `0xFFF`）跑 host `build_all_pcores.ps1 -Jobs 6`、guest `run_w99.sh`/`build_wave3.sh`/`link_csc.sh`/`test_csc.sh` 全量重建 `/mnt/tmp/runtime_wks`；验证 `eh_tls.c` 异常栈修剪、`JIT_EndCatch`、`libc_sys.c` `fcntl` vararg、`run_host.c` 符号回退、`vm_send_file.py` 节流；保存 `runtime_wks_s581`，`hello.exe`/`bcltest.exe` 通过（2026-12-29）
 - [S580](TASKDETAILS.md#s580) — S577 续做与最终验收（2026-12-28）：新机器从 `4ecc04ac` 重建全环境；g125/g127 客机 gdb 定位根因——`open("/mnt/tmp/hello.exe")` 返回 `EMFILE(24)`（内核 `NFD=16` 仅 13 个可用槽，PAL 启动占用 13 个 fd）→ `FILEGetLastErrorFromErrno` 默认映射 `0x54f` → 抛 `COMException 0x8007054f` → 默认域 `SetupDomain` 未执行 → `_FusionStore==NULL` → SIGSEGV；修复内核 `NFD`/`KPROC_NFD` 16→64、`struct process.uk_fds` 改指针并新增 `KVA_FD_TABLE=0xFD420000`（1024×64×52 B=3.25 MB），重建内核/ISO；验收 `/mnt/tmp/runtime_wks /mnt/tmp/hello.exe` 打印 `Hello from BSD45 C#` 且 `EXIT=0`，gdb 命中 `InitializeDefaultDomain`/`InitializeDomainContext`，`test_csc.sh` `H_RC=0`/`O_RC=0`（2026-12-28）
 - [S579](TASKDETAILS.md#s579) — S577 续做（2026-12-26 备份点）：内核/libc 串口诊断统一 `bsd45_dbg_verbose`（默认 0）、S577-9 `ptrace` 读错误 `0x7FF00xxx` 哨兵并重编 `libc.a`、GC `gmallocHeap` sbrk 桩、FJIT/CLR cdecl ABI 批修与 `excep.cpp`/`frames.cpp` 适配、80 个已补丁 SSCLI 源文件与客机 gdb `g1..g68` 调试脚本入库；`hello.exe` 仍未打印目标输出（2026-12-26）
 - [S578](TASKDETAILS.md#s578) — 4.3-Reno `kdb` 移植为 BSD45 i386 内核调试器（`kernel/kdb/` 9 文件 + `arch/i386/kdb_machdep.c` + `tools/gen_kdb_syms.py` 内嵌 1475 符号；scratch/zcomp 窗口挪到 `0xFE400000`/`0xFE470000`；QEMU 串口实测进入/断点命中/寄存器/栈回溯/表达式/符号解析全通过；2026-12-24）
@@ -194,66 +207,35 @@ bash tools/check-x86-coupling.sh   # 必须 9 项 PASS / coupling gate: OK
 
 ---
 
-### ★ S577（已完成 — 最终验收，2026-12-28）：在 BSD45 客机内运行 `hello.exe`（托管运行时）
+### ★ S582（已完成 — 最终验收，2026-12-29）：CLR 多线程启动 hang 根因修复 + pipe poll 信用泄漏修复
 
-**验收判据（已达成）**：在 BSD45 客机（VMware，6 vCPU，新内核）执行
-`/mnt/tmp/runtime_wks /mnt/tmp/hello.exe`，stdout 打印 `Hello from BSD45 C#`，退出码 0；
-不依赖宿主代跑。
+**验收判据（已达成）**：在 BSD45 客机（VMware 6 vCPU，清理调试插桩后的干净内核）执行
+`/mnt/tmp/runtime_wks /mnt/tmp/hello.exe` 打印 `Hello from BSD45 C#` 且退出码 0；
+`/mnt/tmp/runtime_wks /mnt/tmp/bcltest.exe` 输出 `BCLTEST done fc=3` 且退出码 0；
+100 轮压力测试（每轮运行 hello.exe 并校验输出/退出码）100/100 通过；不依赖宿主代跑。
 
-**最终验收证据（2026-12-28）**
-- 新内核构建：`BSD45_JOBS=6 powershell -File build_kernel.ps1` → `build/bsd45.elf`；
-  `powershell -File build_iso.ps1` → `bsd45/out/BSD45-ELF-x86.iso`（143,796,224 B，kernel LBA 70000）。
-- 引导日志 `bsd45/build/vm_boot10.log`：
-  `usermode: 1024 proc slots at fb000000 (2808 KB)`、
-  `usermode: fd table at fd420000 (64 fds/slot, 3328 KB)`、`usermode: fd slot locks at fd000000 (512 KB)`。
-- 普通运行（fresh boot10，`bsd45/build/vm_s577a.txt` → `build/vm_s577a_run.log`）：
-  `Hello from BSD45 C#`、`EXIT=0`。
-- 客机 gdb 验证（fresh boot12，`bsd45/build/vm_s577gdb.txt` → `build/vm_s577gdb_run.log`）：
-  断点 `0x080c8c34` 命中 `HIT_INITDEFAULTDOMAIN`、`0x080b58dc` 命中 `HIT_INITDOMAINCTX`，
-  未命中 `0x08889140`（`HIT_ERRNO_MAP_FAIL`），随后 `Hello from BSD45 C#`，程序正常退出（`G577_STOP`/`G577DONE_OK`）。
-- 回归：`bsd45/build/vm_testcsc.txt` → `build/vm_testcsc_run.log`，`H_RC=0`、`O_RC=0`、`CSC_T_DONE`；
-  客机 shell / 文件 / 管道 / 线程路径均正常（`runtime_wks` 与 `csc_wks` 为多线程 CLR 程序）。
+**最终验收证据**
+- 干净内核：`bsd45/build/bsd45.elf`（436,276 B，`nm | grep kthread_trace` 为 0）；
+  干净 ISO：`bsd45/out/BSD45-ELF-x86.iso`（143,798,272 B）；traced ISO 留档 `build/BSD45-ELF-x86-traced.iso`。
+- 单次/回归（`bsd45/build/vm_s582_final_tests.log`）：`HELLO_RC=0`/`HELLO_OK`；
+  `BCL_RC=0`/`BCL_OK`/`BCLTEST done fc=3`；`FINAL_TESTS_DONE`。
+- 最终压测（`bsd45/build/vm_s582_stress_final.log`）：100/100 轮 `ok=YES rc=0`，`STRESS_DONE`；
+  每 0.5/1/1.5/... 分钟主动查询无失败。
+- 修复版 runtime_wks 留档：`bsd45/build/guest_artifacts/runtime_wks_s582`（10,570,836 B）；
+  新 `rootfs_overlay/usr/lib/libc.a`（217,608 B）。
 
-**根因链（2026-12-28 g125/g127）**
-`open("/mnt/tmp/hello.exe")` 返回 `EMFILE(24)`：内核 `NFD=16`（槽 3..15 仅 13 个可用），CLR 启动期间
-PAL 的 SHM/线程管道（每线程一个 blocking pipe）/mscorlib 句柄已占满全部槽位（mscorlib 用 fd 14）。
-PAL `FILEGetLastErrorFromErrno()` 对未知 errno 24 走 default→`ERROR_INTERNAL_ERROR(0x54f)`，
-`PEImage::GetFileHandle` → `ThrowLastError` → `ThrowWin32(0x54f)` → COMException `0x8007054f`，
-使 `ExecuteMainMethod` 在 `InitializeDefaultDomain(FALSE)` 之前就异常退出；默认域 `_FusionStore`
-一直为 NULL，抛异常查资源字符串时在 FJIT 代码 `0x4db30db2`（`ResourceManager::GetSatelliteAssembliesFromConfig+0x2a`，
-`movsbl (%ecx),%eax`，ECX=0）SIGSEGV。
-
-**修复（2026-12-28，内核）**
-- `kernel/include/sys/kproc.h`：`KPROC_NFD` 16→64；`kernel/include/sys/um_private.h`：`NFD` 16→64，
-  声明 `extern struct kfd *fd_table;`。
-- `kernel/include/sys/kprocess.h`：`struct process` 的 `struct kfd uk_fds[KPROC_NFD]` 改为
-  `struct kfd *uk_fds;`（指针），避免 1024 槽进程表随 NFD 膨胀（`sizeof(struct process)` 3640→2808 B）。
-- `kernel/arch/i386/include/machine/kva.h`：新增 `KVA_FD_TABLE 0xFD420000u`；表大小
-  `NPROC×NFD×sizeof(kfd)=1024×64×52=3,407,872 B=0x340000`，位于 `0xFD420000..0xFD760000`
-  （紧接 `KVA_FREE_BITMAP` 0xFD400000..0xFD420000，止于 `KVA_JLFS_CG` 0xFD800000），复用
-  `KVA_FREE_BITMAP` 已开的 4 MB PDE（`page_free_bitmap_init` 在 `glue.c:744` 先于 `proc_table_init` 的 907）。
-- `kernel/sys/kern_proc.c`：`proc_table_init()` 用 `kern_table_alloc(KVA_FD_TABLE, ...)` 分配 `fd_table`
-  并打印；`proc_alloc()` 在 `bzero` 进程槽后设置 `procs[i].uk_fds = &fd_table[i*NFD]` 并清零该 fd 槽位。
-- `kernel/sys/kern_exec.c`：启动首个进程时 `bzero(procs, ...)` 后补 `cur->uk_fds = &fd_table[0];`。
-- 其它 fd 使用点（`kern_syscall.c`/`vfs_fd.c`/`kern_fork.c`/`kern_exit.c`/`vfs_aio.c`/`vm_mmap.c`/
-  `kern_lock.c`/`kern_exec.c`）沿用 `cur->uk_fds[...]` 语法无需改动。
-
-**重建/复验命令**
-```bash
-cd bsd45
-BSD45_JOBS=6 powershell -NoProfile -ExecutionPolicy Bypass -File build_kernel.ps1
-powershell -NoProfile -ExecutionPolicy Bypass -File build_iso.ps1   # 先停 VM
-powershell -NoProfile -ExecutionPolicy Bypass -File build/vm_launch.ps1 -Script build/vm_boot.txt -Done BOOTED_OK -Log build/vm_bootN.log -Timeout 180
-powershell -NoProfile -ExecutionPolicy Bypass -File build/vm_send.ps1 -Script build/vm_s577a.txt -Done HELLO_DONE_OK -Log build/vm_s577a_run.log -Timeout 60 -StepDelay 0.05 -ByteDelay 0.012
-# gdb 版（验证 InitializeDefaultDomain/InitializeDomainContext）：
-#   build/vm_s577gdb.txt → Done G577DONE_OK
-```
+**修复摘要**
+- 内核 `kernel/fs/vfs_pipe.c`：`pipe_tcb_wait_cancel()` 归还 TCB 侧 `rwait/wwait` 等待信用；
+  `pipe_wait_cancel()` 扫描进程全部 TCB；`thread_exit_current()` 调用；`kern_syscall.c` 打开失败回滚槽位。
+- guest libc `libc/src/lib/stdlib/malloc.c`：`malloc_lock` 原子 xchg 自旋锁（争用 `pthread_yield()`）
+  串行化 `malloc/free/realloc/calloc`，内部改 unlocked 版本。
 
 **正文全文 / 归档**
-- 2026-12-28 重建、g116→g127 定位、内核修复与验收详情：[`TASKDETAILS.md#s580`](TASKDETAILS.md#s580)。
-- S577-1..19 完成正文与 2026-12-26 续做：[`TASKDETAILS.md#s577`](TASKDETAILS.md#s577)、
-  [`TASKDETAILS.md#s579`](TASKDETAILS.md#s579)；旧 `RESUME-TASK.md` 的 ★S577 现场/未完成清单/关键坑与约束
-  已原样归档在 `TASKDETAILS.md#s577` 末尾。
+- 根因分析（快照离线解析、handle table/共享内存互斥体证据）、修复、重建与全部验证日志：
+  [`TASKDETAILS.md#s582`](TASKDETAILS.md#s582)。
+- 新机器从零重建环境与 12-28 WIP 验证：[`TASKDETAILS.md#s581`](TASKDETAILS.md#s581)。
+- 更早：S580 [`#s580`](TASKDETAILS.md#s580)、S579 [`#s579`](TASKDETAILS.md#s579)、
+  S577 [`#s577`](TASKDETAILS.md#s577)（旧 ★S577 现场全文已归档在 `#s577` 末尾）。
 
 **可选后续维护（非验收阻塞）**
 - `bsd45/libc/src/libc_sys.c:351` `fcntl` 未读取 vararg（arg 恒 0；`F_SETFD` 因内核忽略 arg 仍工作，
@@ -264,5 +246,5 @@ powershell -NoProfile -ExecutionPolicy Bypass -File build/vm_send.ps1 -Script bu
 - 45 分钟自动快照仍由 `autopush_temporary.ps1` 维护（`bsd45/build/progress_note.txt` 写手工备注）。
 
 <!-- AUTO-SNAPSHOT:BEGIN -->
-- 最后自动快照 2026-12-28 04:04：2026-12-28 重建环境完成（ISO/1.5GiB 盘/gdb 树），客机 run_w99.sh 全量重建进行中；g116 定位：SetupDomain/SetupFusionStore 未出现在 547 条 JITM 中，_FusionStore 疑似从未赋值（清单见 [TASKDETAILS.md#s580](TASKDETAILS.md#s580)）
+- 最后自动快照 2026-12-29 07:00 ：S582（已完成）：libc malloc 加锁修复多线程重复分配 + pipe poll 信用泄漏修复；干净内核 hello/bcltest 与 100/100 压测通过（清单见 [TASKDETAILS.md#s582](TASKDETAILS.md#s582)）
   <!-- AUTO-SNAPSHOT:END -->

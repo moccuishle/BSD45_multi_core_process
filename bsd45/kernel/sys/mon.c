@@ -942,6 +942,13 @@ monitor(void)
 			    smp_bal ? "on (round robin)" :
 			    "off (creating CPU)");
 		}
+		else if (!strcmp(line, "idledump")) {
+			extern int sched_idle_dump;
+
+			sched_idle_dump = !sched_idle_dump;
+			printf("idledump: idle TCB/pipe dump %s\n",
+			    sched_idle_dump ? "on" : "off");
+		}
 		else if (!strcmp(line, "schedtrace")) {
 			/*
 			 * S435: toggle the TCB state-transition trace.  The

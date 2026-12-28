@@ -55,6 +55,44 @@ static char sccsid[] = "@(#)malloc.c	8.1 (Berkeley) 6/4/93";
 
 static void morecore();
 static int findbucket();
+static void *malloc_unlocked(size_t);
+static void free_unlocked(void *);
+static void *realloc_unlocked(void *, size_t);
+
+/*
+ * S582: this allocator was written for a single-threaded process and keeps
+ * its free lists in plain globals.  The CLR guest now runs several kernel
+ * threads in one address space (PAL creates worker threads while the main
+ * thread is still starting the EE), so concurrent malloc/calloc/free can pop
+ * the same free block twice.  That handed one 0x10-byte EDG exception-state
+ * block and a MUTEX_HANDLE_OBJECT the same address, turning the mutex object's
+ * type into HOBJ_PROCESS and deadlocking WaitForSingleObject.  Serialize the
+ * allocator with the same atomic spinlock + pthread_yield() the libc mutex
+ * uses; single-threaded callers take only the uncontended xchg.
+ * 中文：老分配器是单线程的，空闲链表是普通全局变量。CLR 客户机同一进程里
+ * 已有多内核线程（PAL 在 EE 启动时创建），并发 malloc/calloc/free 会把同一
+ * 空闲块弹出两次：EDG 的 0x10 异常状态块和 MUTEX_HANDLE_OBJECT 拿到同一地址，
+ * 导致 mutex 对象 type 被写成 HOBJ_PROCESS、WaitForSingleObject 死锁。用与
+ * libc mutex 相同的原子 xchg + pthread_yield() 自旋锁串行化分配器；单线程
+ * 调用只多一次无竞争 xchg。
+ */
+static volatile int malloc_lock;
+extern int pthread_yield(void);
+
+static void
+malloc_lock_acquire(void)
+{
+
+	while (__sync_lock_test_and_set(&malloc_lock, 1))
+		pthread_yield();
+}
+
+static void
+malloc_lock_release(void)
+{
+
+	__sync_lock_release(&malloc_lock);
+}
 
 /*
  * The overhead on a block is at least 4 bytes.  When free, this space
@@ -127,8 +165,8 @@ botch(s)
 #define	ASSERT(p)
 #endif
 
-void *
-malloc(nbytes)
+static void *
+malloc_unlocked(nbytes)
 	size_t nbytes;
 {
   	register union overhead *op;
@@ -254,8 +292,8 @@ morecore(bucket)
   	}
 }
 
-void
-free(cp)
+static void
+free_unlocked(cp)
 	void *cp;
 {   
   	register int size;
@@ -296,8 +334,8 @@ free(cp)
  */
 int __realloc_srchlen = 4;	/* 4 should be plenty, -1 =>'s whole list */
 
-void *
-realloc(cp, nbytes)
+static void *
+realloc_unlocked(cp, nbytes)
 	void *cp; 
 	size_t nbytes;
 {   
@@ -308,7 +346,7 @@ realloc(cp, nbytes)
 	int was_alloced = 0;
 
   	if (cp == NULL)
-  		return (malloc(nbytes));
+  		return (malloc_unlocked(nbytes));
 	op = (union overhead *)((caddr_t)cp - sizeof (union overhead));
 	if (op->ov_magic == MAGIC) {
 		was_alloced++;
@@ -353,9 +391,9 @@ realloc(cp, nbytes)
 #endif
 			return(cp);
 		} else
-			free(cp);
+			free_unlocked(cp);
 	}
-  	if ((res = malloc(nbytes)) == NULL)
+  	if ((res = malloc_unlocked(nbytes)) == NULL)
   		return (NULL);
   	if (cp != res)		/* common optimization if "compacting" */
 		bcopy(cp, res, (nbytes < onb) ? nbytes : onb);
@@ -384,6 +422,41 @@ findbucket(freep, srchlen)
 		}
 	}
 	return (-1);
+}
+
+void *
+malloc(nbytes)
+	size_t nbytes;
+{
+	void *p;
+
+	malloc_lock_acquire();
+	p = malloc_unlocked(nbytes);
+	malloc_lock_release();
+	return (p);
+}
+
+void
+free(cp)
+	void *cp;
+{
+
+	malloc_lock_acquire();
+	free_unlocked(cp);
+	malloc_lock_release();
+}
+
+void *
+realloc(cp, nbytes)
+	void *cp;
+	size_t nbytes;
+{
+	void *p;
+
+	malloc_lock_acquire();
+	p = realloc_unlocked(cp, nbytes);
+	malloc_lock_release();
+	return (p);
 }
 
 #ifdef MSTATS
