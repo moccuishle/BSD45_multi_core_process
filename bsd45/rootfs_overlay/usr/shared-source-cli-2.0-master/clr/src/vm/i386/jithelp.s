@@ -746,7 +746,7 @@ MonExitRetry:
     movl 0(%edx), %eax
     lea -1(%eax), %esi
     nop
-    cmpxchg %esi, 0(%ecx)
+    cmpxchg %esi, 0(%edx)
     jne MonExitRetryHelper
     popl %esi
     testl $0xFFFFFFFE, %eax

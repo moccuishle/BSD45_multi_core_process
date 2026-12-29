@@ -619,9 +619,33 @@ int
 pthread_cond_timedwait(pthread_cond_t *c, pthread_mutex_t *m,
     const struct timespec *abstime)
 {
-	/* No timed sleeps in this libc: behave like pthread_cond_wait(). */
-	(void)abstime;
-	return (pthread_cond_wait(c, m));
+	unsigned gen;
+	struct timeval tv;
+
+	if (c == 0 || m == 0)
+		return (-1);
+	if (abstime == 0)
+		return (pthread_cond_wait(c, m));
+	gen = c->gen;
+	c->waiters++;
+	pthread_mutex_unlock(m);
+	for (;;) {
+		if (c->gen != gen)
+			break;
+		if (gettimeofday(&tv, 0) == 0) {
+			if ((long)tv.tv_sec > (long)abstime->ts_sec ||
+			    ((long)tv.tv_sec == (long)abstime->ts_sec &&
+			     (unsigned long)tv.tv_usec * 1000UL >=
+			     (unsigned long)abstime->ts_nsec)) {
+				c->waiters--;
+				pthread_mutex_lock(m);
+				return (60);	/* ETIMEDOUT */
+			}
+		}
+		pthread_yield();
+	}
+	c->waiters--;
+	return (pthread_mutex_lock(m));
 }
 
 static int

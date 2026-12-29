@@ -3,36 +3,114 @@
  *
  * Compiled directly by the guest gcc 2.3.3 as C (no headers, so no // comment
  * surprises and no prototype conflicts).  Each function keeps the calling
- * convention and return width the callers expect.  The POSIX/socket/math
- * entries below are intentionally minimal; BSD45 guest libc does not provide
- * them yet.  Replace individual entries with real implementations as the
- * runtime brings those features up.
+ * convention and return width the callers expect.
+ *
+ * S583: the former "return 0/1" link-gate stubs for math, strtok_r,
+ * localtime_r/ctime_r, putenv, realpath, srand48/mrand48, mbtowc/wctomb,
+ * fgetpos/fsetpos/getw/putw are replaced by real implementations.  Stubs that
+ * shadowed a real guest-libc routine (waitpid, getcontext, sched_yield,
+ * pthread_cond_timedwait / pthread_attr_* / pthread_getschedparam /
+ * pthread_setschedparam / pthread_suspend / pthread_continue /
+ * pthread_cleanup_*) were removed so the libc versions link through.
  */
 
 /* ---- S577: kernel syscall entry points used by select() ---- */
 extern int __syscall0(int n);
 extern int __syscall3(int n, int a, int b, int c);
 
-/* ---- process / libc gaps ---- */
-int socket(int a, int b, int c) { return -1; }
-int bind(int s, void *addr, int len) { return -1; }
-int listen(int s, int backlog) { return -1; }
-int accept(int s, void *addr, int *len) { return -1; }
-int connect(int s, void *addr, int len) { return -1; }
-int send(int s, void *buf, int len, int flags) { return -1; }
-int recv(int s, void *buf, int len, int flags) { return -1; }
-int sendto(int s, void *buf, int len, int flags, void *addr, int alen) { return -1; }
-int recvfrom(int s, void *buf, int len, int flags, void *addr, int *alen) { return -1; }
-int getsockopt(int s, int level, int optname, void *optval, int *optlen) { return -1; }
-int setsockopt(int s, int level, int optname, void *optval, int optlen) { return -1; }
-int shutdown(int s, int how) { return -1; }
-int getsockname(int s, void *addr, int *len) { return -1; }
-int getpeername(int s, void *addr, int *len) { return -1; }
-int gethostname(char *name, int len) { if (len > 0) name[0] = 0; return -1; }
-void *gethostbyname(const char *name) { return (void *)0; }
-void *gethostbyaddr(const char *addr, int len, int type) { return (void *)0; }
-unsigned int inet_addr(const char *cp) { return 0xffffffffu; }
+/* ---- guest libc externs (all present in rootfs_overlay/usr/lib/libc.a) ---- */
+extern char **environ;
+extern void *malloc(unsigned int);
+extern void free(void *);
+extern unsigned int strlen(const char *);
+extern char *strcpy(char *, const char *);
+extern int strcmp(const char *, const char *);
+extern void *memcpy(void *, const void *, unsigned int);
+extern char *getcwd(char *, unsigned int);
+extern void *localtime(const void *);
+extern char *ctime(const void *);
+extern long ftell(void *);
+extern int fseek(void *, long, int);
+extern int fgetc(void *);
+extern int fputc(int, void *);
+extern long fread(void *, unsigned long, unsigned long, void *);
+extern long fwrite(const void *, unsigned long, unsigned long, void *);
+
+extern int errno;
+
+/*
+ * S583: BSD45 has no network stack in the kernel, so socket syscalls cannot
+ * be implemented here.  Return -1 and set errno = ENOSYS (78, BSD45 value)
+ * instead of leaving errno stale; gethostname/inet_addr remain useful locally.
+ */
+#define X_ENOSYS 78
+
+int socket(int a, int b, int c) { (void)a; (void)b; (void)c; errno = X_ENOSYS; return -1; }
+int bind(int s, void *addr, int len) { (void)s; (void)addr; (void)len; errno = X_ENOSYS; return -1; }
+int listen(int s, int backlog) { (void)s; (void)backlog; errno = X_ENOSYS; return -1; }
+int accept(int s, void *addr, int *len) { (void)s; (void)addr; (void)len; errno = X_ENOSYS; return -1; }
+int connect(int s, void *addr, int len) { (void)s; (void)addr; (void)len; errno = X_ENOSYS; return -1; }
+int send(int s, void *buf, int len, int flags) { (void)s; (void)buf; (void)len; (void)flags; errno = X_ENOSYS; return -1; }
+int recv(int s, void *buf, int len, int flags) { (void)s; (void)buf; (void)len; (void)flags; errno = X_ENOSYS; return -1; }
+int sendto(int s, void *buf, int len, int flags, void *addr, int alen) { (void)s; (void)buf; (void)len; (void)flags; (void)addr; (void)alen; errno = X_ENOSYS; return -1; }
+int recvfrom(int s, void *buf, int len, int flags, void *addr, int *alen) { (void)s; (void)buf; (void)len; (void)flags; (void)addr; (void)alen; errno = X_ENOSYS; return -1; }
+int getsockopt(int s, int level, int optname, void *optval, int *optlen) { (void)s; (void)level; (void)optname; (void)optval; (void)optlen; errno = X_ENOSYS; return -1; }
+int setsockopt(int s, int level, int optname, void *optval, int optlen) { (void)s; (void)level; (void)optname; (void)optval; (void)optlen; errno = X_ENOSYS; return -1; }
+int shutdown(int s, int how) { (void)s; (void)how; errno = X_ENOSYS; return -1; }
+int getsockname(int s, void *addr, int *len) { (void)s; (void)addr; (void)len; errno = X_ENOSYS; return -1; }
+int getpeername(int s, void *addr, int *len) { (void)s; (void)addr; (void)len; errno = X_ENOSYS; return -1; }
+int gethostname(char *name, int len)
+{
+    static const char hn[] = "bsd45";
+    int i;
+
+    if (name == 0 || len <= 0)
+        return -1;
+    for (i = 0; hn[i] != 0 && i + 1 < len; i++)
+        name[i] = hn[i];
+    name[i] = 0;
+    return 0;
+}
 int h_errno = 0;
+void *gethostbyname(const char *name) { (void)name; h_errno = 1; return (void *)0; }
+void *gethostbyaddr(const char *addr, int len, int type) { (void)addr; (void)len; (void)type; h_errno = 1; return (void *)0; }
+unsigned int inet_addr(const char *cp)
+{
+    unsigned int parts[4];
+    unsigned int v;
+    int i, nd;
+    unsigned char *bp;
+
+    if (cp == 0)
+        return 0xffffffffu;
+    for (i = 0; i < 4; i++) {
+        nd = 0;
+        parts[i] = 0;
+        while (*cp >= '0' && *cp <= '9') {
+            parts[i] = parts[i] * 10u + (unsigned int)(*cp - '0');
+            if (parts[i] > 255u)
+                return 0xffffffffu;
+            cp++;
+            nd++;
+        }
+        if (nd == 0)
+            return 0xffffffffu;
+        if (i < 3) {
+            if (*cp != '.')
+                return 0xffffffffu;
+            cp++;
+        }
+    }
+    if (*cp != 0)
+        return 0xffffffffu;
+    v = 0;
+    bp = (unsigned char *)&v;
+    bp[0] = (unsigned char)parts[0];
+    bp[1] = (unsigned char)parts[1];
+    bp[2] = (unsigned char)parts[2];
+    bp[3] = (unsigned char)parts[3];
+    return v;
+}
 
 /*
  * S577: real select() on top of kernel syscall 470 (fd_poll) and 430
@@ -168,51 +246,338 @@ int select(int nfds, void *r, void *w, void *e, void *tv)
         __syscall3(444, 0, 0, 0);
     }
 }
-int waitpid(int pid, int *status, int options) { return -1; }
-int sched_yield(void) { return 0; }
-int mkfifo(const char *path, int mode) { return -1; }
-long ptrace(int req, int pid, void *addr, int data) { return -1; }
-void sync(void) {}
-int putenv(const char *s) { return -1; }
-char *realpath(const char *path, char *resolved) { return (char *)0; }
-char *setlocale(int category, const char *locale) { return (char *)"C"; }
-int toupper(int c) { return (c >= 'a' && c <= 'z') ? c - 32 : c; }
-char *strtok_r(char *s, const char *delim, char **save) { return (char *)0; }
-char *ctime_r(const void *timep, char *buf) { buf[0] = 0; return buf; }
-void *localtime_r(const void *timep, void *result) { return result; }
-void *localeconv(void) { static char zero[32]; return zero; }
-int fgetpos(void *fp, void *pos) { return -1; }
-int fsetpos(void *fp, const void *pos) { return -1; }
-int getw(void *fp) { return -1; }
-int putw(int w, void *fp) { return -1; }
-int mbtowc(unsigned short *pwc, const char *s, int n) { return -1; }
-int wctomb(char *s, unsigned short wc) { return -1; }
-int getcontext(void *ucp) { return -1; }
-void srand48(long seed) {}
-long mrand48(void) { return 0; }
-long mrand48_fallback(void) { return 0; }
 
-/* ---- math gaps (correct ABI widths) ---- */
-double ceil(double x) { return x; }
-double floor(double x) { return x; }
-double fmod(double x, double y) { return 0.0; }
-/* PAL _finite() calls finite(); returning 0 made csc reject every float
-   literal (CS0594 FloatOverflow), so test the IEEE exponent bits instead. */
-int finite(double x)
+/* ---- remaining unsupported POSIX gaps (documented in S583) ---- */
+/* BSD45 has no mkfifo syscall in its kernel (SYS_mkfifo 132 unimplemented). */
+int mkfifo(const char *path, int mode) { (void)path; (void)mode; errno = 78; return -1; }
+void sync(void) {}
+char *setlocale(int category, const char *locale) { (void)category; (void)locale; return (char *)"C"; }
+int toupper(int c) { return (c >= 'a' && c <= 'z') ? c - 32 : c; }
+int isdigit(int c) { return c >= '0' && c <= '9'; }
+void *localeconv(void) { static char zero[32]; return zero; }
+
+/* ---- S583: reentrant string/time/env helpers ---- */
+char *strtok_r(char *s, const char *delim, char **save)
 {
-    union { double d; unsigned int w[2]; } u;
-    u.d = x;
-    return (u.w[1] & 0x7ff00000) != 0x7ff00000;
+    char *spanp, *tok;
+    int c, sc;
+
+    if (s == 0 && (s = *save) == 0)
+        return 0;
+cont:
+    c = *s++;
+    for (spanp = (char *)delim; (sc = *spanp++) != 0; ) {
+        if (c == sc) {
+            c = *s++;
+            goto cont;
+        }
+    }
+    if (c == 0) {
+        *save = 0;
+        return 0;
+    }
+    tok = s - 1;
+    for (;;) {
+        c = *s++;
+        spanp = (char *)delim;
+        do {
+            if ((sc = *spanp++) == c) {
+                if (c == 0)
+                    s = 0;
+                else
+                    s[-1] = 0;
+                *save = s;
+                return tok;
+            }
+        } while (sc != 0);
+    }
 }
-double acos(double x) { return 0.0; }
-double asin(double x) { return 0.0; }
-double atan(double x) { return 0.0; }
-double atan2(double y, double x) { return 0.0; }
-double exp(double x) { return 0.0; }
-double log(double x) { return 0.0; }
-double log10(double x) { return 0.0; }
-double pow(double x, double y) { return 0.0; }
-double modf(double x, double *ip) { *ip = x; return 0.0; }
+
+/* bsd45 struct tm: 9 ints + long + char* = 44 bytes (libc/include/time.h). */
+void *localtime_r(const void *timep, void *result)
+{
+    void *p;
+
+    if (timep == 0 || result == 0)
+        return 0;
+    p = localtime(timep);
+    if (p == 0)
+        return 0;
+    memcpy(result, p, 44);
+    return result;
+}
+
+char *ctime_r(const void *timep, char *buf)
+{
+    char *s;
+
+    if (timep == 0 || buf == 0)
+        return 0;
+    s = ctime(timep);
+    if (s == 0)
+        return 0;
+    strcpy(buf, s);
+    return buf;
+}
+
+static int
+env_name_eq(const char *entry, const char *name, int len)
+{
+    int i;
+
+    for (i = 0; i < len; i++) {
+        if (entry[i] != name[i])
+            return 0;
+    }
+    return entry[len] == '=';
+}
+
+int putenv(const char *str)
+{
+    const char *p;
+    char *copy;
+    char **ne;
+    int len, n, i, j;
+
+    if (str == 0)
+        return -1;
+    p = str;
+    while (*p != 0 && *p != '=')
+        p++;
+    if (*p != '=')
+        return -1;
+    len = (int)(p - str);
+    copy = (char *)malloc(strlen(str) + 1);
+    if (copy == 0)
+        return -1;
+    strcpy(copy, str);
+
+    n = 0;
+    if (environ != 0) {
+        while (environ[n] != 0)
+            n++;
+        for (i = 0; i < n; i++) {
+            if (env_name_eq(environ[i], str, len)) {
+                environ[i] = copy;
+                return 0;
+            }
+        }
+    }
+    ne = (char **)malloc((unsigned int)(n + 2) * sizeof(char *));
+    if (ne == 0) {
+        free(copy);
+        return -1;
+    }
+    for (j = 0; j < n; j++)
+        ne[j] = environ[j];
+    ne[n] = copy;
+    ne[n + 1] = 0;
+    environ = ne;
+    return 0;
+}
+
+static int
+path_collapse(const char *in, char *out)
+{
+    int oi = 0, i = 0;
+
+    while (in[i] != 0) {
+        const char *seg;
+        int seglen, j;
+
+        while (in[i] == '/')
+            i++;
+        if (in[i] == 0)
+            break;
+        seg = in + i;
+        seglen = 0;
+        while (in[i] != 0 && in[i] != '/') {
+            i++;
+            seglen++;
+        }
+        if (seglen == 1 && seg[0] == '.')
+            continue;
+        if (seglen == 2 && seg[0] == '.' && seg[1] == '.') {
+            while (oi > 0 && out[oi - 1] != '/')
+                oi--;
+            if (oi > 0)
+                oi--;
+            continue;
+        }
+        out[oi++] = '/';
+        for (j = 0; j < seglen; j++)
+            out[oi++] = seg[j];
+    }
+    if (oi == 0)
+        out[oi++] = '/';
+    out[oi] = 0;
+    return oi;
+}
+
+char *realpath(const char *path, char *resolved)
+{
+    char tmp[1024];
+    char norm[1024];
+    int n;
+
+    if (path == 0)
+        return 0;
+    if (path[0] == '/') {
+        if (strlen(path) >= 1000)
+            return 0;
+        strcpy(tmp, path);
+    } else {
+        if (getcwd(tmp, 900) == 0)
+            return 0;
+        n = (int)strlen(tmp);
+        if (n + 1 + (int)strlen(path) >= 1000)
+            return 0;
+        tmp[n] = '/';
+        strcpy(tmp + n + 1, path);
+    }
+    path_collapse(tmp, norm);
+    n = (int)strlen(norm) + 1;
+    if (resolved == 0) {
+        resolved = (char *)malloc((unsigned int)n);
+        if (resolved == 0)
+            return 0;
+    }
+    strcpy(resolved, norm);
+    return resolved;
+}
+
+/* ---- S583: multibyte (UTF-8) helpers ---- */
+int mbtowc(unsigned short *pwc, const char *s, int n)
+{
+    unsigned char c;
+    unsigned short v;
+
+    if (s == 0)
+        return 0;
+    if (n <= 0)
+        return -1;
+    c = (unsigned char)s[0];
+    if (c < 0x80) {
+        if (pwc)
+            *pwc = (unsigned short)c;
+        return 1;
+    }
+    if ((c & 0xE0) == 0xC0) {
+        if (n < 2)
+            return -1;
+        v = (unsigned short)(((c & 0x1F) << 6) |
+            ((unsigned char)s[1] & 0x3F));
+        if (pwc)
+            *pwc = v;
+        return 2;
+    }
+    if ((c & 0xF0) == 0xE0) {
+        if (n < 3)
+            return -1;
+        v = (unsigned short)(((c & 0x0F) << 12) |
+            (((unsigned char)s[1] & 0x3F) << 6) |
+            ((unsigned char)s[2] & 0x3F));
+        if (pwc)
+            *pwc = v;
+        return 3;
+    }
+    return -1;
+}
+
+int wctomb(char *s, unsigned short wc)
+{
+    if (s == 0)
+        return 0;
+    if (wc < 0x80) {
+        s[0] = (char)wc;
+        return 1;
+    }
+    if (wc < 0x800) {
+        s[0] = (char)(0xC0 | (wc >> 6));
+        s[1] = (char)(0x80 | (wc & 0x3F));
+        return 2;
+    }
+    s[0] = (char)(0xE0 | (wc >> 12));
+    s[1] = (char)(0x80 | ((wc >> 6) & 0x3F));
+    s[2] = (char)(0x80 | (wc & 0x3F));
+    return 3;
+}
+
+/* ---- S583: 48-bit LCG drand48 family ---- */
+static unsigned int d48[3] = { 0x330E, 0xABCD, 0x1234 };
+
+void srand48(long seed)
+{
+    unsigned long s = (unsigned long)seed;
+
+    d48[0] = 0x330E;
+    d48[1] = (unsigned int)(s & 0xFFFFUL);
+    d48[2] = (unsigned int)((s >> 16) & 0xFFFFUL);
+}
+
+long mrand48(void)
+{
+    unsigned int x0 = d48[0] & 0xFFFF, x1 = d48[1] & 0xFFFF, x2 = d48[2] & 0xFFFF;
+    unsigned int p, s, lo, n0, n1, n2, c1, c2;
+
+    p = x0 * 0xE66D + 0xB;
+    n0 = p & 0xFFFF;
+    c1 = p >> 16;
+    p = x0 * 0xDEEC;
+    s = x1 * 0xE66D;
+    lo = (p & 0xFFFF) + (s & 0xFFFF) + c1;
+    n1 = lo & 0xFFFF;
+    c2 = (p >> 16) + (s >> 16) + (lo >> 16);
+    lo = ((x0 * 5) & 0xFFFF) + ((x1 * 0xDEEC) & 0xFFFF) +
+         ((x2 * 0xE66D) & 0xFFFF) + c2;
+    n2 = lo & 0xFFFF;
+    d48[0] = n0;
+    d48[1] = n1;
+    d48[2] = n2;
+    return (long)(int)((n2 << 16) | n1);
+}
+
+long mrand48_fallback(void) { return mrand48(); }
+
+/* ---- S583: stdio gaps on top of libc fseek/ftell/fgetc/fputc/fread/fwrite ---- */
+int fgetpos(void *fp, void *pos)
+{
+    long v = ftell(fp);
+
+    if (v == -1L)
+        return -1;
+    *(long *)pos = v;
+    return 0;
+}
+
+int fsetpos(void *fp, const void *pos)
+{
+    return fseek(fp, *(const long *)pos, 0);
+}
+
+int getw(void *fp)
+{
+    unsigned char b[4];
+    int v;
+
+    if (fread(b, 1, 4, fp) != 4)
+        return -1;
+    v = (int)b[0] | ((int)b[1] << 8) | ((int)b[2] << 16) | ((int)b[3] << 24);
+    return v;
+}
+
+int putw(int w, void *fp)
+{
+    unsigned char b[4];
+
+    b[0] = (unsigned char)(w & 0xFF);
+    b[1] = (unsigned char)((w >> 8) & 0xFF);
+    b[2] = (unsigned char)((w >> 16) & 0xFF);
+    b[3] = (unsigned char)((w >> 24) & 0xFF);
+    if (fwrite(b, 1, 4, fp) != 4)
+        return -1;
+    return 0;
+}
 
 /* ---- old-style varargs helpers expected by PAL printf/dbgmsg ---- */
 void va_start(void) {}
@@ -248,35 +613,772 @@ int GetFileInformationByHandle(void *hFile, void *lpInfo)
     return 0;
 }
 
-/* ---- gmallocHeap::gcleanup / wsbrk (C++ mangled symbols, both namespaces).
-   gmheap.cpp only implements these under #ifdef WIN32 (ClrVirtualAlloc), so
-   on BSD45 the GC's dlmalloc MORECORE has no definition.  Provide a real
-   arena-backed emulation of sbrk: mmap one 32 MiB private anonymous region
-   per heap namespace and hand out contiguous growth (size > 0) or shrink
-   (size < 0).  guest gcc prepends '_' to C names, so write the mangled name
-   without its leading underscore. */
-extern void *mmap(void *addr, unsigned int len, int prot, int flags, int fd, long off);
+/* ---- S583: real double-precision math ---------------------------------- */
+double fabs(double);
+double sqrt(double);
+double floor(double);
+double ceil(double);
+double fmod(double, double);
+double modf(double, double *);
+double exp(double);
+double log(double);
+double log10(double);
+double pow(double, double);
+double sin(double);
+double cos(double);
+double tan(double);
+double asin(double);
+double acos(double);
+double atan(double);
+double atan2(double, double);
+double sinh(double);
+double cosh(double);
+double tanh(double);
 
-struct gm_arena { unsigned char *base; unsigned long used; unsigned long cap; };
+union xd {
+    double d;
+    struct { unsigned int lo, hi; } w;
+};
+
+static double
+xnan(void)
+{
+    union xd u;
+    u.w.lo = 0;
+    u.w.hi = 0x7ff80000u;
+    return u.d;
+}
+
+static double
+xinf(int neg)
+{
+    union xd u;
+    u.w.lo = 0;
+    u.w.hi = neg ? 0xfff00000u : 0x7ff00000u;
+    return u.d;
+}
+
+static int
+xisnan(double x)
+{
+    union xd u;
+    u.d = x;
+    if ((u.w.hi & 0x7fffffffu) != 0x7ff00000u)
+        return 0;
+    return (u.w.lo != 0) || ((u.w.hi & 0xfffffu) != 0);
+}
+
+static int
+xisinf(double x)
+{
+    union xd u;
+    u.d = x;
+    return ((u.w.hi & 0x7fffffffu) == 0x7ff00000u) && (u.w.lo == 0);
+}
+
+static int
+xsignbit(double x)
+{
+    union xd u;
+    u.d = x;
+    return (u.w.hi >> 31) != 0;
+}
+
+double
+fabs(double x)
+{
+    union xd u;
+    u.d = x;
+    u.w.hi &= 0x7fffffffu;
+    return u.d;
+}
+
+double
+sqrt(double x)
+{
+    double r;
+
+    if (x == 0.0)
+        return x;
+    if (xisnan(x))
+        return x;
+    if (x < 0.0)
+        return xnan();
+    if (xisinf(x))
+        return x;
+    __asm__ ("fsqrt" : "=t" (r) : "0" (x));
+    return r;
+}
+
+double
+floor(double x)
+{
+    union xd v;
+    unsigned int sign, ex, mask;
+    int e;
+
+    v.d = x;
+    sign = v.w.hi & 0x80000000u;
+    ex = (v.w.hi >> 20) & 0x7ffu;
+    if (ex == 0x7ffu)
+        return x;
+    e = (int)ex - 1023;
+    if (e >= 52)
+        return x;
+    if (ex == 0 || e < 0) {
+        if (ex == 0 && v.w.lo == 0 && (v.w.hi & 0xfffffu) == 0)
+            return x;
+        return sign ? -1.0 : 0.0;
+    }
+    if (e >= 20) {
+        mask = (1u << (52 - e)) - 1u;
+        if (v.w.lo & mask) {
+            v.w.lo &= ~mask;
+            if (sign)
+                v.d -= 1.0;
+        }
+    } else {
+        mask = (1u << (20 - e)) - 1u;
+        if (v.w.lo != 0 || (v.w.hi & mask) != 0) {
+            v.w.hi &= ~mask;
+            v.w.lo = 0;
+            if (sign)
+                v.d -= 1.0;
+        }
+    }
+    return v.d;
+}
+
+double
+ceil(double x)
+{
+    union xd v;
+    unsigned int sign, ex, mask;
+    int e;
+
+    v.d = x;
+    sign = v.w.hi & 0x80000000u;
+    ex = (v.w.hi >> 20) & 0x7ffu;
+    if (ex == 0x7ffu)
+        return x;
+    e = (int)ex - 1023;
+    if (e >= 52)
+        return x;
+    if (ex == 0 || e < 0) {
+        if (ex == 0 && v.w.lo == 0 && (v.w.hi & 0xfffffu) == 0)
+            return x;
+        if (sign) {
+            v.w.hi = 0x80000000u;
+            v.w.lo = 0;
+            return v.d;
+        }
+        return 1.0;
+    }
+    if (e >= 20) {
+        mask = (1u << (52 - e)) - 1u;
+        if (v.w.lo & mask) {
+            v.w.lo &= ~mask;
+            if (!sign)
+                v.d += 1.0;
+        }
+    } else {
+        mask = (1u << (20 - e)) - 1u;
+        if (v.w.lo != 0 || (v.w.hi & mask) != 0) {
+            v.w.hi &= ~mask;
+            v.w.lo = 0;
+            if (!sign)
+                v.d += 1.0;
+        }
+    }
+    return v.d;
+}
+
+double
+modf(double x, double *ip)
+{
+    union xd v;
+    double t;
+    int sign, ex;
+
+    v.d = x;
+    sign = (v.w.hi >> 31) != 0;
+    ex = (int)((v.w.hi >> 20) & 0x7ffu);
+    if (ex == 0x7ff) {
+        *ip = x;
+        if (xisnan(x))
+            return x;
+        v.w.hi = sign ? 0x80000000u : 0;
+        v.w.lo = 0;
+        return v.d;
+    }
+    t = sign ? ceil(x) : floor(x);
+    *ip = t;
+    return x - t;
+}
+
+double
+fmod(double x, double y)
+{
+    double ax, ay, t, nt;
+
+    if (y == 0.0 || xisnan(x) || xisnan(y) || xisinf(x))
+        return xnan();
+    if (xisinf(y))
+        return x;
+    ax = fabs(x);
+    ay = fabs(y);
+    if (ax < ay)
+        return x;
+    if (ax == ay)
+        return xsignbit(x) ? -0.0 : 0.0;
+    while (ax >= ay) {
+        t = ay;
+        while (t <= ax * 0.5) {
+            nt = t * 2.0;
+            if (nt > ax)
+                break;
+            t = nt;
+        }
+        ax = ax - t;
+    }
+    return xsignbit(x) ? -ax : ax;
+}
+
+static double
+xscale(double x, int n)
+{
+    union xd u;
+
+    if (x == 0.0 || n == 0)
+        return x;
+    if (n > 1023) {
+        x *= 8.98846567431157953865e+307;
+        n -= 1023;
+        if (n > 1023) {
+            x *= 8.98846567431157953865e+307;
+            n -= 1023;
+            if (n > 1023)
+                n = 1023;
+        }
+    } else if (n < -1022) {
+        x *= 2.22507385850720138309e-308;
+        n += 1022;
+        if (n < -1022) {
+            x *= 2.22507385850720138309e-308;
+            n += 1022;
+            if (n < -1022)
+                n = -1022;
+        }
+    }
+    u.d = 1.0;
+    u.w.hi = (unsigned int)(n + 1023) << 20;
+    u.w.lo = 0;
+    return x * u.d;
+}
+
+double
+exp(double x)
+{
+    union xd v;
+    double r, p, res;
+    int k;
+
+    v.d = x;
+    if ((v.w.hi & 0x7ff00000u) == 0x7ff00000u) {
+        if (v.w.lo != 0 || (v.w.hi & 0xfffffu) != 0)
+            return x + x;
+        return (v.w.hi & 0x80000000u) ? 0.0 : x;
+    }
+    if (x > 709.782712893384)
+        return xinf(0);
+    if (x < -745.1332191019411)
+        return 0.0;
+    k = (int)(x * 1.4426950408889634074 + (x >= 0.0 ? 0.5 : -0.5));
+    r = x - (double)k * 6.93147180369123816490e-01
+          - (double)k * 1.90821492927058770002e-10;
+    p = 1.0 / 6227020800.0;
+    p = p * r + 1.0 / 479001600.0;
+    p = p * r + 1.0 / 39916800.0;
+    p = p * r + 1.0 / 3628800.0;
+    p = p * r + 1.0 / 362880.0;
+    p = p * r + 1.0 / 40320.0;
+    p = p * r + 1.0 / 5040.0;
+    p = p * r + 1.0 / 720.0;
+    p = p * r + 1.0 / 120.0;
+    p = p * r + 1.0 / 24.0;
+    p = p * r + 1.0 / 6.0;
+    p = p * r + 0.5;
+    res = 1.0 + r + r * r * p;
+    return xscale(res, k);
+}
+
+double
+log(double x)
+{
+    union xd v;
+    double m, s, s2, p;
+    int e;
+
+    v.d = x;
+    if ((v.w.hi & 0x7ff00000u) == 0x7ff00000u) {
+        if (v.w.lo != 0 || (v.w.hi & 0xfffffu) != 0)
+            return x + x;
+        return (v.w.hi & 0x80000000u) ? xnan() : x;
+    }
+    if (x < 0.0)
+        return xnan();
+    if (x == 0.0)
+        return xinf(1);
+    e = (int)((v.w.hi >> 20) & 0x7ffu) - 1023;
+    if (e == -1023) {
+        x *= 9007199254740992.0;
+        v.d = x;
+        e = (int)((v.w.hi >> 20) & 0x7ffu) - 1023 - 53;
+    }
+    v.w.hi = (v.w.hi & 0x800fffffu) | 0x3ff00000u;   /* m in [1,2) */
+    m = v.d;
+    if (m > 1.41421356237309510107) {
+        m *= 0.5;
+        e += 1;
+    }
+    s = (m - 1.0) / (m + 1.0);
+    s2 = s * s;
+    p = 1.0 / 17.0;
+    p = p * s2 + 1.0 / 15.0;
+    p = p * s2 + 1.0 / 13.0;
+    p = p * s2 + 1.0 / 11.0;
+    p = p * s2 + 1.0 / 9.0;
+    p = p * s2 + 1.0 / 7.0;
+    p = p * s2 + 1.0 / 5.0;
+    p = p * s2 + 1.0 / 3.0;
+    p = p * s2 + 1.0;
+    return (double)e * 6.93147180369123816490e-01
+         + ((double)e * 1.90821492927058770002e-10 + 2.0 * s * p);
+}
+
+double
+log10(double x)
+{
+    return log(x) * 4.3429448190325182765e-01;
+}
+
+double
+pow(double x, double y)
+{
+    double ax, r, b, acc;
+    int yint, neg, yodd, n;
+
+    if (y == 0.0)
+        return 1.0;
+    if (x == 1.0)
+        return 1.0;
+    if (xisnan(x) || xisnan(y))
+        return xnan();
+    neg = xsignbit(x);
+    ax = fabs(x);
+
+    if (xisinf(y)) {
+        if (ax == 1.0)
+            return 1.0;
+        if ((ax > 1.0) == (y > 0.0))
+            return xinf(0);
+        return 0.0;
+    }
+    if (xisinf(x)) {
+        if (x > 0.0)
+            return y > 0.0 ? xinf(0) : 0.0;
+        yint = (y == floor(y));
+        yodd = yint && (fmod(fabs(y), 2.0) == 1.0);
+        if (y > 0.0)
+            return yodd ? xinf(1) : xinf(0);
+        return yodd ? -0.0 : 0.0;
+    }
+    if (x == 0.0) {
+        yint = (y == floor(y));
+        yodd = (neg || xsignbit(x)) && yint && (fmod(fabs(y), 2.0) == 1.0);
+        if (y > 0.0)
+            return (neg && yodd) ? -0.0 : 0.0;
+        return (neg && yodd) ? xinf(1) : xinf(0);
+    }
+    yint = (fabs(y) < 9.007199254740992e15) && (y == floor(y));
+    yodd = yint && (fmod(fabs(y), 2.0) == 1.0);
+    if (neg && !yint)
+        return xnan();
+    if (yint && fabs(y) <= 64.0) {
+        n = (int)fabs(y);
+        b = ax;
+        acc = 1.0;
+        while (n > 0) {
+            if (n & 1)
+                acc *= b;
+            b *= b;
+            n >>= 1;
+        }
+        r = acc;
+        if (neg && yodd)
+            r = -r;
+        return r;
+    }
+    r = exp(y * log(ax));
+    if (neg && yodd)
+        r = -r;
+    return r;
+}
+
+/* Cody-Waite split of pi/2: PIO2_1 + PIO2_2 + PIO2_2T == pi/2 */
+static const double X_PIO2_1 = 1.57079632673412561417e+00;
+static const double X_PIO2_2 = 6.07710050630396597660e-11;
+static const double X_PIO2_2T = 2.02226624879595063154e-21;
+
+static double
+xreduce_pio2(double x, int *q)
+{
+    double fn, r;
+    int n;
+
+    if (x > 1048576.0 || x < -1048576.0)
+        x = fmod(x, 6.283185307179586476925286766559);
+    n = (int)(x * 0.6366197723675813430755 + (x >= 0.0 ? 0.5 : -0.5));
+    fn = (double)n;
+    r = x - fn * X_PIO2_1;
+    r = r - fn * X_PIO2_2;
+    r = r - fn * X_PIO2_2T;
+    *q = n;
+    return r;
+}
+
+static double
+xksin(double r)
+{
+    double z = r * r;
+    return r + r * z * (-1.66666666666666324348e-01
+        + z * (8.33333333332248946124e-03
+        + z * (-1.98412698298579493134e-04
+        + z * (2.75573137070700676789e-06
+        + z * (-2.50507602534068634195e-08
+        + z * 1.58969099521155010221e-10)))));
+}
+
+static double
+xkcos(double r)
+{
+    double z = r * r;
+    return 1.0 - 0.5 * z + z * z * (4.16666666666666019037e-02
+        + z * (-1.38888888888741095749e-03
+        + z * (2.48015872894767294178e-05
+        + z * (-2.75573143513906633035e-07
+        + z * (2.08757232129817482790e-09
+        + z * -1.13596475577881948265e-11)))));
+}
+
+double
+sin(double x)
+{
+    int q;
+    double r;
+
+    if (x == 0.0)
+        return x;
+    if (xisnan(x) || xisinf(x))
+        return xnan();
+    r = xreduce_pio2(x, &q);
+    q &= 3;
+    if (q == 0)
+        return xksin(r);
+    if (q == 1)
+        return xkcos(r);
+    if (q == 2)
+        return -xksin(r);
+    return -xkcos(r);
+}
+
+double
+cos(double x)
+{
+    int q;
+    double r;
+
+    if (xisnan(x) || xisinf(x))
+        return xnan();
+    r = xreduce_pio2(x, &q);
+    q &= 3;
+    if (q == 0)
+        return xkcos(r);
+    if (q == 1)
+        return -xksin(r);
+    if (q == 2)
+        return -xkcos(r);
+    return xksin(r);
+}
+
+double
+tan(double x)
+{
+    int q;
+    double r, s, c;
+
+    if (xisnan(x) || xisinf(x))
+        return xnan();
+    r = xreduce_pio2(x, &q);
+    s = xksin(r);
+    c = xkcos(r);
+    q &= 3;
+    if (q == 0 || q == 2)
+        return s / c;
+    return -c / s;
+}
+
+static double
+xatan_kernel(double z)
+{
+    double z2 = z * z, term = z, sum = z;
+    int k;
+
+    for (k = 3; k <= 39; k += 2) {
+        term *= -z2;
+        sum += term / (double)k;
+    }
+    return sum;
+}
+
+double
+atan(double x)
+{
+    double a, r;
+    int neg;
+
+    if (xisnan(x))
+        return x;
+    if (xisinf(x))
+        return xsignbit(x) ? -1.5707963267948966 : 1.5707963267948966;
+    neg = xsignbit(x);
+    a = fabs(x);
+    if (a <= 0.41421356237309503)
+        r = xatan_kernel(a);
+    else if (a <= 1.0)
+        r = 0.7853981633974483 + xatan_kernel((a - 1.0) / (a + 1.0));
+    else
+        r = 1.5707963267948966 - atan(1.0 / a);
+    return neg ? -r : r;
+}
+
+double
+atan2(double y, double x)
+{
+    double r;
+
+    if (xisnan(x) || xisnan(y))
+        return x + y;
+    if (xisinf(y)) {
+        if (xisinf(x)) {
+            r = 0.7853981633974483;
+            if (x > 0.0)
+                return y > 0.0 ? r : -r;
+            return y > 0.0 ? 3.14159265358979323846 - r
+                           : -(3.14159265358979323846 - r);
+        }
+        return y > 0.0 ? 1.57079632679489661923 : -1.57079632679489661923;
+    }
+    if (x > 0.0)
+        return atan(y / x);
+    if (x < 0.0) {
+        r = atan(y / x);
+        if (y >= 0.0)
+            return r + 3.14159265358979323846;
+        return r - 3.14159265358979323846;
+    }
+    if (y > 0.0)
+        return 1.57079632679489661923;
+    if (y < 0.0)
+        return -1.57079632679489661923;
+    return 0.0;
+}
+
+double
+asin(double x)
+{
+    double a, t;
+
+    if (xisnan(x))
+        return x;
+    a = fabs(x);
+    if (a > 1.0)
+        return xnan();
+    if (a == 1.0)
+        return xsignbit(x) ? -1.5707963267948966 : 1.5707963267948966;
+    t = a / sqrt((1.0 - a) * (1.0 + a));
+    t = atan(t);
+    return xsignbit(x) ? -t : t;
+}
+
+double
+acos(double x)
+{
+    if (xisnan(x))
+        return x;
+    if (x > 1.0 || x < -1.0)
+        return xnan();
+    if (x == 1.0)
+        return 0.0;
+    if (x == -1.0)
+        return 3.14159265358979323846;
+    return atan2(sqrt((1.0 - x) * (1.0 + x)), x);
+}
+
+double
+sinh(double x)
+{
+    double a, e, r, z;
+    int neg;
+
+    if (xisnan(x))
+        return x;
+    neg = xsignbit(x);
+    a = fabs(x);
+    if (a > 710.0)
+        return neg ? xinf(1) : xinf(0);
+    if (a < 0.5) {
+        z = a * a;
+        r = a + a * z * (1.0 / 6.0 + z * (1.0 / 120.0 + z * (1.0 / 5040.0
+            + z * (1.0 / 362880.0 + z * (1.0 / 39916800.0
+            + z * (1.0 / 6227020800.0))))));
+    } else if (a < 22.0) {
+        e = exp(a);
+        r = 0.5 * (e - 1.0 / e);
+    } else {
+        r = 0.5 * exp(a);
+    }
+    return neg ? -r : r;
+}
+
+double
+cosh(double x)
+{
+    double a, e, r, z;
+
+    if (xisnan(x))
+        return x;
+    a = fabs(x);
+    if (a > 710.0)
+        return xinf(0);
+    if (a < 0.5) {
+        z = a * a;
+        r = 1.0 + z * (0.5 + z * (1.0 / 24.0 + z * (1.0 / 720.0 + z * (1.0 / 40320.0
+            + z * (1.0 / 3628800.0 + z * (1.0 / 479001600.0))))));
+    } else if (a < 22.0) {
+        e = exp(a);
+        r = 0.5 * (e + 1.0 / e);
+    } else {
+        r = 0.5 * exp(a);
+    }
+    return r;
+}
+
+double
+tanh(double x)
+{
+    double a, e, r, z;
+    int neg;
+
+    if (xisnan(x))
+        return x;
+    neg = xsignbit(x);
+    a = fabs(x);
+    if (a > 22.0)
+        return neg ? -1.0 : 1.0;
+    if (a < 0.5) {
+        z = a * a;
+        r = a * (1.0 + z * (-1.0 / 3.0 + z * (2.0 / 15.0 + z * (-17.0 / 315.0
+            + z * (62.0 / 2835.0 + z * (-1382.0 / 155925.0 + z * (21844.0 / 6081075.0
+            - z * 929569.0 / 638512875.0)))))));
+    } else {
+        e = exp(2.0 * a);
+        r = (e - 1.0) / (e + 1.0);
+    }
+    return neg ? -r : r;
+}
+
+/* keep the IEEE exponent test used by PAL _finite() */
+int
+finite(double x)
+{
+    union { double d; unsigned int w[2]; } u;
+    u.d = x;
+    return (u.w[1] & 0x7ff00000) != 0x7ff00000;
+}
+
+/* ---- gmallocHeap::gcleanup / wsbrk (C++ mangled symbols, both namespaces).
+   S583: the arena was a fixed 32 MiB mapping; raise it to 256 MiB (lazy
+   pages, MMAP_MAXLEN allows 512 MiB) and let gcleanup() reclaim the whole
+   arena so the heap can be rebuilt/regrown within one process lifetime. */
+extern void *mmap(void *addr, unsigned int len, int prot, int flags, int fd, long off);
+/* S583: PAL VirtualAlloc (MEM_COMMIT) commits pages in the GC's reserved
+   large-heap range that the gmalloc arena now lives in. */
+extern void *VirtualAlloc(void *addr, unsigned int size, unsigned int type, unsigned int prot);
+
+struct gm_arena {
+    unsigned char *base;
+    unsigned long used;
+    unsigned long cap;
+    unsigned long committed;	/* page-aligned high-water committed */
+    int need_commit;		/* 1 = GC-reserved range, commit on demand */
+};
 static struct gm_arena gm_arenas[2];
-#define GM_ARENA_CAP 0x02000000UL	/* 32 MiB per namespace */
-static void *gm_brk(int k, long size)
+#define GM_ARENA_CAP 0x10000000UL	/* 256 MiB per namespace (was 32 MiB) */
+#define GM_PAGE_SIZE 4096UL
+static unsigned long gm_align_up(unsigned long v)
+{
+    return (v + GM_PAGE_SIZE - 1UL) & ~(GM_PAGE_SIZE - 1UL);
+}
+static void *gm_brk(int k, void *self, long size)
 {
     struct gm_arena *a = &gm_arenas[k];
-    if (a->base == 0) {
+    unsigned char *sb = 0;
+    unsigned long sc = 0;
+
+    /* WKS::gmallocHeap::Init stores the GC lheap base/size at these offsets
+       (gAddressBase/gAllocatedSize).  Use that reserved GC range so large
+       objects stay inside g_lowest_address..g_highest_address and are
+       covered by the write barrier's card table. */
+    if (k == 0 && self != 0) {
+        sb = *(unsigned char **)((char *)self + 0x460);
+        sc = *(unsigned long *)((char *)self + 0x464);
+    }
+    if (sb != 0 && sc != 0) {
+        if (a->base != sb || a->cap != sc) {
+            a->base = sb;
+            a->used = 0;
+            a->cap = sc;
+            a->committed = 0;
+            a->need_commit = 1;
+        }
+    } else if (a->base == 0) {
         void *p = mmap((void *)0, GM_ARENA_CAP, 0x1 | 0x2, 0x1000 | 0x2, -1, 0);
         if (p == (void *)-1)
             return (void *)-1;
         a->base = (unsigned char *)p;
         a->used = 0;
         a->cap = GM_ARENA_CAP;
+        a->committed = GM_ARENA_CAP;
+        a->need_commit = 0;
     }
     if (size > 0) {
-        if (size > (long)(a->cap - a->used))
+        unsigned long need = (unsigned long)size;
+        if (need > a->cap - a->used)
             return (void *)-1;
+        if (a->need_commit) {
+            unsigned long endp = gm_align_up(a->used + need);
+            if (endp > a->committed) {
+                unsigned long startp = a->committed;
+                if (VirtualAlloc(a->base + startp, (unsigned int)(endp - startp),
+                                 0x1000, 0x04) == 0)
+                    return (void *)-1;
+                a->committed = endp;
+            }
+        }
         {
             unsigned char *q = a->base + a->used;
-            a->used += (unsigned long)size;
+            a->used += need;
             return (void *)q;
         }
     }
@@ -289,36 +1391,22 @@ static void *gm_brk(int k, long size)
     }
     return (void *)(a->base + a->used);
 }
-void *wsbrk__11gmallocHeapFl(void *self, long size) { (void)self; return gm_brk(1, size); }
-void gcleanup__11gmallocHeapFv(void *self) { (void)self; }
-void *wsbrk__Q2_3WKS11gmallocHeapFl(void *self, long size) { (void)self; return gm_brk(0, size); }
-void gcleanup__Q2_3WKS11gmallocHeapFv(void *self) { (void)self; }
-
-/* ---- math gaps referenced by classlibnative/float and vm ---- */
-double fabs(double x) { return x < 0.0 ? -x : x; }
-double sqrt(double x) { return x > 0.0 ? x : 0.0; }
-double sin(double x) { (void)x; return 0.0; }
-double cos(double x) { (void)x; return 1.0; }
-double tan(double x) { (void)x; return 0.0; }
-double sinh(double x) { (void)x; return 0.0; }
-double cosh(double x) { (void)x; return 1.0; }
-double tanh(double x) { (void)x; return 0.0; }
-
-/* ---- ctype gap ---- */
-int isdigit(int c) { return c >= '0' && c <= '9'; }
+void *wsbrk__11gmallocHeapFl(void *self, long size) { return gm_brk(1, self, size); }
+void gcleanup__11gmallocHeapFv(void *self)
+{
+    struct gm_arena *a = &gm_arenas[1];
+    (void)self;
+    if (a->base != 0)
+        a->used = 0;		/* reclaim arena for a fresh heap */
+}
+void *wsbrk__Q2_3WKS11gmallocHeapFl(void *self, long size) { return gm_brk(0, self, size); }
+void gcleanup__Q2_3WKS11gmallocHeapFv(void *self)
+{
+    struct gm_arena *a = &gm_arenas[0];
+    (void)self;
+    if (a->base != 0)
+        a->used = 0;
+}
 
 /* ---- alloca: gcc expands __builtin_alloca inline ---- */
 void *alloca(unsigned int n) { return __builtin_alloca(n); }
-
-/* ---- pthread gaps used by PAL (single-threaded link-gate stubs) ---- */
-int pthread_attr_init(void *a) { (void)a; return 0; }
-int pthread_attr_destroy(void *a) { (void)a; return 0; }
-int pthread_attr_getstacksize(void *a, unsigned int *s) { (void)a; if (s) *s = 0; return 0; }
-int pthread_attr_setstacksize(void *a, unsigned int s) { (void)a; (void)s; return 0; }
-int pthread_cond_timedwait(void *c, void *m, void *t) { (void)c; (void)m; (void)t; return 0; }
-int pthread_getschedparam(void *t, int *p, void *s) { (void)t; if (p) *p = 0; (void)s; return 0; }
-int pthread_setschedparam(void *t, int p, void *s) { (void)t; (void)p; (void)s; return 0; }
-int pthread_suspend(void *t) { (void)t; return 0; }
-int pthread_continue(void *t) { (void)t; return 0; }
-void pthread_cleanup_push(void *a, void *b) { (void)a; (void)b; }
-void pthread_cleanup_pop(int a) { (void)a; }

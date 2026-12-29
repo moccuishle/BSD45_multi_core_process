@@ -13,7 +13,7 @@
 
 ## 目录
 
-- **近期任务（2026-12-15 ~ 2026-12-29）**：[S583](#s583) · [S582](#s582) · [S581](#s581) · [S580](#s580) · [S579](#s579) · [S578](#s578) · [S577](#s577) · [S576](#s576) · [S575](#s575) · [S574](#s574)
+- **近期任务（2026-12-15 ~ 2026-12-30）**：[S584](#s584) · [S583](#s583) · [S582](#s582) · [S581](#s581) · [S580](#s580) · [S579](#s579) · [S578](#s578) · [S577](#s577) · [S576](#s576) · [S575](#s575) · [S574](#s574)
 - **2026-12-11 ~ 2026-12-15**：[S573](#s573) · [S572](#s572) · [S567](#s567) · [S566](#s566) · [S565](#s565) · [S564](#s564) · [S563](#s563) · [S562](#s562) · [S561](#s561) · [S556](#s556) · [S557](#s557)
 - **工具链 / 客户机自举（2026-12-11）**：[S554](#s554) · [S553](#s553) · [S552](#s552) · [S551](#s551) · [S550](#s550) · [S549](#s549) · [S548](#s548)
 - **历史快照**：[一、当前状态（S506 ~ S547 提交流水）](#status) · [二、下一步（S554 暂停点）](#next-steps)
@@ -22,13 +22,35 @@
 
 ---
 
-# 第一部分：近期任务详情（2026-12-11 ~ 2026-12-29）
+# 第一部分：近期任务详情（2026-12-11 ~ 2026-12-30）
+
+## S584
+
+**S583 第一阶段 — PAL/CLR 同步、GC 与回归测试修复（2026-12-30）**
+
+**结论**：S583 第一阶段验收通过——`s583test.exe` 91/91 PASS，`hello.exe`/`bcltest.exe` PASS，100/100 轮压力测试通过（含 10 轮完整 s583test）；产物已同步 `BSD45_clr.git`（`53e8531`）。S583 仍保持唯一未完成任务（剩余外围缺口见 `RESUME-TASK.md` 文末 `★ S583`）。
+
+**完成内容**
+1. **GC 大对象堆**：`clr/src/vm/gcsmp.cpp` 的 `LHEAP_ALLOC` 扩大到 256MB；`stubs/extra_stubs.c` 中 PAL/gmalloc arena 改用 GC 记录的基址与大小，按需 `VirtualAlloc(MEM_COMMIT)` 提交；GC 前后静态对象引用正常，崩溃解决。
+2. **PAL 文件创建**：`pal/unix/file/file.c` 的 `CreateFileA(CREATE_ALWAYS)` 在子目录遇 JLFS `rename()` 返回 `EXDEV` 时，回退为 `open(O_CREAT|O_TRUNC)` 直接创建目标文件；`s583test` 的 `io.dir` 通过。
+3. **PAL 线程阻塞管道**：`pal/unix/thread/thread.c`、`sync/wait.c`、`include/pal/thread.h`：原普通文件模拟 wakeup pipe 导致 `fd_poll` 一直就绪、`Monitor.Wait`/`Thread.Sleep` 卡死；改为真实内核 `pipe()`，维护读端→写端映射，`WakeUpThread`/`ResumeThread` 等通过 `THREADWritePipe()` 写唤醒字节；系统调用 470 (`fd_poll`) 测试通过，`Thread.Sleep(150)` 正常返回（`WFMOEX returned 258`）。
+4. **`Monitor.Exit` 死循环根因**：`clr/src/vm/i386/jithelp.s` `_JIT_MonExitWorker` 同步块快速路径 `MonExitRetry` 中 `cmpxchg %esi, 0(%ecx)` 写到了对象头（`%ecx` 为 obj），应为 `0(%edx)`（`psb->m_Monitor.m_MonitorHeld`）；对照 `jithelp.asm` 的 `ARGUMENT_REG2` 确认是 GAS 移植笔误。`Monitor.Wait` 会把 thin lock 变成 syncblock，因此超时返回后的锁退出必走该路径并永久自旋；改为 `0(%edx)` 后 `diag16.exe` 完整输出 `waited r=False`/`after wait lock`/`entered`/`d15 done`（RC=0）。
+5. **`GetTickCount`**：`pal/unix/misc/time.c` 原返回 1970 epoch 毫秒截断为 32 位，部分时段为负导致 `s583test` `pinv.tick` 失败；改为进程内基线（首次调用记录，返回相对毫秒），保持单调且非负。
+6. **测试与验收**：`s583test.cs` 扩充为 91 项（BCL/字符串/集合/IO/Math/异常/线程/计时器/GC/P/Invoke 等）；`build/vm_s583_t115.log` 为 90 pass/1 fail（定位 `pinv.tick`），`vm_s583_t116.log` 为 `S583TEST done pass=91 fail=0` + `Hello from BSD45 C#`(RC=0) + `BCLTEST done fc=3`(RC=0)；`build/vm_s583_stress.log` 100/100 轮 `ok=YES`（每轮 hello+bcltest，每组第 0 轮加跑完整 s583test，`full` 共 10 轮），耗时 06:38:10–06:59:29。
+7. **产物/文档同步**：`C:\Users\Administrator\Desktop\bsd45_clr` 重新从 `build/boot.jlfs` 提取更新后的 `bin/runtime_wks`、`bin/csc_wks`、`pal/lib/librotor_pal.a`、全部 `pal/obj/**`、`obj/cee_partial.o`/`csc_partial.o`/`ldpart_*.o`/`more/asm/jithelp.o`、新增 `tests/s583*.cs`、`scripts/guest/s583_stress.sh`、`logs/validation/vm_s583_*`，更新 `README.md`/`manifest.txt`/`manifest.sha256`，推送 `BSD45_clr.git`（`14fb265..53e8531`）。同时将 7 个未跟踪的手改 SSCLI 源文件（`gcsmp.cpp`、`nlstable.cpp`、`pal/unix/{file/file.c,sync/wait.c,misc/time.c,thread/thread.c,include/pal/thread.h}`）`git add -f` 入库，保证快照可恢复。
+
+**复验命令**
+- 编译/重链：`/mnt/sscli/pal-c89/unix` 下 `make -f makefile.bsd45`；`sh /mnt/edg30/link_cee.sh`（或 `relink_rt.sh`）、`sh /mnt/edg30/link_csc.sh`；改 `jithelp.s` 后 `make -f makefile.more /mnt/tmp/more/asm/jithelp.o`。
+- 客机运行：`export PAL_DISABLE_ASSERTS=1; cd /mnt/tmp; /mnt/tmp/runtime_wks /mnt/tmp/s583test.exe`（期望 `S583TEST done pass=91 fail=0`）；`hello.exe`/`bcltest.exe`；`sh /mnt/edg30/s583_t12.sh` 为 100 轮压力脚本（`s583_t12.sh` 即 `scripts/guest/s583_stress.sh`）。
+
+**注意**：PAL 的 `wait.c` 临时 DBG 打印已移除并重编；`s583test` 中 `pinv.tick` 依赖 Win32 `GetTickCount` 非负语义，现由新基线实现满足。单行索引见 `RESUME-TASK.md` §六 S584 行。
 
 ## S583
 
 **S583（未完成，唯一未完成任务）：SSCLI/CLR 完整化与剩余缺口补齐（2026-12-29 立项）**
 
 > 未完成任务正文与验收判据见 [`RESUME-TASK.md`](RESUME-TASK.md) 文末 `★ S583`；本小节仅作索引锚点，完成后再把完整正文迁入这里。
+> 2026-12-30 第一阶段已完成并验收，正文见 [`S584`](#s584)：GC 256MB 按需提交、PAL 文件创建/真实 pipe、`Monitor.Exit` jithelp 根因、`GetTickCount` 基线、`s583test` 91/91 + 100/100 压测；剩余缺口（FJITONLY、BCL 外围、socket/数学/POSIX 桩、dlopen、GC 可增长回收、托管调试/SOS、i386 系统集成）仍待做。
 
 ## S582
 

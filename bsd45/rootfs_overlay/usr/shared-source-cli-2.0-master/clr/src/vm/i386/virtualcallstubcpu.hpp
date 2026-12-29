@@ -397,11 +397,7 @@ enum
 
 #ifndef _MSC_VER
 
-//@ROTORTODO: What do we do with these?
-void ResolveWorkerChainLookupAsmStub()
-{
-    _ASSERTE(!"NYI");
-}
+// ResolveWorkerChainLookupAsmStub is implemented in asmhelpers.s for the BSD45 port.
 
 #else   // _MSC_VER
 

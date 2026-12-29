@@ -2631,12 +2631,18 @@ unsigned FJit::buildCall(CORINFO_SIG_INFO* sigInfo,
        argInfo* argsInfo = (argInfo*) _alloca(sizeof(argInfo) * (argCount+1)); // +1 for possible thisLast swap
        nativeStackSize = computeArgInfo(sigInfo, argsInfo, 0, enregisteredSize);
        if (ForceCdeclCall) {
-           bool ok = (nativeStackSize == argCount * sizeof(void*));
-           for (unsigned ii = 0; ok && ii < argCount; ii++) {
-               if (argsInfo[ii].size != sizeof(void*) ||
+           /* BSD45: EDG FCIMPLs are plain cdecl; allow 4- and 8-byte args. */
+           bool ok = true;
+           unsigned totalArgs = 0;
+           for (unsigned ii = 0; ii < argCount; ii++) {
+               unsigned asz = argsInfo[ii].size;
+               if ((asz != sizeof(void*) && asz != 2 * sizeof(void*)) ||
                    (argsInfo[ii].type.isPrimitive() && argsInfo[ii].type.enum_() == typeR4))
                    ok = false;
+               totalArgs += asz;
            }
+           if (nativeStackSize != totalArgs)
+               ok = false;
            if (!ok) {
                ForceCdeclCall = false;
                nativeStackSize = computeArgInfo(sigInfo, argsInfo, 0, enregisteredSize);
@@ -2696,6 +2702,98 @@ unsigned FJit::buildCall(CORINFO_SIG_INFO* sigInfo,
          {
              deregisterTOS;
              if (ForceCdeclCall) {
+                 bool has8 = false;
+                 for (unsigned ii = 0; ii < argCount; ii++)
+                     if (argsInfo[ii].size != sizeof(void*)) has8 = true;
+                 if (has8) {
+                     /* BSD45: mixed 4/8-byte args (R8/int64).  EDG FCIMPL
+                        variants expect stack args in a specific order (first
+                        C parameter at the lowest address); compute it and
+                        permute 4-byte units in place using EAX/EDX. */
+                     unsigned ord[17];
+                     for (unsigned ii = 0; ii < argCount && ii < 17; ii++) ord[ii] = ii;
+                     if (argCount == 2) {
+                         if (argsInfo[0].size != sizeof(void*)) { ord[0] = 1; ord[1] = 0; }
+                     } else if (argCount == 3) {
+                         if (argsInfo[0].size != sizeof(void*) &&
+                             argsInfo[1].size == sizeof(void*) &&
+                             argsInfo[2].size == sizeof(void*)) {
+                             ord[0] = 1; ord[1] = 2; ord[2] = 0;      /* _VII */
+                         } else if (argsInfo[0].size == sizeof(void*) &&
+                                    argsInfo[1].size != sizeof(void*)) {
+                             ord[0] = 0; ord[1] = 2; ord[2] = 1;      /* _IVV/_IVI */
+                         } else if (argsInfo[0].size != sizeof(void*) &&
+                                    argsInfo[1].size != sizeof(void*) &&
+                                    argsInfo[2].size == sizeof(void*)) {
+                             ord[0] = 1; ord[1] = 0; ord[2] = 2;      /* _VVI */
+                         }
+                     } else if (argCount == 5 && argsInfo[0].size != sizeof(void*) &&
+                                argsInfo[1].size == sizeof(void*) &&
+                                argsInfo[2].size == sizeof(void*) &&
+                                argsInfo[3].size == sizeof(void*) &&
+                                argsInfo[4].size == sizeof(void*)) {
+                         ord[0] = 1; ord[1] = 2; ord[2] = 4; ord[3] = 3; ord[4] = 0; /* FCIMPL5_VII */
+                     } else if (argCount >= 4) {
+                         for (unsigned ii = 2; ii < argCount; ii++) ord[ii] = argCount + 1 - ii;
+                     }
+                     if (argCount <= 16) {
+                         unsigned curItem[32], wantItem[32], dest[32];
+                         bool done[32];
+                         unsigned nunits = 0, wunits = 0;
+                         for (int jj = (int)argCount - 1; jj >= 0; jj--) {
+                             curItem[nunits++] = (unsigned)jj * 2;
+                             if (argsInfo[jj].size == 2 * sizeof(void*))
+                                 curItem[nunits++] = (unsigned)jj * 2 + 1;
+                         }
+                         for (unsigned kk = 0; kk < argCount; kk++) {
+                             unsigned ai = ord[kk];
+                             wantItem[wunits++] = ai * 2;
+                             if (argsInfo[ai].size == 2 * sizeof(void*))
+                                 wantItem[wunits++] = ai * 2 + 1;
+                         }
+                         if (wunits == nunits) {
+                             for (unsigned pp = 0; pp < nunits; pp++) {
+                                 dest[pp] = pp;
+                                 for (unsigned qq = 0; qq < nunits; qq++) {
+                                     if (wantItem[qq] == curItem[pp]) { dest[pp] = qq; break; }
+                                 }
+                                 done[pp] = (dest[pp] == pp);
+                             }
+                             for (unsigned pp = 0; pp < nunits; pp++) {
+                                 if (done[pp]) continue;
+                                 unsigned cyc[32], clen = 0, cc = pp;
+                                 while (!done[cc]) {
+                                     done[cc] = true;
+                                     cyc[clen++] = cc;
+                                     cc = dest[cc];
+                                 }
+                                 if (clen < 2) continue;
+                                 x86_mov_reg(x86DirTo, x86Big,
+                                     x86_mod_base_scale_disp(X86_EAX, X86_ESP, X86_NO_IDX_REG, cyc[0] * 4, 0));
+                                 for (unsigned tt = 1; tt < clen; tt++) {
+                                     x86_mov_reg(x86DirTo, x86Big,
+                                         x86_mod_base_scale_disp(X86_EDX, X86_ESP, X86_NO_IDX_REG, cyc[tt] * 4, 0));
+                                     x86_mov_reg(x86DirFrom, x86Big,
+                                         x86_mod_base_scale_disp(X86_EAX, X86_ESP, X86_NO_IDX_REG, cyc[tt] * 4, 0));
+                                     mov_register(X86_EAX, X86_EDX);
+                                 }
+                                 x86_mov_reg(x86DirFrom, x86Big,
+                                     x86_mod_base_scale_disp(X86_EAX, X86_ESP, X86_NO_IDX_REG, cyc[0] * 4, 0));
+                             }
+                         }
+                     }
+                     x86_mov_reg(x86DirTo, x86Big,
+                         x86_mod_base_scale_disp(X86_ECX, X86_ESP, X86_NO_IDX_REG, 0, 0));
+                     if (argCount >= 2) {
+                         x86_mov_reg(x86DirTo, x86Big,
+                             x86_mod_base_scale_disp(X86_EDX, X86_ESP, X86_NO_IDX_REG, sizeof(void*), 0));
+                     }
+                     nativeStackSize = 0;
+                     for (unsigned ii = 0; ii < argCount; ii++) nativeStackSize += argsInfo[ii].size;
+                     stackPadorRetBase = 0;
+                     LABELSTACK(outPtr-codeBuffer, 0);
+                     return nativeStackSize;
+                 }
                  /* BSD45: all args are 4-byte stack slots; IL layout is reverse of cdecl.
                     Reverse in place (keep 'this' at slot 0 for CALL_THIS_LAST). */
                  unsigned lo = (flags & CALL_THIS_LAST) ? 1u : 0u;

@@ -938,6 +938,36 @@ _ResolveWorkerAsmStub:
     pop %ecx
     add $8, %esp
     jmp *%eax
+_ResolveWorkerChainLookupAsmStub:
+.globl _ResolveWorkerChainLookupAsmStub
+    push %edx
+    push %ecx
+    mov 8(%esp), %edx          /* dispatch token */
+    mov (%ecx), %ecx           /* method table of this */
+.Lrwcl_loop:
+    mov 12(%eax), %eax         /* ResolveCacheElem::pNext */
+    test %eax, %eax
+    jz .Lrwcl_fail
+    cmp (%eax), %ecx           /* pMT */
+    jne .Lrwcl_loop
+    cmp 4(%eax), %edx          /* token */
+    jne .Lrwcl_loop
+    subl $1, _g_dispatch_cache_chain_success_counter
+    jge .Lrwcl_nopromote
+    addl $0x100, _g_dispatch_cache_chain_success_counter
+    push %eax
+    call _PromoteChainEntry__22VirtualCallStubManagerSFP16ResolveCacheElem
+    add $4, %esp
+.Lrwcl_nopromote:
+    pop %ecx
+    pop %edx
+    add $8, %esp               /* drop token + siteAddrForRegisterIndirect */
+    mov 8(%eax), %eax          /* ResolveCacheElem::target */
+    jmp *%eax
+.Lrwcl_fail:
+    pop %ecx
+    pop %edx
+    jmp _ResolveWorkerAsmStub
 _BackPatchWorkerAsmStub:
 .globl _BackPatchWorkerAsmStub
     push %ebp

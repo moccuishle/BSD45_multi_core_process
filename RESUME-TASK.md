@@ -1,6 +1,6 @@
 # BSD45 任务恢复文本（全项目唯一恢复入口）
 
-> ## ★ 当前状态（2026-12-29）：S577–S582 已完成；唯一未完成任务是文末 `### ★ S583`
+> ## ★ 当前状态（2026-12-30）：S577–S582、S584（S583 第一阶段）已完成；唯一未完成任务是文末 `### ★ S583`
 >
 > **下一阶段任务 [S583（未完成）](TASKDETAILS.md#s583)**：SSCLI/CLR 核心闭环已验收（`hello.exe`/`bcltest.exe`/
 > `csc_wks`/`mscorlib.dll`/100 轮压测），但尚未完整移植：只有 FJIT（无优化 JIT）、BCL 仅 `mscorlib.dll`、
@@ -15,6 +15,15 @@
 > `hello.exe` 打印 `Hello from BSD45 C#`（`HELLO_RC=0`/`HELLO_OK`）、`bcltest.exe` `BCLTEST done fc=3`
 > （`BCL_RC=0`/`BCL_OK`）、100/100 轮压力测试通过（`build/vm_s582_stress_final.log`）；traced 内核
 > 100/100 轮验证通过（`build/vm_s582_stress_fix1.log`）。正文全文见 [`TASKDETAILS.md#s582`](TASKDETAILS.md#s582)。
+>
+> **S583 第一阶段已于 2026-12-30 完成并验收（记为 [S584](TASKDETAILS.md#s584)）**：
+> ① GC 大对象堆：`LHEAP_ALLOC` 扩到 256MB，PAL/gmalloc arena 用 GC 基址/大小按需 `VirtualAlloc(MEM_COMMIT)`；
+> ② PAL 文件创建：`CreateFileA(CREATE_ALWAYS)` 子目录遇 JLFS `rename()==EXDEV` 时回退 `open(O_CREAT|O_TRUNC)`；
+> ③ PAL 线程唤醒：改为真实 `pipe()`，`thread.c` 维护读端→写端映射，`THREADWritePipe()` 唤醒；
+> ④ 根因修复 `Monitor.Exit` 挂死：`jithelp.s` `MonExitRetry` 的 `cmpxchg %esi, 0(%ecx)` 写错对象头，改为 `0(%edx)`（`m_MonitorHeld`）；
+> ⑤ `GetTickCount` 改为进程内基线（Win32 语义，不再因 1970 epoch 截断成负值）。
+> 验证：`s583test.exe` **91/91 PASS**、`hello.exe`/`bcltest.exe` 通过、**100/100 轮压力测试通过**（含 10 轮完整 s583test）；
+> 日志 `build/vm_s583_t116.log`、`build/vm_s583_stress.log`；产物已同步 `BSD45_clr.git`（提交 `53e8531`）。正文见 [`TASKDETAILS.md#s584`](TASKDETAILS.md#s584)。
 >
 > **硬约束（保持）**：CLR/`hello.exe` 必须用 BSD45 客机 gdb 调试，内核用 BSD45 `kdb` 调试；
 > 双端多核编译（host 用 P-cores 0-11 / affinity 0xFFF；guest `make -j6`）；本次只走
@@ -84,7 +93,7 @@
 > `*.iso`、`*.img`、`rootfs_overlay\usr\shared-source-cli-2.0-master`（175 MB）
 > 均不入库，克隆后由脚本/素材重建；不要提交它们。
 
-### 一、当前状态（2026-12-29：S577–S582 已完成，S583 待做）
+### 一、当前状态（2026-12-30：S577–S582、S584 已完成，S583 继续但仅剩外围缺口）
 
 - **唯一未完成任务：[S583](TASKDETAILS.md#s583)（SSCLI/CLR 完整化与剩余缺口补齐）**，详见文末 `### ★ S583`；其余 S577–S582 已完成。
 - 最新完成里程碑 [S582](TASKDETAILS.md#s582)（2026-12-29）：
@@ -96,6 +105,11 @@
   ③ 清理 `kthread_trace` 调试插桩后重建干净内核（436,276 B）/ISO（143,798,272 B），客机最终验证
   `hello.exe`（`Hello from BSD45 C#`，`HELLO_RC=0`/`HELLO_OK`）、`bcltest.exe`（`BCLTEST done fc=3`，
   `BCL_RC=0`/`BCL_OK`）、100/100 轮压力测试通过（traced 内核亦 100/100 通过）。
+- 2026-12-30 完成 [S584](TASKDETAILS.md#s584)（S583 第一阶段）：GC 大对象堆 256MB + PAL arena 按需 `MEM_COMMIT`；
+  PAL 子目录 `CreateFileA` EXDEV 回退；PAL 真实 `pipe()` 线程唤醒；`jithelp.s` `MonExitRetry`
+  `cmpxchg` 目标寄存器 `0(%ecx)`→`0(%edx)` 修复 `Monitor.Exit` 死循环；`GetTickCount` 进程基线。
+  客机验证 `s583test.exe` 91/91 PASS、`hello.exe`/`bcltest.exe` PASS、100/100 轮压力测试通过；
+  产物同步 `BSD45_clr.git` `53e8531`。
 - 2026-12-29 已完成 [S581](TASKDETAILS.md#s581)：新机器仅用 P-cores 从零重建环境（host build + guest
   `run_w99.sh` 全量重建 runtime_wks），并验证 12-28 WIP 改动（eh_tls 栈修剪、JIT_EndCatch、fcntl vararg、
   run_host 符号回退、vm_send_file 节流），`hello.exe`/`bcltest.exe` 通过。
@@ -120,10 +134,10 @@
 - **S583 — SSCLI/CLR 完整化与剩余缺口补齐**（完整任务卡见文末 `### ★ S583` 与 [`TASKDETAILS.md#s583`](TASKDETAILS.md#s583)）：
   1. JIT/BCL 覆盖：当前只有 FJIT、只产出 `mscorlib.dll`，补更多托管回归测试（泛型/反射/异常/线程/IO/Math），评估优化 JIT 是否移植；
   2. 替换桩：网络 socket/DNS、数学超越函数、POSIX/pthread 条件变量、等待/文件系统缺口；
-  3. GC/内存：把 `gmallocHeap` 固定 32 MiB arena 换成可增长/可回收实现并做长期分配压测；
+  3. GC/内存：固定 32 MiB arena 已升级为 256MB + 按需 `MEM_COMMIT`（S584），后续补可增长/可回收与长期分配压测；
   4. 动态加载/P/Invoke：`dlopen`/`dlsym` 静态符号回退之外的任意本机 `.so` 加载能力；
   5. 托管调试/SOS、非 i386 架构（如需）、rootfs 系统级安装与打包；
-  6. 验收：新增托管测试全部通过，`hello.exe`/`bcltest.exe`/100 轮压测无回归，文档与 `BSD45_clr` 产物同步。
+  6. 验收：S583 回归集 `s583test.exe` 已 91/91 PASS（S584）；继续补反射/泛型/IO/Math/线程新测试，保持 `hello.exe`/`bcltest.exe`/100 轮压测无回归，文档与 `BSD45_clr` 产物同步。
 - 可选清理（随 S583 一并做）：把手工 SSCLI 改动并回补丁脚本；按需移除 CLR 诊断打印（`JITM`/`SEC`/`CTOR`）；复验命令见 §〇.4 与 §三。
 
 ### 三、构建与验证（判据）
@@ -171,10 +185,11 @@ bash tools/check-x86-coupling.sh   # 必须 9 项 PASS / coupling gate: OK
 
 **未完成（唯一待办）**
 
-- [S583](TASKDETAILS.md#s583) — SSCLI/CLR 完整化与剩余缺口补齐（未完成，2026-12-29 盘点）：核心闭环已验收（EDG/PAL/CLR/FJIT/`csc_wks`/`mscorlib.dll`/`hello.exe`/`bcltest.exe`/100 轮压测），尚差 FJITONLY 优化 JIT、BCL 仅 mscorlib 与外围程序集/工具、socket/数学/POSIX 桩、`dlopen`/P/Invoke 动态加载受限、`gmallocHeap` 32 MiB 固定 arena、托管调试/SOS、仅 i386、系统级安装；完整任务卡与验收判据见文末 `★ S583`
+- [S583](TASKDETAILS.md#s583) — SSCLI/CLR 完整化与剩余缺口补齐（未完成，2026-12-29 盘点，2026-12-30 第一阶段 S584 已验收）：核心闭环已验收（EDG/PAL/CLR/FJIT/`csc_wks`/`mscorlib.dll`/`hello.exe`/`bcltest.exe`/100 轮压测）；S584 已修 GC 大对象堆 256MB 按需提交、PAL 文件创建、真实 pipe 线程唤醒、`Monitor.Exit` `jithelp` 死循环、`GetTickCount` 基线，`s583test.exe` 91/91 通过；尚差 FJITONLY 优化 JIT、BCL 仅 mscorlib 与外围程序集/工具、socket/数学/POSIX 桩、`dlopen`/P/Invoke 动态加载受限、`gmallocHeap` 可增长/回收、托管调试/SOS、仅 i386、系统级安装；完整任务卡与验收判据见文末 `★ S583`；第一阶段正文见 `TASKDETAILS.md#s584`
 
-**近期已完成（2026-12-15 ~ 2026-12-29）**
+**近期已完成（2026-12-15 ~ 2026-12-30）**
 
+- [S584](TASKDETAILS.md#s584) — S583 第一阶段：PAL/CLR 同步与回归修复（2026-12-30）：GC `LHEAP_ALLOC` 256MB + PAL arena 按需 `VirtualAlloc(MEM_COMMIT)`；PAL `CreateFileA(CREATE_ALWAYS)` 子目录 EXDEV 回退 `open(O_CREAT|O_TRUNC)`；PAL 线程唤醒改真实 `pipe()` + `THREADWritePipe`；`jithelp.s` `MonExitRetry` `cmpxchg` 目标 `0(%ecx)`→`0(%edx)` 修复 `Monitor.Exit` 死循环；`time.c` `GetTickCount` 进程内基线；验证 `s583test.exe` 91/91 PASS、`hello.exe`/`bcltest.exe` PASS、100/100 轮压测通过，产物同步 `BSD45_clr.git` `53e8531`（2026-12-30）
 - [S582](TASKDETAILS.md#s582) — CLR 多线程启动压力 hang 根因与 pipe poll 信用泄漏修复（2026-12-29）：`vfs_pipe.c` 新增 `pipe_tcb_wait_cancel()` 退还 TCB `rwait/wwait`、`pipe_wait_cancel()` 扫描全部 TCB、`thread_exit_current()` 调用；快照离线解析定位 `0x09001700` 同时被 worker EDG 异常状态 `calloc(1,0x10)` 与主线程 `MUTEX_HANDLE_OBJECT` 分配，根因是 guest libc Caltech `malloc` 无锁并发重复分配；`malloc.c` 新增 `malloc_lock` 原子 xchg 自旋锁（争用 `pthread_yield()`）并重编 `libc.a`/客机重链 `runtime_wks`；清理 `kthread_trace` 后重建干净内核 436,276 B/ISO 143,798,272 B；验证 `hello.exe` `Hello from BSD45 C#`（RC=0）、`bcltest.exe` `BCLTEST done fc=3`（RC=0）、traced 与干净内核各 100/100 轮压测通过（2026-12-29）
 - [S581](TASKDETAILS.md#s581) — 新机器从零重建环境 + 12-28 WIP 改动验证（2026-12-29）：仅 P-cores（affinity `0xFFF`）跑 host `build_all_pcores.ps1 -Jobs 6`、guest `run_w99.sh`/`build_wave3.sh`/`link_csc.sh`/`test_csc.sh` 全量重建 `/mnt/tmp/runtime_wks`；验证 `eh_tls.c` 异常栈修剪、`JIT_EndCatch`、`libc_sys.c` `fcntl` vararg、`run_host.c` 符号回退、`vm_send_file.py` 节流；保存 `runtime_wks_s581`，`hello.exe`/`bcltest.exe` 通过（2026-12-29）
 - [S580](TASKDETAILS.md#s580) — S577 续做与最终验收（2026-12-28）：新机器从 `4ecc04ac` 重建全环境；g125/g127 客机 gdb 定位根因——`open("/mnt/tmp/hello.exe")` 返回 `EMFILE(24)`（内核 `NFD=16` 仅 13 个可用槽，PAL 启动占用 13 个 fd）→ `FILEGetLastErrorFromErrno` 默认映射 `0x54f` → 抛 `COMException 0x8007054f` → 默认域 `SetupDomain` 未执行 → `_FusionStore==NULL` → SIGSEGV；修复内核 `NFD`/`KPROC_NFD` 16→64、`struct process.uk_fds` 改指针并新增 `KVA_FD_TABLE=0xFD420000`（1024×64×52 B=3.25 MB），重建内核/ISO；验收 `/mnt/tmp/runtime_wks /mnt/tmp/hello.exe` 打印 `Hello from BSD45 C#` 且 `EXIT=0`，gdb 命中 `InitializeDefaultDomain`/`InitializeDomainContext`，`test_csc.sh` `H_RC=0`/`O_RC=0`（2026-12-28）
@@ -216,7 +231,6 @@ bash tools/check-x86-coupling.sh   # 必须 9 项 PASS / coupling gate: OK
 
 ---
 
----
 
 <a id="s583"></a>
 ### ★ S583（未完成 — 唯一未完成任务）：SSCLI/CLR 完整化与剩余缺口补齐
@@ -239,12 +253,12 @@ EDG 3.0 `cfe` + `libedgrt.a` → PAL → CLR utilcode/vm/vm/i386 + wave2（md/fu
 4. **动态加载 / P/Invoke**
    - `stubs/run_host.c` 的 `dlopen` 只对 `librotor_pal.so`/`librotor_palrt.so`/`libsscoree.so` 返回占位句柄，`dlsym` 通过 `host_static_pal_lookup` 读取当前 `runtime_wks` 的 ELF `.symtab` 做静态符号回退；无法加载任意本机 `.so`。
    - 目标：至少打通对 BSD45 libc/静态导出符号的 P/Invoke 测试；评估实现真实 ELF 动态加载或在文档明确限制并给替代方案。
-5. **GC / 内存管理**
-   - `extra_stubs.c:251` 的 `gmallocHeap::wsbrk/gcleanup` 用 `gm_arenas[2]` 每 namespace 固定 `GM_ARENA_CAP=0x02000000`（32 MiB）mmap 区域模拟 `sbrk`，`gcleanup` 空实现；大堆/长期回收/内存上限未验证。
-   - 目标：评估并替换为可增长/可回收堆（或足够大的真实 guest 映射），增加大对象/长期分配/GC 压测，确保 100+ 轮压力不回归。
-6. **多线程 / 异步**
-   - `malloc` 加锁与 pipe poll 信用泄漏已修，100 轮 `hello.exe` 压测通过；但 `System.Threading.Thread`、`Timer`、`ThreadPool`、`WaitHandle`、异步 I/O、条件变量超时等未系统验证，部分 pthread 接口仍是桩。
-   - 目标：补齐真实 pthread/PAL 同步原语（尤其 `pthread_cond_timedwait`），增加多线程托管测试与压测。
+5. **GC / 内存管理**（2026-12-30 部分完成，见 [S584](TASKDETAILS.md#s584)）
+   - 已做：`LHEAP_ALLOC` 扩到 256MB；PAL/gmalloc arena 用 GC 记录的基址/大小，按需 `VirtualAlloc(MEM_COMMIT)`；GC 前后静态对象引用正常，s583test 的 GC/分配用例通过。
+   - 尚差：`gm_arenas` 固定映射仍非可增长/可回收，`gcleanup` 空实现；补可增长/回收与长期分配压测。
+6. **多线程 / 异步**（2026-12-30 部分完成，见 [S584](TASKDETAILS.md#s584)）
+   - 已做：PAL 线程 wakeup 改真实 `pipe()`（`thread.c` 读端→写端映射 + `THREADWritePipe()`）；`Monitor.Exit` 根因 `jithelp.s` `MonExitRetry` `cmpxchg` 错写对象头修复；`Monitor.Wait(o,150)` 超时后返回、进锁/退锁正常（`diag16.exe` 通过）；`s583test.exe` 线程/计时器/WaitHandle 等 91 项全通过；100 轮压力测试通过（含 10 轮完整 s583test）。
+   - 尚差：`ThreadPool`/异步 I/O/条件变量超时等继续系统验证；部分 pthread 接口仍是桩。
 7. **调试 / 架构 / 系统集成**
    - 原生层有客机 `gdb-4.7` 与内核 `kdb`；SSCLI 托管调试器/SOS 未移植。
    - 仅 i386 32-bit；无 amd64/ARM CLR 移植。
@@ -261,10 +275,10 @@ EDG 3.0 `cfe` + `libedgrt.a` → PAL → CLR utilcode/vm/vm/i386 + wave2（md/fu
 **相关文件/命令**
 - 桩与启动器：`bsd45/rootfs_overlay/usr/edg30/stubs/extra_stubs.c`、`run_host.c`、`csc_stubs.c`。
 - 构建：`bsd45/rootfs_overlay/usr/edg30/makefile.clr`、`makefile.fjit`、`makefile.wave2`、`makefile.wave3`、`run_w99.sh`、`link_cee.sh`、`link_csc.sh`、`build_mscorlib.sh`。
-- 客机测试：`bsd45/rootfs_overlay/usr/edg30/test_csc.sh`、`bsd45/build/BSD45_clr/tests/{bcltest.cs,etest.cs}`。
-- 最终验收日志：`bsd45/build/vm_s582_final_tests.log`、`vm_s582_stress_final.log`；产物仓库 `https://github.com/moccuishle/BSD45_clr.git`（`14fb265`）。
+- 客机测试：`bsd45/rootfs_overlay/usr/edg30/test_csc.sh`、`bsd45/build/BSD45_clr/tests/{bcltest.cs,etest.cs}`；S583 回归 `s583test.cs`（91 项）、`s583_diag.cs`、`s583_diag2.cs`（已入 `BSD45_clr/tests`）。
+- 最终验收日志：`bsd45/build/vm_s582_final_tests.log`、`vm_s582_stress_final.log`；S583 第一阶段 `vm_s583_t116.log`（91/91 + hello + bcltest）、`vm_s583_stress.log`（100/100）；产物仓库 `https://github.com/moccuishle/BSD45_clr.git`（`53e8531`，S583 第一阶段 2026-12-30）。
 
 
 <!-- AUTO-SNAPSHOT:BEGIN -->
-- 最后自动快照 2026-12-29 07:15 ：S583（未完成）：SSCLI/CLR 核心闭环已验收（hello/bcltest/csc/mscorlib/100轮压测），剩余缺口（FJITONLY/BCL/网络数学POSIX桩/动态加载/GC/托管调试/i386集成）作为唯一未完成任务（详见 [RESUME-TASK.md](RESUME-TASK.md) 文末 ★ S583 与 [TASKDETAILS.md#s583](TASKDETAILS.md#s583)）
+- 最后自动快照 2026-12-30 07:05 ：S583（未完成，第一阶段 S584 已验收）：SSCLI/CLR 核心闭环 + S584 修复（GC 256MB、PAL 文件/pipe、`Monitor.Exit` jithelp、`GetTickCount`）已验收，`s583test.exe` 91/91 + 100/100 压测通过，产物 `BSD45_clr.git` `53e8531`；剩余缺口（FJITONLY/BCL/网络数学POSIX桩/动态加载/GC 可增长/托管调试/i386集成）作为唯一未完成任务（详见 [RESUME-TASK.md](RESUME-TASK.md) 文末 ★ S583 与 [TASKDETAILS.md#s584](TASKDETAILS.md#s584)）
   <!-- AUTO-SNAPSHOT:END -->

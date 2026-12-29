@@ -102,7 +102,8 @@ int	sched_getprio(void);
 /*
  * S576/PAL: interfaces SSCLI's PAL calls while building librotor_pal.a.
  *   - attr_*: stored only (see pthread_attr_t above).
- *   - cond_timedwait: pthread_cond_wait with the deadline ignored.
+ *   - cond_timedwait: pthread_cond_wait with a real gettimeofday() deadline
+ *     (returns ETIMEDOUT = 60 when it expires; S583).
  *   - cleanup_push/pop: plain functions backed by a per-thread stack, so the
  *     PAL's statement-style use compiles (POSIX normally uses macros).
  *   - getschedparam/setschedparam: single SCHED_OTHER priority, always 0.
