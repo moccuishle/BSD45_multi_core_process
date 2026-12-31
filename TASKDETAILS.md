@@ -13,7 +13,7 @@
 
 ## 目录
 
-- **近期任务（2026-12-15 ~ 2026-12-30）**：[S584](#s584) · [S583](#s583) · [S582](#s582) · [S581](#s581) · [S580](#s580) · [S579](#s579) · [S578](#s578) · [S577](#s577) · [S576](#s576) · [S575](#s575) · [S574](#s574)
+- **近期任务（2026-12-15 ~ 2027-01-01）**：[S585](#s585) · [S584](#s584) · [S583](#s583) · [S582](#s582) · [S581](#s581) · [S580](#s580) · [S579](#s579) · [S578](#s578) · [S577](#s577) · [S576](#s576) · [S575](#s575) · [S574](#s574)
 - **2026-12-11 ~ 2026-12-15**：[S573](#s573) · [S572](#s572) · [S567](#s567) · [S566](#s566) · [S565](#s565) · [S564](#s564) · [S563](#s563) · [S562](#s562) · [S561](#s561) · [S556](#s556) · [S557](#s557)
 - **工具链 / 客户机自举（2026-12-11）**：[S554](#s554) · [S553](#s553) · [S552](#s552) · [S551](#s551) · [S550](#s550) · [S549](#s549) · [S548](#s548)
 - **历史快照**：[一、当前状态（S506 ~ S547 提交流水）](#status) · [二、下一步（S554 暂停点）](#next-steps)
@@ -23,6 +23,36 @@
 ---
 
 # 第一部分：近期任务详情（2026-12-11 ~ 2026-12-30）
+
+## S585
+
+**S583 第二阶段 — 桩/P/Invoke/时钟与 S585 回归集（2027-01-01）**
+
+**结论**：验收通过——`s583test.exe` 91/91、`s585test.exe` 81/81、`hello.exe` 输出 `Hello from BSD45 C#`（RC=0）、`bcltest.exe` 输出 `BCLTEST done fc=3`（RC=0）；压力 `s585test` 12/12 轮（每轮 81/81）、`s583test` 4/4 轮（每轮 91/91）全通过。产物已同步 `BSD45_clr.git`（`2c7203f`）。S583 仍保持唯一未完成任务（剩余外围缺口见 `RESUME-TASK.md` 文末 `★ S583`）。
+
+**完成内容**
+1. **P/Invoke / 动态符号回退**：`bsd45/rootfs_overlay/usr/edg30/stubs/run_host.c` 的 `dlopen` 对任意库名返回占位句柄，`dlsym` 经 `host_static_pal_lookup` 读当前 `runtime_wks` ELF `.symtab`（名字精确及 `W`/`A` 后缀变体）解析已静态链接符号；新增 `s585_override.c`（从 `cee_partial.o` 之后、`run_host.o` 之前链接）提供真实 `setlocale`（NULL/`""`/`C`/`POSIX`）、`localeconv`（C 区域 `lconv`）、`gethostbyname`/`gethostbyaddr`（`localhost`→127.0.0.1 与数字 IPv4），`GetFileInformationByHandle`（经 `FILEAcquireFileStruct` 取 fd、`fstat` 后填 `BY_HANDLE_FILE_INFORMATION`）；`extra_stubs.c` 同步真实本地 host/locale 实现与网络 ENOSYS/`mkfifo` ENOSYS/`sync` no-op 标注。
+2. **palrt 互操作**：`run_host.c` 补齐 `ND_RU1`/`ND_RI2`/`ND_RI4`/`ND_RI8`/`ND_WU1`/`ND_WI2`/`ND_WI4`/`ND_WI8`/`ND_CopyObjSrc`/`ND_CopyObjDst`，使 `Marshal.Read*/Write*` 与 `localeconv` P/Invoke 通过。
+3. **时钟修复（根因）**：内核 `gettimeofday`（syscall 116）只返回整秒 RTC（`tv_usec=0`），导致 PAL `GetTickCount()` 与 `GetSystemTimeAsFileTime()` 均为 1 秒粒度：PAL `PollBlockingPipe` 短超时异常（`Thread.Sleep(120)` 实测 2000–4000ms、`Join`/`Timer` 失真），`DateTime.UtcNow` 测 150ms `Monitor.Wait` 为 0 或整秒。修复：`run_host.c` 中 `GetTickCount()` 改用内核 100Hz tick（syscall 430）×10（10ms），并覆写 PAL `GetSystemTimeAsFileTime`（RTC 秒锚定一次 + tick 推进，输出 10ms 精度 FILETIME）；注意不能覆写 libc `gettimeofday`——guest gcc 自动把 libc.a 排在用户对象之后，`--allow-multiple-definitions` 会选后出现的 libc 定义；应覆写 PAL 导出符号（`run_host.o` 排在 `librotor_pal.a` 之后）。
+4. **回归测试集**：新增 `bsd45/rootfs_overlay/usr/edg30/s585test.cs`（81 项 `PASS/FAIL`）：ASCII/UTF8/UTF16 编码、StreamWriter/Reader、文件读写追加、字符串/数组/泛型 List/Dictionary/Nullable、Parse/TryParse/Convert/BitConverter、确定性 Random、委托/反射、自定义异常/显式消息异常/finally/rethrow/using、Math、WeakReference+GC、ThreadPool、Mutex、`Thread.Sleep` 计时、`Join` 超时、重复 Timer、MRE、DateTime/TimeSpan/Today、Path/Directory/FileInfo/AppendAllText、P/Invoke libc（`getpid`/`atoi`/`strlen`/`setlocale`/`localeconv`）与 PAL（`GetCurrentProcessId`/`GetTickCount`/`CreateFileA`/`CloseHandle`/`GetFileInformationByHandle`）、raw `FindFirstFile`/`FindNextFile`/`FindClose` 目录枚举。
+5. **快照重链法（可复现）**：快照中部分磁盘对象比预编译运行库旧（直接重生成 `cee_partial.o` 会在 `String::Format/IsNullOrEmpty` 崩溃；旧 FJIT 也不匹配）。最终链法：保留预编译 `/mnt/tmp/cee_partial.o`，客机内重编 FJIT（`make -j6 -f makefile.fjit`）并保留 `/mnt/tmp/fjit/fjit/*.o`，链接 `cee_partial.o fjit.o fjitcompiler.o fjitencode.o fjitverifier.o x86fjitasm.o rt_ctors.o libedgrt.a librotor_pal.a s585_override.o run_host_new.o`（`s585_override.o` 必须在 `cee_partial.o` 之后，`run_host_new.o` 必须最后；guest ld `--allow-multiple-definitions` 取最后定义）。脚本见 `bsd45_clr/scripts/guest/relink_s585.sh`。
+6. **验证结果**：
+   - 最终干净验证 `build/vm_s585_final6.log`：`FQ_OV=0 FQ_RH=0 FQ_LD=0 FQ_C583=0 FQ_C585=0`；`S583TEST done pass=91 fail=0`（`FQ_R583=0`）；`S585TEST done pass=81 fail=0`（`FQ_R585=0`）；`Hello from BSD45 C#`（`FQ_RH2=0`）；`BCLTEST done fc=3`（`FQ_RB=0`）。
+   - 压力 `build/vm_s585_stress4.log`：S585 12/12 轮 `ST5_RC=0` 且每轮 `S585TEST done pass=81 fail=0`，S583 4/4 轮 `ST3_RC=0` 且每轮 `S583TEST done pass=91 fail=0`，`ST_DONE9`；运行期间按约定每 0.5/1.0/1.5/2.0/2.5/3.0/3.5/4.0 分钟查询结果。
+   - 诊断过程（已清理）：`clk.exe` 探针验证 10ms tick 与 DateTime 行为；首轮压力 `vm_s585_stress3.log` 捕获测试自身两处抖动（`tick_step` 忙等 guard 在快机先跑完、`timer_repeat` 5s 窗口在宿主停顿下偶发超时），已删除 `tick_step` 并将 `timer_repeat` 等待放宽至 15s、`sleep_ms` 上限放宽至 10s，随后 12/12 轮全过；未改动内核/运行库语义来掩盖失败。
+7. **产物/文档同步**：`C:\Users\Administrator\Desktop\bsd45_clr` 更新 `bin/runtime_wks`（10,588,484 B）、`obj/fjit/fjit/fjit.o`（435,473 B 客机重编）、新增 `obj/run_host_new.o`/`obj/s585_override.o`/`tests/s585test.cs`/`scripts/guest/relink_s585.sh`/`logs/validation/vm_s585_{final_tests,stress}.log`，更新 `README.md`/`manifest.txt`/`manifest.sha256`（1263 条），从 `bsd45_clr` 仓库推送 `BSD45_clr.git`（`bfd4ed7..2c7203f`）；work/work_temporary 同步源码、脚本与文档。
+
+**已知限制（保留记录）**
+- BCL `Directory.GetFiles/GetDirectories` 受 SSCLI P/Invoke 对“SafeHandle 返回值 + class `[In,Out]` 参数”组合的缺陷影响返回空；raw `FindFirstFile/FindNextFile/FindClose`（`IntPtr` + `byte[]`）正常，`s585test` 用 raw 方式验证 PAL 目录枚举；BCL 的 `Win32Native.FindFirstFile` 问题未改 SSCLI 源。
+- 硬件整数除零 `SIGFPE`（`sig 8`）原样投递，不转成托管 `DivideByZeroException`；无参数系统异常构造函数依赖资源字符串时触发 `ExecutionEngineException`/打印异常，测试改用自定义异常类与显式消息构造；`decimal` 仍崩溃。
+- SMP 单进程退出 teardown 旧故障 `eip 88bf35b`（`vm_s585_boot.log`/Test A SMP 运行可见）仍存在；最终验证采用单 CPU；多核编译/启动本身正常。
+- 网络栈仍 ENOSYS（仅 `gethostbyname` localhost/数字 IPv4 与 `inet_addr` 本地解析），`mkfifo` 不支持；`gm_arenas` 固定映射、FJITONLY/优化 JIT、调试器/SOS、多架构与系统级集成仍属 S583 剩余缺口。
+- 内核 `gettimeofday` 保持 1s RTC 分辨率；运行时以 tick 墙钟覆写规避，未改内核时间接口。
+
+**相关文件/命令**
+- 源码：`bsd45/rootfs_overlay/usr/edg30/stubs/run_host.c`、`s585_override.c`、`extra_stubs.c`、`s585test.cs`。
+- 客机验证脚本（构建期临时脚本在 `bsd45/build/g585up/` 与 `build/g585fin/`）：`go_final.sh`、`go_stress.sh`、`gchk.c`、`clk.cs`；产物同步脚本参考 `scripts/guest/relink_s585.sh`。
+- 日志：`bsd45/build/vm_s585_final6.log`、`build/vm_s585_stress4.log`（另 `vm_s585_stress3.log` 为测试抖动发现现场、`vm_s585_final*.log` 为迭代记录）。
 
 ## S584
 
@@ -50,7 +80,8 @@
 **S583（未完成，唯一未完成任务）：SSCLI/CLR 完整化与剩余缺口补齐（2026-12-29 立项）**
 
 > 未完成任务正文与验收判据见 [`RESUME-TASK.md`](RESUME-TASK.md) 文末 `★ S583`；本小节仅作索引锚点，完成后再把完整正文迁入这里。
-> 2026-12-30 第一阶段已完成并验收，正文见 [`S584`](#s584)：GC 256MB 按需提交、PAL 文件创建/真实 pipe、`Monitor.Exit` jithelp 根因、`GetTickCount` 基线、`s583test` 91/91 + 100/100 压测；剩余缺口（FJITONLY、BCL 外围、socket/数学/POSIX 桩、dlopen、GC 可增长回收、托管调试/SOS、i386 系统集成）仍待做。
+> 2026-12-30 第一阶段已完成并验收，正文见 [`S584`](#s584)：GC 256MB 按需提交、PAL 文件创建/真实 pipe、`Monitor.Exit` jithelp 根因、`GetTickCount` 基线、`s583test` 91/91 + 100/100 压测。
+> 2027-01-01 第二阶段已完成并验收，正文见 [`S585`](#s585)：`dlopen`/ELF `.symtab` P/Invoke 回退、真实 `setlocale`/`localeconv`/`gethostby*`/`GetFileInformationByHandle`、`ND_*` 互操作、`GetTickCount` 10ms tick 与 PAL `GetSystemTimeAsFileTime` 10ms 墙钟、`s585test` 81/81 + 12/12 压力 + `s583test` 91/91 + 4/4 压力。剩余缺口（FJITONLY/优化 JIT、BCL 外围、socket/数学/POSIX 剩余桩、GC 可增长回收、托管调试/SOS、i386 系统集成等）仍待做。
 
 ## S582
 

@@ -72,8 +72,55 @@ int gethostname(char *name, int len)
     return 0;
 }
 int h_errno = 0;
-void *gethostbyname(const char *name) { (void)name; h_errno = 1; return (void *)0; }
-void *gethostbyaddr(const char *addr, int len, int type) { (void)addr; (void)len; (void)type; h_errno = 1; return (void *)0; }
+unsigned int inet_addr(const char *cp);
+/* S585: BSD45 has no network stack, but resolving the local host and
+ * numeric IPv4 addresses can still work offline (localhost -> 127.0.0.1). */
+struct x_hostent {
+    char *h_name;
+    char **h_aliases;
+    int h_addrtype;
+    int h_length;
+    char **h_addr_list;
+};
+static char x_host_name[] = "localhost";
+static char x_host_addr[4] = { 127, 0, 0, 1 };
+static char *x_host_aliases[1] = { 0 };
+static char *x_host_addrs[2] = { x_host_addr, 0 };
+static struct x_hostent x_host_ent = {
+    x_host_name, x_host_aliases, 2, 4, x_host_addrs
+};
+void *gethostbyname(const char *name)
+{
+    unsigned int a;
+
+    if (name == 0) {
+        h_errno = 1;
+        return (void *)0;
+    }
+    if (strcmp(name, "localhost") == 0) {
+        h_errno = 0;
+        return (void *)&x_host_ent;
+    }
+    a = inet_addr(name);
+    if (a != 0xffffffffu) {
+        *(unsigned int *)x_host_addr = a;
+        h_errno = 0;
+        return (void *)&x_host_ent;
+    }
+    h_errno = 1;
+    return (void *)0;
+}
+void *gethostbyaddr(const char *addr, int len, int type)
+{
+    if (addr != 0 && len == 4 && type == 2 &&
+        (unsigned char)addr[0] == 127 && (unsigned char)addr[1] == 0 &&
+        (unsigned char)addr[2] == 0 && (unsigned char)addr[3] == 1) {
+        h_errno = 0;
+        return (void *)&x_host_ent;
+    }
+    h_errno = 1;
+    return (void *)0;
+}
 unsigned int inet_addr(const char *cp)
 {
     unsigned int parts[4];
@@ -250,11 +297,55 @@ int select(int nfds, void *r, void *w, void *e, void *tv)
 /* ---- remaining unsupported POSIX gaps (documented in S583) ---- */
 /* BSD45 has no mkfifo syscall in its kernel (SYS_mkfifo 132 unimplemented). */
 int mkfifo(const char *path, int mode) { (void)path; (void)mode; errno = 78; return -1; }
+/* BSD45 ATA/JLFS writes are synchronous; there is no dirty write-behind
+ * cache to flush, so sync() is a no-op. */
 void sync(void) {}
-char *setlocale(int category, const char *locale) { (void)category; (void)locale; return (char *)"C"; }
+static char x_c_locale[] = "C";
+char *setlocale(int category, const char *locale)
+{
+    if (category < 0 || category > 5)
+        return (char *)0;
+    if (locale == 0)
+        return x_c_locale;
+    if (locale[0] == 0 || strcmp(locale, "C") == 0 ||
+        strcmp(locale, "POSIX") == 0)
+        return x_c_locale;
+    return (char *)0;
+}
 int toupper(int c) { return (c >= 'a' && c <= 'z') ? c - 32 : c; }
 int isdigit(int c) { return c >= '0' && c <= '9'; }
-void *localeconv(void) { static char zero[32]; return zero; }
+/* C locale struct lconv (layout matches libc/include/locale.h). */
+struct x_lconv {
+    char *decimal_point;
+    char *thousands_sep;
+    char *grouping;
+    char *int_curr_symbol;
+    char *currency_symbol;
+    char *mon_decimal_point;
+    char *mon_thousands_sep;
+    char *mon_grouping;
+    char *positive_sign;
+    char *negative_sign;
+    char int_frac_digits;
+    char frac_digits;
+    char p_cs_precedes;
+    char p_sep_by_space;
+    char n_cs_precedes;
+    char n_sep_by_space;
+    char p_sign_posn;
+    char n_sign_posn;
+};
+void *localeconv(void)
+{
+    static char x_dot[] = ".";
+    static char x_empty[] = "";
+    static struct x_lconv x_lc = {
+        x_dot, x_empty, x_empty, x_empty, x_empty, x_empty,
+        x_empty, x_empty, x_empty, x_empty,
+        127, 127, 127, 127, 127, 127, 127, 127
+    };
+    return (void *)&x_lc;
+}
 
 /* ---- S583: reentrant string/time/env helpers ---- */
 char *strtok_r(char *s, const char *delim, char **save)
@@ -608,9 +699,51 @@ unsigned int GetShortPathNameW(const unsigned short *src, unsigned short *dst,
     return i;
 }
 
+extern int fstat(int fd, void *sb);
+extern void *FILEAcquireFileStruct(void *handle);
+extern void FILEReleaseFileStruct(void *handle, void *file_data);
+extern void SetLastError(unsigned int err);
+/* S585: fill BY_HANDLE_FILE_INFORMATION from the PAL file handle's fd.
+ * PAL's struct _file has HOBJSTRUCT handle_data (12 bytes) at offset 0,
+ * self_addr at 12 and unix_fd at 16.  Guest struct stat (96 bytes) has
+ * st_dev 0, st_ino 4, st_mode 8 (u16), st_nlink 10 (u16), st_size 48 (u64). */
 int GetFileInformationByHandle(void *hFile, void *lpInfo)
 {
-    return 0;
+    void *file_data;
+    unsigned char *info = (unsigned char *)lpInfo;
+    unsigned char sb[96];
+    unsigned int i, mode;
+    unsigned long long sz;
+    int fd;
+
+    if (lpInfo == 0 || hFile == 0)
+        return 0;
+    file_data = FILEAcquireFileStruct(hFile);
+    if (file_data == 0) {
+        SetLastError(6);	/* ERROR_INVALID_HANDLE */
+        return 0;
+    }
+    fd = *(int *)((char *)file_data + 16);
+    if (fstat(fd, sb) != 0) {
+        FILEReleaseFileStruct(hFile, file_data);
+        SetLastError(6);
+        return 0;
+    }
+    FILEReleaseFileStruct(hFile, file_data);
+    for (i = 0; i < 52; i++)
+        info[i] = 0;
+    mode = (unsigned)sb[8] | ((unsigned)sb[9] << 8);
+    *(unsigned int *)(info + 0) =
+        ((mode & 0170000) == 0040000) ? 0x10u : 0x80u;
+    *(unsigned int *)(info + 28) = *(unsigned int *)(sb + 0);
+    sz = (unsigned long long)(*(unsigned int *)(sb + 48)) |
+         ((unsigned long long)(*(unsigned int *)(sb + 52)) << 32);
+    *(unsigned int *)(info + 32) = (unsigned int)(sz >> 32);
+    *(unsigned int *)(info + 36) = (unsigned int)sz;
+    *(unsigned int *)(info + 40) = (unsigned int)sb[10] | ((unsigned)sb[11] << 8);
+    *(unsigned int *)(info + 44) = 0;
+    *(unsigned int *)(info + 48) = *(unsigned int *)(sb + 4);
+    return 1;
 }
 
 /* ---- S583: real double-precision math ---------------------------------- */

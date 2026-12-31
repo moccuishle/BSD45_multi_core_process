@@ -1,6 +1,6 @@
 # BSD45 任务恢复文本（全项目唯一恢复入口）
 
-> ## ★ 当前状态（2026-12-30）：S577–S582、S584（S583 第一阶段）已完成；唯一未完成任务是文末 `### ★ S583`
+> ## ★ 当前状态（2027-01-01）：S577–S582、S584（S583 第一阶段）、S585（S583 第二阶段）已完成；唯一未完成任务是文末 `### ★ S583`
 >
 > **下一阶段任务 [S583（未完成）](TASKDETAILS.md#s583)**：SSCLI/CLR 核心闭环已验收（`hello.exe`/`bcltest.exe`/
 > `csc_wks`/`mscorlib.dll`/100 轮压测），但尚未完整移植：只有 FJIT（无优化 JIT）、BCL 仅 `mscorlib.dll`、
@@ -24,6 +24,14 @@
 > ⑤ `GetTickCount` 改为进程内基线（Win32 语义，不再因 1970 epoch 截断成负值）。
 > 验证：`s583test.exe` **91/91 PASS**、`hello.exe`/`bcltest.exe` 通过、**100/100 轮压力测试通过**（含 10 轮完整 s583test）；
 > 日志 `build/vm_s583_t116.log`、`build/vm_s583_stress.log`；产物已同步 `BSD45_clr.git`（提交 `53e8531`）。正文见 [`TASKDETAILS.md#s584`](TASKDETAILS.md#s584)。
+>
+> **S585 已于 2027-01-01 完成并验收（[S585](TASKDETAILS.md#s585)，S583 第二阶段）**：补齐桩/P/Invoke/时钟与托管回归——
+> 真实 `setlocale`/`localeconv`/`gethostbyname`/`gethostbyaddr`（localhost 与数字 IPv4）/`GetFileInformationByHandle`，
+> palrt `ND_*` 互操作与 `dlopen` 任意库占位 + ELF `.symtab` 回退；`GetTickCount` 改用内核 100Hz tick（10ms），
+> 并覆写 PAL `GetSystemTimeAsFileTime` 提供 10ms 墙钟（解决 `Thread.Sleep`/`Join`/`Timer`/`DateTime.UtcNow` 整秒问题）；
+> 新增 `s585test.cs` **81 项回归全通过**，`s583test.exe` 保持 **91/91**、`hello.exe`（RC=0）/`bcltest.exe`（RC=0）通过；
+> 压力 `s585test` **12/12 轮**、`s583test` **4/4 轮**全通过（轮询 0.5/1.0/…/4.0 分钟）；产物已同步 `BSD45_clr.git`（`2c7203f`）。
+> 正文见 [`TASKDETAILS.md#s585`](TASKDETAILS.md#s585)。
 >
 > **硬约束（保持）**：CLR/`hello.exe` 必须用 BSD45 客机 gdb 调试，内核用 BSD45 `kdb` 调试；
 > 双端多核编译（host 用 P-cores 0-11 / affinity 0xFFF；guest `make -j6`）；本次只走
@@ -65,7 +73,7 @@
    （1.5 GiB）；启动/停止：`vmrun -T ws start <vmx> nogui` / `vmrun -T ws stop <vmx> hard`；
    起 VM 前删 `build\*.lck`、`build\vmware\bsd45\*.lck`。
 
-4. **从哪继续（S577–S582 已完成；唯一未完成任务是 S583）**：S583 的完整任务卡见文末 `### ★ S583` 与
+4. **从哪继续（S577–S582、S584、S585 已完成；唯一未完成任务是 S583）**：S583 的完整任务卡见文末 `### ★ S583` 与
    [`TASKDETAILS.md#s583`](TASKDETAILS.md#s583)；已完成项（含 S576-23/24、S579、S580、S581/S582）一行一个见 §六，
    已封板项见 §五，不要重做。12-29 的 S582 修复与最终验收见 [`TASKDETAILS.md#s582`](TASKDETAILS.md#s582)，
    S581 重建环境见 [`TASKDETAILS.md#s581`](TASKDETAILS.md#s581)。S577 的完整历史正文
@@ -95,7 +103,12 @@
 
 ### 一、当前状态（2026-12-30：S577–S582、S584 已完成，S583 继续但仅剩外围缺口）
 
-- **唯一未完成任务：[S583](TASKDETAILS.md#s583)（SSCLI/CLR 完整化与剩余缺口补齐）**，详见文末 `### ★ S583`；其余 S577–S582 已完成。
+- **唯一未完成任务：[S583](TASKDETAILS.md#s583)（SSCLI/CLR 完整化与剩余缺口补齐）**，详见文末 `### ★ S583`；其余 S577–S582、S584、S585 已完成。
+- 2027-01-01 完成 [S585](TASKDETAILS.md#s585)（S583 第二阶段）：`dlopen` 任意库占位 + ELF `.symtab` P/Invoke 回退；
+  `setlocale`/`localeconv`/`gethostbyname`/`gethostbyaddr`/`GetFileInformationByHandle` 真实实现；`ND_*` 互操作；
+  `GetTickCount` 改 100Hz tick（10ms）+ PAL `GetSystemTimeAsFileTime` 10ms 墙钟覆写；`s585test.cs` 81 项回归；
+  验证 `s583test` 91/91、`s585test` 81/81、`hello.exe`/`bcltest.exe` RC=0，`s585test` 12/12 轮、`s583test` 4/4 轮压力通过；
+  产物同步 `BSD45_clr.git` `2c7203f`。
 - 最新完成里程碑 [S582](TASKDETAILS.md#s582)（2026-12-29）：
   ① 修复 pipe `poll` 等待信用泄漏（TCB `t_piperw` 等待信用未归还，64 个管道槽耗尽后 `hello.exe` 启动失败）；
   ② 修复压力测试间歇 hang 根因——guest libc Caltech `malloc` 无锁，并发 `calloc`（worker EDG 异常状态）
@@ -189,6 +202,7 @@ bash tools/check-x86-coupling.sh   # 必须 9 项 PASS / coupling gate: OK
 
 **近期已完成（2026-12-15 ~ 2026-12-30）**
 
+- [S585](TASKDETAILS.md#s585) — S583 第二阶段：桩/PInvoke/时钟与 S585 回归集（2027-01-01）：`dlopen` 任意库占位 + ELF `.symtab` 回退；`setlocale`/`localeconv`/`gethostbyname`/`gethostbyaddr`/`GetFileInformationByHandle` 真实实现；`ND_*` 互操作；`GetTickCount` 100Hz tick（10ms）与 PAL `GetSystemTimeAsFileTime` 10ms 墙钟覆写（解决 Sleep/Join/Timer/DateTime 整秒分辨率）；新增 `s585test.cs` 81 项；验证 `s583test` 91/91、`s585test` 81/81、hello/bcltest RC=0、压力 S585 12/12 轮 + S583 4/4 轮（2027-01-01）
 - [S584](TASKDETAILS.md#s584) — S583 第一阶段：PAL/CLR 同步与回归修复（2026-12-30）：GC `LHEAP_ALLOC` 256MB + PAL arena 按需 `VirtualAlloc(MEM_COMMIT)`；PAL `CreateFileA(CREATE_ALWAYS)` 子目录 EXDEV 回退 `open(O_CREAT|O_TRUNC)`；PAL 线程唤醒改真实 `pipe()` + `THREADWritePipe`；`jithelp.s` `MonExitRetry` `cmpxchg` 目标 `0(%ecx)`→`0(%edx)` 修复 `Monitor.Exit` 死循环；`time.c` `GetTickCount` 进程内基线；验证 `s583test.exe` 91/91 PASS、`hello.exe`/`bcltest.exe` PASS、100/100 轮压测通过，产物同步 `BSD45_clr.git` `53e8531`（2026-12-30）
 - [S582](TASKDETAILS.md#s582) — CLR 多线程启动压力 hang 根因与 pipe poll 信用泄漏修复（2026-12-29）：`vfs_pipe.c` 新增 `pipe_tcb_wait_cancel()` 退还 TCB `rwait/wwait`、`pipe_wait_cancel()` 扫描全部 TCB、`thread_exit_current()` 调用；快照离线解析定位 `0x09001700` 同时被 worker EDG 异常状态 `calloc(1,0x10)` 与主线程 `MUTEX_HANDLE_OBJECT` 分配，根因是 guest libc Caltech `malloc` 无锁并发重复分配；`malloc.c` 新增 `malloc_lock` 原子 xchg 自旋锁（争用 `pthread_yield()`）并重编 `libc.a`/客机重链 `runtime_wks`；清理 `kthread_trace` 后重建干净内核 436,276 B/ISO 143,798,272 B；验证 `hello.exe` `Hello from BSD45 C#`（RC=0）、`bcltest.exe` `BCLTEST done fc=3`（RC=0）、traced 与干净内核各 100/100 轮压测通过（2026-12-29）
 - [S581](TASKDETAILS.md#s581) — 新机器从零重建环境 + 12-28 WIP 改动验证（2026-12-29）：仅 P-cores（affinity `0xFFF`）跑 host `build_all_pcores.ps1 -Jobs 6`、guest `run_w99.sh`/`build_wave3.sh`/`link_csc.sh`/`test_csc.sh` 全量重建 `/mnt/tmp/runtime_wks`；验证 `eh_tls.c` 异常栈修剪、`JIT_EndCatch`、`libc_sys.c` `fcntl` vararg、`run_host.c` 符号回退、`vm_send_file.py` 节流；保存 `runtime_wks_s581`，`hello.exe`/`bcltest.exe` 通过（2026-12-29）

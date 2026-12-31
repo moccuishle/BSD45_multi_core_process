@@ -130,6 +130,10 @@ function Patch-PalSource([string]$rel, [string]$old, [string]$new, [string]$why)
     if (!(Test-Path -LiteralPath $p)) { throw "patch target missing: $rel" }
     $t = Get-Content -LiteralPath $p -Raw
     if ($t.IndexOf($old, [StringComparison]::Ordinal) -lt 0) {
+        if ($t.IndexOf($new, [StringComparison]::Ordinal) -ge 0) {
+            Write-Host "already patched: $rel ($why)"
+            return
+        }
         throw "patch anchor not found in ${rel}: $why"
     }
     $helperPath = $p
@@ -344,6 +348,11 @@ Patch-PalSource "unix\init\pal.c" `"/tmp/.rotor-pal-%ld-%ld-%ld`" `"/mnt/tmp/.ro
 # "Could not create a blocking pipe").  Skip the mkfifo and let the open
 # below create a regular file with O_CREAT; the blocking pipe is only used
 # by SuspendThread/ResumeThread, which the compiler workload never calls.
+$threadSrc = Get-Content -LiteralPath (Join-Path $Out "unix\thread\thread.c") -Raw
+if ($threadSrc.IndexOf("if (pipe(fds) == -1)", [StringComparison]::Ordinal) -ge 0) {
+    # S584: thread.c now creates a real kernel pipe() for the blocking pipe.
+    Write-Host "already patched: unix\thread\thread.c (real pipe blocking pipe)"
+} else {
 $oldMk = "    if ( mkfifo(PipeFilename, S_IRWXU ) == -1 )`n"
 $newMk = ("    /* BSD45: no FIFO support; regular file created by open() below */`n" +
     "    if ( 0 && mkfifo(PipeFilename, S_IRWXU ) == -1 )`n")
@@ -353,6 +362,7 @@ $oldOp = "    pipe = open(PipeFilename, O_RDWR | O_NONBLOCK);`n"
 $newOp = "    pipe = open(PipeFilename, O_RDWR | O_CREAT | O_NONBLOCK, 0600);`n"
 Patch-PalSource "unix\thread\thread.c" $oldOp $newOp `
     'no FIFO: regular file for the blocking pipe'
+}
 
 # (12) S576-20: JLFS media carries no execute bits (every file reads 0100644),
 # so UTIL_IsExecuteBitsSet() rejected /mnt/tmp/csc_wks and INIT_FindEXEPath()

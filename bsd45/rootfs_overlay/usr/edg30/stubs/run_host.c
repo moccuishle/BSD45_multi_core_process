@@ -391,14 +391,14 @@ static char *dl_last_error = "dynamic loading is not supported on BSD45";
 
 void *dlopen(const char *file, int mode)
 {
+    /* S585: every native library on BSD45 is statically linked into
+     * runtime_wks, so any requested name (libc.so.6, custom P/Invoke
+     * names, ...) is served by the same ELF .symtab fallback in dlsym().
+     * Return a placeholder handle and let dlsym decide whether the symbol
+     * exists. */
     (void)mode;
-    if (file == 0)
-        return (void *)1;
-    if (host_endswith(file, "librotor_pal.so") ||
-        host_endswith(file, "librotor_palrt.so") ||
-        host_endswith(file, "libsscoree.so"))
-        return (void *)1;
-    return 0;
+    (void)file;
+    return (void *)1;
 }
 
 int dlclose(void *handle)
@@ -572,6 +572,94 @@ void *dlsym(void *handle, const char *name)
 {
     (void)handle;
     return host_static_pal_lookup(name);
+}
+
+/* S585: guest gettimeofday() only has whole-second RTC resolution, which
+ * breaks PAL GetTickCount() users such as PollBlockingPipe short timeouts.
+ * Use the 100 Hz kernel tick counter (syscall 430) for a 10ms ms clock. */
+extern int __syscall0(int n);
+extern int __syscall2(int n, int a, int b);
+extern void *memcpy(void *dst, const void *src, unsigned int n);
+
+unsigned int GetTickCount(void)
+{
+    return (unsigned int)__syscall0(430) * 10u;
+}
+
+struct s585_timeval { int tv_sec; int tv_usec; };
+
+/* S585: the kernel RTC only supplies whole seconds (tv_usec=0), so
+ * DateTime.UtcNow/GetSystemTimeAsFileTime had 1s granularity.  Anchor the
+ * epoch second once and advance from the 100 Hz tick counter (syscall 430),
+ * giving a monotonic 10ms wall clock.  Override the PAL export (run_host.o
+ * is linked after librotor_pal.a; a libc gettimeofday override would lose
+ * because gcc appends libc.a after user objects). */
+void GetSystemTimeAsFileTime(unsigned int *ft)
+{
+    static int inited;
+    static int base_sec;
+    static unsigned int base_tick;
+    struct s585_timeval rt;
+    unsigned int dt, sec, usec;
+    unsigned long long t;
+
+    if (!inited) {
+        rt.tv_sec = 0;
+        rt.tv_usec = 0;
+        __syscall2(116, (int)&rt, 0);
+        base_sec = rt.tv_sec;
+        base_tick = (unsigned int)__syscall0(430);
+        inited = 1;
+    }
+    dt = (unsigned int)__syscall0(430) - base_tick;
+    sec = (unsigned int)base_sec + dt / 100u;
+    usec = (dt % 100u) * 10000u;
+    t = ((unsigned long long)sec + 11644473600ULL) * 10000000ULL
+        + (unsigned long long)usec * 10ULL;
+    ft[0] = (unsigned int)t;
+    ft[1] = (unsigned int)(t >> 32);
+}
+
+/* S585: palrt/sscoree interop helpers used by Marshal Read/Write APIs. */
+int ND_RU1(void *psrc, int ofs)
+{
+    return (int)*(unsigned char *)((char *)psrc + ofs);
+}
+int ND_RI2(void *psrc, int ofs)
+{
+    return (int)*(short *)((char *)psrc + ofs);
+}
+int ND_RI4(void *psrc, int ofs)
+{
+    return *(int *)((char *)psrc + ofs);
+}
+long long ND_RI8(void *psrc, int ofs)
+{
+    return *(long long *)((char *)psrc + ofs);
+}
+void ND_WU1(void *psrc, int ofs, int val)
+{
+    *(unsigned char *)((char *)psrc + ofs) = (unsigned char)val;
+}
+void ND_WI2(void *psrc, int ofs, int val)
+{
+    *(short *)((char *)psrc + ofs) = (short)val;
+}
+void ND_WI4(void *psrc, int ofs, int val)
+{
+    *(int *)((char *)psrc + ofs) = val;
+}
+void ND_WI8(void *psrc, int ofs, long long val)
+{
+    *(long long *)((char *)psrc + ofs) = val;
+}
+void ND_CopyObjSrc(void *src, int ofs, void *dst, int cb)
+{
+    memcpy(dst, (char *)src + ofs, (unsigned)cb);
+}
+void ND_CopyObjDst(void *src, void *dst, int ofs, int cb)
+{
+    memcpy((char *)dst + ofs, src, (unsigned)cb);
 }
 
 extern int chmod(const char *path, int mode);
