@@ -47,7 +47,6 @@
 
 #include <vm/vm.h>
 
-extern	vm_map_t mb_map;
 struct	mbuf *mbutl;
 char	*mclrefcnt;
 
@@ -59,50 +58,25 @@ mbinit()
 	int s;
 
 	s = splimp();
-	if (m_clalloc(max(4096/CLBYTES, 1), M_DONTWAIT) == 0)
-		goto bad;
+	if (net_mbuf_pool_init() != 0) {
+		splx(s);
+		panic("mbinit");
+	}
 	splx(s);
-	return;
-bad:
-	panic("mbinit");
 }
 
 /*
- * Allocate some number of mbuf clusters
- * and place on cluster free list.
- * Must be called at splimp.
+ * Clusters are preallocated in the fixed KVA_NET arena by
+ * net_mbuf_pool_init(); there is no kmem map to extend.
  */
-/* ARGSUSED */
-/* 中文：分配 ncl 个 mbuf 簇并挂入簇空闲链表（须在 splimp 下调用） */
-/* EN: Allocate ncl mbuf clusters and place them on the free list (must be called at splimp) */
 int
 m_clalloc(ncl, nowait)
 	register int ncl;
 	int nowait;
 {
-	static int logged;
-	register caddr_t p;
-	register int i;
-	int npg;
-
-	npg = ncl * CLSIZE;
-	p = (caddr_t)kmem_malloc(mb_map, ctob(npg), !nowait);
-	if (p == NULL) {
-		if (logged == 0) {
-			logged++;
-			log(LOG_ERR, "mb_map full\n");
-		}
-		return (0);
-	}
-	ncl = ncl * CLBYTES / MCLBYTES;
-	for (i = 0; i < ncl; i++) {
-		((union mcluster *)p)->mcl_next = mclfree;
-		mclfree = (union mcluster *)p;
-		p += MCLBYTES;
-		mbstat.m_clfree++;
-	}
-	mbstat.m_clusters += ncl;
-	return (1);
+	(void)ncl;
+	(void)nowait;
+	return (net_mbuf_pool_init() == 0 ? 1 : 0);
 }
 
 /*

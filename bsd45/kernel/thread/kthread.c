@@ -296,8 +296,9 @@ static struct kthread *
 rq_pop(void)
 {
 	struct kthread *t;
+	unsigned flags;
 
-	qspin_lock(&rq_lock);
+	flags = qspin_lock_irqsave(&rq_lock);
 	t = rq_head;
 	if (t != 0) {
 		rq_head = t->t_rqnext;
@@ -308,7 +309,7 @@ rq_pop(void)
 		if (t->t_proc != 0 && t->t_proc->uk_rq_threads > 0)
 			t->t_proc->uk_rq_threads--;
 	}
-	qspin_unlock(&rq_lock);
+	qspin_unlock_irqrestore(&rq_lock, flags);
 	return (t);
 }
 
@@ -316,12 +317,13 @@ rq_pop(void)
 static void
 rq_enqueue(struct kthread *t)
 {
+	unsigned flags;
 
 	if (t == 0)
 		return;
-	qspin_lock(&rq_lock);
+	flags = qspin_lock_irqsave(&rq_lock);
 	if (t->t_onrq) {
-		qspin_unlock(&rq_lock);
+		qspin_unlock_irqrestore(&rq_lock, flags);
 		return;
 	}
 	t->t_rqnext = 0;
@@ -333,7 +335,7 @@ rq_enqueue(struct kthread *t)
 	rq_tail = t;
 	if (t->t_proc != 0)
 		t->t_proc->uk_rq_threads++;
-	qspin_unlock(&rq_lock);
+	qspin_unlock_irqrestore(&rq_lock, flags);
 }
 
 /* EN: Remove a TCB from the run queue by walking with a predecessor pointer. */
@@ -341,12 +343,13 @@ static void
 rq_dequeue(struct kthread *t)
 {
 	struct kthread *p, *prev = 0;
+	unsigned flags;
 
 	if (t == 0)
 		return;
-	qspin_lock(&rq_lock);
+	flags = qspin_lock_irqsave(&rq_lock);
 	if (!t->t_onrq) {
-		qspin_unlock(&rq_lock);
+		qspin_unlock_irqrestore(&rq_lock, flags);
 		return;
 	}
 	for (p = rq_head; p != 0; prev = p, p = p->t_rqnext) {
@@ -364,7 +367,7 @@ rq_dequeue(struct kthread *t)
 	t->t_onrq = 0;
 	if (t->t_proc != 0 && t->t_proc->uk_rq_threads > 0)
 		t->t_proc->uk_rq_threads--;
-	qspin_unlock(&rq_lock);
+	qspin_unlock_irqrestore(&rq_lock, flags);
 }
 
 /* 中文：内核线程入口跳板，调用线程的实际入口函数并在返回后退出线程 */

@@ -2,6 +2,7 @@
  * kern_sig.c - split out of kernel/sys/usermode.c (S534).
  * 由 usermode.c 按 4.5BSD 模块拆分，逻辑与拆分前逐行等价。
  */
+#include <net_hooks.h>
 #include <sys/um_private.h>
 extern int bsd45_dbg_verbose;
 
@@ -95,6 +96,7 @@ sig_send(struct process *p, int sig)
 		 * pipe_wake_reader_locked()，这里不退计数，rwait 就只增不减。
 		 */
 		pipe_wait_cancel(p);
+		net_wait_cancel_proc(p);
 		proc_wake(p);
 		tf_ret(&p->uk_regs) = (unsigned)-EINTR;
 	}

@@ -96,7 +96,7 @@ function Prepare-Headers {
         if ($prev.Trim() -eq $newest.LastWriteTimeUtc.Ticks.ToString()) { return }
     }
     Write-Step "preparing libc header view"
-    New-Item -ItemType Directory -Force -Path "$incu\sys", "$incu\machine", "$incu\net" | Out-Null
+    New-Item -ItemType Directory -Force -Path "$incu\sys", "$incu\machine", "$incu\net", "$incu\netinet", "$incu\arpa" | Out-Null
     Get-ChildItem $incs -File -Filter *.h | Copy-Item -Destination $incu -Force
     Get-ChildItem (Join-Path $incs "sys") -File -Filter *.h | ForEach-Object {
         $dst = Join-Path $incu $_.Name
@@ -109,6 +109,8 @@ function Prepare-Headers {
     # i386 ??? hp300 ???
     Get-ChildItem (Join-Path $incs "machine\$mach") -File -Filter *.h | Copy-Item -Destination "$incu\machine" -Force
     Get-ChildItem (Join-Path $incs "net") -File -Filter *.h | Copy-Item -Destination "$incu\net" -Force
+    Get-ChildItem (Join-Path $incs "netinet") -File -Filter *.h | Copy-Item -Destination "$incu\netinet" -Force
+    Get-ChildItem (Join-Path $incs "arpa") -File -Filter *.h | Copy-Item -Destination "$incu\arpa" -Force
     if ($Arch -ne "amd64") {
         Copy-Item (Join-Path $incs "machine\hp300\ansi.h") "$incu\machine\ansi.h" -Force
         Copy-Item (Join-Path $incs "machine\hp300\limits.h") "$incu\machine\limits.h" -Force
@@ -232,6 +234,7 @@ foreach ($af in $asmSrcs) {
 Write-Step "port glue"
 $glueItems = @(
     @{ Src = (Join-Path $ws "libc\src\libc_sys.c");      Out = "$obj\libc_sys.o";      Extra = @() }
+    @{ Src = (Join-Path $ws "libc\src\socket_sys.c");    Out = "$obj\lc_socket.o";     Extra = @() }
     @{ Src = (Join-Path $ws "libc\src\pthread.c");       Out = "$obj\pthread_lib.o";   Extra = @() }
     # S551: no dtoa.c shim any more - the real 4.4BSD strtod.c carries
     # __dtoa, and a second definition would collide at link time.
@@ -253,7 +256,7 @@ $libc_files = @(
     "stdlib\strtoul.c","stdlib\malloc.c","stdlib\strtod.c",
     "stdlib\calloc.c","stdlib\exit.c","stdlib\atexit.c","stdlib\getenv.c",
     "stdlib\qsort.c","stdlib\abs.c","stdlib\div.c","stdlib\ldiv.c","stdlib\rand.c",
-    "stdlib\abort.c","stdlib\getopt.c","gen\setmode.c","gen\wait3.c","gen\exec.c",
+    "stdlib\abort.c","stdlib\getopt.c","gen\setmode.c","gen\wait3.c","gen\waitpid.c","gen\exec.c",
     "stdio\findfp.c","stdio\flags.c","stdio\fclose.c","stdio\fopen.c",
     "stdio\fprintf.c","stdio\fgets.c","stdio\fputs.c","stdio\fread.c",
     "stdio\fwrite.c","stdio\fputc.c","stdio\putc.c","stdio\putchar.c",
@@ -539,7 +542,7 @@ if ($Target -eq "sh") {
     # S438: compile them all in one parallel batch first, then link - the link
     # step is a fraction of a second and does not parallelise well.
     # ?????????????????????????????????????
-    $tools = @("echo", "ls", "cat", "mkdir", "rmdir", "kill", "sleep", "rm", "cp", "mv", "wc", "grep", "head", "tail", "df", "mount", "ps", "uname", "kdebug", "true", "false", "date", "vmstat", "mmaptest", "vmlife", "pglife", "subtest", "pthread", "schedtest", "pthpreempt", "pthmain", "aiotest", "rdstress", "uring", "spin", "cowtest", "crash", "badptr", "ipctest", "proctest", "fdbench", "cpubench", "mkfs.jlfs")
+    $tools = @("echo", "ls", "cat", "mkdir", "rmdir", "kill", "sleep", "rm", "cp", "mv", "wc", "grep", "head", "tail", "df", "mount", "ps", "uname", "kdebug", "true", "false", "date", "vmstat", "mmaptest", "vmlife", "pglife", "subtest", "pthread", "schedtest", "pthpreempt", "pthmain", "aiotest", "rdstress", "uring", "spin", "cowtest", "crash", "badptr", "ipctest", "proctest", "fdbench", "cpubench", "mkfs.jlfs", "nettest", "nettest2", "netstress")
     $toolItems = @()
     foreach ($tool in $tools) {
         $toolItems += @{ Src = (Join-Path $ws "libexec\$tool.c"); Out = "$obj\$tool.o"; Extra = @() }

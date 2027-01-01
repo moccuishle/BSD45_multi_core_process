@@ -1,6 +1,6 @@
 # BSD45 任务恢复文本（全项目唯一恢复入口）
 
-> ## ★ 当前状态（2027-01-02）：S577–S582、S584（S583 第一阶段）、S585（S583 第二阶段）、S586（S583 第三阶段）、S587（S583 第四阶段）已完成；唯一未完成任务是文末 `### ★ S583`
+> ## ★ 当前状态（2027-01-02）：S577–S582、S584（S583 第一阶段）、S585（S583 第二阶段）、S586（S583 第三阶段）、S587（S583 第四阶段）、S588/S589（S583 第五阶段）已完成；唯一未完成任务是文末 `### ★ S583`
 >
 > **下一阶段任务 [S583（未完成）](TASKDETAILS.md#s583)**：SSCLI/CLR 核心闭环已验收（`hello.exe`/`bcltest.exe`/
 > `csc_wks`/`mscorlib.dll`/100 轮压测），但尚未完整移植：只有 FJIT（无优化 JIT）、BCL 仅 `mscorlib.dll`、
@@ -50,6 +50,21 @@
 > 空引用）无法被托管 `catch` 捕获而是进程退出 84；托管 IL `throw`（同方法/跨方法）与嵌套 `finally` 正常。
 > 产物已同步 `BSD45_clr.git`（`1c9443d..3352e62`）。
 > 正文见 [`TASKDETAILS.md#s587`](TASKDETAILS.md#s587)。
+>
+> **S588 已于 2027-01-02 完成并验收（[S588](TASKDETAILS.md#s588)，S583 第五阶段）**：接入 4.4BSD-Lite2 回环网络栈
+> （lo0 127.0.0.1、socket syscalls 471..485、sock_wait 483、fd_poll/select 470；修复 `tcp_input.c` `sowwakeup` 唤醒与
+> 单核无就绪线程 idle 等待）；客机 libc `socket_sys.c` + `nettest`/`netstress`（4 worker×6 轮 TCP 32KB+UDP 1500B）；
+> ISO 内 netstress 改短为 `/bin/NETSTR.ELF` 后重跑压力测试，SMP/单核均 `NETSTRESS PASS`、`NETTEST PASS`；
+> CLR 侧 `extra_stubs.c` 移除 ENOSYS socket 桩，`runtime_wks` 追加客机 libc `lc_socket.o` 重链，P/Invoke socket/select
+> 走真实实现，新增 `s588test.cs` **20/20 PASS**，全套回归 `s586`13/13、`s587`75/75、`s585`81/81、`s583`91/91、
+> `hello`/`bcltest` RC=0；产物同步 `BSD45_clr.git`（`6c13fda`）。正文见 [`TASKDETAILS.md#s588`](TASKDETAILS.md#s588)。
+>
+> **S589 已于 2027-01-02 完成并验收（[S589](TASKDETAILS.md#s589)，S583 第五阶段网络加固）**：内核新增多 fd 阻塞等待
+> syscall 486（`net_sock_wait_multi`，按 TCB 组清理 waiter）与 `fd_poll`(470) 超时参数；客机 libc `socket_sys.c`
+> 新增 `select()/poll()`（多 socket 真阻塞、pipe 回退）；`netstress` 加长为 6 worker × 10 轮逐轮进度；
+> 新增 `nettest2.c`（34 项：多 fd select/poll、阻塞唤醒/超时、TCP select、非阻塞 connect+SO_ERROR、
+> ECONNREFUSED、TIME_WAIT 复用、fd 上限）单核与 SMP 均 `NETTEST PASS`/`NETTEST2 PASS`/`NETSTRESS PASS`；
+> 单核 CLR `S588TEST 20/20`，产物同步 `BSD45_clr.git`（`e3dcea7`）。正文见 [`TASKDETAILS.md#s589`](TASKDETAILS.md#s589)。
 >
 > **硬约束（保持）**：CLR/`hello.exe` 必须用 BSD45 客机 gdb 调试，内核用 BSD45 `kdb` 调试；
 > 双端多核编译（host 用 P-cores 0-11 / affinity 0xFFF；guest `make -j6`）；本次只走
@@ -228,6 +243,8 @@ bash tools/check-x86-coupling.sh   # 必须 9 项 PASS / coupling gate: OK
 
 **近期已完成（2026-12-15 ~ 2027-01-02）**
 
+- [S589](TASKDETAILS.md#s589) — S583 第五阶段网络加固（2027-01-02）：内核多 fd 阻塞 syscall 486 + `fd_poll` 超时 + waiter 组清理；客机 libc `select()/poll()`；`netstress` 6 worker×10 轮逐轮进度；新增 `nettest2` 34 项（多 fd select/poll、阻塞唤醒/超时、非阻塞 connect+SO_ERROR、ECONNREFUSED、TIME_WAIT 复用、fd 上限）单核/SMP 全 PASS；CLR 新 `lc_socket.o` 重链 `runtime_wks` 且 `s588test` 20/20；产物 `BSD45_clr.git` `e3dcea7`
+- [S588](TASKDETAILS.md#s588) — S583 第五阶段：回环网络栈接入 + CLR socket/select 打通（2027-01-02）：内核修复 `tcp_input` `sowwakeup` 唤醒、单核 idle、`net_sock_wait_ex`/`fd_poll`；客机 libc `socket_sys.c` + `nettest`/`netstress`；ISO 内 netstress 文件名改短为 `/bin/NETSTR.ELF` 后重跑 SMP/单核均 `NETSTRESS PASS`；CLR `extra_stubs.c` 删 ENOSYS socket 桩 + `runtime_wks` 追加 `lc_socket.o` 重链，新增 `s588test` 20/20，全回归 `s586`13/13、`s587`75/75、`s585`81/81、`s583`91/91、hello/bcltest RC=0；产物 `BSD45_clr.git` `6c13fda`
 - [S587](TASKDETAILS.md#s587) — S583 第四阶段：移除 FJIT JITM 诊断打印 + 恢复 /sscli 源码树 + s587test 扩展回归（2027-01-02）：删除 `fjitcompiler.cpp` JITM 打印，客机重编 `fjitcompiler.o` 重链；新增 `s587test.cs` 75 项（泛型/反射/委托/线程/IO/Math/异常/字符串/GC）全通过；全回归 `s586`13/13、`s585`81/81、`s583`91/91、hello/bcltest RC=0 且 `JITM=0`；新发现限制：原生 helper/FCALL 异常无法被 catch（退出 84）
 - [S586](TASKDETAILS.md#s586) — S583 第三阶段：NDirect 通用桩栈清理修复 + BCL Directory 恢复（2027-01-02）：`asmhelpers.s` 补 `add $12/$28/$36,%esp`；`patch_cee_partial.py` 二进制补丁 `cee_partial.o` 三符号 `ret`→`ret 12/28/36` 并重链 `runtime_wks`；新增 `s586test.cs` 13 项（SafeHandle P/Invoke + Directory）全通过；`hello`/`bcltest` RC=0、`s585test` 81/81、`s583test` 91/91；新机器全量重建 + `bsd45_clr` 恢复；产物 `BSD45_clr.git` `1c9443d`
 - [S585](TASKDETAILS.md#s585) — S583 第二阶段：桩/PInvoke/时钟与 S585 回归集（2027-01-01）：`dlopen` 任意库占位 + ELF `.symtab` 回退；`setlocale`/`localeconv`/`gethostbyname`/`gethostbyaddr`/`GetFileInformationByHandle` 真实实现；`ND_*` 互操作；`GetTickCount` 100Hz tick（10ms）与 PAL `GetSystemTimeAsFileTime` 10ms 墙钟覆写（解决 Sleep/Join/Timer/DateTime 整秒分辨率）；新增 `s585test.cs` 81 项；验证 `s583test` 91/91、`s585test` 81/81、hello/bcltest RC=0、压力 S585 12/12 轮 + S583 4/4 轮（2027-01-01）

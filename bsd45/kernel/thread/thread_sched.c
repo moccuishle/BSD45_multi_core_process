@@ -1413,7 +1413,13 @@ proc_sched(void)
 		 * S413：开 SMP 后空闲核要留在循环里——随时可能有被唤醒的线程归它领，
 		 * BSP 自己也可能又有活。hlt 前开中断，下一个 tick/IPI 会把它叫回来。
 		 */
-		if (smp_enabled) {
+		/*
+		 * BSD45: an idle CPU is also normal in single-core mode when
+		 * kernel threads (net/aio/softirq) are alive and waiting for
+		 * an interrupt/timer, so keep the machine idling instead of
+		 * treating it as a fatal no-runnable deadlock.
+		 */
+		if (smp_enabled || kthread_count() > 0) {
 			/*
 			 * S425: park on the kernel directory.  An idle CPU has
 			 * no user thread, and leaving a process PD in CR3 both

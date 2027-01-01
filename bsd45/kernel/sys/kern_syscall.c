@@ -2,6 +2,7 @@
  * kern_syscall.c - split out of kernel/sys/usermode.c (S534).
  * 由 usermode.c 按 4.5BSD 模块拆分，逻辑与拆分前逐行等价。
  */
+#include <net_hooks.h>
 #include <sys/um_private.h>
 #include <ata.h>
 extern int bsd45_dbg_verbose;
@@ -39,6 +40,13 @@ int
 bsd45_syscall(struct sysregs *r)
 {
 	unsigned n = tf_sysno(r);
+
+	if (net_syscall_is_net(n)) {
+		net_syscall_dispatch(n, r);
+		if (cur != 0)
+			sig_deliver(cur, r);
+		return (0);
+	}
 
 	switch (n) {
 	case 430:			/* getticks(): PIT ticks since boot */
@@ -83,6 +91,12 @@ bsd45_syscall(struct sysregs *r)
 		}
 		if (fd >= NFD) {
 			tf_ret(r) = (unsigned)-EBADF;
+			break;
+		}
+		if (cur->uk_fds[fd].used &&
+		    cur->uk_fds[fd].type == FD_SOCKET) {
+			tf_ret(r) = (unsigned)net_socket_rw((int)fd,
+			    (void *)buf, (int)len, 1);
 			break;
 		}
 		if (cur->uk_fds[fd].used && cur->uk_fds[fd].vp != 0) {
@@ -263,6 +277,11 @@ bsd45_syscall(struct sysregs *r)
 		}
 		if (fd >= NFD || !cur->uk_fds[fd].used) {
 			tf_ret(r) = (unsigned)-EBADF;
+			break;
+		}
+		if (cur->uk_fds[fd].type == FD_SOCKET) {
+			tf_ret(r) = (unsigned)net_socket_rw((int)fd,
+			    (void *)buf, (int)len, 0);
 			break;
 		}
 		if (cur->uk_fds[fd].type == FD_NULL) {
@@ -1406,6 +1425,9 @@ bsd45_syscall(struct sysregs *r)
 			    cur->uk_fds[newfd].pipeidx >= 0)
 				pipe_addref(&pipes[cur->uk_fds[newfd].pipeidx],
 				    cur->uk_fds[newfd].rw);
+			if (cur->uk_fds[newfd].type == FD_SOCKET &&
+			    cur->uk_fds[newfd].sockidx >= 0)
+				net_socket_addref(cur->uk_fds[newfd].sockidx);
 			qspin_unlock(fd_slot_lock(cur, newfd));
 			qspin_unlock(fd_slot_lock(cur, fd));
 			qspin_unlock(fd_lock_of(cur));
@@ -1484,6 +1506,9 @@ bsd45_syscall(struct sysregs *r)
 		if (cur->uk_fds[to].type == FD_PIPE && cur->uk_fds[to].pipeidx >= 0)
 			pipe_addref(&pipes[cur->uk_fds[to].pipeidx],
 			    cur->uk_fds[to].rw);
+		if (cur->uk_fds[to].type == FD_SOCKET &&
+		    cur->uk_fds[to].sockidx >= 0)
+			net_socket_addref(cur->uk_fds[to].sockidx);
 		qspin_unlock(fd_slot_lock(cur, to));
 		qspin_unlock(fd_slot_lock(cur, from));
 		qspin_unlock(fd_lock_of(cur));
@@ -1598,6 +1623,9 @@ bsd45_syscall(struct sysregs *r)
 		if (cur->uk_fds[to].type == FD_PIPE && cur->uk_fds[to].pipeidx >= 0)
 			pipe_addref(&pipes[cur->uk_fds[to].pipeidx],
 			    cur->uk_fds[to].rw);
+		if (cur->uk_fds[to].type == FD_SOCKET &&
+		    cur->uk_fds[to].sockidx >= 0)
+			net_socket_addref(cur->uk_fds[to].sockidx);
 		qspin_unlock(fd_slot_lock(cur, to));
 		qspin_unlock(fd_slot_lock(cur, from));
 		qspin_unlock(fd_lock_of(cur));
@@ -1836,7 +1864,7 @@ bsd45_syscall(struct sysregs *r)
 	}
 
 	/* ---- S577: fd readiness poll (select/poll backend) ------------ */
-	case 470: {			/* fd_poll(fd, rw, block) */
+	case 470: {			/* fd_poll(fd, rw, block[, timeout_ticks]) */
 		int fd = (int)tf_arg1(r), rw = (int)tf_arg2(r);
 		int block = (int)tf_arg3(r), pidx;
 		struct kfd *fp;
@@ -1852,6 +1880,27 @@ bsd45_syscall(struct sysregs *r)
 			tf_ret(r) = (unsigned)-EBADF;
 			break;
 		}
+		if (fp->type == FD_SOCKET) {
+			int ev = (rw == 1) ? 1 : 2;
+			int rr, timeout = 0;
+
+			if (block) {
+				timeout = (int)tf_arg4(r);
+				if (timeout == 0)
+					timeout = -1;
+				if (timeout < -1)
+					timeout = -1;
+			}
+			qspin_unlock(fd_slot_lock(cur, fd));
+			rr = net_sock_wait_ex(fd, (unsigned)ev, timeout, r, 1);
+			if (rr == 0)
+				tf_ret(r) = 1;
+			else if (rr == -EWOULDBLOCK || rr == -ETIMEDOUT)
+				tf_ret(r) = 0;
+			else
+				tf_ret(r) = (unsigned)rr;
+			break;
+		}
 		if (fp->type != FD_PIPE) {
 			qspin_unlock(fd_slot_lock(cur, fd));
 			tf_ret(r) = 1;	/* regular files/devices are ready */
@@ -1864,6 +1913,23 @@ bsd45_syscall(struct sysregs *r)
 			break;
 		}
 		tf_ret(r) = (unsigned)pipe_poll(pidx, rw, block, r);
+		break;
+	}
+	case 486: {			/* net_poll_wait(fds_events, n, timeout_ticks) */
+		unsigned int fe[64];
+		int n = (int)tf_arg2(r), timeout = (int)tf_arg3(r);
+
+		if (n <= 0 || n > 64 || timeout < -1) {
+			tf_ret(r) = (unsigned)-EINVAL;
+			break;
+		}
+		if (!user_ok(tf_arg1(r), (unsigned)(n * sizeof(unsigned int))) ||
+		    ucopyin((void *)tf_arg1(r), fe,
+		    (unsigned)(n * sizeof(unsigned int))) != 0) {
+			tf_ret(r) = (unsigned)-EFAULT;
+			break;
+		}
+		tf_ret(r) = (unsigned)net_sock_wait_multi(fe, n, timeout, r);
 		break;
 	}
 

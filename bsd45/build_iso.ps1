@@ -38,7 +38,11 @@ $MKISO = Get-Mkisofs
 $isodir = Join-Path $bld "isodir"
 if (!$Kernel) {
     if ($Arch -eq "amd64") { $Kernel = Join-Path $bld "bsd45-amd64.elf" }
-    else { $Kernel = Join-Path $bld "bsd45.elf" }
+    else {
+        $stripped = Join-Path $ws "out\BSD45.ELF"
+        if (Test-Path $stripped) { $Kernel = $stripped }
+        else { $Kernel = Join-Path $bld "bsd45.elf" }
+    }
 }
 if (!$OutIso) {
     if ($Arch -eq "amd64") { $OutIso = Join-Path $out "BSD45-ELF-amd64.iso" }
@@ -241,6 +245,12 @@ $mkfsb = Join-Path $ud "mkfs.jlfs.elf"
 if (Test-Path $mkfsb) { Copy-Item $mkfsb "$isodir\bin\MKFS.JLF" -Force }
 $sub = Join-Path $ud "subtest.elf"
 if (Test-Path $sub) { Copy-Item $sub "$isodir\bin\SUBTEST.ELF" -Force }
+$netb = Join-Path $ud "nettest.elf"
+if (Test-Path $netb) { Copy-Item $netb "$isodir\bin\NETTEST.ELF" -Force }
+$netb = Join-Path $ud "netstress.elf"
+if (Test-Path $netb) { Copy-Item $netb "$isodir\bin\NETSTR.ELF" -Force }
+$netb2 = Join-Path $ud "nettest2.elf"
+if (Test-Path $netb2) { Copy-Item $netb2 "$isodir\bin\NETST2.ELF" -Force }
 $mmb = Join-Path $ud "mmaptest.elf"
 if (Test-Path $mmb) { Copy-Item $mmb "$isodir\bin\MMAPTEST.ELF" -Force }
 $vlb = Join-Path $ud "vmlife.elf"

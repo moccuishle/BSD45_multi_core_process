@@ -642,21 +642,6 @@ dumpsys()
  * splhigh, adds the pending tick and normalizes tv_usec below 1000000.
  */
 /* 中文：给出微秒级当前时间：在 splhigh 下把 time 复制到 *tvp，加上未结算的 tick，并把 tv_usec 归一到 1000000 以内。 */
-void
-microtime(tvp)
-	register struct timeval *tvp;
-{
-	int s = splhigh();
-
-	*tvp = time;
-	tvp->tv_usec += tick;
-	while (tvp->tv_usec > 1000000) {
-		tvp->tv_sec++;
-		tvp->tv_usec -= 1000000;
-	}
-	splx(s);
-}
-
 /* 中文：物理 I/O 策略例程：vmapbuf 映射缓冲区后调用下层 strat，脏页推送不等待，否则在 splbio 下睡眠等待 B_DONE，最后还原映射与地址 */
 /* EN: Physical I/O strategy: maps the buffer with vmapbuf and calls strat; returns immediately
  * for dirty-page pushes, otherwise sleeps at splbio until B_DONE, then unmaps and restores the

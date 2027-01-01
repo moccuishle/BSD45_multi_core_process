@@ -11,6 +11,7 @@
  *	main()
  */
 
+#include <net_hooks.h>
 #include <sys/param.h>
 #include <sys/systm.h>
 #include <sys/types.h>
@@ -788,6 +789,8 @@ main(vm_offset_t firstaddr)
 			    (unsigned)atdevbase + 0x100000u, KVA_SCRATCH_BASE);
 	}
 
+	net_mem_init();
+
 	printf("\n");
 	printf("4.5BSD-Lite2 ELF kernel\n");
 	printf("Kernel: KERNBASE %x, first free page %x\n",
@@ -930,6 +933,7 @@ main(vm_offset_t firstaddr)
 	smp_init();			/* per-CPU state + interrupt controller probe */
 	smp_bkl_init();			/* S446: BKL is a queued lock now */
 	clock_init();
+	net_init();
 	printf("\n");
 
 	monitor();

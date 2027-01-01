@@ -2,6 +2,7 @@
  * kern_fork.c - split out of kernel/sys/usermode.c (S534).
  * 由 usermode.c 按 4.5BSD 模块拆分，逻辑与拆分前逐行等价。
  */
+#include <net_hooks.h>
 #include <sys/um_private.h>
 
 
@@ -76,6 +77,11 @@ do_fork(struct sysregs *r)
 			    p->uk_fds[i].pipeidx >= 0)
 				pipe_addref(&pipes[p->uk_fds[i].pipeidx],
 				    p->uk_fds[i].rw);
+		for (i = 0; i < NFD; i++)
+			if (p->uk_fds[i].used &&
+			    p->uk_fds[i].type == FD_SOCKET &&
+			    p->uk_fds[i].sockidx >= 0)
+				net_socket_addref(p->uk_fds[i].sockidx);
 		qspin_unlock(fd_lock_of(cur));
 	}
 	p->uk_regs = *r;
@@ -160,6 +166,11 @@ do_vfork(struct sysregs *r)
 			    p->uk_fds[i].pipeidx >= 0)
 				pipe_addref(&pipes[p->uk_fds[i].pipeidx],
 				    p->uk_fds[i].rw);
+		for (i = 0; i < NFD; i++)
+			if (p->uk_fds[i].used &&
+			    p->uk_fds[i].type == FD_SOCKET &&
+			    p->uk_fds[i].sockidx >= 0)
+				net_socket_addref(p->uk_fds[i].sockidx);
 		qspin_unlock(fd_lock_of(cur));
 	}
 	p->uk_regs = *r;

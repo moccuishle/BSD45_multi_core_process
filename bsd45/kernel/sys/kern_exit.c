@@ -2,6 +2,7 @@
  * kern_exit.c - split out of kernel/sys/usermode.c (S534).
  * 由 usermode.c 按 4.5BSD 模块拆分，逻辑与拆分前逐行等价。
  */
+#include <net_hooks.h>
 #include <sys/um_private.h>
 #include <sys/kdebug.h>
 extern int bsd45_dbg_verbose;
@@ -234,6 +235,7 @@ proc_exit(int code)
 	 * P_EXITING 会让它对 pipe_waiter() 失明，所以这行必须在前。
 	 */
 	pipe_wait_cancel(cur);
+	net_wait_cancel_proc(cur);
 
 	for (i = 0; i < NPROC; i++) {
 		p = &procs[i];

@@ -378,10 +378,15 @@ class S587Test
     [DllImport("librotor_pal.so", EntryPoint = "socket")]
     static extern int raw_socket(int domain, int type, int proto);
 
+    [DllImport("librotor_pal.so", EntryPoint = "close")]
+    static extern int raw_close(int fd);
+
     static void TestNetAndGc()
     {
         int s = raw_socket(2, 1, 0);
-        Check("p2.net_enosys", s == -1);
+        bool sOk = s >= 0;
+        if (sOk) raw_close(s);
+        Check("p2.net_socket", sOk);
 
         List<object> keep = new List<object>();
         for (int i = 0; i < 200; i++) keep.Add(new int[100]);

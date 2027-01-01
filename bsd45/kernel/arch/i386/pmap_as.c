@@ -212,7 +212,7 @@ pmap_as_create(void)
 	pd = (unsigned *)kmap_win(SCRATCH_PD, pdpa);
 	for (i = 0; i < (int)(PAGE_SIZE / 4); i++)
 		pd[i] = 0;
-	for (i = 0x3ec; i <= 0x3fd; i++)
+	for (i = 0x3ea; i <= 0x3fd; i++)
 		pd[i] = ((unsigned *)kernel_pmap->pm_pdir)[i];
 	pmap_as_unlock();
 	return (pdpa);

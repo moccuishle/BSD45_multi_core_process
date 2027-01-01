@@ -2,6 +2,7 @@
  * vfs_fd.c - split out of kernel/sys/usermode.c (S534).
  * 由 usermode.c 按 4.5BSD 模块拆分，逻辑与拆分前逐行等价。
  */
+#include <net_hooks.h>
 #include <sys/um_private.h>
 
 /* static forward declarations (same file only) */
@@ -259,7 +260,7 @@ fd_close_common(int fd, int bklfree)
 	struct kfd *fp;
 	struct pipe *pp;
 	struct vnode *vp;
-	int pidx, prw, held;
+	int pidx, prw, held, sidx = -1;
 
 	if (fd < 0 || fd >= NFD)
 		return;
@@ -304,6 +305,9 @@ fd_close_common(int fd, int bklfree)
 	vp = fp->vp;
 	fp->vp = 0;
 	fp->pipeidx = -1;
+	if (fp->type == FD_SOCKET && fp->sockidx >= 0)
+		sidx = fp->sockidx;
+	fp->sockidx = -1;
 	fp->used = 0;
 	qspin_unlock(fd_slot_lock(cur, fd));
 
@@ -351,6 +355,8 @@ fd_close_common(int fd, int bklfree)
 	}
 	if (vp != 0)
 		vn_put(vp);
+	if (sidx >= 0)
+		net_socket_close_ref(sidx);
 	if (bklfree && held)
 		smp_bkl_enter();
 }

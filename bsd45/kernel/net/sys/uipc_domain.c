@@ -65,25 +65,8 @@ domaininit()
 	register struct protosw *pr;
 
 #undef unix
-#ifndef lint
-	ADDDOMAIN(unix);
-	ADDDOMAIN(route);
 #ifdef INET
 	ADDDOMAIN(inet);
-#endif
-#ifdef NS
-	ADDDOMAIN(ns);
-#endif
-#ifdef ISO
-	ADDDOMAIN(iso);
-#endif
-#ifdef CCITT
-	ADDDOMAIN(ccitt);
-#endif
-#include "imp.h"
-#if NIMP > 0
-	ADDDOMAIN(imp);
-#endif
 #endif
 
 	for (dp = domains; dp; dp = dp->dom_next) {

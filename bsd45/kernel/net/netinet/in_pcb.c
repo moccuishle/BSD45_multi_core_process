@@ -136,8 +136,8 @@ in_pcbbind(inp, nam)
 			struct inpcb *t;
 
 			/* GROSS */
-			if (ntohs(lport) < IPPORT_RESERVED &&
-			    (error = suser(p->p_ucred, &p->p_acflag)))
+			if (0 && ntohs(lport) < IPPORT_RESERVED &&
+			    (error = suser((struct ucred *)0, (u_short *)0)))
 				return (EACCES);
 			t = in_pcblookup(head, zeroin_addr, 0,
 			    sin->sin_addr, lport, wild);

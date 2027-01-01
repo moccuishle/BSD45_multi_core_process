@@ -72,6 +72,7 @@ $cflags = @(
     "-nostdinc", "-I", "$src\arch\$Arch\include", "-I", "$src\include", "-I", $src,
     "-I", (Join-Path $src "arch"), "-I", (Join-Path $src "fs"),
     "-I", (Join-Path $src "driver"), "-I", (Join-Path $src "net"),
+    "-I", (Join-Path $src "net\bsd45"),
     "-isystem", $gccinc, "-DKERNEL", "-DARCH_$Arch", "-B", $ccb
 )
 if ($Unicode) { $cflags += "-DKERNEL_UNICODE=1" }
@@ -219,6 +220,40 @@ $c_sources = [ordered]@{
     "vfs_cache.o" = @("c",  "$ws\kernel\fs\vfs_cache.c")
     "pagecache.o" = @("c",  "$ws\kernel\vm\pagecache.c")
 "vfs.o"      = @("c",   "$ws\kernel\fs\vfs.c")
+    # BSD45 network stack (4.4BSD-Lite2 protocol code + bsd45 adaptation)
+    "net_mem.o" = @("c", "$ws\kernel\net\bsd45\net_mem.c")
+    "net_compat.o" = @("c", "$ws\kernel\net\bsd45\net_compat.c")
+    "net_sched.o" = @("c", "$ws\kernel\net\bsd45\net_sched.c")
+    "net_wait.o" = @("c", "$ws\kernel\net\bsd45\net_wait.c")
+    "net_socket.o" = @("c", "$ws\kernel\net\bsd45\net_socket.c")
+    "net_syscall.o" = @("c", "$ws\kernel\net\bsd45\net_syscall.c")
+    "uipc_domain.o" = @("c", "$ws\kernel\net\sys\uipc_domain.c")
+    "uipc_mbuf.o" = @("c", "$ws\kernel\net\sys\uipc_mbuf.c")
+    "uipc_socket.o" = @("c", "$ws\kernel\net\sys\uipc_socket.c")
+    "uipc_socket2.o" = @("c", "$ws\kernel\net\sys\uipc_socket2.c")
+    "net_if.o" = @("c", "$ws\kernel\net\net\if.c")
+    "net_if_loop.o" = @("c", "$ws\kernel\net\net\if_loop.c")
+    "net_if_ethersubr.o" = @("c", "$ws\kernel\net\net\if_ethersubr.c")
+    "net_radix.o" = @("c", "$ws\kernel\net\net\radix.c")
+    "net_route.o" = @("c", "$ws\kernel\net\net\route.c")
+    "net_raw_cb.o" = @("c", "$ws\kernel\net\net\raw_cb.c")
+    "net_raw_usrreq.o" = @("c", "$ws\kernel\net\net\raw_usrreq.c")
+    "net_in.o" = @("c", "$ws\kernel\net\netinet\in.c")
+    "net_in_cksum.o" = @("c", "$ws\kernel\net\netinet\in_cksum.c")
+    "net_in_pcb.o" = @("c", "$ws\kernel\net\netinet\in_pcb.c")
+    "net_in_proto.o" = @("c", "$ws\kernel\net\netinet\in_proto.c")
+    "net_ip_icmp.o" = @("c", "$ws\kernel\net\netinet\ip_icmp.c")
+    "net_ip_input.o" = @("c", "$ws\kernel\net\netinet\ip_input.c")
+    "net_ip_output.o" = @("c", "$ws\kernel\net\netinet\ip_output.c")
+    "net_raw_ip.o" = @("c", "$ws\kernel\net\netinet\raw_ip.c")
+    "net_if_ether.o" = @("c", "$ws\kernel\net\netinet\if_ether.c")
+    "net_tcp_input.o" = @("c", "$ws\kernel\net\netinet\tcp_input.c")
+    "net_tcp_output.o" = @("c", "$ws\kernel\net\netinet\tcp_output.c")
+    "net_tcp_subr.o" = @("c", "$ws\kernel\net\netinet\tcp_subr.c")
+    "net_tcp_timer.o" = @("c", "$ws\kernel\net\netinet\tcp_timer.c")
+    "net_tcp_usrreq.o" = @("c", "$ws\kernel\net\netinet\tcp_usrreq.c")
+    "net_udp_usrreq.o" = @("c", "$ws\kernel\net\netinet\udp_usrreq.c")
+    "net_igmp.o" = @("c", "$ws\kernel\net\netinet\igmp.c")
 }
 
 # S438: the compiles below run in parallel (Invoke-CompileBatch, one gcc
@@ -250,8 +285,12 @@ foreach ($k in $c_sources.Keys) {
         $aspecs += [pscustomobject]@{ Name = $k; Out = $out
             Args = ($asmflags + @("-o", $out, $path)) }
     } else {
+        $cargs = $cflags
+        if ($path -like "$ws\kernel\net\*") {
+            $cargs = $cflags + @("-include", "$ws\kernel\net\bsd45\net_compat.h", "-DINET=1")
+        }
         $cspecs += [pscustomobject]@{ Name = $k; Out = $out
-            Args = ($cflags + @("-c", "-o", $out, $path)) }
+            Args = ($cargs + @("-c", "-o", $out, $path)) }
     }
 }
 
@@ -365,6 +404,12 @@ $genSyms = Join-Path $ws "tools\gen_kdb_syms.py"
 if ($py -and (Test-Path $genSyms)) {
     & $py $genSyms "$bld\bsd45.elf" (Join-Path $ws "out\BSD45.ELF") | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "gen_kdb_syms.py failed" }
+}
+if ($py -and (Test-Path $genSyms)) {
+    # Boot loader stages the ELF below 0x90000 (512 KiB); strip the full
+    # symbol table after kdb symdata has been embedded in the load image.
+    & $OC --strip-all (Join-Path $ws "out\BSD45.ELF")
+    if ($LASTEXITCODE -ne 0) { throw "objcopy strip failed" }
 }
 Write-Host "built $bld\bsd45.elf"
 & $OD -h "$bld\bsd45.elf" | Select-Object -First 12

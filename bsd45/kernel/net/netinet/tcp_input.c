@@ -487,8 +487,9 @@ findpcb:
 				else if (tp->t_timer[TCPT_PERSIST] == 0)
 					tp->t_timer[TCPT_REXMT] = tp->t_rxtcur;
 
-				if (so->so_snd.sb_flags & SB_NOTIFY)
-					sowwakeup(so);
+				/* BSD45: socket waiters live outside SB_WAIT, so notify
+				 * unconditionally; sowakeup is a no-op with no waiters. */
+				sowwakeup(so);
 				if (so->so_snd.sb_cc)
 					(void) tcp_output(tp);
 				return;
@@ -1060,8 +1061,8 @@ trimthenstep6:
 			tp->snd_wnd -= acked;
 			ourfinisacked = 0;
 		}
-		if (so->so_snd.sb_flags & SB_NOTIFY)
-			sowwakeup(so);
+		/* BSD45: notify socket waiters unconditionally (see above). */
+		sowwakeup(so);
 		tp->snd_una = ti->ti_ack;
 		if (SEQ_LT(tp->snd_nxt, tp->snd_una))
 			tp->snd_nxt = tp->snd_una;

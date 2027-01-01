@@ -39,26 +39,9 @@ extern long fwrite(const void *, unsigned long, unsigned long, void *);
 extern int errno;
 
 /*
- * S583: BSD45 has no network stack in the kernel, so socket syscalls cannot
- * be implemented here.  Return -1 and set errno = ENOSYS (78, BSD45 value)
- * instead of leaving errno stale; gethostname/inet_addr remain useful locally.
+ * Socket APIs now live in the guest libc (socket_sys.c, linked from libc.a).
+ * Do not define ENOSYS stubs here or they shadow the real implementations.
  */
-#define X_ENOSYS 78
-
-int socket(int a, int b, int c) { (void)a; (void)b; (void)c; errno = X_ENOSYS; return -1; }
-int bind(int s, void *addr, int len) { (void)s; (void)addr; (void)len; errno = X_ENOSYS; return -1; }
-int listen(int s, int backlog) { (void)s; (void)backlog; errno = X_ENOSYS; return -1; }
-int accept(int s, void *addr, int *len) { (void)s; (void)addr; (void)len; errno = X_ENOSYS; return -1; }
-int connect(int s, void *addr, int len) { (void)s; (void)addr; (void)len; errno = X_ENOSYS; return -1; }
-int send(int s, void *buf, int len, int flags) { (void)s; (void)buf; (void)len; (void)flags; errno = X_ENOSYS; return -1; }
-int recv(int s, void *buf, int len, int flags) { (void)s; (void)buf; (void)len; (void)flags; errno = X_ENOSYS; return -1; }
-int sendto(int s, void *buf, int len, int flags, void *addr, int alen) { (void)s; (void)buf; (void)len; (void)flags; (void)addr; (void)alen; errno = X_ENOSYS; return -1; }
-int recvfrom(int s, void *buf, int len, int flags, void *addr, int *alen) { (void)s; (void)buf; (void)len; (void)flags; (void)addr; (void)alen; errno = X_ENOSYS; return -1; }
-int getsockopt(int s, int level, int optname, void *optval, int *optlen) { (void)s; (void)level; (void)optname; (void)optval; (void)optlen; errno = X_ENOSYS; return -1; }
-int setsockopt(int s, int level, int optname, void *optval, int optlen) { (void)s; (void)level; (void)optname; (void)optval; (void)optlen; errno = X_ENOSYS; return -1; }
-int shutdown(int s, int how) { (void)s; (void)how; errno = X_ENOSYS; return -1; }
-int getsockname(int s, void *addr, int *len) { (void)s; (void)addr; (void)len; errno = X_ENOSYS; return -1; }
-int getpeername(int s, void *addr, int *len) { (void)s; (void)addr; (void)len; errno = X_ENOSYS; return -1; }
 int gethostname(char *name, int len)
 {
     static const char hn[] = "bsd45";

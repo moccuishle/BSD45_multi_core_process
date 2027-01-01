@@ -273,7 +273,7 @@ ap_pd_setup(void)
 	}
 	pd[0] = pt_pa | 0x003;
 	/* Kernel windows: proc table, stacks, image, CD, caches, tables. */
-	for (i = 0x3ec; i < 1024; i++)
+	for (i = 0x3ea; i < 1024; i++)
 		pd[i] = kpd[i];
 	/* Its own recursive PTmap (PDRPDROFF = 0x3f7), not IdlePTD's. */
 	pd[0x3f7] = ap_pd_pa | 0x003;

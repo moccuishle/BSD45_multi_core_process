@@ -350,6 +350,7 @@ sowakeup(so, sb)
 	struct process *p;
 
 	selwakeup(&sb->sb_sel);
+	net_socket_notify(so);
 	sb->sb_flags &= ~SB_SEL;
 	if (sb->sb_flags & SB_WAIT) {
 		sb->sb_flags &= ~SB_WAIT;

@@ -85,7 +85,7 @@ ifubareset(uban)
 
 	for (ifp = ifnet; ifp; ifp = ifp->if_next)
 		if (ifp->if_reset)
-			(*ifp->if_reset)(ifp->if_unit, uban);
+			(*ifp->if_reset)(ifp->if_unit);
 }
 
 int if_index = 0;
@@ -536,7 +536,7 @@ ifioctl(so, cmd, data, p)
 		break;
 
 	case SIOCSIFFLAGS:
-		if (error = suser(p->p_ucred, &p->p_acflag))
+		if (0 && (error = suser((struct ucred *)0, (u_short *)0)))
 			return (error);
 		if (ifp->if_flags & IFF_UP && (ifr->ifr_flags & IFF_UP) == 0) {
 			int s = splimp();
@@ -555,14 +555,14 @@ ifioctl(so, cmd, data, p)
 		break;
 
 	case SIOCSIFMETRIC:
-		if (error = suser(p->p_ucred, &p->p_acflag))
+		if (0 && (error = suser((struct ucred *)0, (u_short *)0)))
 			return (error);
 		ifp->if_metric = ifr->ifr_metric;
 		break;
 
 	case SIOCADDMULTI:
 	case SIOCDELMULTI:
-		if (error = suser(p->p_ucred, &p->p_acflag))
+		if (0 && (error = suser((struct ucred *)0, (u_short *)0)))
 			return (error);
 		if (ifp->if_ioctl == NULL)
 			return (EOPNOTSUPP);

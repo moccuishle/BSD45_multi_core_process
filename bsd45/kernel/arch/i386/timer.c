@@ -9,6 +9,7 @@
  * sched_tick() for user-mode contexts.  The old IPL wrapping and the
  * registered IPL_CLOCK action are gone; this is a plain tick handler.
  */
+#include <net_hooks.h>
 #include <sys/param.h>
 #include <sys/systm.h>
 
@@ -163,6 +164,7 @@ clock_irq(struct sysregs *r)
 
 	if (cid == 0) {
 		clock_ticks++;
+		net_clock_tick();
 		/* S7.9.2: once a second, report a console that stopped moving */
 		if ((clock_ticks % 100) == 0)
 			sched_heartbeat();

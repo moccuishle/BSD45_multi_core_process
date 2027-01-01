@@ -473,6 +473,9 @@ class S583Test
     [DllImport("librotor_pal.so")]
     static extern int socket(int domain, int type, int protocol);
 
+    [DllImport("librotor_pal.so")]
+    static extern int close(int fd);
+
     static void TestPInvoke()
     {
         uint pid = GetCurrentProcessId();
@@ -482,7 +485,9 @@ class S583Test
         uint sl = NativeStrLen("abcde");
         Check("pinv.strlen", sl == 5);
         int sk = socket(2, 1, 0);
-        Check("net.unsupported", sk == -1);
+        bool skOk = sk >= 0;
+        if (skOk) close(sk);
+        Check("net.socket", skOk);
     }
 
     static void Main()

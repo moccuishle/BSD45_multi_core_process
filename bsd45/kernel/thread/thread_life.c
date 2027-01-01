@@ -2,6 +2,7 @@
  * thread_life.c - split out of kernel/sys/usermode.c (S534).
  * 由 usermode.c 按 4.5BSD 模块拆分，逻辑与拆分前逐行等价。
  */
+#include <net_hooks.h>
 #include <sys/um_private.h>
 extern int bsd45_dbg_verbose;
 
@@ -180,6 +181,7 @@ thread_exit_current(int code)
 	int i;
 
 	pipe_tcb_wait_cancel(t);	/* S582: refund poll wait credit */
+	net_wait_cancel_tcb(t);
 	if (t == 0 || t->t_tid == cur->uk_pid) {
 		if (t == 0 || cur->uk_p_nthreads <= 1) {
 			proc_exit(code);

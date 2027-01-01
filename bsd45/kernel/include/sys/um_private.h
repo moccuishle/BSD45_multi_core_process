@@ -169,6 +169,7 @@
 #define	FD_PS		9	/* /dev/ps */
 #define	FD_VMSTAT	10	/* /dev/vmstat: S17 cache counters */
 #define	FD_WD		11	/* /dev/wd0c: raw ATA sectors (mkfs.jlfs) */
+#define	FD_SOCKET	12	/* BSD45 network socket */
 
 
 /*

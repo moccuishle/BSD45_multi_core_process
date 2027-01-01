@@ -143,6 +143,9 @@
  * 4 MB-aligned window in the free gap 0xFD420000..0xFEF00000 and is mapped by
  * kern_table_alloc() at mount time, like the pipe/proc/kthread tables. */
 #define	KVA_JLFS_CG		0xFD800000u	/* S576: JLFS cg bitmap window */
+#ifndef KVA_NET
+#define	KVA_NET			0xFA800000u	/* 4 MB network arena (PDE 0x3ea) */
+#endif
 
 /*
  * S574 item 9: per-page free bitmap.  One bit per tracked physical page,

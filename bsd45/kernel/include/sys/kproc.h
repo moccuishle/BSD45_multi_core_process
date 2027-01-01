@@ -43,6 +43,7 @@ struct vnode;
 #define	KFD_MOUNTS	8
 #define	KFD_PS		9
 #define	KFD_VMSTAT	10
+#define	KFD_SOCKET	12
 
 /* 作用：内核文件对象 */
 struct kfd {
@@ -64,6 +65,7 @@ struct kfd {
 	unsigned		dpos;
 	/* pipeidx：系统接口定义字段 pipeidx（类型 int） */
 	int			pipeidx;
+	int			sockidx;
 	/* rw：系统接口定义字段 rw（类型 int） */
 	int			rw;
 	/* S576: open(2) status flags for fcntl(F_GETFL/F_SETFL). */

@@ -44,10 +44,13 @@
 		softem++; \
 	} \
 	netisr |= 1<<(anisr); \
+	net_netisr_scheduled(); \
 }
 #ifndef LOCORE
 #ifdef KERNEL
 int	softem;
+void	schednetisr_dummy_decl(void);
+void	net_netisr_scheduled(void);
 #endif
 #endif
 

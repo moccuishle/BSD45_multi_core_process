@@ -181,13 +181,53 @@ _exit(int status)
 ssize_t
 read(int fd, void *buf, size_t n)
 {
-	return (syscall_rv(sys3(SYS_read, fd, (long)buf, n)));
+	int r, w, fl;
+
+	for (;;) {
+		r = sys3(SYS_read, fd, (long)buf, n);
+		if (r != -EWOULDBLOCK && r != -EAGAIN)
+			return (syscall_rv(r));
+		fl = sys3(SYS_fcntl, fd, 3 /* F_GETFL */, 0);
+		if (fl >= 0 && (fl & O_NONBLOCK)) {
+			errno = EWOULDBLOCK;
+			return (-1);
+		}
+		w = sys3(483, fd, 1 /* EV_READ */, -1);
+		if (w == -EBADF) {
+			errno = EWOULDBLOCK;
+			return (-1);
+		}
+		if (w == 0 || w == -EWOULDBLOCK)
+			continue;
+		errno = -w;
+		return (-1);
+	}
 }
 
 ssize_t
 write(int fd, const void *buf, size_t n)
 {
-	return (syscall_rv(sys3(SYS_write, fd, (long)buf, n)));
+	int r, w, fl;
+
+	for (;;) {
+		r = sys3(SYS_write, fd, (long)buf, n);
+		if (r != -EWOULDBLOCK && r != -EAGAIN)
+			return (syscall_rv(r));
+		fl = sys3(SYS_fcntl, fd, 3 /* F_GETFL */, 0);
+		if (fl >= 0 && (fl & O_NONBLOCK)) {
+			errno = EWOULDBLOCK;
+			return (-1);
+		}
+		w = sys3(483, fd, 2 /* EV_WRITE */, -1);
+		if (w == -EBADF) {
+			errno = EWOULDBLOCK;
+			return (-1);
+		}
+		if (w == 0 || w == -EWOULDBLOCK)
+			continue;
+		errno = -w;
+		return (-1);
+	}
 }
 
 int
