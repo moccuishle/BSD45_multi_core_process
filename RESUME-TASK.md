@@ -1,6 +1,6 @@
 # BSD45 任务恢复文本（全项目唯一恢复入口）
 
-> ## ★ 当前状态（2027-01-02）：S577–S582、S584（S583 第一阶段）、S585（S583 第二阶段）、S586（S583 第三阶段）、S587（S583 第四阶段）、S588/S589（S583 第五阶段）已完成；唯一未完成任务是文末 `### ★ S583`
+> ## ★ 当前状态（2027-01-02）：S577–S582、S584（S583 第一阶段）、S585（S583 第二阶段）、S586（S583 第三阶段）、S587（S583 第四阶段）、S588/S589（S583 第五阶段）、S590（S583 第六阶段，干净版回归待补跑）已完成；唯一未完成任务是文末 `### ★ S583`
 >
 > **下一阶段任务 [S583（未完成）](TASKDETAILS.md#s583)**：SSCLI/CLR 核心闭环已验收（`hello.exe`/`bcltest.exe`/
 > `csc_wks`/`mscorlib.dll`/100 轮压测），但尚未完整移植：只有 FJIT（无优化 JIT）、BCL 仅 `mscorlib.dll`、
@@ -58,6 +58,11 @@
 > CLR 侧 `extra_stubs.c` 移除 ENOSYS socket 桩，`runtime_wks` 追加客机 libc `lc_socket.o` 重链，P/Invoke socket/select
 > 走真实实现，新增 `s588test.cs` **20/20 PASS**，全套回归 `s586`13/13、`s587`75/75、`s585`81/81、`s583`91/91、
 > `hello`/`bcltest` RC=0；产物同步 `BSD45_clr.git`（`6c13fda`）。正文见 [`TASKDETAILS.md#s588`](TASKDETAILS.md#s588)。
+>
+> **S590 已于 2027-01-02 实现并调试通过（[S590](TASKDETAILS.md#s590)，S583 第六阶段外部网络）**：新增 e1000 轮询驱动
+> （PCI 探测/MMIO 非缓存映射/EEPROM MAC/RX+TX 环）、`et0` 配置 192.168.75.100/24 + 默认网关 192.168.75.2；
+> 修复 `ac_ipaddr` 未写入和 `ether_input` 未 `ntohs(ether_type)` 两个 bug；VMware VMnet8 NAT 下新增 `nettest3`
+> 覆盖网关 DNS、公网 DNS（NAT）、宿主 TCP echo、公网 TCP DNS/HTTP，调试版 `NETTEST3 PASS failures=0`；已去调试并重建干净版内核/ISO，干净版全量回归待补跑。正文见 [`TASKDETAILS.md#s590`](TASKDETAILS.md#s590)。
 >
 > **S589 已于 2027-01-02 完成并验收（[S589](TASKDETAILS.md#s589)，S583 第五阶段网络加固）**：内核新增多 fd 阻塞等待
 > syscall 486（`net_sock_wait_multi`，按 TCB 组清理 waiter）与 `fd_poll`(470) 超时参数；客机 libc `socket_sys.c`
@@ -243,6 +248,7 @@ bash tools/check-x86-coupling.sh   # 必须 9 项 PASS / coupling gate: OK
 
 **近期已完成（2026-12-15 ~ 2027-01-02）**
 
+- [S590](TASKDETAILS.md#s590) — S583 第六阶段外部网络（2027-01-02）：e1000 驱动 + ARP + VMware NAT；修复 `ac_ipaddr` 与 `ether_input` 字节序；`nettest3` 外部用例（网关/公网 DNS、宿主 TCP echo、公网 TCP DNS/HTTP）调试版 `NETTEST3 PASS failures=0`；已移除调试打印并重建内核/ISO，干净版回归待补跑
 - [S589](TASKDETAILS.md#s589) — S583 第五阶段网络加固（2027-01-02）：内核多 fd 阻塞 syscall 486 + `fd_poll` 超时 + waiter 组清理；客机 libc `select()/poll()`；`netstress` 6 worker×10 轮逐轮进度；新增 `nettest2` 34 项（多 fd select/poll、阻塞唤醒/超时、非阻塞 connect+SO_ERROR、ECONNREFUSED、TIME_WAIT 复用、fd 上限）单核/SMP 全 PASS；CLR 新 `lc_socket.o` 重链 `runtime_wks` 且 `s588test` 20/20；产物 `BSD45_clr.git` `e3dcea7`
 - [S588](TASKDETAILS.md#s588) — S583 第五阶段：回环网络栈接入 + CLR socket/select 打通（2027-01-02）：内核修复 `tcp_input` `sowwakeup` 唤醒、单核 idle、`net_sock_wait_ex`/`fd_poll`；客机 libc `socket_sys.c` + `nettest`/`netstress`；ISO 内 netstress 文件名改短为 `/bin/NETSTR.ELF` 后重跑 SMP/单核均 `NETSTRESS PASS`；CLR `extra_stubs.c` 删 ENOSYS socket 桩 + `runtime_wks` 追加 `lc_socket.o` 重链，新增 `s588test` 20/20，全回归 `s586`13/13、`s587`75/75、`s585`81/81、`s583`91/91、hello/bcltest RC=0；产物 `BSD45_clr.git` `6c13fda`
 - [S587](TASKDETAILS.md#s587) — S583 第四阶段：移除 FJIT JITM 诊断打印 + 恢复 /sscli 源码树 + s587test 扩展回归（2027-01-02）：删除 `fjitcompiler.cpp` JITM 打印，客机重编 `fjitcompiler.o` 重链；新增 `s587test.cs` 75 项（泛型/反射/委托/线程/IO/Math/异常/字符串/GC）全通过；全回归 `s586`13/13、`s585`81/81、`s583`91/91、hello/bcltest RC=0 且 `JITM=0`；新发现限制：原生 helper/FCALL 异常无法被 catch（退出 84）

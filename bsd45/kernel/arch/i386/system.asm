@@ -26,6 +26,24 @@ _hal_outb:
 	outb	%al, %dx
 	ret
 
+/* unsigned hal_inl(int port) */
+	.globl	_hal_inl
+	.align	4
+_hal_inl:
+	movl	4(%esp), %edx
+	xorl	%eax, %eax
+	inl	%dx, %eax
+	ret
+
+/* void hal_outl(int port, unsigned value) */
+	.globl	_hal_outl
+	.align	4
+_hal_outl:
+	movl	4(%esp), %edx
+	movl	8(%esp), %eax
+	outl	%eax, %dx
+	ret
+
 /* void hal_outw(int port, unsigned value) */
 	.globl	_hal_outw
 	.align	4

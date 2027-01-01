@@ -13,7 +13,7 @@
 
 ## 目录
 
-- **近期任务（2026-12-15 ~ 2027-01-02）**：[S589](#s589) · [S588](#s588) · [S587](#s587) · [S586](#s586) · [S585](#s585) · [S584](#s584) · [S583](#s583) · [S582](#s582) · [S581](#s581) · [S580](#s580) · [S579](#s579) · [S578](#s578) · [S577](#s577) · [S576](#s576) · [S575](#s575) · [S574](#s574)
+- **近期任务（2026-12-15 ~ 2027-01-02）**：[S590](#s590) · [S589](#s589) · [S588](#s588) · [S587](#s587) · [S586](#s586) · [S585](#s585) · [S584](#s584) · [S583](#s583) · [S582](#s582) · [S581](#s581) · [S580](#s580) · [S579](#s579) · [S578](#s578) · [S577](#s577) · [S576](#s576) · [S575](#s575) · [S574](#s574)
 - **2026-12-11 ~ 2026-12-15**：[S573](#s573) · [S572](#s572) · [S567](#s567) · [S566](#s566) · [S565](#s565) · [S564](#s564) · [S563](#s563) · [S562](#s562) · [S561](#s561) · [S556](#s556) · [S557](#s557)
 - **工具链 / 客户机自举（2026-12-11）**：[S554](#s554) · [S553](#s553) · [S552](#s552) · [S551](#s551) · [S550](#s550) · [S549](#s549) · [S548](#s548)
 - **历史快照**：[一、当前状态（S506 ~ S547 提交流水）](#status) · [二、下一步（S554 暂停点）](#next-steps)
@@ -23,6 +23,21 @@
 ---
 
 # 第一部分：近期任务详情（2026-12-11 ~ 2027-01-02）
+
+## S590
+
+**S583 第六阶段外部网络——e1000 驱动 + ARP + VMware NAT 打通（2027-01-02）**
+
+**结论**：调试版 VM 实测外部网络用例全部通过（`NETTEST3 PASS failures=0`）；随后移除调试打印并重建干净版内核/ISO，干净版全量回归待跑。
+
+**完成内容**
+1. **e1000 驱动**：新增 `kernel/net/bsd45/e1000.c`。实现 PCI 配置空间访问（新增 `hal_inl`/`hal_outl` 到 `arch/i386/system.asm` 与 `io.h`），探测 `8086:100e/100f/1008`（VMware 为 `100f`）；BAR0 映射到 `KVA_E1000_MMIO`（0xFAC00000）并通过 `pmap_as_kern_set_uncached` 设置 PTE `PWT|PCD`；复位、读 EEPROM MAC（`00:50:56:45:00:01`）并编程 RAL/RAH；从 KVA_NET arena 分配 64 RX + 64 TX legacy descriptor 环和 2 KB 对齐缓冲，用 `hal_pmap_pte_frame` 取物理地址；`net_driver_poll` 轮询 RX 环并调用 `ether_input`，`if_start` 同步发送并等待 TX DD；接口注册为 `et0`，配置 `192.168.75.100/24`，默认路由 `192.168.75.2`。
+2. **两个关键 bug 修复**：`e1000_ioctl(SIOCSIFADDR)` 记录 `ac_ipaddr`（否则 ARP 请求源 IP 为 0）；`if_ethersubr.c` 的 `ether_input()` 对 `eh->ether_type` 做 `ntohs()`（否则外部收到的 IP/ARP 帧因字节序全部被丢弃）。
+3. **VMware NAT 配置**：`bsd45.vmx` 启用 `ethernet0`（`virtualDev = "e1000"`, `connectionType = "nat"`, `vnet = "VMnet8"`, 静态 MAC `00:50:56:45:00:01`）。
+4. **测试**：新增 `libexec/nettest3.c`（ISO 内 `/bin/NETST3.ELF`，客机 `/bin/netst3.elf`），覆盖 `ext.dns_gw`（UDP DNS 到网关 192.168.75.2:53）、`ext.dns_public`（UDP DNS 到 8.8.8.8:53 经 NAT）、`ext.tcp_host`（TCP echo 到宿主 VMnet8 192.168.75.1:18080）、`ext.tcp_nat_dns`（TCP 8.8.8.8:53 经 NAT）、`ext.tcp_nat_http`（TCP 1.1.1.1:80 HTTP HEAD 经 NAT）；`build_sh.ps1` 工具列表加入 `nettest3`，`build_iso.ps1` 打包 `NETST3.ELF`。
+5. **验证**：`build/vm_s590g.log`（带调试打印版）全部外部用例 PASS：`NETTEST3 PASS failures=0`；已移除 e1000 调试打印并成功重建 `build/bsd45.elf` 与 ISO，干净版回归命令被中断，待补跑 `build/vm_s590_clean.log`。
+
+**相关文件**：`bsd45/kernel/net/bsd45/e1000.c`、`bsd45/kernel/net/net/if_ethersubr.c`、`bsd45/kernel/arch/i386/{io.h,system.asm,pmap_as.c}`、`bsd45/kernel/include/sys/pmap_as.h`、`bsd45/kernel/arch/i386/include/machine/kva.h`、`bsd45/build_kernel.ps1`、`bsd45/libexec/nettest3.c`、`bsd45/build_sh.ps1`、`bsd45/build_iso.ps1`、`bsd45/build/vmware/bsd45/bsd45.vmx`。
 
 ## S589
 

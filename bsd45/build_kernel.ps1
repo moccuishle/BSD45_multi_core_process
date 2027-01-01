@@ -227,6 +227,7 @@ $c_sources = [ordered]@{
     "net_wait.o" = @("c", "$ws\kernel\net\bsd45\net_wait.c")
     "net_socket.o" = @("c", "$ws\kernel\net\bsd45\net_socket.c")
     "net_syscall.o" = @("c", "$ws\kernel\net\bsd45\net_syscall.c")
+    "net_e1000.o" = @("c", "$ws\kernel\net\bsd45\e1000.c")
     "uipc_domain.o" = @("c", "$ws\kernel\net\sys\uipc_domain.c")
     "uipc_mbuf.o" = @("c", "$ws\kernel\net\sys\uipc_mbuf.c")
     "uipc_socket.o" = @("c", "$ws\kernel\net\sys\uipc_socket.c")

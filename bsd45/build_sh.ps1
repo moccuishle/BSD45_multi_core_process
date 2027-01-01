@@ -542,7 +542,7 @@ if ($Target -eq "sh") {
     # S438: compile them all in one parallel batch first, then link - the link
     # step is a fraction of a second and does not parallelise well.
     # ?????????????????????????????????????
-    $tools = @("echo", "ls", "cat", "mkdir", "rmdir", "kill", "sleep", "rm", "cp", "mv", "wc", "grep", "head", "tail", "df", "mount", "ps", "uname", "kdebug", "true", "false", "date", "vmstat", "mmaptest", "vmlife", "pglife", "subtest", "pthread", "schedtest", "pthpreempt", "pthmain", "aiotest", "rdstress", "uring", "spin", "cowtest", "crash", "badptr", "ipctest", "proctest", "fdbench", "cpubench", "mkfs.jlfs", "nettest", "nettest2", "netstress")
+    $tools = @("echo", "ls", "cat", "mkdir", "rmdir", "kill", "sleep", "rm", "cp", "mv", "wc", "grep", "head", "tail", "df", "mount", "ps", "uname", "kdebug", "true", "false", "date", "vmstat", "mmaptest", "vmlife", "pglife", "subtest", "pthread", "schedtest", "pthpreempt", "pthmain", "aiotest", "rdstress", "uring", "spin", "cowtest", "crash", "badptr", "ipctest", "proctest", "fdbench", "cpubench", "mkfs.jlfs", "nettest", "nettest2", "nettest3", "netstress")
     $toolItems = @()
     foreach ($tool in $tools) {
         $toolItems += @{ Src = (Join-Path $ws "libexec\$tool.c"); Out = "$obj\$tool.o"; Extra = @() }

@@ -103,6 +103,7 @@ void   *pmap_as_kmap_alt(unsigned pa);
  */
 void	pmap_as_kern_map(unsigned long va, unsigned size, unsigned pa0);
 void	pmap_as_kern_clear(unsigned long va);
+void	pmap_as_kern_set_uncached(unsigned long va, unsigned size);
 
 /* ---- diagnostics ---- */
 unsigned pmap_as_debug_pde(pmap_as_t as, unsigned idx, unsigned *presentp);

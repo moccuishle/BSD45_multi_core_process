@@ -146,6 +146,10 @@
 #ifndef KVA_NET
 #define	KVA_NET			0xFA800000u	/* 4 MB network arena (PDE 0x3ea) */
 #endif
+/* S590: e1000 MMIO window (128 KB BAR0), free PDE 0x3eb after KVA_NET. */
+#ifndef KVA_E1000_MMIO
+#define	KVA_E1000_MMIO		0xFAC00000u
+#endif
 
 /*
  * S574 item 9: per-page free bitmap.  One bit per tracked physical page,

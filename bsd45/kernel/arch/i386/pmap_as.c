@@ -678,6 +678,26 @@ pmap_as_kern_clear(unsigned long va)
 	tlbflush();
 }
 
+/*
+ * Mark an existing kernel window as uncached (PCD|PWT) for MMIO device
+ * registers.  The PTE is shared by every user page directory because
+ * pmap_as_create() copies the kernel PDEs, so setting the bits on the
+ * kernel_pmap entry is enough.
+ */
+void
+pmap_as_kern_set_uncached(unsigned long va, unsigned size)
+{
+	unsigned i;
+	struct pte *pte;
+
+	for (i = 0; i < size; i += PAGE_SIZE) {
+		pte = pmap_pte(kernel_pmap, (vm_offset_t)(va + i));
+		if (pte != 0)
+			*(unsigned *)pte |= 0x18u;	/* PWT|PCD */
+	}
+	tlbflush();
+}
+
 unsigned
 pmap_as_debug_pde(pmap_as_t as, unsigned idx, unsigned *presentp)
 {

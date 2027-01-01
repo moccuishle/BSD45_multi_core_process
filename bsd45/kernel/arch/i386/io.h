@@ -12,6 +12,8 @@
 
 unsigned char	hal_inb(int port);
 void		hal_outb(int port, int value);
+unsigned	hal_inl(int port);
+void		hal_outl(int port, unsigned value);
 void		hal_outw(int port, unsigned value);
 void		hal_insw(int port, void *addr, unsigned count);
 void		hal_outsw(int port, const void *addr, unsigned count);

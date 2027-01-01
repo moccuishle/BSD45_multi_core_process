@@ -334,7 +334,7 @@ ether_input(ifp, eh, m)
 	if (m->m_flags & (M_BCAST|M_MCAST))
 		ifp->if_imcasts++;
 
-	switch (eh->ether_type) {
+	switch (ntohs(eh->ether_type)) {
 #ifdef INET
 	case ETHERTYPE_IP:
 		schednetisr(NETISR_IP);
