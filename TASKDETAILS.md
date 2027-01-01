@@ -13,7 +13,7 @@
 
 ## 目录
 
-- **近期任务（2026-12-15 ~ 2027-01-01）**：[S585](#s585) · [S584](#s584) · [S583](#s583) · [S582](#s582) · [S581](#s581) · [S580](#s580) · [S579](#s579) · [S578](#s578) · [S577](#s577) · [S576](#s576) · [S575](#s575) · [S574](#s574)
+- **近期任务（2026-12-15 ~ 2027-01-02）**：[S586](#s586) · [S585](#s585) · [S584](#s584) · [S583](#s583) · [S582](#s582) · [S581](#s581) · [S580](#s580) · [S579](#s579) · [S578](#s578) · [S577](#s577) · [S576](#s576) · [S575](#s575) · [S574](#s574)
 - **2026-12-11 ~ 2026-12-15**：[S573](#s573) · [S572](#s572) · [S567](#s567) · [S566](#s566) · [S565](#s565) · [S564](#s564) · [S563](#s563) · [S562](#s562) · [S561](#s561) · [S556](#s556) · [S557](#s557)
 - **工具链 / 客户机自举（2026-12-11）**：[S554](#s554) · [S553](#s553) · [S552](#s552) · [S551](#s551) · [S550](#s550) · [S549](#s549) · [S548](#s548)
 - **历史快照**：[一、当前状态（S506 ~ S547 提交流水）](#status) · [二、下一步（S554 暂停点）](#next-steps)
@@ -22,7 +22,61 @@
 
 ---
 
-# 第一部分：近期任务详情（2026-12-11 ~ 2026-12-30）
+# 第一部分：近期任务详情（2026-12-11 ~ 2027-01-02）
+
+## S586
+
+**S583 第三阶段——NDirect 通用桩栈清理修复与 BCL Directory 恢复（2027-01-02）**
+
+**问题（承接 S585 已知限制）**：BCL `Directory.GetFiles/GetDirectories/GetFileSystemEntries` 在 SSCLI
+SafeHandle 返回 + class `[In,Out]` 结构体参数的 P/Invoke 路径上失败；raw `FindFirstFile/FindNextFile` P/Invoke 正常
+（S585 以 raw 方式验证）。根因是 `_NDirectGenericStubWorker` / `_NDirectGenericStubReturnFromCall` 在调用
+`_NDirectGenericStubComputeFrameSize`（3 个 dword 参数）、`_NDirectGenericStubBuildArguments`（7 个）、
+`_NDirectGenericStubPostCall`（9 个）前压栈，cdecl 调用方未清栈，后续 SafeHandle 路径栈错位。
+
+**修复（两条等效路径）**
+1. 源码：`bsd45/rootfs_overlay/usr/shared-source-cli-2.0-master/clr/src/vm/i386/asmhelpers.s` 三处调用后补
+   `add $12, %esp`、`add $28, %esp`、`add $36, %esp`（供后续重编 `asmhelpers.o` 使用）。
+2. 二进制补丁（免客机重编 cee）：新增 `bsd45/rootfs_overlay/usr/edg30/patch_cee_partial.py <src> <dst>`，
+   解析 `/mnt/tmp/cee_partial.o`（a.out ZMAGIC `0x107`，含 symtab），在
+   `_NDirectGenericStubComputeFrameSize` / `_NDirectGenericStubBuildArguments` / `_NDirectGenericStubPostCall`
+   函数窗口内找到 `5b 5e 5f c9 c3` 结尾，把 `ret` 改成 `ret 12/28/36`（`c2 <imm16>`），断言 3 个符号全部命中。
+   宿主打完补丁用 `tools/jlfs_put.py build/boot.jlfs /tmp/cee_partial.o <patched>` 写回数据盘，客机内按
+   `relink_s586.sh` 重链 `runtime_wks`（`cee_partial.o` 在前、`s585_override.o` 其后、`run_host_new.o` 最后）。
+
+**测试**：新增 `s586test.cs`（13 项）：
+- `pinv.safe_first` / `pinv.ptr_first` / `pinv.safe_ptr_counts`：`S586Safe : SafeHandle` 的
+  `FindFirstFile/FindNextFile` P/Invoke（`S586Wfd` class `[In,Out]` + `ByValTStr` 260/14）与 IntPtr 直调计数对比；
+- `bcl.getfiles_count/names/pattern/pattern1`、`bcl.getdirs_count`、`bcl.getentries_count`、`bcl.exists_sub`、
+  `bcl.fileinfo_len`、`bcl.getfiles_empty`、`bcl.delete_tree`：`Directory.GetFiles`（通配符 `*.txt`/`*.log`）、
+  `Directory.GetDirectories`、`Directory.GetFileSystemEntries`、`FileInfo.Length`、`Directory.Delete` 递归删除。
+
+**新机器恢复（本机 2027-01-02，i5-13400f + VMware）**：
+- MSYS2 已有 ucrt64/mingw32 gcc、xorriso、bison、flex；`build_all.ps1 -Jobs 6` 重建 userland、4.5BSD sh/test、
+  `/bin/make`、内核（`build/bsd45.elf`，KBT1 436,276 B）与 ISO（`out/BSD45-ELF-x86.iso`，143,798,272 B）；
+- `tools/mk_ksrc_jlfs.ps1 -Src rootfs_overlay/usr/edg30 -Dest /edg30 -Out build/boot.jlfs -Size 1610612736 -Ipg 16384`
+  （Git Bash 下 `/edg30` 需 `MSYS2_ARG_CONV_EXCL='*'`，否则被路径转换）；`build/boot.vmdk` 用
+  `RW 3145728 FLAT "boot.jlfs" 0`、heads 16 / sectors 63 / cylinders 3120（`monolithicFlat`，`ddb.adapterType="ide"`）；
+- `bsd45_clr/scripts/restore_to_boot_jlfs.sh` 注入预编译产物（`jlfs_addtree.py` 跳过已存在文件，故先把盘上旧
+  `/tmp/cee_partial.o` 用 `jlfs_put.py` 换成 S586 补丁版，再把 `run_s586.sh`/`run_s586_verify.sh` 注入 `/edg30`）；
+- VMware `vm_pipe_run.py --pipe bsd45_vm_serial --script-file build/vm_s586v.txt` 驱动（`vm_s586v.txt`：单核，不进 `smpon`）。
+
+**验证（2027-01-02）**
+- `build/vm_s586.log`（SMP 6 核，`sh /mnt/edg30/run_s586.sh`）：`RELINK_S586_LD=0`、`CSC_S586_RC=0`、
+  `S586TEST done pass=13 fail=0`、`S586TEST_RC=0`、`HELLO_RC=0`。
+- `build/vm_s586v.log`（单核，`sh /mnt/edg30/run_s586_verify.sh`）：`V_HELLO_RC=0`/`Hello from BSD45 C#`、
+  `V_BCL_RC=0`/`BCLTEST done fc=3`、`S586TEST done pass=13 fail=0`、`S585TEST done pass=81 fail=0`（用 `csc_wks`
+  现编 `s585test.exe`）、`S583TEST done pass=91 fail=0`（现编 `s583test.exe`）。
+- 备注：SMP 多核下 `runtime_wks` 进程退出阶段仍会触发已知旧 teardown 故障（本次 `eip 88bf8eb`，与 README 记录的
+  `88bf35b` 同族），不影响测试通过；全套回归改用单核规避。
+
+**产物同步**：`C:\Users\Administrator\Desktop\bsd45_clr` 更新 `bin/runtime_wks`（重链）、`obj/cee_partial.o`（补丁版）、
+`tests/s586test.cs`、`scripts/guest/{relink_s586.sh,run_s586.sh,run_s586_verify.sh}`、
+`logs/validation/{vm_s586_ndirect_smp.log,vm_s586_final_tests.log,guest_s586test.log}`，重生成 `manifest.txt`/`manifest.sha256`
+（1270 文件），更新 `README.md`；从 `bsd45_clr` 目录提交并推送 `BSD45_clr.git`（`2c7203f..1c9443d`）。
+**相关文件**：`bsd45/rootfs_overlay/usr/edg30/{patch_cee_partial.py,s586test.cs,run_s586.sh,run_s586_verify.sh,relink_s586.sh}`、
+`bsd45/rootfs_overlay/usr/shared-source-cli-2.0-master/clr/src/vm/i386/asmhelpers.s`。
+
 
 ## S585
 

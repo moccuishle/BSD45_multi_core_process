@@ -573,6 +573,7 @@ _NDirectGenericStubWorker:
     push 12(%ebp)
     push 8(%ebp)
     call _NDirectGenericStubComputeFrameSize
+    add $12, %esp
     add $3, %eax
     and $-4, %eax
     sub %eax, %esp
@@ -587,6 +588,7 @@ _NDirectGenericStubWorker:
     push 12(%ebp)
     push 8(%ebp)
     call _NDirectGenericStubBuildArguments
+    add $28, %esp
     test $0x0100, %eax
     jz doit
     test $0x0200, %eax
@@ -613,6 +615,7 @@ _NDirectGenericStubReturnFromCall:
     push 12(%ebp)
     push 8(%ebp)
     call _NDirectGenericStubPostCall
+    add $36, %esp
     leave
     ret $8
 _DllImportForDelegateGenericStubWorker:
