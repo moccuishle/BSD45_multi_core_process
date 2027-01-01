@@ -1,6 +1,6 @@
 # BSD45 任务恢复文本（全项目唯一恢复入口）
 
-> ## ★ 当前状态（2027-01-02）：S577–S582、S584（S583 第一阶段）、S585（S583 第二阶段）、S586（S583 第三阶段）已完成；唯一未完成任务是文末 `### ★ S583`
+> ## ★ 当前状态（2027-01-02）：S577–S582、S584（S583 第一阶段）、S585（S583 第二阶段）、S586（S583 第三阶段）、S587（S583 第四阶段）已完成；唯一未完成任务是文末 `### ★ S583`
 >
 > **下一阶段任务 [S583（未完成）](TASKDETAILS.md#s583)**：SSCLI/CLR 核心闭环已验收（`hello.exe`/`bcltest.exe`/
 > `csc_wks`/`mscorlib.dll`/100 轮压测），但尚未完整移植：只有 FJIT（无优化 JIT）、BCL 仅 `mscorlib.dll`、
@@ -40,6 +40,16 @@
 > `hello.exe`（RC=0）/`bcltest.exe`（RC=0）通过，重新编译的 `s585test.exe` **81/81**、`s583test.exe` **91/91** 无回归；
 > 新机器从零重建内核/ISO/`boot.jlfs` 并用 `bsd45_clr` 预编译产物恢复；产物已同步 `BSD45_clr.git`（`1c9443d`）。
 > 正文见 [`TASKDETAILS.md#s586`](TASKDETAILS.md#s586)。
+>
+> **S587 已于 2027-01-02 完成并验收（[S587](TASKDETAILS.md#s587)，S583 第四阶段）**：清理 FJIT `JITM` 诊断打印
+> （`fjitcompiler.cpp` 删除打印块，客机内重编 `fjitcompiler.o` 并重链 `runtime_wks`，全部回归日志 `JITM=0`）；
+> 恢复 `/sscli` 完整源码树到数据盘（桌面 zip 叠加仓库补丁 + `pal-c89`/`sscli-hdr`），使客机可重编 CLR/FJIT 对象；
+> 新增 `s587test.cs` **75 项回归全通过**（泛型/反射/委托/线程/IO/Math 精度/异常/字符串/ENOSYS/GC）；
+> `s586test` 13/13、`s585test` 81/81、`s583test` 91/91、`hello.exe`/`bcltest.exe` RC=0 无回归。
+> **新发现限制**：运行时原生 helper/FCALL/BCL 内部抛出的异常（如 `int.Parse("abc")`→`FormatException`、数组越界、
+> 空引用）无法被托管 `catch` 捕获而是进程退出 84；托管 IL `throw`（同方法/跨方法）与嵌套 `finally` 正常。
+> 产物已同步 `BSD45_clr.git`（`1c9443d..3352e62`）。
+> 正文见 [`TASKDETAILS.md#s587`](TASKDETAILS.md#s587)。
 >
 > **硬约束（保持）**：CLR/`hello.exe` 必须用 BSD45 客机 gdb 调试，内核用 BSD45 `kdb` 调试；
 > 双端多核编译（host 用 P-cores 0-11 / affinity 0xFFF；guest `make -j6`）；本次只走
@@ -81,7 +91,7 @@
    （1.5 GiB）；启动/停止：`vmrun -T ws start <vmx> nogui` / `vmrun -T ws stop <vmx> hard`；
    起 VM 前删 `build\*.lck`、`build\vmware\bsd45\*.lck`。
 
-4. **从哪继续（S577–S582、S584、S585、S586 已完成；唯一未完成任务是 S583）**：S583 的完整任务卡见文末 `### ★ S583` 与
+4. **从哪继续（S577–S582、S584、S585、S586、S587 已完成；唯一未完成任务是 S583）**：S583 的完整任务卡见文末 `### ★ S583` 与
    [`TASKDETAILS.md#s583`](TASKDETAILS.md#s583)；已完成项（含 S576-23/24、S579、S580、S581/S582）一行一个见 §六，
    已封板项见 §五，不要重做。12-29 的 S582 修复与最终验收见 [`TASKDETAILS.md#s582`](TASKDETAILS.md#s582)，
    S581 重建环境见 [`TASKDETAILS.md#s581`](TASKDETAILS.md#s581)。S577 的完整历史正文
@@ -109,9 +119,12 @@
 > `*.iso`、`*.img`、`rootfs_overlay\usr\shared-source-cli-2.0-master`（175 MB）
 > 均不入库，克隆后由脚本/素材重建；不要提交它们。
 
-### 一、当前状态（2027-01-02：S577–S582、S584、S585、S586 已完成，S583 继续但仅剩外围缺口）
+### 一、当前状态（2027-01-02：S577–S582、S584、S585、S586、S587 已完成，S583 继续但仅剩外围缺口）
 
-- **唯一未完成任务：[S583](TASKDETAILS.md#s583)（SSCLI/CLR 完整化与剩余缺口补齐）**，详见文末 `### ★ S583`；其余 S577–S582、S584、S585、S586 已完成。
+- **唯一未完成任务：[S583](TASKDETAILS.md#s583)（SSCLI/CLR 完整化与剩余缺口补齐）**，详见文末 `### ★ S583`；其余 S577–S582、S584、S585、S586、S587 已完成。
+- 2027-01-02 完成 [S587](TASKDETAILS.md#s587)（S583 第四阶段）：移除 FJIT `JITM` 打印（客机重编 `fjitcompiler.o` + 重链）；
+  恢复 `/sscli` 源码树并可重编；新增 `s587test.cs` 75 项全通过；全回归 `JITM=0`；
+  新发现已知限制：原生 helper/FCALL/BCL 内部抛出的异常不能触发托管 `catch`（退出码 84）。
 - 2027-01-02 完成 [S586](TASKDETAILS.md#s586)（S583 第三阶段）：修复 `asmhelpers.s` NDirect 通用桩栈清理（3 处 `add $12/$28/$36,%esp`）；
   新增 `patch_cee_partial.py` 对 `cee_partial.o` 三个 `_NDirectGenericStub*` 符号做 `ret 12/28/36` 二进制补丁并重链 `runtime_wks`；
   恢复 BCL `Directory.GetFiles/GetDirectories/GetFileSystemEntries`；新增 `s586test.cs` 13 项全通过；
@@ -215,6 +228,7 @@ bash tools/check-x86-coupling.sh   # 必须 9 项 PASS / coupling gate: OK
 
 **近期已完成（2026-12-15 ~ 2027-01-02）**
 
+- [S587](TASKDETAILS.md#s587) — S583 第四阶段：移除 FJIT JITM 诊断打印 + 恢复 /sscli 源码树 + s587test 扩展回归（2027-01-02）：删除 `fjitcompiler.cpp` JITM 打印，客机重编 `fjitcompiler.o` 重链；新增 `s587test.cs` 75 项（泛型/反射/委托/线程/IO/Math/异常/字符串/GC）全通过；全回归 `s586`13/13、`s585`81/81、`s583`91/91、hello/bcltest RC=0 且 `JITM=0`；新发现限制：原生 helper/FCALL 异常无法被 catch（退出 84）
 - [S586](TASKDETAILS.md#s586) — S583 第三阶段：NDirect 通用桩栈清理修复 + BCL Directory 恢复（2027-01-02）：`asmhelpers.s` 补 `add $12/$28/$36,%esp`；`patch_cee_partial.py` 二进制补丁 `cee_partial.o` 三符号 `ret`→`ret 12/28/36` 并重链 `runtime_wks`；新增 `s586test.cs` 13 项（SafeHandle P/Invoke + Directory）全通过；`hello`/`bcltest` RC=0、`s585test` 81/81、`s583test` 91/91；新机器全量重建 + `bsd45_clr` 恢复；产物 `BSD45_clr.git` `1c9443d`
 - [S585](TASKDETAILS.md#s585) — S583 第二阶段：桩/PInvoke/时钟与 S585 回归集（2027-01-01）：`dlopen` 任意库占位 + ELF `.symtab` 回退；`setlocale`/`localeconv`/`gethostbyname`/`gethostbyaddr`/`GetFileInformationByHandle` 真实实现；`ND_*` 互操作；`GetTickCount` 100Hz tick（10ms）与 PAL `GetSystemTimeAsFileTime` 10ms 墙钟覆写（解决 Sleep/Join/Timer/DateTime 整秒分辨率）；新增 `s585test.cs` 81 项；验证 `s583test` 91/91、`s585test` 81/81、hello/bcltest RC=0、压力 S585 12/12 轮 + S583 4/4 轮（2027-01-01）
 - [S584](TASKDETAILS.md#s584) — S583 第一阶段：PAL/CLR 同步与回归修复（2026-12-30）：GC `LHEAP_ALLOC` 256MB + PAL arena 按需 `VirtualAlloc(MEM_COMMIT)`；PAL `CreateFileA(CREATE_ALWAYS)` 子目录 EXDEV 回退 `open(O_CREAT|O_TRUNC)`；PAL 线程唤醒改真实 `pipe()` + `THREADWritePipe`；`jithelp.s` `MonExitRetry` `cmpxchg` 目标 `0(%ecx)`→`0(%edx)` 修复 `Monitor.Exit` 死循环；`time.c` `GetTickCount` 进程内基线；验证 `s583test.exe` 91/91 PASS、`hello.exe`/`bcltest.exe` PASS、100/100 轮压测通过，产物同步 `BSD45_clr.git` `53e8531`（2026-12-30）

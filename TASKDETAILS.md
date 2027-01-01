@@ -13,7 +13,7 @@
 
 ## 目录
 
-- **近期任务（2026-12-15 ~ 2027-01-02）**：[S586](#s586) · [S585](#s585) · [S584](#s584) · [S583](#s583) · [S582](#s582) · [S581](#s581) · [S580](#s580) · [S579](#s579) · [S578](#s578) · [S577](#s577) · [S576](#s576) · [S575](#s575) · [S574](#s574)
+- **近期任务（2026-12-15 ~ 2027-01-02）**：[S587](#s587) · [S586](#s586) · [S585](#s585) · [S584](#s584) · [S583](#s583) · [S582](#s582) · [S581](#s581) · [S580](#s580) · [S579](#s579) · [S578](#s578) · [S577](#s577) · [S576](#s576) · [S575](#s575) · [S574](#s574)
 - **2026-12-11 ~ 2026-12-15**：[S573](#s573) · [S572](#s572) · [S567](#s567) · [S566](#s566) · [S565](#s565) · [S564](#s564) · [S563](#s563) · [S562](#s562) · [S561](#s561) · [S556](#s556) · [S557](#s557)
 - **工具链 / 客户机自举（2026-12-11）**：[S554](#s554) · [S553](#s553) · [S552](#s552) · [S551](#s551) · [S550](#s550) · [S549](#s549) · [S548](#s548)
 - **历史快照**：[一、当前状态（S506 ~ S547 提交流水）](#status) · [二、下一步（S554 暂停点）](#next-steps)
@@ -23,6 +23,69 @@
 ---
 
 # 第一部分：近期任务详情（2026-12-11 ~ 2027-01-02）
+
+## S587
+
+**S583 第四阶段——移除 FJIT JITM 诊断打印、恢复 /sscli 源码树与 s587test 扩展回归（2027-01-02）**
+
+**结论**：验收通过——`JITM` 诊断打印已移除并在客机内重编 `fjitcompiler.o`、重链 `runtime_wks`；新增 `s587test.cs`
+75 项回归全通过（`S587TEST done pass=75 fail=0`，RC=0）；全量回归 `hello.exe`/`bcltest.exe` RC=0、
+`s586test` 13/13、`s585test` 81/81、`s583test` 91/91，全部日志 `JITM=0`；`/sscli` 完整源码树恢复后可支持客机
+重编 CLR/FJIT 对象。**新发现已知限制**：运行时原生 helper/FCALL/BCL 内部抛出的异常不能被托管 `catch` 捕获而是
+进程退出 84（托管 IL `throw` 同方法/跨方法、嵌套 `finally` 正常），记录为 S583 后续待修缺口。产物已同步
+`BSD45_clr.git`（`1c9443d..3352e62`）。
+
+**完成内容**
+1. **移除 FJIT `JITM` 打印**：`bsd45/rootfs_overlay/usr/shared-source-cli-2.0-master/clr/src/fjit/fjitcompiler.cpp`
+   删除 `*entryAddress = pCodeBlock; *nativeSizeOfCode = actualCodeSize;` 之后写 stderr 的 `JITM %08x %06x %s::%s`
+   日志块（含 `logScope`/`fprintf`/`fflush`）；客机内用 `/bin/make -f /mnt/edg30/makefile.fjit /mnt/tmp/fjit/fjit/fjitcompiler.o`
+   重编对象，再按 S586 链法（`cee_partial.o`、`fjit.o`、`fjitcompiler.o`、`fjitencode.o`、`fjitverifier.o`、
+   `x86fjitasm.o`、`rt_ctors.o`、`libedgrt.a`、`librotor_pal.a`、`s585_override.o`、`run_host_new.o`，
+   `gcc -Wl,--allow-multiple-definitions`）重链 `runtime_wks`；脚本 `run_s587_full.sh`。
+2. **恢复 `/sscli` 完整源码树（新机器）**：从桌面 `shared-source-cli-2.0-master.zip` 解压到 `bsd45/build/sscli-src`
+   并叠加仓库 `rootfs_overlay/usr/shared-source-cli-2.0-master` 的跟踪补丁；用
+   `tools/port_pal_bsd45.ps1 -Src build/sscli-src/pal -Out build/pal-c89` 生成完整 PAL C89 源码树与
+   `/mnt/sscli/pal-c89/unix/librotor_pal.a`；`tools/mk_hdr_lite2.py --tar .../4.4BSD-Lite2.tar.gz --libc libc/include
+   --out build/sscli-hdr` 生成精简头；经 `jlfs_addtree.py` 把 `/sscli` 与 `edg30/makefile.fjit` 注入 `boot.jlfs`。
+   注意数据盘 `/edg30` 根目录不放 420 个 `.ti`（`bsd45_clr/edg/ti` 保留原现场），否则触发引导坑（见下）。
+3. **`s587test.cs`（75 项）**：泛型（`S587Box<T>` 每 T 静态、泛型方法 `where T : IComparable`、struct 实现接口、
+   `List<T>` `TrueForAll/Find/FindAll/Exists/ConvertAll`、`Dictionary` foreach、`Nullable<T>`）；
+   反射（`Activator.CreateInstance` 无参/带参、`PropertyInfo.SetValue/GetValue`、实例/静态 `MethodInfo.Invoke`、
+   `FieldInfo`、`IsSubclassOf/IsValueType/IsEnum`、`Assembly.GetType`、`GetInterfaces`）；
+   委托（单播/匿名/多播 `Combine/Remove/DynamicInvoke`、事件委托、跨线程闭包捕获）；
+   线程（生产者-消费者 `Monitor.Wait/PulseAll` 20 项、`Monitor.TryEnter`、`Interlocked.CompareExchange/Exchange`、
+   `ThreadPool` 4 项 `ManualResetEvent`、`Thread.CurrentThread`）；
+   IO（`FileStream` 写/读/`Seek`/`ReadByte`、`BinaryWriter/Reader`、`File.Copy/Move`、`Directory.CreateDirectory/Move/Delete`
+   嵌套目录、清理）；Math（`PI/E`、`Sin/Cos/Tan/Atan2/Asin/Acos/Exp/Log/Log10/Pow/Sqrt/Sinh/Cosh/Tanh`、
+   `Floor/Ceiling/Round(AwayFromZero)/Sign`）；异常（跨方法托管 `throw InvalidOperationException` 可被 catch、
+   嵌套 `try/finally + catch/finally` 顺序 `abcd`）；字符串（`StringBuilder Append/Insert/Replace/Remove`、
+   `IndexOf/LastIndexOf/Substring/Trim/Concat/Join/Compare/Equals(OrdinalIgnoreCase)/PadLeft/PadRight`）；
+   网络/GC（`socket` P/Invoke 返回 -1 ENOSYS、`WeakReference` + `GC.Collect/WaitForPendingFinalizers`、1MB 分配）。
+   适配 SSCLI 2.0 mscorlib 缺口：无 `Queue<T>`（用非泛型 `Queue`）、无 `Semaphore`（改用 `Monitor.TryEnter/Exit`）、
+   无 `WaitOne(int)` 单参（用 `WaitOne(ms,false)`）。
+4. **验证**：`build/vm_s587final.log` 单核完整回归：`S587F_FJIT_RC=0`、`S587F_LINK_RC=0`、`S587F_C586_RC=0`、
+   `S587F_C587_RC=0`、`S587F_C585_RC=0`、`S587F_C583_RC=0`、`S587F_HELLO_RC=0` + `Hello from BSD45 C#` +
+   `S587F_HELLO_JITM=0`、`S587F_BCL_RC=0` + `BCLTEST done fc=3` + `S587F_BCL_OK`、`S587F_S586_RC=0` +
+   `S586TEST done pass=13 fail=0`、`S587F_S587_RC=0` + `S587TEST done pass=75 fail=0` + `S587F_S587_JITM=0`、
+   `S587F_S585_RC=0` + `S585TEST done pass=81 fail=0`、`S587F_S583_RC=0` + `S583TEST done pass=91 fail=0`。
+   `build/vm_s587t8.log` 为 `s587test` 单项回归（`W587_S587_RC=0`、`W587_S587_JITM=0`）。
+
+**新发现问题与已知限制（重要，留给后续）**
+- **原生/helper/FCALL 抛出异常无法托管捕获**：探针显示 `int.Parse("abc")`（`FormatException`）、数组越界赋值
+  `a[5]=1`（`IndexOutOfRangeException`）、空引用访问等由运行时原生 helper/FCALL/BCL 内部抛出的异常不会进入托管
+  `catch`，进程以 RC=84 结束；而托管 IL 直接 `throw`（同方法、跨方法静态方法 `S587Thrower`）可正常被 `catch`，
+  嵌套 `finally` 顺序正常。`s587test.cs` 的异常段因此只保留托管 throw 两项，其余移出回归；根因待查
+  （疑点：helper/FCALL 异常跨帧 unwinding、FJIT EH 回调与 COMPlusFrameHandler 交互）。
+- **线程测试偶发崩溃（未复现定位）**：一次 `TestThreadsAdv`（t6 轮）在运行中 RC=84 退出，后续多轮（含最终
+  `vm_s587final.log`、`vm_s587t8.log`）均通过；日志无明确失败点，保留观察，可能与上述异常/线程栈路径相关。
+- **`JLFS_DIRBUF = 12288` 目录上限**：`kernel/fs/jlfs/jlfs.c` 目录缓冲固定 12288 B；当 `/edg30` 根目录塞入
+  420 个 `.ti` 文件 + 脚本后目录大小 12300 > 12288，`readdir/lookup` 返回 `-EIO`，客机看到空 `/edg30`。
+  解决：重建数据盘时不在 `/edg30` 根放 `.ti`（`.ti` 仅保留在 `bsd45_clr` 仓库），`/edg30` 目录现在约 2.8 KB；
+  后续继续向 `/edg30` 添加文件时需控制目录大小或拆子目录。
+- SMP 单进程退出 teardown 旧故障（`eip 88bf35b/88bf8eb`）仍存在，最终回归继续用单核。
+
+**相关文件**：`bsd45/rootfs_overlay/usr/shared-source-cli-2.0-master/clr/src/fjit/fjitcompiler.cpp`、
+`bsd45/rootfs_overlay/usr/edg30/{s587test.cs,run_s587.sh,run_s587test.sh,run_s587_full.sh}`。
 
 ## S586
 

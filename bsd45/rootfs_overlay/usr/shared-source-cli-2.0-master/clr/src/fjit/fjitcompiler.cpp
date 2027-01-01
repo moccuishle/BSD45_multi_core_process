@@ -521,15 +521,6 @@ CorJitResult __stdcall FJitCompiler::compileMethod (
         *entryAddress = pCodeBlock;
         *nativeSizeOfCode = actualCodeSize;
 
-        {
-            const char *logScope = NULL;
-            const char *logName = compHnd->getMethodName(info->ftn, &logScope);
-            fprintf(stderr, "JITM %08x %06x %s::%s\n",
-                    (unsigned)(unsigned long)*entryAddress, actualCodeSize,
-                    logScope ? logScope : "", logName ? logName : "");
-            fflush(stderr);
-        }
-
         // Copy the EHInfo
         if (EHBuffer)
         {
